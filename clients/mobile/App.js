@@ -103,6 +103,19 @@ function Root() {
         const h = Math.floor(e / 3600), m = Math.floor((e % 3600) / 60), sec = e % 60;
         s.setUptime(`${pad2(h)}:${pad2(m)}:${pad2(sec)}`);
       }
+      // Session detail (RTT, cipher, open streams) from libveil.
+      veil.metricsJson()
+        .then((raw) => {
+          const m = JSON.parse(raw || "{}");
+          if (!m.connected) return;
+          useStore.getState().setSession({
+            cipher: m.cipher || "",
+            rtt_ms: m.rtt_ms || 0,
+            streams: typeof m.streams === "number" ? m.streams : null,
+            reconnects: m.reconnects || 0,
+          });
+        })
+        .catch(() => {});
     }, 1000);
     return () => clearInterval(t);
   }, []);
@@ -126,6 +139,7 @@ function ConnectScreen() {
   // re-renders this component. No flash, no over-render.
   const status     = useStore((s) => s.status);
   const transport  = useStore((s) => s.transport);
+  const session    = useStore((s) => s.session);
   const editor     = useStore((s) => s.editor);
   const activeId   = useStore((s) => s.activeId);
   const profiles   = useStore((s) => s.profiles);
@@ -182,7 +196,7 @@ function ConnectScreen() {
 
       <View style={styles.pillRow}>
         <TransportPill label={tLabel} active={isUp} />
-        {isUp && <TransportPill label="multiplex×8" active compact />}
+        {isUp && session?.cipher ? <TransportPill label={cipherLabel(session.cipher)} active compact /> : null}
         {isUp && settings.mimicry ? <TransportPill label={`mimic: ${settings.mimicry}`} active compact /> : null}
       </View>
 
@@ -200,8 +214,8 @@ function ConnectScreen() {
       <View style={styles.statsGrid}>
         <Stat label="Down"    value={isUp ? fmtBytes(bytesRx) : "—"} />
         <Stat label="Up"      value={isUp ? fmtBytes(bytesTx) : "—"} />
-        <Stat label="Streams" value={isUp ? "—" : "—"} />
-        <Stat label="Latency" value={isUp ? "—" : "—"} />
+        <Stat label="Streams" value={isUp && session?.streams != null ? String(session.streams) : "—"} />
+        <Stat label="Latency" value={isUp ? fmtLatency(session) : "—"} />
       </View>
     </ScrollView>
   );
@@ -465,6 +479,15 @@ function Stat({ label, value }) {
 // ─── Helpers ─────────────────────────────────────────────
 function pad2(n) { return n < 10 ? "0" + n : "" + n; }
 function capitalize(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
+function fmtLatency(sess) {
+  if (!sess || !sess.rtt_ms) return "—";
+  return sess.rtt_ms < 10 ? `${sess.rtt_ms.toFixed(1)} ms` : `${Math.round(sess.rtt_ms)} ms`;
+}
+function cipherLabel(c) {
+  if (c === "aes-256-gcm") return "AES-256-GCM";
+  if (c === "chacha20-poly1305") return "ChaCha20";
+  return c;
+}
 function fmtBytes(n) {
   if (!n) return "0 B";
   const u = ["B", "KB", "MB", "GB", "TB"];

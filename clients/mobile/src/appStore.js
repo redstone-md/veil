@@ -56,10 +56,16 @@ export const useStore = create((set, get) => ({
   setStatus: (status) => set({ status }),
   setStartedAt: (startedAt) => set({ startedAt }),
   resetCounters: () =>
-    set({ bytesTx: 0, bytesRx: 0, prevTx: 0, prevRx: 0, thru: new Array(30).fill(0) }),
+    set({ bytesTx: 0, bytesRx: 0, prevTx: 0, prevRx: 0, thru: new Array(30).fill(0), session: null }),
   pushThruSample: (delta) =>
     set((s) => ({ thru: [...s.thru.slice(1), delta], prevRx: s.bytesRx, prevTx: s.bytesTx })),
   setUptime: (uptime) => set({ uptime }),
+
+  // Live session detail polled from libveil's metrics JSON:
+  // { cipher, rtt_ms, streams, reconnects }. null until the first poll
+  // (and with libveil builds that predate these fields).
+  session: null,
+  setSession: (session) => set({ session }),
 }));
 
 // ── QueryClient ─────────────────────────────────────────────────
