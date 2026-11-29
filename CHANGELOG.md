@@ -66,9 +66,14 @@ full comparison with Xray VLESS + REALITY + Vision.
   `VEIL_CIPHER=chacha|aes` to force the transport cipher.
 - Stream read/write deadlines (`net.Conn` semantics).
 - `tools/bench` reproducible benchmark harness.
+- Installer: optional kernel network tuning (BBR + fq, 16 MiB socket
+  buffer ceilings) in `/etc/sysctl.d/99-veil.conf`.
 
 ### Fixed
 
+- Client reconnect loop retried with no backoff when the server
+  completed the handshake and then closed the session (e.g. a key not
+  yet in `authorized_keys`): hundreds of attempts per second.
 - QUIC listener: one client that completed the QUIC handshake but
   never opened a stream blocked the accept loop, and its error then
   stopped the transport permanently.
