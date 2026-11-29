@@ -100,9 +100,13 @@ func TestWindowAutoTuneStaysForSlowConsumer(t *testing.T) {
 	if st.rxWindow != DefaultStreamRecvBuffer {
 		t.Fatalf("slow consumer must not grow the window: %d", st.rxWindow)
 	}
-	// Below threshold: no update at all.
+	// Below the quarter-window threshold: no update at all.
 	if emit := st.consumedLocked(1000); emit != 0 {
 		t.Fatalf("premature window update: %d", emit)
+	}
+	// Crossing it: one update for everything unreported.
+	if emit := st.consumedLocked(DefaultStreamRecvBuffer / 4); emit != DefaultStreamRecvBuffer/4+1000 {
+		t.Fatalf("quarter-window update = %d", emit)
 	}
 }
 

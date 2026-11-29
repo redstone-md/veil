@@ -37,9 +37,9 @@ const (
 // costs nothing regardless of its window.
 //
 // Streams that prove the window is their bottleneck auto-tune it
-// upward (see Stream.consumedLocked) toward MaxStreamRecvBuffer; at
-// 50 ms RTT the 256 KiB floor alone gives ~40 Mbit/s per flow, the
-// 8 MiB ceiling ~1.3 Gbit/s.
+// upward (see Stream.consumedLocked) toward MaxStreamRecvBuffer. At
+// 50 ms RTT the 256 KiB floor alone gives ~40 Mbit/s per flow; the
+// 16 MiB ceiling ~2.6 Gbit/s at 50 ms and ~670 Mbit/s at 200 ms.
 const DefaultStreamRecvBuffer = 1 << 18 // 256 KiB
 
 // MaxStreamRecvBuffer is the default auto-tuning ceiling for a single
@@ -47,7 +47,7 @@ const DefaultStreamRecvBuffer = 1 << 18 // 256 KiB
 // window only grows while the consumer keeps up at line rate, so the
 // ceiling bounds memory for fast flows; slow consumers stay at the
 // floor.
-const MaxStreamRecvBuffer = 8 << 20 // 8 MiB
+const MaxStreamRecvBuffer = 16 << 20 // 16 MiB
 
 // DefaultKeepAlive is the PING interval used to measure RTT and to
 // detect a dead peer. A session that hears nothing at all from its

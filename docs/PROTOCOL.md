@@ -80,6 +80,15 @@ is transmitted to the server during the handshake (third Noise
 message). Per Noise XK, the responder is authenticated at message 1
 and the initiator is authenticated by message 3.
 
+The handshake itself always uses the suite above. The **transport
+phase** (everything after message 3) may switch to AES-256-GCM when
+both peers advertise hardware AES — see §3.7.
+
+On the wire each handshake message is carried as a 2-octet
+big-endian length followed by the Noise message. Implementations
+SHOULD emit length and body in a single transport write (one TLS
+record / QUIC frame rather than a tell-tale 2-byte record).
+
 ### 3.2 Prologue
 
 Both parties MUST seed the Noise handshake with a `prologue` value:
@@ -130,6 +139,55 @@ a connection reset.
 
 Each rotation generates a fresh ephemeral DH pair. After rotation,
 the previous session keys MUST be securely zeroed from memory.
+
+### 3.7 Handshake payloads and transport-cipher negotiation
+
+Noise XK messages 2 and 3 carry encrypted, transcript-authenticated
+payloads. VWP/1 uses them for a minimal capability exchange that
+needs no extra round trip:
+
+```
+caps payload := version:u8 (= 0x01) || flags:u8 || ignored...
+
+flags bit 0 (CAP_AESGCM)
+  msg 2, responder → initiator:  "I have hardware AES-GCM"
+  msg 3, initiator → responder:  "switch the transport phase to
+                                  AES-256-GCM"
+```
+
+Rules:
+
+- A receiver MUST ignore an empty payload, an unknown version,
+  unknown flag bits and trailing octets. Releases that predate this
+  section send empty payloads and ignore received ones, so every
+  combination of old and new peers interoperates and falls back to
+  ChaCha20-Poly1305.
+- The initiator MAY set CAP_AESGCM in message 3 only if the responder
+  set it in message 2 **and** the initiator itself has hardware AES.
+  A responder that receives CAP_AESGCM it did not offer MUST abort
+  the handshake.
+- Because both payloads are encrypted under the handshake keys and
+  bound into the transcript hash, an on-path attacker can neither
+  read nor strip them (no downgrade).
+
+When AES-256-GCM is selected, each direction's transport key is
+derived from the 32-octet ChaCha transport key `k` that the Noise
+`Split()` produced for that direction:
+
+```
+k_aes = HKDF-SHA256(ikm = k, salt = empty,
+                    info = "VWP/1 transport aes-256-gcm", L = 32)
+nonce = 0x00000000 || uint64_be(counter)   // Noise AESGCM layout
+```
+
+With ChaCha20-Poly1305 the nonce is `0x00000000 || uint64_le(counter)`
+exactly as in the Noise specification. Counters start at 0 in both
+cases and the record format (§4) is unchanged.
+
+Rationale: on CPUs with AES-NI / ARMv8 crypto extensions AES-GCM is
+3-5x cheaper per byte than ChaCha20-Poly1305, which roughly halves
+the server's CPU per gigabit. Devices without hardware AES (older
+ARMv7 phones) keep ChaCha, which is faster there.
 
 ---
 
@@ -225,6 +283,15 @@ MUST echo the token from the corresponding PING.
 PING SHOULD be sent at intervals jittered around 30 seconds when
 the connection is otherwise idle.
 
+Reference implementation: each side sends a PING immediately after
+the session starts and then every 20 seconds. Its token is the
+sender's monotonic send time in nanoseconds; the token is opaque to
+the peer, which only echoes it. The PONG yields a round-trip-time
+sample, smoothed with an RFC 6298 EWMA (α = 1/8), that drives
+flow-control auto-tuning (§6.3) and is surfaced to clients as
+latency. A session that receives no record at all for three
+keep-alive intervals is torn down so the client can reconnect.
+
 ### 5.3 CONTROL
 
 Payload format:
@@ -298,6 +365,30 @@ Each stream has independent receive and send windows.
 
 A session-level window also exists, advertised in CAPABILITIES.
 
+Reference-implementation behaviour (normative where marked):
+
+- **Batched updates.** A receiver emits one WINDOW_UPDATE per
+  quarter window consumed rather than per frame. A sender holding
+  data MAY wait for at least 2 KiB of credit before sending
+  (silly-window avoidance) and otherwise sends as much as its credit
+  allows. With windows of at least 4 KiB this cannot deadlock: with
+  an empty receive buffer the sender still holds at least three
+  quarters of the window as credit.
+- **Auto-tuning.** If a receiver consumed half its window in less
+  than two smoothed RTTs, the window — not the application — is the
+  bottleneck: the receiver doubles its window (up to 16 MiB by
+  default) and adds the growth to the next WINDOW_UPDATE. Slow
+  consumers never trigger growth, so they never pin large buffers.
+- **Lazy buffers.** The window is a credit limit, not an allocation;
+  receive memory is held only for bytes actually queued.
+- **Overrun (normative).** A receiver whose peer sends past the
+  granted window MUST abort that stream (and MAY send STREAM_CLOSE);
+  it MUST NOT block the session's frame dispatcher waiting for room,
+  which would stall every other stream.
+- **Initial-window clamp.** A receiver MAY clamp the
+  `Initial Window` of a peer-opened stream to its own maximum; a
+  well-behaved peer never comes close.
+
 ### 6.4 Multiplexing
 
 Many streams share a single VWP/1 session. Frame interleaving is
@@ -309,6 +400,16 @@ When the underlying transport is QUIC, the session SHOULD map each
 VWP/1 stream onto a QUIC stream, deferring multiplexing to QUIC.
 When the underlying transport is TCP-derived (TLS-Reality, WSS),
 the session MUST implement multiplexing internally.
+
+### 6.5 Record coalescing
+
+Several AEAD records MAY be written to the transport in one write;
+the receiver parses the byte stream record by record (§4) and cannot
+tell the difference. The reference implementation coalesces records
+from concurrent streams into a single transport write ("group
+commit") and, on the Reality transport, gathers the resulting TLS
+records into one socket write. Nothing on the wire changes; the
+effect is fewer syscalls and fewer, fuller TLS records under load.
 
 ---
 

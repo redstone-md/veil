@@ -45,9 +45,12 @@ type Stream struct {
 	rxq        rxQueue
 	rxFin      bool // peer has signalled END_STREAM / STREAM_CLOSE
 	rxErr      error
-	rxWindow   uint32    // total receive window currently advertised
-	rxConsumed uint32    // bytes consumed since last WINDOW_UPDATE
-	rxEpoch    time.Time // start of the current auto-tuning epoch
+	rxWindow   uint32 // total receive window currently advertised
+	rxConsumed uint32 // bytes consumed since last WINDOW_UPDATE
+	rxGrowth   uint32 // window growth not yet announced
+	// Auto-tuning epoch: start time and bytes consumed since.
+	rxEpoch      time.Time
+	rxEpochBytes uint32
 
 	// Scratch for vectored WriteTo; only touched by the (single)
 	// reader goroutine, kept on the heap-allocated Stream so building
@@ -306,35 +309,40 @@ func (s *Stream) ReadFrom(r io.Reader) (int64, error) {
 // consumedLocked records n consumed bytes and decides whether to
 // emit a WINDOW_UPDATE, returning its increment (0 = none).
 //
-// Updates are batched: one per half-window consumed, so a bulk
-// transfer costs one tiny control frame per ~128 KiB rather than one
-// per data frame. This cannot starve a sender: with an empty queue
-// the sender's remaining credit is window−consumed, so once credit
-// drops below minUsefulCredit the receiver has necessarily crossed
-// the half-window threshold.
+// Updates are batched: one per quarter window consumed (as in
+// quic-go), so a bulk transfer costs one tiny control frame per
+// 64 KiB-4 MiB rather than one per data frame, while the sender still
+// sees credit early enough to keep ~7/8 of the window in flight.
+// This cannot starve a sender: with an empty queue the sender's
+// remaining credit is window−unreported ≥ ¾·window, far above
+// minUsefulCredit.
 //
-// Auto-tuning (after quic-go / HTTP/2 BDP estimation): if the half
-// window was consumed in under two smoothed RTTs, the window — not
-// the application — is the bottleneck, so it doubles (up to the
-// session's MaxStreamWindow) and the growth rides in the same update.
-// A slow consumer never trips the condition, so slow streams never
-// pin large buffers.
+// Auto-tuning (after quic-go / HTTP/2 BDP estimation): an epoch spans
+// half a window of consumption. If it took under two smoothed RTTs,
+// the window — not the application — is the bottleneck, so the window
+// doubles (up to the session's MaxStreamWindow) and the growth rides
+// in the next update. A slow consumer never trips the condition, so
+// slow streams never pin large buffers.
 func (s *Stream) consumedLocked(n int) uint32 {
 	s.rxConsumed += uint32(n)
-	if s.rxConsumed < s.rxWindow/2 {
+	s.rxEpochBytes += uint32(n)
+	if s.rxEpochBytes >= s.rxWindow/2 {
+		now := time.Now()
+		if limit := s.sess.maxWindow; s.rxWindow < limit && !s.rxEpoch.IsZero() {
+			if rtt := s.sess.RTT(); rtt > 0 && now.Sub(s.rxEpoch) < 2*rtt {
+				grow := min(s.rxWindow, limit-s.rxWindow)
+				s.rxWindow += grow
+				s.rxGrowth += grow
+			}
+		}
+		s.rxEpoch = now
+		s.rxEpochBytes = 0
+	}
+	if s.rxConsumed < s.rxWindow/4 && s.rxGrowth == 0 {
 		return 0
 	}
-	emit := s.rxConsumed
-	s.rxConsumed = 0
-	now := time.Now()
-	if limit := s.sess.maxWindow; s.rxWindow < limit && !s.rxEpoch.IsZero() {
-		if rtt := s.sess.RTT(); rtt > 0 && now.Sub(s.rxEpoch) < 2*rtt {
-			grow := min(s.rxWindow, limit-s.rxWindow)
-			s.rxWindow += grow
-			emit += grow
-		}
-	}
-	s.rxEpoch = now
+	emit := s.rxConsumed + s.rxGrowth
+	s.rxConsumed, s.rxGrowth = 0, 0
 	return emit
 }
 
