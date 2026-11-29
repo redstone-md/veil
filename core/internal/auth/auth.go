@@ -11,9 +11,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/redstone-md/veil/core/internal/users"
 )
@@ -37,15 +39,74 @@ var ErrUnauthorized = errors.New("auth: unauthorized")
 // FileBackend authenticates against a flat file of base64 public
 // keys, one per line. Lines starting with '#' and blank lines are
 // ignored.
+//
+// The file is hot-reloaded: Verify re-stats it at most once per
+// reloadEvery and re-parses it when its size or mtime changed, so
+// adding a client no longer requires a server restart. A file that
+// fails to parse keeps the previous key set in force.
 type FileBackend struct {
 	path string
 
-	mu      sync.RWMutex
-	allowed map[string]struct{}
+	mu        sync.RWMutex
+	allowed   map[string]struct{}
+	modTime   time.Time
+	size      int64
+	checkedAt time.Time
 }
+
+// reloadEvery bounds how often Verify stats authorized_keys.
+const reloadEvery = time.Second
 
 // LoadFile constructs a FileBackend from the file at path.
 func LoadFile(path string) (*FileBackend, error) {
+	fb := &FileBackend{path: path}
+	if err := fb.reload(); err != nil {
+		return nil, err
+	}
+	return fb, nil
+}
+
+func (f *FileBackend) reload() error {
+	st, err := os.Stat(f.path)
+	if err != nil {
+		return fmt.Errorf("auth: stat authorized keys: %w", err)
+	}
+	allowed, err := parseAuthorizedKeys(f.path)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.allowed = allowed
+	f.modTime = st.ModTime()
+	f.size = st.Size()
+	f.checkedAt = time.Now()
+	f.mu.Unlock()
+	return nil
+}
+
+// maybeReload re-reads the file if it changed since the last check.
+func (f *FileBackend) maybeReload() {
+	f.mu.RLock()
+	due := time.Since(f.checkedAt) >= reloadEvery
+	f.mu.RUnlock()
+	if !due {
+		return
+	}
+	st, err := os.Stat(f.path)
+	f.mu.Lock()
+	f.checkedAt = time.Now()
+	changed := err == nil && (!st.ModTime().Equal(f.modTime) || st.Size() != f.size)
+	f.mu.Unlock()
+	if changed {
+		if err := f.reload(); err != nil {
+			slog.Warn("authorized_keys reload failed; keeping previous keys", "path", f.path, "err", err)
+		} else {
+			slog.Info("authorized_keys reloaded", "path", f.path, "count", f.Count())
+		}
+	}
+}
+
+func parseAuthorizedKeys(path string) (map[string]struct{}, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("auth: read authorized keys: %w", err)
@@ -63,11 +124,12 @@ func LoadFile(path string) (*FileBackend, error) {
 		}
 		allowed[line] = struct{}{}
 	}
-	return &FileBackend{path: path, allowed: allowed}, nil
+	return allowed, nil
 }
 
 // Verify implements Authenticator.
 func (f *FileBackend) Verify(_ context.Context, pubkeyB64 string) (*Result, error) {
+	f.maybeReload()
 	f.mu.RLock()
 	_, ok := f.allowed[pubkeyB64]
 	f.mu.RUnlock()

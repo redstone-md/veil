@@ -17,6 +17,79 @@ releases are appended below it as `## [vMAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Performance — data path overhaul
+
+Measured with [`tools/bench`](tools/bench/README.md) on loopback; see
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md) for methodology and the
+full comparison with Xray VLESS + REALITY + Vision.
+
+- **Zero-allocation record path.** Frames are sealed and opened in
+  place inside pooled buffers; the per-record allocations of the old
+  path (decrypt output, frame struct, nonce slice inside flynn/noise)
+  are gone — 0 allocs/op in the session benchmarks, down from 33–53.
+- **Group-commit write coalescing.** Concurrent streams' records are
+  batched into one transport write without a Nagle timer; on Reality
+  the TLS records of a batch go out in one syscall ("cork").
+- **AES-256-GCM transport cipher** negotiated inside the Noise XK
+  handshake when both peers have hardware AES (ChaCha20-Poly1305
+  otherwise). Wire-compatible with earlier releases in both
+  directions — see [PROTOCOL.md §3.7](docs/PROTOCOL.md).
+- **Flow control that scales with the path.** WINDOW_UPDATE is sent
+  per quarter window instead of per data frame, and each stream's
+  window auto-tunes from 256 KiB up to 16 MiB using keep-alive RTT
+  measurements. Single-flow throughput through a 50 ms RTT path went
+  from ~40 Mbit/s (the old window never actually grew) to ~1.4 Gbit/s.
+- **Lazy receive buffers.** The per-stream 256 KiB ring that was
+  allocated up front is replaced by an on-demand chunk queue with
+  zero-copy hand-off of large payloads; idle streams hold no buffers.
+- **Idle connections hold no read buffers** (new `internal/relay`):
+  server forwarder and client SOCKS5 front-end read through a pooled
+  buffer that is released before parking on the netpoller.
+- **TUN mode skips the loopback SOCKS5 hop**: tun2socks flows (Android,
+  iOS, Windows Wintun) open session streams in-process.
+- Per-connection INFO logs on the server data path demoted to DEBUG.
+
+### Added
+
+- Keep-alive PING with RTT measurement and dead-peer detection
+  (sessions silent for 60 s are torn down and the client reconnects).
+- Live client metrics in `veil_get_metrics` / SDKs: `connected`,
+  `transport`, `remote`, `cipher`, `rtt_ms`, `uptime_s`, `streams`,
+  `reconnects`, `rate_tx_bps`, `rate_rx_bps`.
+- Desktop client shows real latency, open-stream count and the
+  negotiated cipher (previously placeholder values).
+- `veil connect --stats 10s` prints a periodic status line; the
+  once-per-second traffic event no longer floods the CLI log.
+- `authorized_keys` is hot-reloaded — adding a client no longer needs
+  a server restart.
+- `VEIL_PPROF_ADDR` (loopback pprof) and `VEIL_LOG_LEVEL` for the CLI;
+  `VEIL_CIPHER=chacha|aes` to force the transport cipher.
+- Stream read/write deadlines (`net.Conn` semantics).
+- `tools/bench` reproducible benchmark harness.
+
+### Fixed
+
+- QUIC listener: one client that completed the QUIC handshake but
+  never opened a stream blocked the accept loop, and its error then
+  stopped the transport permanently.
+- Fan-in and Reality listeners stopped accepting forever after a
+  single transient `Accept` error (e.g. EMFILE); they now back off
+  and retry.
+- No handshake timeout on the server (Noise XK and Reality TLS):
+  stalled connections pinned goroutines indefinitely.
+- A peer overrunning its flow-control window could stall the shared
+  frame dispatcher for every stream; now only that stream is aborted.
+  Hostile `Initial Window` values are clamped.
+- Session teardown surfaced to stream readers as a clean EOF, so
+  relays could hang on the other direction.
+- Datagram length prefix overflowed for a 65 536-byte datagram.
+- STREAM_OPEN IPv4/IPv6 targets aliased the receive buffer.
+- Data race on the per-user accountant's flush timestamp; per-byte
+  accounting no longer takes a global mutex.
+- Reality transport ignored the configured uTLS `fingerprint`.
+- README quick start and `deploy/docker/server.example.yaml` used a
+  configuration format the server no longer accepts.
+
 ### Added — protocol and transports
 
 - **VWP/1 wire protocol** with binary frame codec (`internal/frame`),

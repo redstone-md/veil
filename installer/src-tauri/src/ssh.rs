@@ -212,6 +212,9 @@ pub async fn upload_file(
 ///   3. upload the bundled `veil` binary to /usr/local/bin/veil.
 ///   4. write /etc/veil/server.yaml with the provided contents.
 ///   5. write a systemd unit (`veil.service`) that runs `veil serve`.
+///   5b. (optional, default on) kernel network tuning — BBR + fq and
+///       socket buffers sized for long-haul paths. Best-effort: hosts
+///       that forbid sysctl writes (OpenVZ / LXC) just skip it.
 ///   6. systemctl daemon-reload && systemctl enable --now veil.
 ///   7. tail journalctl for ~3 seconds to confirm the listener
 ///      message appears.
@@ -232,7 +235,39 @@ pub struct InstallPlan {
     pub veil_binary_b64: String,
     /// The contents of /etc/veil/server.yaml.
     pub server_yaml: String,
+    /// Apply the kernel network tuning in SYSCTL_TUNING (default true).
+    #[serde(default = "default_true")]
+    pub tune_network: bool,
 }
+
+fn default_true() -> bool {
+    true
+}
+
+/// Kernel network tuning written to /etc/sysctl.d/99-veil.conf.
+///
+/// - BBR + fq: loss-tolerant congestion control; on lossy
+///   international links it typically lifts single-flow throughput
+///   several-fold over CUBIC.
+/// - 16 MiB socket buffer ceilings: lets TCP auto-tuning (and Veil's
+///   own per-stream windows, which grow to 16 MiB) cover the
+///   bandwidth-delay product of a 100-200 ms path.
+/// - rmem_max/wmem_max also cover quic-go, which asks for ~7 MiB UDP
+///   buffers and logs a warning (and runs slower) without them.
+const SYSCTL_TUNING: &str = "# Written by the Veil installer: network tuning for a proxy server.
+# Remove this file and run `sysctl --system` to revert.
+net.core.default_qdisc = fq
+net.ipv4.tcp_congestion_control = bbr
+net.core.rmem_max = 16777216
+net.core.wmem_max = 16777216
+net.ipv4.tcp_rmem = 4096 131072 16777216
+net.ipv4.tcp_wmem = 4096 65536 16777216
+net.ipv4.tcp_slow_start_after_idle = 0
+net.ipv4.tcp_mtu_probing = 1
+net.ipv4.tcp_fastopen = 3
+net.core.somaxconn = 4096
+net.ipv4.ip_local_port_range = 10240 65535
+";
 
 pub async fn install(plan: InstallPlan) -> Result<Vec<InstallStep>> {
     use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
@@ -305,6 +340,31 @@ pub async fn install(plan: InstallPlan) -> Result<Vec<InstallStep>> {
         ok: true,
         detail: "/etc/systemd/system/veil.service".to_string(),
     });
+
+    // 5b. kernel network tuning (best-effort, never fatal)
+    if plan.tune_network {
+        upload_file(
+            &mut session,
+            "/etc/sysctl.d/99-veil.conf",
+            SYSCTL_TUNING.as_bytes(),
+            0o644,
+        )
+        .await?;
+        let tune = exec_capture(
+            &mut session,
+            "modprobe tcp_bbr 2>/dev/null; sysctl -p /etc/sysctl.d/99-veil.conf 2>&1 | tail -3; \
+             sysctl -n net.ipv4.tcp_congestion_control",
+        )
+        .await?;
+        steps.push(InstallStep {
+            label: "tune network stack (BBR, buffers)".to_string(),
+            ok: true,
+            detail: format!(
+                "congestion control: {}",
+                tune.stdout.lines().last().unwrap_or("unknown").trim()
+            ),
+        });
+    }
 
     // 6. enable + start
     let start = exec_capture(

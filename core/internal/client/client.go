@@ -313,9 +313,11 @@ func (c *Client) reconnectLoop(
 			continue
 		}
 
-		// First successful handshake (or recovery from drop) → reset
-		// backoff, the next failure starts fresh.
-		backoff = minBackoff
+		// Backoff is NOT reset here: a server that completes the Noise
+		// handshake and then drops us (unknown key, quota, overload)
+		// would otherwise be hammered in a tight loop. It resets only
+		// once a session has proven healthy (see stableSession below).
+		sessStart := time.Now()
 		c.logger.Info("session established")
 		c.emit(Event{
 			Type: EventConnected, Transport: label,
@@ -348,18 +350,24 @@ func (c *Client) reconnectLoop(
 			_ = sess.Close()
 			_ = conn.Close()
 			c.emit(Event{Type: EventDisconnected, Transport: label})
+			if time.Since(sessStart) >= stableSession {
+				// The session was healthy for a while: this is a
+				// fresh outage, start the backoff ladder over.
+				backoff = minBackoff
+			}
 			if err != nil {
 				c.logger.Warn("session died, reconnecting",
 					"err", err, "backoff", backoff)
-				if !sleepBackoff(ctx, backoff) {
-					return nil
-				}
-				backoff = nextBackoff(backoff, maxBackoff)
-				continue
+			} else {
+				// Clean close by the peer. Right after the handshake
+				// this usually means the server rejected our key.
+				c.logger.Warn("session closed by server, reconnecting",
+					"lived", time.Since(sessStart).Round(time.Millisecond), "backoff", backoff)
 			}
-			// Clean session close (peer EOF) — keep retrying since
-			// we don't have a "graceful shutdown" signal yet; the
-			// caller cancels ctx if they actually want to stop.
+			if !sleepBackoff(ctx, backoff) {
+				return nil
+			}
+			backoff = nextBackoff(backoff, maxBackoff)
 			continue
 		case err := <-socksErr:
 			c.setSession(nil, "", "")
@@ -382,6 +390,10 @@ func (c *Client) reconnectLoop(
 // nextBackoff doubles the current delay up to a cap. A small jitter
 // would be nicer (avoid thundering-herd reconnects across clients
 // when a server reboots) but keep it deterministic for now.
+// stableSession is how long a session must survive before its loss
+// resets the reconnect backoff to the minimum.
+const stableSession = 30 * time.Second
+
 func nextBackoff(cur, max time.Duration) time.Duration {
 	next := cur * 2
 	if next > max {

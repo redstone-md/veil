@@ -259,6 +259,26 @@ that ships a state-of-the-art anti-censorship core.
 
 (✅ = supported, 🟡 = partial / via add-ons, ❌ = not supported.)
 
+### Performance
+
+On the same 4-core box, Veil's Reality transport vs Xray
+VLESS + REALITY + Vision ([details and caveats](docs/PERFORMANCE.md),
+reproducible with [`tools/bench`](tools/bench/README.md)):
+
+| Loopback                         | Veil          | Xray         |
+|----------------------------------|--------------:|-------------:|
+| Single-flow download             | **6.7 Gbit/s** | 2.6 Gbit/s  |
+| 8-flow download                  | **6.8 Gbit/s** | 3.3 Gbit/s  |
+| Single-flow upload               | **6.8 Gbit/s** | 6.1 Gbit/s  |
+| CPU per GiB moved (srv + cli)    | ≈ same        | ≈ same       |
+| New connection → first byte      | **0.44 ms**   | 2.27 ms      |
+| RSS, 500 idle conns (srv / cli)  | **50 / 40 MiB** | 79 / 83 MiB |
+
+The zero-allocation record path, group-commit write coalescing,
+hardware-negotiated AES-256-GCM, RTT-driven flow-control windows and
+lazily allocated buffers behind these numbers are described in
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
 ---
 
 ## Architecture overview
@@ -307,7 +327,8 @@ scripts/      Build, release, and helper scripts
 
 ### Prerequisites
 
-- Go 1.22 or newer
+- Go 1.25 or newer (with the default `GOTOOLCHAIN=auto`, an older Go
+  fetches the right toolchain automatically)
 - Git
 
 ### Build the core
@@ -316,45 +337,56 @@ scripts/      Build, release, and helper scripts
 git clone https://github.com/redstone-md/veil.git
 cd veil/core
 go build -o ../bin/veil ./cmd/veil
-../bin/veil --help
+cd ..
+./bin/veil --help
 ```
 
 ### Run a server and tunnel through it (local smoke test)
 
+Run from the repository root. This brings up a QUIC server on
+`127.0.0.1:18443` and a client exposing SOCKS5 on `127.0.0.1:1080`.
+
 ```bash
-# 1. Generate the server's keypair and configuration
 mkdir -p state
+
+# 1. Server. It creates state/server.key on first run.
 cat > server.yaml <<'EOF'
-listen: "127.0.0.1:18443"
+transports:
+  - type: quic
+    listen: "127.0.0.1:18443"
 static_key_path: "state/server.key"
 authorized_keys_path: "state/authorized_keys"
 EOF
 touch state/authorized_keys
-
-# 2. Start the server (it will create state/server.key on first run)
 ./bin/veil serve --config server.yaml &
+sleep 1
 
-# 3. Read the server's public key and create a client config
+# 2. Client, pinned to the server's public key (line 2 of the key
+#    file). It creates state/client.key on first run.
 SERVER_PUB=$(sed -n '2p' state/server.key)
 cat > client.yaml <<EOF
-server_addr: "127.0.0.1:18443"
+servers:
+  - type: quic
+    addr: "127.0.0.1:18443"
 server_static_key_b64: "$SERVER_PUB"
 static_key_path: "state/client.key"
 socks5_listen: "127.0.0.1:1080"
 EOF
-
-# 4. Start the client once to generate its key, then add that key to
-#    the server's authorized_keys
 ./bin/veil connect --config client.yaml &
 sleep 1
-sed -n '2p' state/client.key >> state/authorized_keys
-# (restart server so it picks up the new authorized client)
-kill %1 && ./bin/veil serve --config server.yaml &
-sleep 1
 
-# 5. Use it
+# 3. Authorise the client. authorized_keys is hot-reloaded, so no
+#    restart is needed; the client's reconnect loop retries by itself.
+sed -n '2p' state/client.key >> state/authorized_keys
+
+# 4. Use it
+sleep 3
 curl --proxy socks5h://127.0.0.1:1080 https://example.com
 ```
+
+For real deployments mint `veil://` share links with `veil user add`
+and `veil user link` instead of hand-editing keys, and prefer the
+`reality` transport on TCP 443 — see [docs/INSTALL.md](docs/INSTALL.md).
 
 ### Run a server in Docker
 
@@ -368,6 +400,8 @@ See [`deploy/docker/README.md`](deploy/docker/README.md).
 
 - [PRD](PRD.md) — product requirements, scope, roadmap
 - [docs/PROTOCOL.md](docs/PROTOCOL.md) — Veil Wire Protocol specification
+- [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — data-path design, benchmarks vs Xray, tuning knobs
+- [docs/INSTALL.md](docs/INSTALL.md) — end-to-end server + client bring-up
 - [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) — adversaries, assets, mitigations
 - [docs/architecture/](docs/architecture/) — Architecture Decision Records
 - [SECURITY.md](SECURITY.md) — vulnerability reporting
