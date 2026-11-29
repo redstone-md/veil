@@ -63,9 +63,9 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
 
     @ReactMethod
     fun metricsJson(promise: Promise) {
-        // Hooked up in a follow-up commit; for now report a minimal
-        // shape so the JS side does not have to handle nulls.
-        promise.resolve("""{"running":false}""")
+        // Same-process call into the running VpnService's libveil
+        // handle; {"running":false} when no tunnel is up.
+        promise.resolve(VeilVpnService.metricsJson())
     }
 
     @ReactMethod

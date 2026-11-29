@@ -52,6 +52,17 @@ class VeilVpnService : VpnService() {
         // matter (each app has its own notification table).
         private const val NOTIF_ID = 0x5E11
 
+        /** The running service (same process as the RN bridge), or null. */
+        @Volatile
+        var running: VeilVpnService? = null
+            private set
+
+        /** libveil metrics JSON for the live session; see veil.h. */
+        fun metricsJson(): String {
+            val svc = running ?: return """{"running":false}"""
+            return svc.metrics()
+        }
+
         const val ACTION_START = "org.veil.mobile.START"
         const val ACTION_STOP  = "org.veil.mobile.STOP"
         const val EXTRA_CONFIG = "config_text"
@@ -124,13 +135,27 @@ class VeilVpnService : VpnService() {
         try {
             sessionHandle = nativeStart(configText, tunPfd.fd)
             Log.i(TAG, "libveil session started: handle=$sessionHandle")
+            running = this
         } catch (e: Throwable) {
             Log.e(TAG, "nativeStart failed", e)
             stopSession()
         }
     }
 
+    @Synchronized
+    private fun metrics(): String {
+        val h = sessionHandle
+        if (h == 0L) return """{"running":false}"""
+        return try {
+            nativeMetrics(h) ?: """{"running":false}"""
+        } catch (e: Throwable) {
+            """{"running":false}"""
+        }
+    }
+
+    @Synchronized
     private fun stopSession() {
+        if (running === this) running = null
         if (sessionHandle != 0L) {
             try {
                 nativeStop(sessionHandle)
@@ -188,4 +213,6 @@ class VeilVpnService : VpnService() {
     private external fun nativeStart(configText: String, tunFd: Int): Long
 
     private external fun nativeStop(handle: Long)
+
+    private external fun nativeMetrics(handle: Long): String?
 }
