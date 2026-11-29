@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -54,8 +55,14 @@ func (q *quicConn) Write(p []byte) (int, error) { return q.stream.Write(p) }
 // the session layer owns its own framed FIN signalling.
 func (q *quicConn) Close() error {
 	_ = q.stream.Close()
-	time.Sleep(100 * time.Millisecond)
-	return q.conn.CloseWithError(0, "")
+	// Give the FIN a moment to reach the peer before tearing the
+	// connection down, but don't make the caller (a reconnect loop,
+	// a server shutting a session) wait for it.
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		_ = q.conn.CloseWithError(0, "")
+	}()
+	return nil
 }
 
 func (q *quicConn) LocalAddr() net.Addr  { return q.conn.LocalAddr() }
@@ -63,13 +70,22 @@ func (q *quicConn) RemoteAddr() net.Addr { return q.conn.RemoteAddr() }
 
 // Listener accepts inbound QUIC connections.
 type Listener struct {
-	ln *quic.Listener
+	ln      *quic.Listener
+	accepts chan transport.Conn
+	errc    chan error
+	closed  chan struct{}
+	once    sync.Once
 }
 
-// Listen starts a QUIC listener on addr. The TLS configuration is
-// generated with a self-signed certificate suitable only for the
-// v0 prototype; later phases replace this with an ACME-provisioned
-// certificate or a Reality-style stolen-SNI handshake.
+// streamAcceptTimeout bounds how long a fresh QUIC connection may
+// take to open its session stream. Connections are vetted in their
+// own goroutines, so a client that handshakes and then stalls (or a
+// scanner) can no longer block — or, by returning an error, stop —
+// the accept loop for everybody else.
+const streamAcceptTimeout = 10 * time.Second
+
+// Listen binds a QUIC listener on addr (e.g. "0.0.0.0:18443") using
+// an ephemeral self-signed certificate.
 func Listen(addr string) (*Listener, error) {
 	tlsCfg, err := selfSignedTLSConfig()
 	if err != nil {
@@ -79,26 +95,58 @@ func Listen(addr string) (*Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("quic listen: %w", err)
 	}
-	return &Listener{ln: ln}, nil
+	l := &Listener{
+		ln:      ln,
+		accepts: make(chan transport.Conn, 16),
+		errc:    make(chan error, 1),
+		closed:  make(chan struct{}),
+	}
+	go l.acceptLoop()
+	return l, nil
 }
 
-// Accept blocks until a QUIC connection arrives, opens its first
-// bidirectional stream, and returns it.
+func (l *Listener) acceptLoop() {
+	for {
+		conn, err := l.ln.Accept(context.Background())
+		if err != nil {
+			l.errc <- fmt.Errorf("quic accept: %w", err)
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), streamAcceptTimeout)
+			defer cancel()
+			stream, err := conn.AcceptStream(ctx)
+			if err != nil {
+				_ = conn.CloseWithError(0, "no stream")
+				return
+			}
+			select {
+			case l.accepts <- &quicConn{stream: stream, conn: conn}:
+			case <-l.closed:
+				_ = conn.CloseWithError(0, "")
+			}
+		}()
+	}
+}
+
+// Accept blocks until the next session stream is ready.
 func (l *Listener) Accept(ctx context.Context) (transport.Conn, error) {
-	conn, err := l.ln.Accept(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("quic accept: %w", err)
+	select {
+	case c := <-l.accepts:
+		return c, nil
+	case err := <-l.errc:
+		return nil, err
+	case <-l.closed:
+		return nil, net.ErrClosed
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
-	stream, err := conn.AcceptStream(ctx)
-	if err != nil {
-		_ = conn.CloseWithError(0, "no stream")
-		return nil, fmt.Errorf("quic accept stream: %w", err)
-	}
-	return &quicConn{stream: stream, conn: conn}, nil
 }
 
-// Close stops accepting new connections.
-func (l *Listener) Close() error { return l.ln.Close() }
+func (l *Listener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return l.ln.Close()
+}
 
 // Dialer initiates outbound QUIC connections.
 //
@@ -133,11 +181,19 @@ func (d *Dialer) Dial(ctx context.Context, addr string) (transport.Conn, error) 
 
 func defaultQUICConfig() *quic.Config {
 	return &quic.Config{
-		MaxIdleTimeout:        90 * time.Second,
-		MaxIncomingStreams:    1024,
-		MaxIncomingUniStreams: 0,
-		KeepAlivePeriod:       15 * time.Second,
-		Allow0RTT:             false,
+		// One QUIC stream carries the whole multiplexed session, so
+		// its flow-control window is the session's BDP ceiling.
+		// quic-go auto-tunes from the initial values up to these
+		// maxima only while the window is actually the bottleneck.
+		InitialStreamReceiveWindow:     1 << 20,
+		MaxStreamReceiveWindow:         16 << 20,
+		InitialConnectionReceiveWindow: 2 << 20,
+		MaxConnectionReceiveWindow:     24 << 20,
+		MaxIdleTimeout:                 90 * time.Second,
+		MaxIncomingStreams:             1024,
+		MaxIncomingUniStreams:          0,
+		KeepAlivePeriod:                15 * time.Second,
+		Allow0RTT:                      false,
 	}
 }
 

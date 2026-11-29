@@ -72,7 +72,8 @@ func Dial(ctx context.Context, addr string, cfg DialConfig) (transport.Conn, err
 		InsecureSkipVerify: true, // Noise XK is the real anchor
 		MinVersion:         utls.VersionTLS12,
 	}
-	uConn := utls.UClient(tcp, uCfg, hello)
+	cork := &corkConn{Conn: tcp}
+	uConn := utls.UClient(cork, uCfg, hello)
 
 	// Build the Chrome-shaped Hello, then overwrite its SessionId
 	// with our auth-bearing 32-octet value before we send it on
@@ -91,13 +92,18 @@ func Dial(ctx context.Context, addr string, cfg DialConfig) (transport.Conn, err
 		_ = tcp.Close()
 		return nil, fmt.Errorf("realitytr: tls handshake: %w", err)
 	}
-	return &realityClientConn{UConn: uConn, raw: tcp}, nil
+	return &realityClientConn{UConn: uConn, raw: tcp, cork: cork}, nil
 }
 
 // realityClientConn is the transport.Conn returned to callers.
 type realityClientConn struct {
 	*utls.UConn
-	raw net.Conn
+	raw  net.Conn
+	cork *corkConn
+}
+
+func (c *realityClientConn) Write(p []byte) (int, error) {
+	return corkedWrite(c.cork, c.UConn.Write, p)
 }
 
 func (c *realityClientConn) RemoteAddr() net.Addr { return c.raw.RemoteAddr() }

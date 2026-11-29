@@ -28,6 +28,9 @@ type Established struct {
 	// Recv is the CipherState used to decrypt incoming application
 	// frames.
 	Recv *noise.CipherState
+	// Cipher is the negotiated transport AEAD (see capability
+	// negotiation below). Zero value = ChaCha20-Poly1305.
+	Cipher crypto.TransportCipher
 	// PeerStatic is the long-term public key of the authenticated
 	// peer. For an initiator this equals the pinned RemoteStatic
 	// it provided. For a responder this is the freshly-learned
@@ -78,12 +81,23 @@ func runInitiator(conn transport.Conn, hs *noise.HandshakeState, remoteStatic []
 	if err != nil {
 		return nil, err
 	}
-	if _, _, _, err := hs.ReadMessage(nil, in); err != nil {
+	offer, _, _, err := hs.ReadMessage(nil, in)
+	if err != nil {
 		return nil, fmt.Errorf("xk msg2 read: %w", err)
 	}
 
+	// Pick the transport cipher from the responder's (authenticated,
+	// encrypted) offer. A responder that predates negotiation sends
+	// an empty payload, which parses as "no capabilities".
+	cipher := crypto.CipherChaChaPoly
+	var selection []byte
+	if parseCaps(offer)&capAESGCM != 0 && crypto.HasAESGCMHardware() {
+		cipher = crypto.CipherAES256GCM
+		selection = encodeCaps(capAESGCM)
+	}
+
 	// -> s, se
-	msg, sendCS, recvCS, err := hs.WriteMessage(nil, nil)
+	msg, sendCS, recvCS, err := hs.WriteMessage(nil, selection)
 	if err != nil {
 		return nil, fmt.Errorf("xk msg3 write: %w", err)
 	}
@@ -96,6 +110,7 @@ func runInitiator(conn transport.Conn, hs *noise.HandshakeState, remoteStatic []
 	return &Established{
 		Send:       sendCS,
 		Recv:       recvCS,
+		Cipher:     cipher,
 		PeerStatic: remoteStatic,
 	}, nil
 }
@@ -110,8 +125,14 @@ func runResponder(conn transport.Conn, hs *noise.HandshakeState) (*Established, 
 		return nil, fmt.Errorf("xk msg1 read: %w", err)
 	}
 
-	// <- e, ee, s, es
-	msg, _, _, err := hs.WriteMessage(nil, nil)
+	// <- e, ee, s, es — carrying our capability offer. The payload is
+	// encrypted under es and authenticated by the transcript hash, so
+	// an on-path attacker can neither read nor strip it.
+	var offer uint8
+	if crypto.HasAESGCMHardware() {
+		offer |= capAESGCM
+	}
+	msg, _, _, err := hs.WriteMessage(nil, encodeCaps(offer))
 	if err != nil {
 		return nil, fmt.Errorf("xk msg2 write: %w", err)
 	}
@@ -124,16 +145,24 @@ func runResponder(conn transport.Conn, hs *noise.HandshakeState) (*Established, 
 	if err != nil {
 		return nil, err
 	}
-	_, recvCS, sendCS, err := hs.ReadMessage(nil, in)
+	selection, recvCS, sendCS, err := hs.ReadMessage(nil, in)
 	if err != nil {
 		return nil, fmt.Errorf("xk msg3 read: %w", err)
 	}
 	if sendCS == nil || recvCS == nil {
 		return nil, errors.New("handshake produced no cipher states")
 	}
+	cipher := crypto.CipherChaChaPoly
+	if sel := parseCaps(selection); sel&capAESGCM != 0 {
+		if offer&capAESGCM == 0 {
+			return nil, errors.New("xk msg3: initiator selected a cipher we did not offer")
+		}
+		cipher = crypto.CipherAES256GCM
+	}
 	return &Established{
 		Send:       sendCS,
 		Recv:       recvCS,
+		Cipher:     cipher,
 		PeerStatic: hs.PeerStatic(),
 	}, nil
 }
@@ -143,17 +172,44 @@ func runResponder(conn transport.Conn, hs *noise.HandshakeState) (*Established, 
 // expected (~96-byte) handshake message but rejects garbage early.
 const maxHandshakeMessage = 4096
 
+// Capability negotiation (docs/PROTOCOL.md §3.4). Handshake payloads
+// are versioned bitmasks: [capsVersion, flags...]. Unknown versions,
+// unknown bits and trailing bytes are ignored, so future capabilities
+// can be added without breaking older peers — which in turn ignore
+// the payload entirely.
+const (
+	capsVersion = 0x01
+	// capAESGCM: in msg2 (responder → initiator) "I have hardware
+	// AES-GCM"; in msg3 (initiator → responder) "switch the transport
+	// phase to AES-256-GCM".
+	capAESGCM uint8 = 1 << 0
+)
+
+func encodeCaps(flags uint8) []byte {
+	if flags == 0 {
+		return nil
+	}
+	return []byte{capsVersion, flags}
+}
+
+func parseCaps(b []byte) uint8 {
+	if len(b) < 2 || b[0] != capsVersion {
+		return 0
+	}
+	return b[1]
+}
+
 func writeFramed(w io.Writer, b []byte) error {
 	if len(b) > maxHandshakeMessage {
 		return fmt.Errorf("handshake message too large: %d", len(b))
 	}
-	var hdr [2]byte
-	binary.BigEndian.PutUint16(hdr[:], uint16(len(b)))
-	if _, err := w.Write(hdr[:]); err != nil {
-		return fmt.Errorf("write handshake header: %w", err)
-	}
-	if _, err := w.Write(b); err != nil {
-		return fmt.Errorf("write handshake body: %w", err)
+	// Header and body in one Write: one TLS record / one QUIC frame
+	// instead of a distinctive 2-byte record followed by the body.
+	out := make([]byte, 2+len(b))
+	binary.BigEndian.PutUint16(out[:2], uint16(len(b)))
+	copy(out[2:], b)
+	if _, err := w.Write(out); err != nil {
+		return fmt.Errorf("write handshake: %w", err)
 	}
 	return nil
 }

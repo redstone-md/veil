@@ -87,8 +87,9 @@ func (f *Frame) AppendEncoded(dst []byte) ([]byte, error) {
 	out = binary.BigEndian.AppendUint16(out, f.PaddingLen)
 	out = append(out, f.Payload...)
 	if f.PaddingLen > 0 {
-		zeros := make([]byte, f.PaddingLen)
-		out = append(out, zeros...)
+		// append(make(...)...) is recognised by the compiler and
+		// extends in place without a temporary allocation.
+		out = append(out, make([]byte, f.PaddingLen)...)
 	}
 	return out, nil
 }
@@ -115,29 +116,53 @@ var ErrReservedNonZero = errors.New("frame: reserved bits non-zero")
 // If b does not yet contain a full frame, Decode returns 0 and
 // ErrShortFrame so the caller can read more input.
 func Decode(b []byte) (*Frame, int, error) {
+	f := new(Frame)
+	n, err := Parse(b, f)
+	if err != nil {
+		return nil, 0, err
+	}
+	return f, n, nil
+}
+
+// PutHeader writes a 12-octet VWP/1 header into b[:HeaderSize]. It
+// is the zero-allocation building block the session layer uses to
+// assemble frames directly inside its write-coalescing buffer. The
+// caller is responsible for the length bounds (see AppendEncoded).
+func PutHeader(b []byte, t Type, flags uint8, streamID uint32, payloadLen, paddingLen int) {
+	_ = b[HeaderSize-1]
+	b[0] = byte(t)
+	b[1] = flags
+	b[2], b[3] = 0, 0
+	binary.BigEndian.PutUint32(b[4:8], streamID)
+	binary.BigEndian.PutUint16(b[8:10], uint16(payloadLen))
+	binary.BigEndian.PutUint16(b[10:12], uint16(paddingLen))
+}
+
+// Parse is the allocation-free variant of Decode: it fills *f from b
+// and returns the number of octets consumed. As with Decode, the
+// Payload slice aliases b.
+func Parse(b []byte, f *Frame) (int, error) {
 	if len(b) < HeaderSize {
-		return nil, 0, ErrShortFrame
+		return 0, ErrShortFrame
 	}
 	plen := int(binary.BigEndian.Uint16(b[8:10]))
 	padlen := int(binary.BigEndian.Uint16(b[10:12]))
 	total := HeaderSize + plen + padlen
 	if plen > MaxPayload {
-		return nil, 0, fmt.Errorf("frame: payload length %d exceeds max %d", plen, MaxPayload)
+		return 0, fmt.Errorf("frame: payload length %d exceeds max %d", plen, MaxPayload)
 	}
 	if padlen > MaxPadding {
-		return nil, 0, fmt.Errorf("frame: padding length %d exceeds max %d", padlen, MaxPadding)
+		return 0, fmt.Errorf("frame: padding length %d exceeds max %d", padlen, MaxPadding)
 	}
 	if len(b) < total {
-		return nil, 0, ErrShortFrame
+		return 0, ErrShortFrame
 	}
-	f := &Frame{
-		Type:       Type(b[0]),
-		Flags:      b[1],
-		StreamID:   binary.BigEndian.Uint32(b[4:8]),
-		Payload:    b[HeaderSize : HeaderSize+plen],
-		PaddingLen: uint16(padlen),
-	}
-	return f, total, nil
+	f.Type = Type(b[0])
+	f.Flags = b[1]
+	f.StreamID = binary.BigEndian.Uint32(b[4:8])
+	f.Payload = b[HeaderSize : HeaderSize+plen]
+	f.PaddingLen = uint16(padlen)
+	return total, nil
 }
 
 // String renders the frame header for human-readable logging. The

@@ -133,7 +133,7 @@ func decodeAddress(b []byte) (Address, error) {
 			return Address{}, fmt.Errorf("stream open: ipv4 wrong size %d", len(b))
 		}
 		return Address{
-			IP:   net.IP(b[1:5]),
+			IP:   append(net.IP(nil), b[1:5]...), // copy: b may be a recycled buffer
 			Port: binary.BigEndian.Uint16(b[5:7]),
 		}, nil
 	case addrIPv6:
@@ -141,7 +141,7 @@ func decodeAddress(b []byte) (Address, error) {
 			return Address{}, fmt.Errorf("stream open: ipv6 wrong size %d", len(b))
 		}
 		return Address{
-			IP:   net.IP(b[1:17]),
+			IP:   append(net.IP(nil), b[1:17]...),
 			Port: binary.BigEndian.Uint16(b[17:19]),
 		}, nil
 	case addrDomain:

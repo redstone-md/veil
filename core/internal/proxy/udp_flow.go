@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/redstone-md/veil/core/internal/bufpool"
 	"github.com/redstone-md/veil/core/internal/frame"
 	"github.com/redstone-md/veil/core/internal/session"
 )
@@ -100,7 +101,8 @@ func (m *udpFlowMux) send(src *net.UDPAddr, dst frame.Address, payload []byte) {
 // reply as if it came directly from the destination it sent to.
 func (m *udpFlowMux) readLoop(key string, f *udpFlow) {
 	defer m.drop(key)
-	buf := make([]byte, session.MaxDatagramSize)
+	buf := bufpool.Get(session.MaxDatagramSize)
+	defer bufpool.Put(buf)
 	for {
 		n, err := session.ReadDatagram(f.stream, buf)
 		if err != nil {

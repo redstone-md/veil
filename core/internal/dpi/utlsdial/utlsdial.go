@@ -89,6 +89,10 @@ func Dial(ctx context.Context, network, addr string, opt Options) (net.Conn, err
 	return uConn, nil
 }
 
+// HelloID maps a fingerprint name to its uTLS ClientHello preset
+// (empty = Chrome).
+func HelloID(fp Fingerprint) (utls.ClientHelloID, error) { return selectHelloID(fp) }
+
 func selectHelloID(fp Fingerprint) (utls.ClientHelloID, error) {
 	switch fp {
 	case FingerprintNone, FingerprintChromeAuto:

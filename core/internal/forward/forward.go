@@ -14,11 +14,12 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/redstone-md/veil/core/internal/bufpool"
 	"github.com/redstone-md/veil/core/internal/frame"
+	"github.com/redstone-md/veil/core/internal/relay"
 	"github.com/redstone-md/veil/core/internal/session"
 )
 
@@ -113,9 +114,10 @@ func (s *Server) handle(ctx context.Context, st *session.Stream) {
 		return
 	}
 	defer upstream.Close()
-	logger.Info("upstream connected")
+	logger.Debug("upstream connected")
 
-	pipe(st, upstream, s.accountant)
+	// upstream → client is "rx", client → upstream is "tx".
+	relay.Pipe(st, upstream, counter(s.accountant, "rx"), counter(s.accountant, "tx"))
 }
 
 // handleDatagram services a Datagram (UDP-relay) stream. Reads len-
@@ -136,7 +138,7 @@ func (s *Server) handleDatagram(ctx context.Context, st *session.Stream, logger 
 		return
 	}
 	defer func() { _ = conn.Close() }()
-	logger.Info("udp relay open")
+	logger.Debug("udp relay open")
 
 	var lastActivity atomic.Int64
 	lastActivity.Store(time.Now().UnixNano())
@@ -146,7 +148,8 @@ func (s *Server) handleDatagram(ctx context.Context, st *session.Stream, logger 
 	streamDone := make(chan struct{})
 	go func() {
 		defer close(streamDone)
-		buf := make([]byte, session.MaxDatagramSize)
+		buf := bufpool.Get(session.MaxDatagramSize)
+		defer bufpool.Put(buf)
 		for {
 			n, err := session.ReadDatagram(st, buf)
 			if err != nil {
@@ -173,7 +176,8 @@ func (s *Server) handleDatagram(ctx context.Context, st *session.Stream, logger 
 	udpDone := make(chan struct{})
 	go func() {
 		defer close(udpDone)
-		buf := make([]byte, session.MaxDatagramSize)
+		buf := bufpool.Get(session.MaxDatagramSize)
+		defer bufpool.Put(buf)
 		for {
 			_ = conn.SetReadDeadline(time.Now().Add(UDPIdleTimeout))
 			n, _, err := conn.ReadFromUDP(buf)
@@ -207,53 +211,16 @@ func (s *Server) handleDatagram(ctx context.Context, st *session.Stream, logger 
 	_ = conn.Close()
 }
 
-// pipe runs full-duplex io.Copy between a Veil stream and a TCP
-// connection, optionally accounting bytes through an Accountant.
-// It returns when either direction is closed.
-func pipe(stream io.ReadWriteCloser, upstream net.Conn, acc Accountant) {
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(countedWriter{w: upstream, dir: "tx", acc: acc},
-			countedReader{r: stream, dir: "tx", acc: acc})
-		if tc, ok := upstream.(*net.TCPConn); ok {
-			_ = tc.CloseWrite()
+// counter adapts an Accountant to a relay.Counter for one direction.
+func counter(acc Accountant, dir string) relay.Counter {
+	if acc == nil {
+		return nil
+	}
+	return func(n int) bool {
+		if acc.QuotaExceeded() {
+			return false
 		}
-	}()
-	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(countedWriter{w: stream, dir: "rx", acc: acc},
-			countedReader{r: upstream, dir: "rx", acc: acc})
-		_ = stream.Close()
-	}()
-	wg.Wait()
-}
-
-// countedReader and countedWriter bracket a Reader/Writer with
-// optional byte accounting. Splitting accounting at the read side
-// keeps it accurate even when the writer drops short or errors.
-type countedReader struct {
-	r   io.Reader
-	dir string
-	acc Accountant
-}
-
-func (c countedReader) Read(p []byte) (int, error) {
-	if c.acc != nil && c.acc.QuotaExceeded() {
-		return 0, io.EOF
+		acc.Add(dir, n)
+		return true
 	}
-	n, err := c.r.Read(p)
-	if n > 0 && c.acc != nil {
-		c.acc.Add(c.dir, n)
-	}
-	return n, err
 }
-
-type countedWriter struct {
-	w   io.Writer
-	dir string
-	acc Accountant
-}
-
-func (c countedWriter) Write(p []byte) (int, error) { return c.w.Write(p) }

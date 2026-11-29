@@ -8,6 +8,8 @@ package session
 import (
 	"errors"
 	"io"
+	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,49 +24,123 @@ import (
 // Read returns io.EOF once the peer has closed its send side and the
 // receive buffer has drained. Write returns ErrStreamClosed once the
 // local close-on-send side has fired.
+//
+// Stream implements io.WriterTo and io.ReaderFrom, so io.Copy in
+// either direction moves data without an intermediate copy buffer:
+// WriteTo hands received record buffers straight to the destination
+// writer (vectored when several are queued), and ReadFrom feeds a
+// pooled buffer into the batched write path.
 type Stream struct {
 	id         uint32
 	sess       *Session
 	target     frame.Address
 	streamType frame.StreamType // Reliable (TCP-like) or Datagram (UDP relay)
 
-	// Receive side. The ring is bounded — its capacity is the flow-
-	// control window we advertised to the peer at STREAM_OPEN time.
-	// The peer is expected to respect the window: Write blocks on
-	// txCreditCond until the receiver signals additional credit via
-	// WINDOW_UPDATE.
+	// Receive side. rxq holds received payload chunks; its byte size
+	// never exceeds rxWindow because the peer may not send past the
+	// credit we granted. Memory is allocated on demand — an idle
+	// stream owns no receive buffer at all.
 	rxMu       sync.Mutex
-	rxCond     *sync.Cond
-	rxRing     *ringBuf
+	rxCond     sync.Cond
+	rxq        rxQueue
 	rxFin      bool // peer has signalled END_STREAM / STREAM_CLOSE
 	rxErr      error
-	rxClosed   bool   // local consumer abandoned the read side
-	rxWindow   uint32 // window we advertised; same as ring capacity
-	rxConsumed uint32 // bytes consumed since last WINDOW_UPDATE
-	rxSatHits  int    // consecutive deliver() Waits on a full ring (auto-grow trigger)
+	rxWindow   uint32    // total receive window currently advertised
+	rxConsumed uint32    // bytes consumed since last WINDOW_UPDATE
+	rxEpoch    time.Time // start of the current auto-tuning epoch
+
+	// Scratch for vectored WriteTo; only touched by the (single)
+	// reader goroutine, kept on the heap-allocated Stream so building
+	// the iovec doesn't allocate per call.
+	wvec  [maxWriteVec][]byte
+	wbufs [maxWriteVec][]byte
+	wnb   net.Buffers
 
 	// Send side. txCredit tracks the bytes we may send before the
 	// peer next bumps our window. Writes block on txCreditCond when
-	// the next chunk would exceed remaining credit.
+	// credit runs out.
 	txMu         sync.Mutex
-	txCreditCond *sync.Cond
+	txCreditCond sync.Cond
 	txCredit     int64
 	txClosed     atomic.Bool
+
+	// Deadlines (net.Conn semantics) — see SetReadDeadline.
+	rdl deadline // guarded by rxMu
+	wdl deadline // guarded by txMu
 }
 
-// windowUpdateThreshold controls when the receiver tells the peer
-// it has freed buffer space. Sending one WINDOW_UPDATE per byte
-// would waste an entire frame for every read; sending only after
-// half the window has been consumed batches updates and still keeps
-// the sender's pipe full so long as RTT < half-window-drain-time.
-const windowUpdateThreshold = 2 // emit when consumed > capacity / threshold
+// deadline is a net.Conn-style deadline for a cond-based waiter: when
+// it fires, the timer broadcasts the cond so the waiter re-checks.
+type deadline struct {
+	at    time.Time
+	timer *time.Timer
+}
 
-// rxGrowSaturationHits is how many consecutive ring-full Waits in
-// deliver() trigger an auto-grow. Three is small enough that a
-// genuinely bandwidth-heavy flow ramps up within a handful of MTU,
-// large enough that one stalled consumer doesn't expand a ring it
-// will never need.
-const rxGrowSaturationHits = 3
+func (d *deadline) expired() bool { return !d.at.IsZero() && !time.Now().Before(d.at) }
+
+// set must be called with the cond's lock held.
+func (d *deadline) set(t time.Time, mu *sync.Mutex, c *sync.Cond) {
+	if d.timer != nil {
+		d.timer.Stop()
+		d.timer = nil
+	}
+	d.at = t
+	if t.IsZero() {
+		return
+	}
+	if dur := time.Until(t); dur > 0 {
+		d.timer = time.AfterFunc(dur, func() {
+			mu.Lock()
+			c.Broadcast()
+			mu.Unlock()
+		})
+	}
+	c.Broadcast()
+}
+
+// SetReadDeadline makes blocked and future Read/WriteTo calls fail
+// with os.ErrDeadlineExceeded once t passes. Zero clears it.
+func (s *Stream) SetReadDeadline(t time.Time) error {
+	s.rxMu.Lock()
+	s.rdl.set(t, &s.rxMu, &s.rxCond)
+	s.rxMu.Unlock()
+	return nil
+}
+
+// SetWriteDeadline bounds how long Write may wait for flow-control
+// credit. (Sealing into the session's coalescing queue does not
+// block on the network; transport back-pressure is session-wide.)
+func (s *Stream) SetWriteDeadline(t time.Time) error {
+	s.txMu.Lock()
+	s.wdl.set(t, &s.txMu, &s.txCreditCond)
+	s.txMu.Unlock()
+	return nil
+}
+
+// SetDeadline sets both deadlines.
+func (s *Stream) SetDeadline(t time.Time) error {
+	_ = s.SetReadDeadline(t)
+	return s.SetWriteDeadline(t)
+}
+
+// maxWriteVec bounds how many queued chunks WriteTo hands to one
+// vectored write.
+const maxWriteVec = 16
+
+// maxWriteBatch caps how much of one Write call is sealed under a
+// single secure-channel critical section. 64 KiB = one io.Copy-sized
+// read becomes ~5 records and (uncontended) one transport Write.
+const maxWriteBatch = 64 * 1024
+
+// minUsefulCredit is the silly-window guard: a writer with more data
+// than this waits for at least this much credit instead of dribbling
+// out tiny frames as the window reopens byte by byte. It must stay
+// well below half of any window in use (see Read's update threshold)
+// or a sender could wait for credit the receiver never grants.
+const minUsefulCredit = 2048
+
+// errFlowControl marks a stream the peer overran.
+var errFlowControl = errors.New("stream: peer exceeded flow-control window")
 
 // Type reports whether the stream carries a reliable byte stream
 // (TCP CONNECT semantics) or len-prefixed UDP datagrams. Forward
@@ -96,60 +172,179 @@ func (s *Stream) Read(p []byte) (int, error) {
 	}
 	s.rxMu.Lock()
 	for {
-		if s.rxClosed {
-			s.rxMu.Unlock()
-			return 0, ErrStreamClosed
-		}
-		if s.rxRing.Len() > 0 {
-			n := s.rxRing.Read(p)
-			s.rxConsumed += uint32(n)
-			// Wake any deliver() blocked on a full ring.
-			s.rxCond.Broadcast()
-			// Decide whether to emit a WINDOW_UPDATE.
-			//
-			// (a) Batch case: consumed >= half the window — sender
-			//     can keep its pipe full without an extra round trip.
-			// (b) Drain case: ring just hit empty AND consumed > 0
-			//     — required for forward progress when the producer
-			//     is blocked on credit smaller than streamDataChunk.
-			//     Without this the producer can deadlock waiting for
-			//     a credit grant that the consumer never decides to
-			//     send because consumed < half-window.
-			//
-			// Capture the increment under the lock, drop the lock,
-			// send the frame outside it — SendFrame may block on its
-			// own mutex and we don't want to stall Reads.
-			emit := uint32(0)
-			if s.rxWindow > 0 && s.rxConsumed > 0 &&
-				(s.rxConsumed >= s.rxWindow/windowUpdateThreshold || s.rxRing.Len() == 0) {
-				emit = s.rxConsumed
-				s.rxConsumed = 0
-			}
+		if s.rxq.size > 0 {
+			n := s.rxq.read(p)
+			emit := s.consumedLocked(n)
 			s.rxMu.Unlock()
 			if emit > 0 {
 				_ = s.sendWindowUpdate(emit)
 			}
 			return n, nil
 		}
-		if s.rxFin {
-			s.rxMu.Unlock()
-			return 0, io.EOF
-		}
-		if s.rxErr != nil {
-			err := s.rxErr
+		if err := s.rxDoneLocked(); err != nil {
 			s.rxMu.Unlock()
 			return 0, err
+		}
+		if s.rdl.expired() {
+			s.rxMu.Unlock()
+			return 0, os.ErrDeadlineExceeded
 		}
 		s.rxCond.Wait()
 	}
 }
 
+// rxDoneLocked reports the terminal condition of an empty receive
+// queue: io.EOF after a clean peer close, the abort cause otherwise,
+// or nil if more data may still arrive.
+func (s *Stream) rxDoneLocked() error {
+	if s.rxFin {
+		return io.EOF
+	}
+	return s.rxErr
+}
+
+// WriteTo drains the stream into w until EOF, handing the received
+// record buffers to w directly (no intermediate copy). When several
+// chunks are queued they go out as one vectored write (writev on a
+// *net.TCPConn). Implements io.WriterTo; returns nil on clean EOF.
+func (s *Stream) WriteTo(w io.Writer) (int64, error) { return s.CopyTo(w, nil) }
+
+// ErrCopyAborted is returned by CopyTo when its count hook vetoes
+// further transfer (e.g. a quota was exhausted).
+var ErrCopyAborted = errors.New("stream: copy aborted by hook")
+
+// CopyTo is WriteTo with an optional accounting hook: count is called
+// with the size of every batch before it is written to w, and a false
+// return stops the copy with ErrCopyAborted. Unlike wrapping w in a
+// counting writer, this keeps w's concrete type visible, so a
+// *net.TCPConn destination still gets vectored writes.
+func (s *Stream) CopyTo(w io.Writer, count func(n int) bool) (int64, error) {
+	var total int64
+	for {
+		s.rxMu.Lock()
+		for s.rxq.size == 0 {
+			if err := s.rxDoneLocked(); err != nil {
+				s.rxMu.Unlock()
+				if errors.Is(err, io.EOF) {
+					return total, nil
+				}
+				return total, err
+			}
+			if s.rdl.expired() {
+				s.rxMu.Unlock()
+				return total, os.ErrDeadlineExceeded
+			}
+			s.rxCond.Wait()
+		}
+		k, n := 0, 0
+		for k < maxWriteVec && s.rxq.size > 0 {
+			c := s.rxq.pop()
+			s.wvec[k], s.wbufs[k] = c.data, c.buf
+			n += len(c.data)
+			k++
+		}
+		emit := s.consumedLocked(n)
+		s.rxMu.Unlock()
+		if emit > 0 {
+			_ = s.sendWindowUpdate(emit)
+		}
+		if count != nil && !count(n) {
+			for i := 0; i < k; i++ {
+				bufpool.Put(s.wbufs[i])
+				s.wvec[i], s.wbufs[i] = nil, nil
+			}
+			return total, ErrCopyAborted
+		}
+
+		var m int64
+		var err error
+		if k == 1 {
+			var m1 int
+			m1, err = w.Write(s.wvec[0])
+			m = int64(m1)
+		} else {
+			s.wnb = s.wvec[:k]
+			m, err = s.wnb.WriteTo(w)
+			s.wnb = nil
+		}
+		total += m
+		for i := 0; i < k; i++ {
+			bufpool.Put(s.wbufs[i])
+			s.wvec[i], s.wbufs[i] = nil, nil
+		}
+		if err != nil {
+			return total, err
+		}
+	}
+}
+
+// ReadFrom copies r into the stream until EOF using a pooled buffer
+// and the batched write path. Implements io.ReaderFrom; returns nil
+// on clean EOF.
+func (s *Stream) ReadFrom(r io.Reader) (int64, error) {
+	buf := bufpool.Get(maxWriteBatch)
+	defer bufpool.Put(buf)
+	var total int64
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			m, werr := s.Write(buf[:n])
+			total += int64(m)
+			if werr != nil {
+				return total, werr
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return total, nil
+			}
+			return total, err
+		}
+	}
+}
+
+// consumedLocked records n consumed bytes and decides whether to
+// emit a WINDOW_UPDATE, returning its increment (0 = none).
+//
+// Updates are batched: one per half-window consumed, so a bulk
+// transfer costs one tiny control frame per ~128 KiB rather than one
+// per data frame. This cannot starve a sender: with an empty queue
+// the sender's remaining credit is window−consumed, so once credit
+// drops below minUsefulCredit the receiver has necessarily crossed
+// the half-window threshold.
+//
+// Auto-tuning (after quic-go / HTTP/2 BDP estimation): if the half
+// window was consumed in under two smoothed RTTs, the window — not
+// the application — is the bottleneck, so it doubles (up to the
+// session's MaxStreamWindow) and the growth rides in the same update.
+// A slow consumer never trips the condition, so slow streams never
+// pin large buffers.
+func (s *Stream) consumedLocked(n int) uint32 {
+	s.rxConsumed += uint32(n)
+	if s.rxConsumed < s.rxWindow/2 {
+		return 0
+	}
+	emit := s.rxConsumed
+	s.rxConsumed = 0
+	now := time.Now()
+	if limit := s.sess.maxWindow; s.rxWindow < limit && !s.rxEpoch.IsZero() {
+		if rtt := s.sess.RTT(); rtt > 0 && now.Sub(s.rxEpoch) < 2*rtt {
+			grow := min(s.rxWindow, limit-s.rxWindow)
+			s.rxWindow += grow
+			emit += grow
+		}
+	}
+	s.rxEpoch = now
+	return emit
+}
+
 // Write packetises p into one or more STREAM_DATA frames and sends
 // them in order over the session. Write is single-producer.
 //
-// Respects the per-stream send credit: blocks until at least the
-// next chunk's worth of credit is available. Credit is replenished
-// by peer-emitted WINDOW_UPDATE frames.
+// Respects the per-stream send credit: a Write sends as much as the
+// current credit allows (in batches of up to maxWriteBatch sealed
+// under one lock) and blocks only when credit is exhausted. Credit is
+// replenished by peer-emitted WINDOW_UPDATE frames.
 //
 // When the parent Session was constructed with a Shaper, every
 // STREAM_DATA frame is padded up to the shaper's target plaintext
@@ -159,66 +354,59 @@ func (s *Stream) Write(p []byte) (int, error) {
 	if s.txClosed.Load() {
 		return 0, ErrStreamClosed
 	}
+	shaper := s.sess.shaper
 	written := 0
 	for len(p) > 0 {
-		chunk := p
-		if len(chunk) > streamDataChunk {
-			chunk = chunk[:streamDataChunk]
+		want := min(len(p), maxWriteBatch)
+		if shaper != nil {
+			want = min(want, streamDataChunk)
 		}
-
-		// Block on credit. We require at least len(chunk) bytes of
-		// window before pulling them off the queue.
+		floor := int64(min(want, minUsefulCredit))
 		s.txMu.Lock()
-		for s.txCredit < int64(len(chunk)) {
+		for s.txCredit < floor {
 			if s.txClosed.Load() {
 				s.txMu.Unlock()
 				return written, ErrStreamClosed
 			}
+			if s.wdl.expired() {
+				s.txMu.Unlock()
+				return written, os.ErrDeadlineExceeded
+			}
 			s.txCreditCond.Wait()
 		}
-		s.txCredit -= int64(len(chunk))
+		n := int(min(int64(want), s.txCredit))
+		s.txCredit -= int64(n)
 		s.txMu.Unlock()
 
-		f := frame.Frame{
-			Type:     frame.TypeStreamData,
-			StreamID: s.id,
-			Payload:  chunk,
+		var err error
+		if shaper != nil {
+			err = s.writeShaped(shaper, p[:n])
+		} else {
+			err = s.sess.secure.sendData(s.id, p[:n], streamDataChunk)
 		}
-		if shaper := s.sess.shaper; shaper != nil {
-			target := shaper.PadTarget(len(chunk))
-			if pad := target - len(chunk); pad > 0 && pad <= frame.MaxPadding {
-				f.PaddingLen = uint16(pad)
-			}
-		}
-		// Encode into a pooled buffer instead of letting f.Encode()
-		// allocate a fresh slice every chunk. AppendEncoded writes
-		// in-place, so the pool covers the steady-state hot path.
-		buf := bufpool.Get(f.EncodedLen())[:0]
-		buf, err := f.AppendEncoded(buf)
 		if err != nil {
-			bufpool.Put(buf)
 			return written, err
 		}
-		if shaper := s.sess.shaper; shaper != nil {
-			if d := shaper.NextDelay(); d > 0 {
-				time.Sleep(d)
-			}
-		}
-		if err := s.sess.secure.SendFrame(buf); err != nil {
-			bufpool.Put(buf)
-			return written, err
-		}
-		bufpool.Put(buf)
-		written += len(chunk)
-		p = p[len(chunk):]
+		written += n
+		p = p[n:]
 	}
 	return written, nil
 }
 
+func (s *Stream) writeShaped(shaper Shaper, chunk []byte) error {
+	pad := 0
+	if target := shaper.PadTarget(len(chunk)); target-len(chunk) > 0 && target-len(chunk) <= frame.MaxPadding {
+		pad = target - len(chunk)
+	}
+	if d := shaper.NextDelay(); d > 0 {
+		time.Sleep(d)
+	}
+	return s.sess.secure.sendFrame(frame.TypeStreamData, 0, s.id, chunk, pad)
+}
+
 // Close signals end-of-stream to the peer and forbids further local
 // writes. Reads may continue draining the receive buffer. The stream
-// is fully removed from its session when both sides are closed and
-// the buffer has been drained.
+// is fully removed from its session when both sides are closed.
 func (s *Stream) Close() error {
 	if s.txClosed.Swap(true) {
 		return nil
@@ -226,107 +414,64 @@ func (s *Stream) Close() error {
 	// Wake any Write blocked waiting for credit so it returns
 	// ErrStreamClosed instead of leaking forever.
 	s.txMu.Lock()
-	if s.txCreditCond != nil {
-		s.txCreditCond.Broadcast()
-	}
+	s.txCreditCond.Broadcast()
 	s.txMu.Unlock()
 
-	f := &frame.Frame{
-		Type:     frame.TypeStreamClose,
-		StreamID: s.id,
-	}
-	encoded, err := f.Encode()
-	if err != nil {
-		return err
-	}
-	if err := s.sess.secure.SendFrame(encoded); err != nil {
-		return err
-	}
+	err := s.sess.secure.sendFrame(frame.TypeStreamClose, 0, s.id, nil, 0)
 	s.rxMu.Lock()
 	allDone := s.rxFin
 	s.rxMu.Unlock()
 	if allDone {
 		s.sess.removeStream(s.id)
 	}
-	return nil
+	return err
 }
 
-// deliver appends payload to the stream's receive buffer and, if
-// fin is true, marks the peer's send side as closed. Called by the
-// session dispatcher.
+// deliver queues payload on the stream's receive side and, if fin is
+// true, marks the peer's send side as closed. Called by the session
+// dispatcher with rec, the pooled record buffer payload aliases.
 //
-// The peer is expected to honour our advertised window so the ring
-// should never overflow — but if it does (peer misbehaving or
-// pre-window-update inflight), we block until Read frees room. The
-// dispatcher waits for us, which provides natural TCP-level back-
-// pressure all the way back to the sender.
-func (s *Stream) deliver(payload []byte, fin bool) {
+// It returns true when the stream took ownership of rec (zero-copy
+// hand-off of a large payload); otherwise the caller still owns rec.
+// deliver never blocks: the window bounds what the peer may send, and
+// a peer that overruns it gets the stream aborted rather than being
+// allowed to stall the shared dispatcher (head-of-line blocking).
+func (s *Stream) deliver(rec, payload []byte, fin bool) (kept bool) {
 	s.rxMu.Lock()
-	if s.rxClosed {
+	if s.rxErr != nil || (s.rxFin && len(payload) > 0) {
 		s.rxMu.Unlock()
-		return
+		return false
 	}
-	growDelta := uint32(0)
-	for len(payload) > 0 && !s.rxClosed {
-		n := s.rxRing.Write(payload)
-		payload = payload[n:]
-		if n > 0 {
-			s.rxCond.Broadcast() // wake Read
-		}
-		if len(payload) > 0 {
-			// Ring is full. Either the consumer is slow, or the flow
-			// is bandwidth-heavy and our 256 KiB starting window is
-			// the bottleneck. Count saturations; after a few in a row
-			// without any drain, grow the ring (up to MaxStreamRecvBuffer)
-			// and queue a WINDOW_UPDATE so the peer's send credit
-			// catches up.
-			s.rxSatHits++
-			if growDelta == 0 &&
-				s.rxSatHits >= rxGrowSaturationHits &&
-				s.rxRing.Cap() < MaxStreamRecvBuffer {
-				newCap := s.rxRing.Cap() * 2
-				if newCap > MaxStreamRecvBuffer {
-					newCap = MaxStreamRecvBuffer
-				}
-				if delta := s.rxRing.resize(newCap); delta > 0 {
-					s.rxWindow += uint32(delta)
-					growDelta = uint32(delta)
-					s.rxSatHits = 0
-					// One more attempt before we Wait — grown ring
-					// usually has room for the remainder right now.
-					if m := s.rxRing.Write(payload); m > 0 {
-						payload = payload[m:]
-						s.rxCond.Broadcast()
-					}
-					if len(payload) == 0 {
-						break
-					}
-				}
-			}
-			s.rxCond.Wait() // wait for Read to free space
-			if s.rxClosed {
-				break
-			}
+	overrun := false
+	if len(payload) > 0 {
+		if uint64(s.rxq.size)+uint64(len(payload)) > uint64(s.rxWindow) {
+			overrun = true
+			s.rxErr = errFlowControl
+			s.rxq.release()
 		} else {
-			// All bytes accepted — reset saturation streak.
-			s.rxSatHits = 0
+			if s.rxEpoch.IsZero() {
+				s.rxEpoch = time.Now()
+			}
+			kept = s.rxq.push(rec, payload)
 		}
 	}
 	if fin {
 		s.rxFin = true
 	}
-	s.rxCond.Broadcast()
+	s.rxCond.Signal()
 	s.rxMu.Unlock()
-	if growDelta > 0 {
-		// Tell the peer it now has growDelta more send credit. Send
-		// outside the lock — SendFrame may block on the secure
-		// channel's sendMu and we don't want to stall future deliver
-		// calls behind it.
-		_ = s.sendWindowUpdate(growDelta)
+
+	if overrun {
+		s.sess.logger.Warn("stream flow-control violation; aborting stream", "stream", s.id)
+		s.abortLocalTx()
+		_ = s.sess.secure.sendFrame(frame.TypeStreamClose, 0, s.id, nil, 0)
+		s.sess.removeStream(s.id)
+		return false
 	}
 	if fin && s.txClosed.Load() {
 		s.sess.removeStream(s.id)
 	}
+	return kept
 }
 
 // addCredit is invoked by Session.handleWindowUpdate when the peer
@@ -334,44 +479,39 @@ func (s *Stream) deliver(payload []byte, fin bool) {
 func (s *Stream) addCredit(inc uint32) {
 	s.txMu.Lock()
 	s.txCredit += int64(inc)
-	if s.txCreditCond != nil {
-		s.txCreditCond.Broadcast()
-	}
+	s.txCreditCond.Broadcast()
 	s.txMu.Unlock()
 }
 
 // sendWindowUpdate emits a WINDOW_UPDATE frame back to the peer
-// telling it how much receive-buffer space we have freed. Called
-// from Read after a half-window's worth of bytes have been consumed.
+// telling it how much receive-buffer space we have freed (plus any
+// auto-tuning growth).
 func (s *Stream) sendWindowUpdate(inc uint32) error {
-	p := &frame.WindowUpdatePayload{Increment: inc}
-	f := &frame.Frame{
-		Type:     frame.TypeWindowUpdate,
-		StreamID: s.id,
-		Payload:  p.Encode(),
-	}
-	encoded, err := f.Encode()
-	if err != nil {
-		return err
-	}
-	return s.sess.secure.SendFrame(encoded)
+	var p [4]byte
+	p[0], p[1], p[2], p[3] = byte(inc>>24), byte(inc>>16), byte(inc>>8), byte(inc)
+	return s.sess.secure.sendFrame(frame.TypeWindowUpdate, 0, s.id, p[:], 0)
 }
 
-// abort tears the stream down with err: subsequent Reads return err,
-// further data is dropped. Called by the session on shutdown.
+// abort tears the stream down with err: subsequent Reads drain what
+// is already buffered and then report err (a stream whose peer had
+// already sent END_STREAM keeps reporting io.EOF); further data is
+// dropped. Called by the session on shutdown.
 func (s *Stream) abort(err error) {
-	if err == nil {
+	if err == nil || errors.Is(err, io.EOF) {
 		err = io.ErrClosedPipe
 	}
 	s.rxMu.Lock()
-	s.rxErr = err
-	s.rxFin = true
+	if s.rxErr == nil {
+		s.rxErr = err
+	}
 	s.rxCond.Broadcast()
 	s.rxMu.Unlock()
+	s.abortLocalTx()
+}
+
+func (s *Stream) abortLocalTx() {
 	s.txClosed.Store(true)
 	s.txMu.Lock()
-	if s.txCreditCond != nil {
-		s.txCreditCond.Broadcast()
-	}
+	s.txCreditCond.Broadcast()
 	s.txMu.Unlock()
 }

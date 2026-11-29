@@ -131,6 +131,7 @@ func (l *Listener) Close() error {
 }
 
 func (l *Listener) acceptLoop() {
+	backoff := 5 * time.Millisecond
 	for {
 		raw, err := l.tcpLn.Accept()
 		if err != nil {
@@ -139,8 +140,20 @@ func (l *Listener) acceptLoop() {
 				return
 			default:
 			}
-			l.logger.Warn("realitytr accept", "err", err)
-			return
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			// Transient (EMFILE under a connection flood, ...): back
+			// off and keep serving instead of silently going deaf.
+			l.logger.Warn("realitytr accept", "err", err, "backoff", backoff)
+			time.Sleep(backoff)
+			backoff = min(backoff*2, time.Second)
+			continue
+		}
+		backoff = 5 * time.Millisecond
+		if tc, ok := raw.(*net.TCPConn); ok {
+			_ = tc.SetKeepAlive(true)
+			_ = tc.SetKeepAlivePeriod(30 * time.Second)
 		}
 		go l.handle(raw)
 	}
@@ -177,17 +190,21 @@ func (l *Listener) upgrade(raw net.Conn, br *bufio.Reader, hello *HelloInfo, hel
 		Conn:   raw,
 		prefix: append(append([]byte(nil), helloRaw...), drainBuffered(br)...),
 	}
-	tlsConn := tls.Server(prefixed, l.tlsCfg)
-	if err := tlsConn.HandshakeContext(context.Background()); err != nil {
+	cork := &corkConn{Conn: prefixed}
+	tlsConn := tls.Server(cork, l.tlsCfg)
+	hsCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	err := tlsConn.HandshakeContext(hsCtx)
+	cancel()
+	if err != nil {
 		l.logger.Warn("reality tls handshake failed",
 			"sni", hello.SNI, "remote", raw.RemoteAddr().String(), "err", err)
 		_ = raw.Close()
 		return
 	}
-	wrapped := &realityConn{Conn: tlsConn, raw: raw}
+	wrapped := &realityConn{Conn: tlsConn, raw: raw, cork: cork}
 	select {
 	case l.accepts <- wrapped:
-		l.logger.Info("reality client accepted",
+		l.logger.Debug("reality client accepted",
 			"sni", hello.SNI, "remote", raw.RemoteAddr().String())
 	case <-l.closed:
 		_ = wrapped.Close()
@@ -272,9 +289,12 @@ func (p *prependConn) Read(b []byte) (int, error) {
 
 // realityConn is the transport.Conn handed out by Accept.
 type realityConn struct {
-	net.Conn
-	raw net.Conn
+	net.Conn // *tls.Conn
+	raw      net.Conn
+	cork     *corkConn
 }
+
+func (c *realityConn) Write(p []byte) (int, error) { return corkedWrite(c.cork, c.Conn.Write, p) }
 
 func (c *realityConn) RemoteAddr() net.Addr { return c.raw.RemoteAddr() }
 func (c *realityConn) LocalAddr() net.Addr  { return c.raw.LocalAddr() }

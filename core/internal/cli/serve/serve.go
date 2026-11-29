@@ -243,7 +243,11 @@ func handleConn(ctx context.Context, conn transport.Conn, staticKP crypto.Keypai
 	defer conn.Close()
 	logger := slog.With("peer", conn.RemoteAddr().String())
 
+	// Bound the handshake so a client that connects and stalls can't
+	// pin a goroutine (slowloris). Closing the conn unblocks the read.
+	hsTimer := time.AfterFunc(handshakeTimeout, func() { _ = conn.Close() })
 	established, err := session.HandshakeAsResponder(conn, staticKP)
+	hsTimer.Stop()
 	if err != nil {
 		logger.Warn("handshake failed", "err", err)
 		return
@@ -309,6 +313,9 @@ func handleConn(ctx context.Context, conn transport.Conn, staticKP crypto.Keypai
 		fcancel()
 	}
 }
+
+// handshakeTimeout bounds the Noise XK handshake per connection.
+const handshakeTimeout = 15 * time.Second
 
 // accountantOrNil returns a forward.Accountant only when the
 // concrete *users.Accountant is non-nil. Direct passing trips Go's
