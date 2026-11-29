@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	mrand "math/rand/v2"
 
 	"github.com/flynn/noise"
 
@@ -68,7 +69,9 @@ func HandshakeAsResponder(conn transport.Conn, local crypto.Keypair) (*Establish
 
 func runInitiator(conn transport.Conn, hs *noise.HandshakeState, remoteStatic []byte) (*Established, error) {
 	// XK pattern: -> e
-	msg, _, _, err := hs.WriteMessage(nil, nil)
+	// msg1 payload: random padding only (encrypted under es; every
+	// responder, including pre-padding releases, ignores it).
+	msg, _, _, err := hs.WriteMessage(nil, handshakePadding(padMsg1Min, padMsg1Max))
 	if err != nil {
 		return nil, fmt.Errorf("xk msg1 write: %w", err)
 	}
@@ -95,6 +98,7 @@ func runInitiator(conn transport.Conn, hs *noise.HandshakeState, remoteStatic []
 		cipher = crypto.CipherAES256GCM
 		selection = encodeCaps(capAESGCM)
 	}
+	selection = withPadding(selection, padMsg3Min, padMsg3Max)
 
 	// -> s, se
 	msg, sendCS, recvCS, err := hs.WriteMessage(nil, selection)
@@ -132,7 +136,7 @@ func runResponder(conn transport.Conn, hs *noise.HandshakeState) (*Established, 
 	if crypto.HasAESGCMHardware() {
 		offer |= capAESGCM
 	}
-	msg, _, _, err := hs.WriteMessage(nil, encodeCaps(offer))
+	msg, _, _, err := hs.WriteMessage(nil, withPadding(encodeCaps(offer), padMsg2Min, padMsg2Max))
 	if err != nil {
 		return nil, fmt.Errorf("xk msg2 write: %w", err)
 	}
@@ -184,6 +188,35 @@ const (
 	// phase to AES-256-GCM".
 	capAESGCM uint8 = 1 << 0
 )
+
+// Handshake padding (docs/PROTOCOL.md §3.7). Without it the three
+// Noise messages have fixed lengths (34 / 50 / 66 octets on the wire)
+// and are the first application records after the outer TLS
+// handshake — a trivially matchable signature for a DPI box that
+// already looks for "TLS-in-TLS" record patterns. The ranges below
+// put them in the size band of a browser's first HTTP/2 flights
+// (connection preface + SETTINGS + HEADERS, then the server's
+// SETTINGS / response HEADERS).
+const (
+	padMsg1Min, padMsg1Max = 180, 560
+	padMsg2Min, padMsg2Max = 60, 1100
+	padMsg3Min, padMsg3Max = 40, 380
+)
+
+func handshakePadding(lo, hi int) []byte {
+	n := lo + mrand.IntN(hi-lo+1)
+	return make([]byte, n) // zeros: the payload is encrypted
+}
+
+// withPadding appends random-length padding after a caps payload. A
+// padded payload always carries the caps header (even with no flags)
+// so a receiver can never mistake padding bytes for capabilities.
+func withPadding(caps []byte, lo, hi int) []byte {
+	if len(caps) == 0 {
+		caps = []byte{capsVersion, 0}
+	}
+	return append(caps, handshakePadding(lo, hi)...)
+}
 
 func encodeCaps(flags uint8) []byte {
 	if flags == 0 {

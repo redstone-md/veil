@@ -302,6 +302,15 @@ remain and should be communicated to users:
 - **The client app itself is identifiable on a compromised device.**
   Veil does not provide plausible deniability of the app's presence
   on disk.
+- **ASN-level and whitelist filtering are out of protocol reach.**
+  The Russian TSPU "16-20 KB" block (TCP to whole hosting ASNs
+  frozen after ~16 KB) and mobile-network IP whitelists cannot be
+  defeated by wire-format changes. They need hosting choice or an
+  entry node inside an allowed network. See [RUSSIA.md](RUSSIA.md) for the
+  current field assessment.
+- **ClientHello presets age.** uTLS browser presets lag real browsers;
+  outdated ones become a blocking signal (Russia, May 2026). Refresh
+  uTLS with every release and offer rotation.
 - **First-time deployment leaks operator identity to the VPS provider.**
   Pay anonymously where possible (Mullvad-style cash, Monero) if
   this matters.

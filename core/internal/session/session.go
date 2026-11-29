@@ -6,6 +6,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -84,11 +85,14 @@ type Session struct {
 	nextOutbound atomic.Uint32
 	incoming     chan *Stream
 
-	maxWindow uint32
-	keepAlive time.Duration
-	start     time.Time    // monotonic epoch for PING timestamps
-	srtt      atomic.Int64 // smoothed RTT in ns (0 = no sample yet)
-	lastRecv  atomic.Int64 // ns since start of the last received record
+	maxWindow  uint32
+	keepAlive  time.Duration
+	noEarlyPad bool
+	stallFloor time.Duration
+	start      time.Time    // monotonic epoch for PING timestamps
+	srtt       atomic.Int64 // smoothed RTT in ns (0 = no sample yet)
+	lastRecv   atomic.Int64 // ns since start of the last received record
+	bytesIn    atomic.Int64 // record bytes received
 
 	closeOnce sync.Once
 	closeErr  error
@@ -115,6 +119,13 @@ type Options struct {
 	// keep-alives entirely (RTT is then never measured and windows
 	// do not auto-tune).
 	KeepAlive time.Duration
+	// DisableEarlyPadding turns off the random padding of each
+	// stream's first frames (anti TLS-in-TLS fingerprinting; see
+	// Stream.writeEarlyPadded). Benchmarks only — leave it on.
+	DisableEarlyPadding bool
+	// StallTimeout is the floor of the stall detector (see
+	// keepAliveLoop); 0 selects DefaultStallTimeout.
+	StallTimeout time.Duration
 }
 
 // Shaper is the subset of the mimicry interface the session needs.
@@ -143,16 +154,18 @@ func New(secure *SecureChannel, opts Options) *Session {
 		keepAlive = DefaultKeepAlive
 	}
 	s := &Session{
-		secure:    secure,
-		role:      opts.Role,
-		logger:    logger,
-		shaper:    opts.Shaper,
-		streams:   make(map[uint32]*Stream),
-		incoming:  make(chan *Stream, 64),
-		closed:    make(chan struct{}),
-		maxWindow: maxWin,
-		keepAlive: keepAlive,
-		start:     time.Now(),
+		secure:     secure,
+		role:       opts.Role,
+		logger:     logger,
+		shaper:     opts.Shaper,
+		streams:    make(map[uint32]*Stream),
+		incoming:   make(chan *Stream, 64),
+		closed:     make(chan struct{}),
+		maxWindow:  maxWin,
+		keepAlive:  keepAlive,
+		noEarlyPad: opts.DisableEarlyPadding,
+		stallFloor: cmp.Or(opts.StallTimeout, DefaultStallTimeout),
+		start:      time.Now(),
 	}
 	switch opts.Role {
 	case RoleClient:
@@ -184,6 +197,7 @@ func (s *Session) Run() error {
 			return err
 		}
 		s.lastRecv.Store(int64(time.Since(s.start)))
+		s.bytesIn.Add(int64(len(buf)) + 4)
 		if _, err := frame.Parse(plain, &f); err != nil {
 			bufpool.Put(buf)
 			err = fmt.Errorf("decode frame: %w", err)
@@ -224,31 +238,95 @@ func (s *Session) Done() <-chan struct{} { return s.closed }
 // including releases that predate this loop — answers PING with a
 // PONG echoing the payload, so this is wire-compatible.
 func (s *Session) keepAliveLoop() {
-	t := time.NewTicker(s.keepAlive)
-	defer t.Stop()
+	// Two clocks: the periodic keep-alive PING, and a 1 s stall check.
+	//
+	// Stall detection targets paths that die silently mid-session —
+	// above all the TSPU "16-20 KB block", which lets the first ~16 KB
+	// of a TCP connection to a blacklisted ASN through and then drops
+	// every packet. If we have queued frames since the last record we
+	// received, and nothing has arrived for stallAfter, we PING; a
+	// live peer's dispatcher answers within an RTT even when its
+	// streams are idle. No answer within another stallAfter = dead
+	// path, torn down in seconds instead of keepAliveMisses intervals.
+	ka := time.NewTicker(s.keepAlive)
+	defer ka.Stop()
+	chk := time.NewTicker(time.Second)
+	defer chk.Stop()
+	var probeAt time.Duration // 0 = no stall probe outstanding
+	var quietAt time.Duration // lastRecv when the last probe round ended
+	if err := s.sendPing(); err != nil {
+		return
+	}
 	for {
-		// sendPing never blocks on the network (sendControl), so the
-		// silence check below runs on schedule even while a stuck
-		// upload has the write path wedged.
-		if err := s.sendPing(); err != nil {
-			return
-		}
 		select {
 		case <-s.closed:
 			return
-		case <-t.C:
-		}
-		silent := time.Since(s.start) - time.Duration(s.lastRecv.Load())
-		if silent > keepAliveMisses*s.keepAlive {
-			s.logger.Warn("session keep-alive timeout", "silent_for", silent.Round(time.Second))
-			s.shutdown(errKeepAliveTimeout)
-			_ = s.secure.Close()
-			return
+		case <-ka.C:
+			if err := s.sendPing(); err != nil {
+				return
+			}
+			silent := time.Since(s.start) - time.Duration(s.lastRecv.Load())
+			if silent > keepAliveMisses*s.keepAlive {
+				s.die(ErrKeepAliveTimeout, "session keep-alive timeout", silent)
+				return
+			}
+		case <-chk.C:
+			now := time.Since(s.start)
+			lastRecv := time.Duration(s.lastRecv.Load())
+			lastSend := s.secure.lastQueued(s.start)
+			stallAfter := max(4*s.RTT(), s.stallFloor)
+			// Probe after (a) frames we queued got no reply, or (b) any
+			// inbound activity followed by silence — a download cut off
+			// mid-flight, where we ourselves send nothing. One PING per
+			// burst; an idle session is left alone until the keep-alive.
+			switch {
+			case probeAt != 0 && lastRecv >= probeAt:
+				probeAt, quietAt = 0, lastRecv // answered: path alive
+			case probeAt != 0 && now-probeAt > stallAfter:
+				s.die(ErrStalled, "session stalled: peer stopped answering", now-lastRecv)
+				return
+			case probeAt == 0 && now-lastRecv > stallAfter && (lastSend > lastRecv || lastRecv > quietAt):
+				probeAt = now
+				_ = s.sendPing()
+			}
 		}
 	}
 }
 
-var errKeepAliveTimeout = errors.New("session: keep-alive timeout")
+// DefaultStallTimeout is the floor of the stall-detection timeout
+// (the effective value is max(4×RTT, floor)).
+const DefaultStallTimeout = 4 * time.Second
+
+func (s *Session) die(cause error, msg string, silent time.Duration) {
+	s.logger.Warn(msg, "silent_for", silent.Round(100*time.Millisecond),
+		"bytes_received", s.bytesIn.Load())
+	s.shutdown(cause)
+	_ = s.secure.Close()
+}
+
+// ErrKeepAliveTimeout is the teardown cause when the peer has been
+// completely silent for keepAliveMisses keep-alive intervals.
+var ErrKeepAliveTimeout = errors.New("session: keep-alive timeout")
+
+// ErrStalled is the session teardown cause when the peer stopped
+// answering mid-session (see keepAliveLoop).
+var ErrStalled = errors.New("session: path stalled (peer stopped answering)")
+
+// CloseCause returns why the session shut down (nil while running or
+// after a clean local Close).
+func (s *Session) CloseCause() error {
+	select {
+	case <-s.closed:
+		return s.closeErr
+	default:
+		return nil
+	}
+}
+
+// BytesReceived is the total record bytes received on this session.
+// A session that dies stalled after only a few KiB is the signature
+// of the TSPU "16-20 KB" TCP block.
+func (s *Session) BytesReceived() int64 { return s.bytesIn.Load() }
 
 // sendPing emits a PING carrying our monotonic send timestamp; the
 // PONG echo yields an RTT sample.

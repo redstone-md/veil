@@ -8,18 +8,11 @@ package realitytr
 import (
 	"bufio"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"math/big"
 	"net"
 	"sync"
 	"time"
@@ -87,11 +80,18 @@ func Listen(cfg ListenConfig) (*Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("realitytr: tcp listen: %w", err)
 	}
-	tlsCfg, err := forgedTLSConfig(cfg.TargetSNI)
+	// Certificate for authenticated clients: start with a generic
+	// RSA-2048-chain-sized one, then re-forge it in the real target's
+	// shape once a background probe of the target completes.
+	forged := &forgedCert{}
+	initial, err := forgeCertificate(cfg.TargetSNI, &defaultProfile, cfg.Secret)
 	if err != nil {
 		_ = tcpLn.Close()
 		return nil, err
 	}
+	forged.cur.Store(&initial)
+	go forged.matchTarget(cfg.TargetAddr, cfg.TargetSNI, cfg.Secret, cfg.Logger.Info)
+	tlsCfg := forged.tlsConfig()
 
 	l := &Listener{
 		cfg:      cfg,
@@ -298,43 +298,3 @@ func (c *realityConn) Write(p []byte) (int, error) { return corkedWrite(c.cork, 
 
 func (c *realityConn) RemoteAddr() net.Addr { return c.raw.RemoteAddr() }
 func (c *realityConn) LocalAddr() net.Addr  { return c.raw.LocalAddr() }
-
-// forgedTLSConfig produces a tls.Config bearing a freshly-generated
-// self-signed ECDSA P-256 certificate whose SAN/CN names the target
-// SNI. Probes never reach this config (they are spliced earlier);
-// only authenticated Veil clients see it, and they skip TLS chain
-// validation because Noise XK is the real authentication anchor.
-func forgedTLSConfig(sni string) (*tls.Config, error) {
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, fmt.Errorf("realitytr: ecdsa generate: %w", err)
-	}
-	template := &x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: sni},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(90 * 24 * time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames:     []string{sni},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &priv.PublicKey, priv)
-	if err != nil {
-		return nil, fmt.Errorf("realitytr: x509 create: %w", err)
-	}
-	keyDER, err := x509.MarshalECPrivateKey(priv)
-	if err != nil {
-		return nil, fmt.Errorf("realitytr: marshal ec key: %w", err)
-	}
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
-
-	cert, err := tls.X509KeyPair(certPEM, keyPEM)
-	if err != nil {
-		return nil, fmt.Errorf("realitytr: x509 keypair: %w", err)
-	}
-	return &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		MinVersion:   tls.VersionTLS12,
-	}, nil
-}

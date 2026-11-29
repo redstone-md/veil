@@ -173,3 +173,74 @@ func TestFlowControlViolationAbortsStream(t *testing.T) {
 		t.Fatalf("healthy stream broken: %q %v", got, err)
 	}
 }
+
+// TestEarlyFramesPadded inspects the raw frames a client stream emits:
+// the first earlyPadFrames carry random padding (anti TLS-in-TLS),
+// later ones are unpadded, and the payload is intact.
+func TestEarlyFramesPadded(t *testing.T) {
+	srvKP, _ := crypto.GenerateKeypair()
+	cliKP, _ := crypto.GenerateKeypair()
+	a, b := runPair(t,
+		func(c *tconn) (*Established, error) { return HandshakeAsInitiator(c, *cliKP, srvKP.Public) },
+		func(c *tconn) (*Established, error) { return HandshakeAsResponder(c, *srvKP) })
+	cli := New(a, Options{Role: RoleClient, KeepAlive: -1})
+	defer cli.Close()
+
+	payload := make([]byte, 200*1024)
+	for i := range payload {
+		payload[i] = byte(i * 7)
+	}
+	// net.Pipe is synchronous: open + write from a goroutine while
+	// this goroutine plays the (raw) server reader.
+	go func() {
+		st, err := cli.OpenStream(context.Background(), frame.Address{Host: "x", Port: 1})
+		if err != nil {
+			return
+		}
+		_, _ = st.Write(payload[:600])
+		_, _ = st.Write(payload[600:])
+	}()
+
+	var got []byte
+	var pads []int
+	for len(got) < len(payload) {
+		raw, err := b.RecvFrame()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var f frame.Frame
+		if _, err := frame.Parse(raw, &f); err != nil {
+			t.Fatal(err)
+		}
+		if f.Type != frame.TypeStreamData {
+			continue
+		}
+		got = append(got, f.Payload...)
+		pads = append(pads, int(f.PaddingLen))
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatal("payload corrupted by early padding")
+	}
+	early := 0
+	for _, p := range pads[:earlyPadFrames] {
+		early += p
+	}
+	if early == 0 {
+		t.Fatalf("first %d frames unpadded: %v", earlyPadFrames, pads[:earlyPadFrames])
+	}
+	for i, p := range pads[earlyPadFrames:] {
+		if p != 0 {
+			t.Fatalf("frame %d padded (%d) after the early budget", earlyPadFrames+i, p)
+		}
+	}
+}
+
+func TestHandshakeLengthsVary(t *testing.T) {
+	seen := map[int]bool{}
+	for i := 0; i < 8; i++ {
+		seen[len(handshakePadding(padMsg1Min, padMsg1Max))] = true
+	}
+	if len(seen) < 2 {
+		t.Fatal("handshake padding is not randomised")
+	}
+}

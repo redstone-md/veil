@@ -401,6 +401,7 @@ See [`deploy/docker/README.md`](deploy/docker/README.md).
 - [PRD](PRD.md) — product requirements, scope, roadmap
 - [docs/PROTOCOL.md](docs/PROTOCOL.md) — Veil Wire Protocol specification
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — data-path design, benchmarks vs Xray, tuning knobs
+- [docs/RUSSIA.md](docs/RUSSIA.md) — how Veil fares against Russian TSPU filtering, operator recipe, gaps (RU)
 - [docs/INSTALL.md](docs/INSTALL.md) — end-to-end server + client bring-up
 - [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) — adversaries, assets, mitigations
 - [docs/architecture/](docs/architecture/) — Architecture Decision Records

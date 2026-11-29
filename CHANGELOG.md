@@ -17,6 +17,29 @@ releases are appended below it as `## [vMAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Anti-detection (TSPU, Russia) — see [docs/RUSSIA.md](docs/RUSSIA.md)
+
+- **Reality certificate shaping:** the certificate shown to
+  authenticated clients now matches the real target's key type and
+  chain size (it was a 0.5 KB ECDSA certificate whose length gave the
+  server away). TLS 1.3 only, ALPN h2.
+- **Active-spoofing defence:** the forged certificate is bound to the
+  deployment secret. If a middlebox answers the handshake with the real
+  site's certificate, the client behaves like a browser (plain
+  `GET /`) instead of sending Veil bytes.
+- **Handshake padding:** the three Noise XK messages are randomly
+  padded. They used to have fixed 34 / 50 / 66-byte lengths.
+- **Early-frame padding** of each stream's first frames in both
+  directions against TLS-in-TLS fingerprinting.
+- **Stall detector:** the TSPU "16-20 KB" TCP block (connection
+  silently frozen) is detected in ~8-10 s instead of 60 s. The client
+  explains the likely cause.
+- `fingerprint: rotate` for Reality (random realistic browser per
+  connection); `random`/`randomized` rejected for Reality — 75% of
+  randomised hellos lack TLS 1.3.
+- All changes are wire-compatible with earlier releases in both
+  directions.
+
 ### Performance — data path overhaul
 
 Measured with [`tools/bench`](tools/bench/README.md) on loopback; see

@@ -180,6 +180,15 @@ k_aes = HKDF-SHA256(ikm = k, salt = empty,
 nonce = 0x00000000 || uint64_be(counter)   // Noise AESGCM layout
 ```
 
+**Padding.** All three handshake payloads also carry random padding
+(message 1: 180–560 octets, message 2: 60–1100, message 3: 40–380).
+Without it the messages have fixed lengths and are the first
+application records after the outer TLS handshake, which makes them an
+easy signature. Message 1's payload is padding only. Messages 2 and 3
+always start with the caps header when padded, so padding can never
+be parsed as flags. Earlier releases ignore all handshake payloads,
+and the 4096-octet handshake-message limit is unchanged.
+
 With ChaCha20-Poly1305 the nonce is `0x00000000 || uint64_le(counter)`
 exactly as in the Noise specification. Counters start at 0 in both
 cases and the record format (§4) is unchanged.
@@ -401,7 +410,18 @@ VWP/1 stream onto a QUIC stream, deferring multiplexing to QUIC.
 When the underlying transport is TCP-derived (TLS-Reality, WSS),
 the session MUST implement multiplexing internally.
 
-### 6.5 Record coalescing
+### 6.5 Early-frame padding
+
+The first six STREAM_DATA frames of every stream, in both directions,
+carry random padding (0–1024 octets) and are split at random points.
+A tunnelled HTTPS connection starts with an inner TLS handshake of
+well-known message sizes. Without padding each inner message would
+surface as one outer record of predictable size — the classic
+TLS-in-TLS fingerprint. Padding is part of the frame format (§4), so
+receivers of any release skip it. Padding does not count against
+flow-control credit.
+
+### 6.6 Record coalescing
 
 Several AEAD records MAY be written to the transport in one write;
 the receiver parses the byte stream record by record (§4) and cannot
@@ -522,10 +542,34 @@ Operation summary:
    proxies the entire TLS session to `<real_target_domain>:443`,
    making active probes see the real target site.
 
-The full token format and the certificate-derivation procedure are
-specified in §9.2.1 (to be added in a subsequent revision of this
-draft; the implementation will source from the existing public
-XTLS-Reality specification).
+#### 9.2.1 Reference implementation
+
+- **Token.** The 32-octet TLS `legacy_session_id` carries
+  `nonce(16) || HMAC-SHA256(secret, nonce || minute_bucket)[:16]`,
+  `secret = SHA-256("VEIL-REALITY-V1\0" || server_static_pub)`.
+  ±5 one-minute buckets are accepted; nonces are remembered for that
+  window, so a replayed ClientHello is spliced like any probe.
+- **TLS 1.3 only** on the authenticated path (in TLS 1.2 the forged
+  certificate would cross the wire in clear text); ALPN `h2` /
+  `http/1.1` like a real web server.
+- **Certificate shaping.** The server probes the target once in the
+  background and forges a self-signed certificate with the target
+  leaf's key type (RSA size / ECDSA curve / Ed25519) and padded — with
+  plausible sub-domain SANs — to the size of the target's whole chain,
+  so the encrypted Certificate / CertificateVerify records have the
+  target's lengths. Until the probe finishes, an RSA-2048,
+  two-certificate-sized default is served.
+- **Certificate binding.** The forged certificate's serial number is
+  `HMAC-SHA256(secret, "VEIL-REALITY-CERT-V1\0" || SPKI)[:16]` with
+  the top bits set to look like a CA-issued 127-bit serial. The client
+  checks it. A certificate that is not ours means the handshake was
+  answered by someone else (e.g. a middlebox relaying it to the real
+  site — "active spoofing"): the client then does **not** send any
+  Veil bytes; it performs an ordinary `GET /` over h2 or HTTP/1.1 like
+  the browser its ClientHello claims to be, reads the response, closes
+  and reports the interception. For compatibility, a single
+  self-signed certificate with serial 1 (servers predating binding) is
+  accepted.
 
 ### 9.3 WebSocket-over-TLS adapter
 

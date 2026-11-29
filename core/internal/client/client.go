@@ -355,6 +355,13 @@ func (c *Client) reconnectLoop(
 				// fresh outage, start the backoff ladder over.
 				backoff = minBackoff
 			}
+			if cause := sess.CloseCause(); cause != nil {
+				err = cause
+			}
+			if hint := diagnoseDeath(err, sess.BytesReceived(), time.Since(sessStart)); hint != "" {
+				c.logger.Warn(hint)
+				c.emit(Event{Type: EventError, Transport: label, Message: hint})
+			}
 			if err != nil {
 				c.logger.Warn("session died, reconnecting",
 					"err", err, "backoff", backoff)
@@ -390,6 +397,26 @@ func (c *Client) reconnectLoop(
 // nextBackoff doubles the current delay up to a cap. A small jitter
 // would be nicer (avoid thundering-herd reconnects across clients
 // when a server reboots) but keep it deterministic for now.
+// tcpBlockSuspect is the received-bytes ceiling under which a stalled
+// session is attributed to the TSPU "16-20 KB" TCP block.
+const tcpBlockSuspect = 64 * 1024
+
+// diagnoseDeath turns a session death into an actionable hint for the
+// user, or "" when there is nothing specific to say.
+func diagnoseDeath(err error, received int64, lived time.Duration) string {
+	if !errors.Is(err, session.ErrStalled) && !errors.Is(err, session.ErrKeepAliveTimeout) {
+		return ""
+	}
+	if received <= tcpBlockSuspect {
+		return fmt.Sprintf("connection froze after %d KB: this looks like the TSPU \"16-20 KB\" block "+
+			"of the server's IP/ASN (common for Hetzner, OVH, AWS, DigitalOcean). Move the server to a "+
+			"provider/ASN that is not blocked, put a Russian bridge node in front of it, or try another "+
+			"transport (QUIC / WSS through a CDN)", received/1024)
+	}
+	return fmt.Sprintf("connection froze after %s (%d KB received): the path stopped passing traffic, "+
+		"reconnecting", lived.Round(time.Second), received/1024)
+}
+
 // stableSession is how long a session must survive before its loss
 // resets the reconnect backoff to the minimum.
 const stableSession = 30 * time.Second
@@ -585,8 +612,15 @@ func buildDialer(s config.ClientServer, serverStaticPub []byte) (transport.Diale
 			return nil, err
 		}
 		fp := utlsdial.Fingerprint(s.Fingerprint)
-		if fp == "off" {
+		switch fp {
+		case "off":
 			fp = ""
+		case utlsdial.FingerprintRandomized, "randomized":
+			return nil, fmt.Errorf("reality: fingerprint %q is not supported — randomised ClientHellos often "+
+				"lack TLS 1.3, which Reality requires; use \"rotate\" (random realistic browser per connection) "+
+				"or chrome / firefox / safari / edge / ios", s.Fingerprint)
+		case "rotate":
+			return realitytr.NewDialer(realitytr.DialConfig{Secret: secret, SNI: s.SNI, Rotate: true}), nil
 		}
 		hello, err := utlsdial.HelloID(fp)
 		if err != nil {

@@ -15,6 +15,8 @@ import (
 	"io"
 	"math"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/hkdf"
@@ -78,6 +80,8 @@ type SecureChannel struct {
 	recvMu sync.Mutex
 	recv   aeadState
 	rhdr   [4]byte
+
+	queuedAt atomic.Int64 // unix nanos of the last frame queued
 
 	alg vcrypto.TransportCipher
 }
@@ -323,6 +327,7 @@ func (c *SecureChannel) appendFrameLocked(t frame.Type, flags uint8, streamID ui
 		return fmt.Errorf("secure: plaintext too large: %d", plain)
 	}
 	slot := c.reserveLocked(plain)
+	c.queuedAt.Store(nanotime())
 	frame.PutHeader(slot, t, flags, streamID, len(payload), padding)
 	copy(slot[frame.HeaderSize:], payload)
 	clear(slot[frame.HeaderSize+len(payload):])
@@ -416,6 +421,18 @@ func (c *SecureChannel) RecvFrame() ([]byte, error) {
 	bufpool.Put(buf)
 	return out, nil
 }
+
+// lastQueued reports when the last frame was queued, as a duration
+// since start (0 if never or before start).
+func (c *SecureChannel) lastQueued(start time.Time) time.Duration {
+	q := c.queuedAt.Load()
+	if q == 0 {
+		return 0
+	}
+	return time.Unix(0, q).Sub(start)
+}
+
+func nanotime() int64 { return time.Now().UnixNano() }
 
 // Close closes the underlying transport.
 func (c *SecureChannel) Close() error { return c.conn.Close() }

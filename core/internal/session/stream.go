@@ -8,6 +8,7 @@ package session
 import (
 	"errors"
 	"io"
+	mrand "math/rand/v2"
 	"net"
 	"os"
 	"sync"
@@ -66,6 +67,7 @@ type Stream struct {
 	txCreditCond sync.Cond
 	txCredit     int64
 	txInitial    uint32 // peer's initial window (silly-window floor cap)
+	earlyFrames  int    // padded leading frames sent (writer goroutine only)
 	txClosed     atomic.Bool
 
 	// Deadlines (net.Conn semantics) — see SetReadDeadline.
@@ -388,9 +390,12 @@ func (s *Stream) Write(p []byte) (int, error) {
 		s.txMu.Unlock()
 
 		var err error
-		if shaper != nil {
+		switch {
+		case shaper != nil:
 			err = s.writeShaped(shaper, p[:n])
-		} else {
+		case s.earlyFrames < earlyPadFrames && !s.sess.noEarlyPad:
+			_, err = s.writeEarlyPadded(p[:n])
+		default:
 			err = s.sess.secure.sendData(s.id, p[:n], streamDataChunk)
 		}
 		if err != nil {
@@ -401,6 +406,52 @@ func (s *Stream) Write(p []byte) (int, error) {
 	}
 	return written, nil
 }
+
+// earlyPadFrames is how many leading STREAM_DATA frames per stream
+// carry random padding (see writeEarlyPadded).
+const earlyPadFrames = 6
+
+// writeEarlyPadded sends p as STREAM_DATA frames of at most
+// earlyChunk bytes, each with random padding, counting them against
+// the stream's early-frame budget. Returns bytes of p consumed.
+//
+// Why: a tunnelled HTTPS connection begins with an inner TLS
+// handshake whose message sizes (ClientHello ≈ 517-1800 B, the
+// server's certificate flight, Finished) are well known. Without
+// padding each inner message becomes one outer record of
+// "inner size + 37 B", which is exactly the TLS-in-TLS signature
+// DPI matches on. Padding the first few frames of every stream in
+// both directions — and splitting them at a random boundary —
+// decorrelates outer record sizes from the inner handshake at a cost
+// of a few hundred bytes per connection. Old peers simply skip the
+// padding (it is part of the VWP/1 frame format).
+func (s *Stream) writeEarlyPadded(p []byte) (int, error) {
+	sent := 0
+	for len(p) > 0 && s.earlyFrames < earlyPadFrames {
+		n := len(p)
+		if n > 64 && mrand.IntN(3) == 0 {
+			n = 32 + mrand.IntN(n-32) // random split point
+		}
+		n = min(n, streamDataChunk-earlyPadMax)
+		pad := mrand.IntN(earlyPadMax + 1)
+		if err := s.sess.secure.sendFrame(frame.TypeStreamData, 0, s.id, p[:n], pad); err != nil {
+			return sent, err
+		}
+		s.earlyFrames++
+		sent += n
+		p = p[n:]
+	}
+	if len(p) > 0 {
+		if err := s.sess.secure.sendData(s.id, p, streamDataChunk); err != nil {
+			return sent, err
+		}
+		sent += len(p)
+	}
+	return sent, nil
+}
+
+// earlyPadMax caps the per-frame random padding of early frames.
+const earlyPadMax = 1024
 
 func (s *Stream) writeShaped(shaper Shaper, chunk []byte) error {
 	pad := 0
