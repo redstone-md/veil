@@ -27,6 +27,8 @@ type Accountant struct {
 
 	// pending holds bytes not yet handed to the store accumulator.
 	pending atomic.Int64
+	// final is set by FlushFinal.
+	final atomic.Bool
 
 	// flushedAt records (unix nanos) when we last hit the store-side
 	// accumulator. Atomic: Add runs concurrently from every stream.
@@ -71,6 +73,11 @@ func (a *Accountant) Add(direction string, n int) {
 	// Accumulate locally; the shared store map (one global mutex for
 	// every user's every stream) is touched only on flush.
 	a.pending.Add(int64(n))
+	if a.final.Load() {
+		// Session already flushed: late bytes from relays still
+		// draining go straight to the store for the next flush.
+		a.drain()
+	}
 	if a.quotaCap > 0 && atomic.LoadInt64(&a.used) >= a.quotaCap {
 		a.markExceeded()
 	}
@@ -125,6 +132,7 @@ func (a *Accountant) FlushFinal(ctx context.Context) {
 	if a == nil {
 		return
 	}
+	a.final.Store(true)
 	a.drain()
 	if _, err := a.store.FlushAccumulator(ctx); err != nil {
 		a.logger.Warn("final flush accumulator failed", "err", err)

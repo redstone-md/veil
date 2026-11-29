@@ -65,6 +65,7 @@ type Stream struct {
 	txMu         sync.Mutex
 	txCreditCond sync.Cond
 	txCredit     int64
+	txInitial    uint32 // peer's initial window (silly-window floor cap)
 	txClosed     atomic.Bool
 
 	// Deadlines (net.Conn semantics) — see SetReadDeadline.
@@ -369,7 +370,7 @@ func (s *Stream) Write(p []byte) (int, error) {
 		if shaper != nil {
 			want = min(want, streamDataChunk)
 		}
-		floor := int64(min(want, minUsefulCredit))
+		floor := int64(min(want, minUsefulCredit, max(int(s.txInitial/2), 1)))
 		s.txMu.Lock()
 		for s.txCredit < floor {
 			if s.txClosed.Load() {
@@ -472,7 +473,7 @@ func (s *Stream) deliver(rec, payload []byte, fin bool) (kept bool) {
 	if overrun {
 		s.sess.logger.Warn("stream flow-control violation; aborting stream", "stream", s.id)
 		s.abortLocalTx()
-		_ = s.sess.secure.sendFrame(frame.TypeStreamClose, 0, s.id, nil, 0)
+		_ = s.sess.secure.sendControl(frame.TypeStreamClose, s.id, nil) // dispatcher: never flush here
 		s.sess.removeStream(s.id)
 		return false
 	}

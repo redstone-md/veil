@@ -227,6 +227,9 @@ func (s *Session) keepAliveLoop() {
 	t := time.NewTicker(s.keepAlive)
 	defer t.Stop()
 	for {
+		// sendPing never blocks on the network (sendControl), so the
+		// silence check below runs on schedule even while a stuck
+		// upload has the write path wedged.
 		if err := s.sendPing(); err != nil {
 			return
 		}
@@ -252,7 +255,7 @@ var errKeepAliveTimeout = errors.New("session: keep-alive timeout")
 func (s *Session) sendPing() error {
 	var p [8]byte
 	binary.BigEndian.PutUint64(p[:], uint64(time.Since(s.start)))
-	return s.secure.sendFrame(frame.TypePing, 0, 0, p[:], 0)
+	return s.secure.sendControl(frame.TypePing, 0, p[:])
 }
 
 func (s *Session) handlePong(f *frame.Frame) {
@@ -296,7 +299,7 @@ func (s *Session) dispatch(f *frame.Frame, buf []byte) (kept bool, err error) {
 		}
 		return false, nil
 	case frame.TypePing:
-		return false, s.secure.sendFrame(frame.TypePong, 0, 0, f.Payload, 0)
+		return false, s.secure.sendControl(frame.TypePong, 0, f.Payload)
 	case frame.TypePong:
 		s.handlePong(f)
 		return false, nil
@@ -491,6 +494,7 @@ func (s *Session) newStream(id uint32, target frame.Address, streamType frame.St
 		streamType: streamType,
 		rxWindow:   rxWindow,
 		txCredit:   int64(initialWindow),
+		txInitial:  initialWindow,
 	}
 	st.rxCond.L = &st.rxMu
 	st.txCreditCond.L = &st.txMu

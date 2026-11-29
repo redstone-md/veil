@@ -71,6 +71,16 @@ full comparison with Xray VLESS + REALITY + Vision.
 
 ### Fixed
 
+- The session dispatcher could end up flushing other streams' queued
+  writes (via PONG / STREAM_CLOSE), stop reading the socket meanwhile,
+  and — with a peer doing the same and both TCP buffers full —
+  deadlock. Dispatcher control frames now never block or flush inline.
+- Keep-alive dead-peer detection stalled during a wedged upload
+  (PING waited behind the full write queue).
+- `Stream.Write` blocked forever when a peer advertised a window
+  smaller than the silly-window floor.
+- Bytes relayed after a session's final quota flush were not persisted.
+- QUIC listener failures are sticky instead of leaving `Accept` blocked.
 - Client reconnect loop retried with no backoff when the server
   completed the handshake and then closed the session (e.g. a key not
   yet in `authorized_keys`): hundreds of attempts per second.

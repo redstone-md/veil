@@ -212,6 +212,38 @@ func (c *SecureChannel) sendFrame(t frame.Type, flags uint8, streamID uint32, pa
 	return c.unlockAndFlush()
 }
 
+// sendControl queues a small control frame (PING/PONG, the dispatcher's
+// STREAM_CLOSE) without ever blocking the caller on the network: it
+// bypasses the pending-write budget and, if no flush is running,
+// starts one on a fresh goroutine instead of flushing itself. The
+// session dispatcher must use this — if it became the flusher it
+// would stop reading the socket while writing, and two peers doing
+// that with full TCP buffers would deadlock each other.
+func (c *SecureChannel) sendControl(t frame.Type, streamID uint32, payload []byte) error {
+	c.wmu.Lock()
+	if c.werr != nil {
+		err := c.werr
+		c.wmu.Unlock()
+		return err
+	}
+	if err := c.appendFrameLocked(t, 0, streamID, payload, 0); err != nil {
+		c.wmu.Unlock()
+		return err
+	}
+	if c.flushing {
+		c.wmu.Unlock()
+		return nil
+	}
+	c.flushing = true
+	c.wmu.Unlock()
+	go func() {
+		c.wmu.Lock()
+		c.flushing = false // unlockAndFlush re-claims it
+		_ = c.unlockAndFlush()
+	}()
+	return nil
+}
+
 // sendData splits p into STREAM_DATA frames of at most chunk bytes
 // and queues all of them under ONE critical section, so a 64 KiB
 // application write costs one lock round trip and (uncontended) one

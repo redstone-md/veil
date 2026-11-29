@@ -132,3 +132,34 @@ func TestSessionCloseAbortsReaders(t *testing.T) {
 		t.Fatal("reader not woken by session close")
 	}
 }
+
+// TestTinyWindowDoesNotStall: a peer-advertised window below the
+// 2 KiB silly-window floor must still let data through.
+func TestTinyWindowDoesNotStall(t *testing.T) {
+	t.Parallel()
+	cli, srv, cleanup := newPairedSessions(t)
+	defer cleanup()
+	go func() { _ = srv.Run() }()
+	go func() { _ = cli.Run() }()
+	st, err := cli.OpenStreamFull(context.Background(), frame.Address{Host: "x", Port: 1}, frame.StreamTypeReliable, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := make([]byte, 64*1024)
+	_, _ = rand.Read(payload)
+	done := make(chan []byte, 1)
+	go func() {
+		s, _ := srv.AcceptStream(context.Background())
+		got, _ := io.ReadAll(s)
+		done <- got
+	}()
+	go func() { _, _ = st.Write(payload); _ = st.Close() }()
+	select {
+	case got := <-done:
+		if !bytes.Equal(got, payload) {
+			t.Fatalf("mismatch: %d bytes", len(got))
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("tiny-window transfer stalled")
+	}
+}

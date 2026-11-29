@@ -111,16 +111,16 @@ type datagramConn struct {
 }
 
 func (c *datagramConn) ReadFrom(p []byte) (int, net.Addr, error) {
-	buf := p
+	buf, pooled := p, false
 	if len(buf) < session.MaxDatagramSize {
-		buf = bufpool.Get(session.MaxDatagramSize)
+		buf, pooled = bufpool.Get(session.MaxDatagramSize), true
 		defer bufpool.Put(buf)
 	}
 	n, err := session.ReadDatagram(c.st, buf)
 	if err != nil {
 		return 0, nil, err
 	}
-	if &buf[0] != &p[0] {
+	if pooled {
 		if n > len(p) {
 			n = copy(p, buf[:n]) // truncate like a short UDP read
 		} else {

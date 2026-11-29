@@ -72,7 +72,8 @@ func (q *quicConn) RemoteAddr() net.Addr { return q.conn.RemoteAddr() }
 type Listener struct {
 	ln      *quic.Listener
 	accepts chan transport.Conn
-	errc    chan error
+	dead    chan struct{} // closed when the accept loop has failed
+	err     error         // set before dead is closed
 	closed  chan struct{}
 	once    sync.Once
 }
@@ -98,7 +99,7 @@ func Listen(addr string) (*Listener, error) {
 	l := &Listener{
 		ln:      ln,
 		accepts: make(chan transport.Conn, 16),
-		errc:    make(chan error, 1),
+		dead:    make(chan struct{}),
 		closed:  make(chan struct{}),
 	}
 	go l.acceptLoop()
@@ -109,7 +110,10 @@ func (l *Listener) acceptLoop() {
 	for {
 		conn, err := l.ln.Accept(context.Background())
 		if err != nil {
-			l.errc <- fmt.Errorf("quic accept: %w", err)
+			// Sticky: every later Accept reports it, so callers that
+			// retry don't block forever on a dead listener.
+			l.err = fmt.Errorf("quic accept: %w", err)
+			close(l.dead)
 			return
 		}
 		go func() {
@@ -134,8 +138,8 @@ func (l *Listener) Accept(ctx context.Context) (transport.Conn, error) {
 	select {
 	case c := <-l.accepts:
 		return c, nil
-	case err := <-l.errc:
-		return nil, err
+	case <-l.dead:
+		return nil, l.err
 	case <-l.closed:
 		return nil, net.ErrClosed
 	case <-ctx.Done():
