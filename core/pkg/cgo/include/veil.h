@@ -104,7 +104,11 @@ void       veil_destroy(VeilHandle handle);
 /*
  * Observation.
  *
- * veil_get_metrics — JSON snapshot { running, bytes_tx, bytes_rx }.
+ * veil_get_metrics — JSON snapshot { running, bytes_tx, bytes_rx,
+ *                    connected, transport, remote, cipher, rtt_ms,
+ *                    uptime_s, streams, reconnects, rate_tx_bps,
+ *                    rate_rx_bps }. Keys are additive across releases;
+ *                    ignore the ones you don't know.
  *                    Caller MUST free the returned string with
  *                    veil_free_string.
  *

@@ -183,17 +183,18 @@ func defaultQUICConfig() *quic.Config {
 	return &quic.Config{
 		// One QUIC stream carries the whole multiplexed session, so
 		// its flow-control window is the session's BDP ceiling.
-		// quic-go auto-tunes from the initial values up to these
-		// maxima only while the window is actually the bottleneck.
-		InitialStreamReceiveWindow:     1 << 20,
-		MaxStreamReceiveWindow:         16 << 20,
-		InitialConnectionReceiveWindow: 2 << 20,
-		MaxConnectionReceiveWindow:     24 << 20,
-		MaxIdleTimeout:                 90 * time.Second,
-		MaxIncomingStreams:             1024,
-		MaxIncomingUniStreams:          0,
-		KeepAlivePeriod:                15 * time.Second,
-		Allow0RTT:                      false,
+		// quic-go auto-tunes from its default initial windows up to
+		// these maxima only while the window is actually the
+		// bottleneck. (Raising the *initial* windows measurably
+		// increased small-message latency without helping
+		// throughput, so they stay at quic-go's defaults.)
+		MaxStreamReceiveWindow:     16 << 20,
+		MaxConnectionReceiveWindow: 24 << 20,
+		MaxIdleTimeout:             90 * time.Second,
+		MaxIncomingStreams:         1024,
+		MaxIncomingUniStreams:      0,
+		KeepAlivePeriod:            15 * time.Second,
+		Allow0RTT:                  false,
 	}
 }
 

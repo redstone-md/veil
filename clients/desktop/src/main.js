@@ -284,7 +284,9 @@ function renderHome(host) {
       el("div", { class: "status-sub", id: "status-sub" }, subText),
       el("div", { class: "pill-row" },
         transportPill(transportLabel, isUp),
-        isUp ? transportPill("multiplex×8", true, true) : null,
+        isUp && liveStats.session?.cipher
+          ? transportPill(cipherLabel(liveStats.session.cipher), true, true)
+          : null,
         isUp && state.settings.mimicry ? transportPill(`mimic: ${state.settings.mimicry}`, true, true) : null,
       ),
     ),
@@ -317,8 +319,8 @@ function renderHome(host) {
   const stats = el("div", { class: "stats-grid" },
     statCell("Down",    isUp ? fmtBytes(liveStats.bytesRx) : "—", "stat-down"),
     statCell("Up",      isUp ? fmtBytes(liveStats.bytesTx) : "—", "stat-up"),
-    statCell("Streams", isUp ? "—" : "—"),
-    statCell("Latency", isUp ? "—" : "—"),
+    statCell("Streams", isUp ? fmtStreams(liveStats.session) : "—", "stat-streams"),
+    statCell("Latency", isUp ? fmtLatency(liveStats.session) : "—", "stat-latency"),
   );
 
   host.append(el("div", { class: "home-pad" }, top, thru, stats));
@@ -630,6 +632,7 @@ async function connect() {
   liveStats.message = "starting client…";
   liveStats.bytesTx = 0; liveStats.bytesRx = 0;
   liveStats.tunProgress = null;
+  liveStats.session = null;
   throughput.prevTx = 0; throughput.prevRx = 0;
   throughput.lastTs = 0; throughput.lastRx = 0; throughput.lastTx = 0;
   throughput.lastRateRx = 0; throughput.lastRateTx = 0;
@@ -965,11 +968,25 @@ listen("veil-event", (msg) => {
       throughput.lastTs = now;
       throughput.lastRx = liveStats.bytesRx;
       throughput.lastTx = liveStats.bytesTx;
+      if (e.session) {
+        const prev = liveStats.session;
+        liveStats.session = e.session;
+        // First detail after connect: re-render once so the cipher
+        // pill appears (cells below are patched in place every tick).
+        if (!prev?.cipher && e.session.cipher && state.view === "home") scheduleRender();
+        if (prev && e.session.reconnects > prev.reconnects) {
+          pushLog(`session re-established (reconnect #${e.session.reconnects})`);
+        }
+      }
       if (state.view === "home") {
         const sd = document.getElementById("stat-down");
         const su = document.getElementById("stat-up");
+        const ss = document.getElementById("stat-streams");
+        const sl = document.getElementById("stat-latency");
         if (sd) sd.textContent = fmtBytes(liveStats.bytesRx);
         if (su) su.textContent = fmtBytes(liveStats.bytesTx);
+        if (ss) ss.textContent = fmtStreams(liveStats.session);
+        if (sl) sl.textContent = fmtLatency(liveStats.session);
       }
       break;
     }
@@ -1360,6 +1377,21 @@ function fmtBytes(n) {
   return `${v.toFixed(i ? 1 : 0)} ${u[i]}`;
 }
 function mbps(bytes) { return (bytes / (1024 * 1024)).toFixed(2); }
+// Session detail rides on Traffic events from the Rust metrics poller
+// (see SessionInfo in src-tauri/src/lib.rs). Older libveil builds
+// don't report it; render "—" rather than a fake value.
+function fmtStreams(sess) {
+  return sess && typeof sess.streams === "number" ? String(sess.streams) : "—";
+}
+function fmtLatency(sess) {
+  if (!sess || !sess.rtt_ms) return "—";
+  return sess.rtt_ms < 10 ? `${sess.rtt_ms.toFixed(1)} ms` : `${Math.round(sess.rtt_ms)} ms`;
+}
+function cipherLabel(c) {
+  if (c === "aes-256-gcm") return "AES-256-GCM";
+  if (c === "chacha20-poly1305") return "ChaCha20";
+  return c;
+}
 function fmtUptime(s) {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
   const pad = (n) => String(n).padStart(2, "0");

@@ -22,11 +22,36 @@ export class Veil {
   /** Request a graceful stop; returns immediately. */
   stop(): void;
 
-  /** JSON-encoded `{ running, bytes_tx, bytes_rx }` snapshot. */
+  /** JSON-encoded {@link VeilMetrics} snapshot (parse with JSON.parse). */
   metricsJson(): string;
 
   /** Tear the instance down. Subsequent calls throw. */
   destroy(): void;
+}
+
+/**
+ * Shape of the JSON returned by {@link Veil.metricsJson}. Fields are
+ * additive across libveil releases; treat unknown keys as optional.
+ */
+export interface VeilMetrics {
+  running: boolean;
+  bytes_tx: number;
+  bytes_rx: number;
+  /** A session is established (false while reconnecting). */
+  connected?: boolean;
+  transport?: string;
+  remote?: string;
+  /** "aes-256-gcm" | "chacha20-poly1305" */
+  cipher?: string;
+  /** Smoothed session RTT in milliseconds. */
+  rtt_ms?: number;
+  uptime_s?: number;
+  /** Open multiplexed streams. */
+  streams?: number;
+  reconnects?: number;
+  /** Bytes/second over the last second. */
+  rate_tx_bps?: number;
+  rate_rx_bps?: number;
 }
 
 /** Categories of runtime event delivered to the start() callback. */

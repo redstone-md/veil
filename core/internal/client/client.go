@@ -439,6 +439,7 @@ type Metrics struct {
 	Cipher     string  `json:"cipher,omitempty"`
 	RTTMillis  float64 `json:"rtt_ms,omitempty"`
 	UptimeSecs int64   `json:"uptime_s,omitempty"`
+	Streams    int     `json:"streams"`
 	Reconnects int64   `json:"reconnects"`
 	BytesTx    int64   `json:"bytes_tx"`
 	BytesRx    int64   `json:"bytes_rx"`
@@ -459,6 +460,7 @@ func (c *Client) Snapshot() Metrics {
 	if s := c.sess.Load(); s != nil {
 		m.Connected = true
 		m.Cipher = s.Cipher().String()
+		m.Streams = s.NumStreams()
 		m.RTTMillis = float64(s.RTT().Microseconds()) / 1000
 		if t := c.transport.Load(); t != nil {
 			m.Transport = *t

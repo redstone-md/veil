@@ -128,6 +128,36 @@ pub struct Metrics {
     pub bytes_tx: i64,
     #[serde(default)]
     pub bytes_rx: i64,
+    /// A session is currently established (false while reconnecting).
+    #[serde(default)]
+    pub connected: bool,
+    /// Transport of the live session ("reality", "quic", "wss", ...).
+    #[serde(default)]
+    pub transport: String,
+    /// Remote address of the live session.
+    #[serde(default)]
+    pub remote: String,
+    /// Negotiated transport AEAD ("aes-256-gcm" or "chacha20-poly1305").
+    #[serde(default)]
+    pub cipher: String,
+    /// Smoothed session round-trip time in milliseconds (0 = no sample yet).
+    #[serde(default)]
+    pub rtt_ms: f64,
+    /// Seconds since the current session came up.
+    #[serde(default)]
+    pub uptime_s: i64,
+    /// Open multiplexed streams on the live session.
+    #[serde(default)]
+    pub streams: i64,
+    /// Sessions lost and re-established since start.
+    #[serde(default)]
+    pub reconnects: i64,
+    /// Bytes per second over the last second, client → server.
+    #[serde(default)]
+    pub rate_tx_bps: i64,
+    /// Bytes per second over the last second, server → client.
+    #[serde(default)]
+    pub rate_rx_bps: i64,
 }
 
 /// libveil version metadata.
