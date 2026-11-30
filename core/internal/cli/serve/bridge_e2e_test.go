@@ -371,6 +371,9 @@ func TestBridgeTunnelMode(t *testing.T) {
 			}
 			msg := make([]byte, 4096+i)
 			_, _ = rand.Read(msg)
+			// echoServer treats a leading 'D' as a download request
+			// (with a random, possibly multi-GB length).
+			msg[0] = 'E'
 			errs <- echoThrough(socks[i%len(socks)], echo, msg)
 		}(i)
 	}
