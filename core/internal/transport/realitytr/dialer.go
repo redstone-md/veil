@@ -73,12 +73,6 @@ func Dial(ctx context.Context, addr string, cfg DialConfig) (transport.Conn, err
 		return nil, fmt.Errorf("realitytr: tcp dial: %w", err)
 	}
 
-	sessionID, err := BuildAuthSessionID(cfg.Secret)
-	if err != nil {
-		_ = tcp.Close()
-		return nil, err
-	}
-
 	hello := cfg.Fingerprint
 	if cfg.Rotate {
 		hello = rotatePresets[mrand.IntN(len(rotatePresets))]
@@ -108,18 +102,31 @@ func Dial(ctx context.Context, addr string, cfg DialConfig) (transport.Conn, err
 	cork := &corkConn{Conn: tcp}
 	uConn := utls.UClient(cork, uCfg, hello)
 
-	// Build the Chrome-shaped Hello, then overwrite its SessionId
-	// with our auth-bearing 32-octet value before we send it on
-	// the wire.
+	// Build the browser-shaped Hello with a zeroed 32-octet
+	// SessionId, hash it, and patch the auth tag (bound to that hash,
+	// i.e. to this exact hello) into the marshalled bytes.
 	if err := uConn.BuildHandshakeState(); err != nil {
 		_ = tcp.Close()
 		return nil, fmt.Errorf("realitytr: build hello: %w", err)
 	}
-	uConn.HandshakeState.Hello.SessionId = sessionID
+	hs := uConn.HandshakeState.Hello
+	hs.SessionId = make([]byte, SessionIDSize)
 	if err := uConn.MarshalClientHello(); err != nil {
 		_ = tcp.Close()
 		return nil, fmt.Errorf("realitytr: marshal hello: %w", err)
 	}
+	h, ok := HashHello(hs.Raw)
+	if !ok {
+		_ = tcp.Close()
+		return nil, errors.New("realitytr: unexpected ClientHello layout")
+	}
+	sessionID, err := BuildBoundSessionID(cfg.Secret, h)
+	if err != nil {
+		_ = tcp.Close()
+		return nil, err
+	}
+	copy(hs.SessionId, sessionID)
+	copy(hs.Raw[4+2+32+1:], sessionID)
 
 	if err := uConn.HandshakeContext(dialCtx); err != nil {
 		_ = tcp.Close()

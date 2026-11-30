@@ -225,6 +225,8 @@ func buildListener(t config.ServerTransport, serverStaticPub []byte, extraSecret
 			TargetSNI:    t.TargetSNI,
 			TargetAddr:   t.TargetAddr,
 			Logger:       slog.Default(),
+
+			RequireBoundAuth: t.RequireBoundAuth,
 		})
 	case config.TransportMASQUE:
 		if t.TargetAddr == "" {
@@ -360,9 +362,11 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 			fopts.Direct = s.direct.Direct
 		}
 	}
-	if s.acceptTunnels {
+	if _, nested := conn.(*tunnelStreamConn); s.acceptTunnels && !nested {
 		// A bridge forwarded a whole client session: authenticate and
-		// serve it exactly like a direct connection.
+		// serve it exactly like a direct connection. A session that
+		// itself arrived through a tunnel may not open further tunnels
+		// (no recursion; each level would multiply per-session limits).
 		fopts.Tunnel = func(ctx context.Context, st *session.Stream) {
 			s.handleConn(ctx, &tunnelStreamConn{Stream: st, via: conn.RemoteAddr()})
 		}

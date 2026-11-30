@@ -146,10 +146,10 @@ func TestRealityEndToEnd(t *testing.T) {
 	}
 }
 
-// TestLegacyServerCertAccepted: servers from before certificate
-// binding used a serial-1 self-signed ECDSA certificate; new clients
-// must keep connecting to them.
-func TestLegacyServerCertAccepted(t *testing.T) {
+// TestLegacyServerCertOptIn: servers from before certificate binding
+// used a serial-1 self-signed ECDSA certificate. Anyone can make one,
+// so clients accept it only with VEIL_REALITY_LEGACY_SERVER=1.
+func TestLegacyServerCertOptIn(t *testing.T) {
 	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	tpl := &x509.Certificate{
 		SerialNumber: big.NewInt(1),
@@ -164,12 +164,80 @@ func TestLegacyServerCertAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if verifyBinding(testSecret, [][]byte{der}) {
+		t.Fatal("serial-1 certificate accepted without opt-in")
+	}
+	acceptLegacyServerCert = true
+	defer func() { acceptLegacyServerCert = false }()
 	if !verifyBinding(testSecret, [][]byte{der}) {
-		t.Fatal("legacy self-signed serial-1 certificate rejected")
+		t.Fatal("legacy self-signed serial-1 certificate rejected with opt-in")
 	}
 	tpl.SerialNumber = big.NewInt(424242) // a CA-ish serial: not ours
 	der2, _ := x509.CreateCertificate(rand.Reader, tpl, tpl, &priv.PublicKey, priv)
 	if verifyBinding(testSecret, [][]byte{der2}) {
 		t.Fatal("foreign certificate accepted")
+	}
+}
+
+// TestBoundAuthAllPresets: every rotate preset produces a ClientHello
+// whose v2 (hello-bound) tag the server accepts with v1 disabled.
+func TestBoundAuthAllPresets(t *testing.T) {
+	target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	target.EnableHTTP2 = true
+	target.StartTLS()
+	defer target.Close()
+	ln, err := Listen(ListenConfig{
+		Addr: "127.0.0.1:0", Secret: testSecret, RequireBoundAuth: true,
+		TargetSNI: "example.com", TargetAddr: target.Listener.Addr().String(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept(context.Background())
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) { _, _ = io.Copy(c, c) }(c.(net.Conn))
+		}
+	}()
+	for _, preset := range rotatePresets {
+		c, err := Dial(context.Background(), ln.tcpLn.Addr().String(),
+			DialConfig{Secret: testSecret, SNI: "example.com", Fingerprint: preset})
+		if err != nil {
+			t.Fatalf("%s: %v", preset.Str(), err)
+		}
+		_, _ = c.Write([]byte("x"))
+		b := make([]byte, 1)
+		if _, err := io.ReadFull(c, b); err != nil {
+			t.Fatalf("%s: echo: %v", preset.Str(), err)
+		}
+		_ = c.Close()
+	}
+}
+
+// TestBoundTagNotTransplantable: a SessionID lifted from one
+// ClientHello does not verify in another (the 2026-11 review's
+// hello-hijack probe).
+func TestBoundTagNotTransplantable(t *testing.T) {
+	ha, hb := [32]byte{1}, [32]byte{2}
+	id, err := BuildBoundSessionID(testSecret, ha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := NewVerifier(testSecret)
+	if _, err := v.VerifyHello(id, &hb); !errors.Is(err, ErrAuthBadTag) {
+		t.Fatalf("transplanted tag: %v", err)
+	}
+	if _, err := v.VerifyHello(id, &ha); err != nil {
+		t.Fatalf("genuine tag: %v", err)
+	}
+	v1 := NewVerifier(testSecret)
+	v1.AllowV1 = false
+	old, _ := BuildAuthSessionID(testSecret)
+	if _, err := v1.VerifyHello(old, &ha); !errors.Is(err, ErrAuthUnbound) {
+		t.Fatalf("v1 tag with v1 disabled: %v", err)
 	}
 }

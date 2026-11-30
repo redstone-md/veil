@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/transport"
@@ -46,6 +47,11 @@ type ListenConfig struct {
 	// TargetAddr is the host:port to splice probe / unauthorised
 	// connections to. Defaults to "<TargetSNI>:443" when empty.
 	TargetAddr string
+
+	// RequireBoundAuth refuses v1 auth tags, which older clients send
+	// and which are not bound to the ClientHello (see auth.go). Turn
+	// it on once every client runs a 2026-11 or later release.
+	RequireBoundAuth bool
 
 	// Logger receives operational events (auth misses leading to
 	// splice, dial failures, etc). Nil means slog.Default().
@@ -106,6 +112,7 @@ func Listen(cfg ListenConfig) (*Listener, error) {
 	tlsCfgs := make([]*tls.Config, len(secrets))
 	for i, sec := range secrets {
 		verifiers[i] = NewVerifier(sec)
+		verifiers[i].AllowV1 = !cfg.RequireBoundAuth
 		tlsCfgs[i] = forged.tlsConfig(i)
 	}
 
@@ -178,13 +185,27 @@ func (l *Listener) acceptLoop() {
 func (l *Listener) handle(raw net.Conn) {
 	_ = raw.SetDeadline(time.Now().Add(20 * time.Second))
 	br := bufio.NewReaderSize(raw, 16*1024)
-	hello, helloRaw, err := ParseClientHello(br)
+	// Record every byte the parser consumes: on a parse failure (or a
+	// timeout mid-record) the target must receive exactly what the
+	// prober sent, or the splice itself becomes a tell.
+	rec := &recordingReader{r: br}
+	hello, _, err := ParseClientHello(rec)
+	helloRaw := rec.buf
 
 	idx := -1
 	if err == nil {
+		var hh *[32]byte
+		if hello.BindOK {
+			hh = &hello.BindHash
+		}
 		for i, v := range l.verifiers {
-			if v.Verify(hello.SessionID) == nil {
+			v1, verr := v.VerifyHello(hello.SessionID, hh)
+			if verr == nil {
 				idx = i
+				if v1 {
+					l.logger.Debug("reality client uses unbound v1 auth; upgrade it",
+						"remote", raw.RemoteAddr().String())
+				}
 				break
 			}
 		}
@@ -270,6 +291,17 @@ func (l *Listener) splice(raw net.Conn, br *bufio.Reader, helloRaw []byte) {
 	pipeBoth(raw, target)
 }
 
+type recordingReader struct {
+	r   io.Reader
+	buf []byte
+}
+
+func (r *recordingReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	r.buf = append(r.buf, p[:n]...)
+	return n, err
+}
+
 func drainBuffered(br *bufio.Reader) []byte {
 	n := br.Buffered()
 	if n == 0 {
@@ -281,12 +313,48 @@ func drainBuffered(br *bufio.Reader) []byte {
 	return out
 }
 
+// Splice timeouts: a spliced probe holds two sockets and two
+// goroutines, so it must not be able to idle forever, nor keep one
+// direction open long after the other has finished.
+const (
+	spliceIdle   = 5 * time.Minute
+	spliceLinger = 30 * time.Second
+)
+
 func pipeBoth(a, b net.Conn) {
 	var wg sync.WaitGroup
+	var lingering atomic.Bool
+	linger := func() {
+		if !lingering.Swap(true) {
+			t := time.Now().Add(spliceLinger)
+			_ = a.SetDeadline(t)
+			_ = b.SetDeadline(t)
+		}
+	}
 	wg.Add(2)
-	go func() { defer wg.Done(); _, _ = io.Copy(a, b); halfClose(a) }()
-	go func() { defer wg.Done(); _, _ = io.Copy(b, a); halfClose(b) }()
+	go func() { defer wg.Done(); copyIdle(a, b, &lingering); halfClose(a); linger() }()
+	go func() { defer wg.Done(); copyIdle(b, a, &lingering); halfClose(b); linger() }()
 	wg.Wait()
+}
+
+// copyIdle copies src to dst, failing once src is silent for
+// spliceIdle.
+func copyIdle(dst, src net.Conn, lingering *atomic.Bool) {
+	buf := make([]byte, 32<<10)
+	for {
+		if !lingering.Load() {
+			_ = src.SetReadDeadline(time.Now().Add(spliceIdle))
+		}
+		n, err := src.Read(buf)
+		if n > 0 {
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
 }
 
 func halfClose(c net.Conn) {

@@ -23,6 +23,7 @@ import (
 	"math/big"
 	mrand "math/rand/v2"
 	"net"
+	"os"
 	"sync/atomic"
 	"time"
 )
@@ -248,6 +249,10 @@ func (f *forgedCert) matchTarget(addr, sni string, logf func(msg string, args ..
 // legacy server (pre-binding releases) used serial 1 on a self-signed
 // certificate; that is accepted so old servers keep working, while a
 // CA-issued certificate relayed by a middlebox is not.
+// acceptLegacyServerCert: VEIL_REALITY_LEGACY_SERVER=1 lets this
+// client talk to servers that predate certificate binding.
+var acceptLegacyServerCert = os.Getenv("VEIL_REALITY_LEGACY_SERVER") == "1"
+
 func verifyBinding(secret []byte, rawCerts [][]byte) (ours bool) {
 	if len(rawCerts) == 0 {
 		return false
@@ -258,6 +263,12 @@ func verifyBinding(secret []byte, rawCerts [][]byte) (ours bool) {
 	}
 	if leaf.SerialNumber.Cmp(certBindingSerial(secret, leaf.RawSubjectPublicKeyInfo)) == 0 {
 		return true
+	}
+	if !acceptLegacyServerCert {
+		// A serial-1 self-signed certificate is trivial for an
+		// interceptor to produce, so it is no longer accepted unless
+		// explicitly enabled for a not-yet-upgraded server.
+		return false
 	}
 	// Self-signature check done directly: CheckSignatureFrom would
 	// demand that the "parent" be a CA, which the legacy cert is not.

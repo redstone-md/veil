@@ -199,11 +199,17 @@ func (l *Listener) upgrade(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+const notFoundPage = "<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
+
 func (l *Listener) notFound(w http.ResponseWriter, _ *http.Request) {
 	// Generic 404 to avoid leaking that this host runs Veil. A
 	// production deployment fronts this with a real static site
 	// (Phase 3 / Reality).
-	http.Error(w, "Not Found", http.StatusNotFound)
+	// The body mirrors nginx's default 404 page rather than Go's
+	// plain-text "Not Found", a recognisable net/http fingerprint.
+	w.Header().Set("Content-Type", "text/html")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = io.WriteString(w, notFoundPage)
 }
 
 // addrOverrideConn wraps a net.Conn and substitutes its RemoteAddr.

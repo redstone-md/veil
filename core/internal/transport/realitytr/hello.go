@@ -30,6 +30,11 @@ type HelloInfo struct {
 	// handshake message. The caller may replay it to the real
 	// target verbatim.
 	Raw []byte
+
+	// BindHash is HashHello of the handshake message; BindOK is false
+	// when the hello carries no 32-octet SessionID.
+	BindHash [32]byte
+	BindOK   bool
 }
 
 // Errors returned by ParseClientHello.
@@ -97,6 +102,7 @@ func ParseClientHello(r io.Reader) (*HelloInfo, []byte, error) {
 	if err := parseHelloBody(hello, info); err != nil {
 		return nil, raw, err
 	}
+	info.BindHash, info.BindOK = HashHello(body)
 	return info, raw, nil
 }
 

@@ -64,6 +64,11 @@ type ServerTransport struct {
 	// (probe) traffic to. Defaults to "<TargetSNI>:443" when empty.
 	TargetAddr string `yaml:"target_addr"`
 
+	// RequireBoundAuth (type=reality) refuses the pre-2026-11 auth
+	// tag that is not bound to the ClientHello. Enable once all
+	// clients are upgraded; see docs/SECURITY_REVIEW_2026-11.md.
+	RequireBoundAuth bool `yaml:"require_bound_auth"`
+
 	// Domain is the public host name this transport is reachable
 	// at. When set together with a server-level ACME config, the
 	// transport's TLS certificate is provisioned automatically via
