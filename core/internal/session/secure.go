@@ -84,7 +84,32 @@ type SecureChannel struct {
 	queuedAt atomic.Int64 // unix nanos of the last frame queued
 
 	alg vcrypto.TransportCipher
+	// rekey: both peers negotiated CONTROL/REKEY (capRekey), so the
+	// sender rotates its key every rekeyInterval records.
+	rekey bool
 }
+
+// controlRekey is the CONTROL op (docs/PROTOCOL.md §5.4) announcing
+// that every later record from the sender uses the next key.
+const controlRekey = 0x02
+
+// rekeyInterval bounds the records sealed under one key. 2^23 records
+// of ≤ 16 KiB is 128 GiB — far below the AES-GCM bound of ~2^32
+// invocations and the ~2^36 blocks at which the distinguishing
+// advantage against a 16 KiB-record GCM stream reaches 2^-32.
+var rekeyInterval uint64 = 1 << 23
+
+// rekeyInfo derives the next transport key: k' = HKDF-SHA256(k, info).
+const rekeyInfo = "VWP/1 rekey"
+
+// maxControlBacklog bounds queued-but-unwritten bytes when the
+// dispatcher adds a control frame. sendControl skips the normal
+// budget (so the reader never blocks on the writer), which a peer
+// that sends PINGs but never reads could otherwise turn into
+// unbounded memory.
+const maxControlBacklog = maxPendingWrite + 64<<10
+
+var errControlBacklog = errors.New("secure: peer is not reading (control backlog full)")
 
 // Cipher reports the negotiated transport AEAD.
 func (c *SecureChannel) Cipher() vcrypto.TransportCipher { return c.alg }
@@ -101,6 +126,18 @@ type aeadState struct {
 	n         uint64
 	bigEndian bool
 	nonce     [chacha20poly1305.NonceSize]byte
+	key       [32]byte // pre-derivation key, kept for rekeying
+	alg       vcrypto.TransportCipher
+}
+
+// rotate switches to the next key in the chain and restarts the
+// nonce counter (safe: the key is fresh).
+func (s *aeadState) rotate() {
+	var k [32]byte
+	if _, err := io.ReadFull(hkdf.New(sha256.New, s.key[:], nil, []byte(rekeyInfo)), k[:]); err != nil {
+		panic(err)
+	}
+	*s = newAEADState(k, 0, s.alg)
 }
 
 var errMaxNonce = errors.New("secure: nonce space exhausted")
@@ -124,14 +161,14 @@ func newAEADState(key [32]byte, n uint64, alg vcrypto.TransportCipher) aeadState
 		if err != nil {
 			panic(err)
 		}
-		return aeadState{aead: g, n: n, bigEndian: true}
+		return aeadState{aead: g, n: n, bigEndian: true, key: key, alg: alg}
 	}
 	a, err := chacha20poly1305.New(key[:])
 	if err != nil {
 		// Only possible with a wrong key length, which [32]byte rules out.
 		panic(err)
 	}
-	return aeadState{aead: a, n: n}
+	return aeadState{aead: a, n: n, key: key, alg: alg}
 }
 
 func (s *aeadState) next() ([]byte, error) {
@@ -169,10 +206,11 @@ func (s *aeadState) Decrypt(out, ad, ciphertext []byte) ([]byte, error) {
 // by a completed Noise handshake.
 func NewSecureChannel(conn transport.Conn, est *Established) *SecureChannel {
 	c := &SecureChannel{
-		conn: conn,
-		send: newAEADState(est.Send.UnsafeKey(), est.Send.Nonce(), est.Cipher),
-		recv: newAEADState(est.Recv.UnsafeKey(), est.Recv.Nonce(), est.Cipher),
-		alg:  est.Cipher,
+		conn:  conn,
+		send:  newAEADState(est.Send.UnsafeKey(), est.Send.Nonce(), est.Cipher),
+		recv:  newAEADState(est.Recv.UnsafeKey(), est.Recv.Nonce(), est.Cipher),
+		alg:   est.Cipher,
+		rekey: est.Rekey,
 	}
 	c.wcond.L = &c.wmu
 	return c
@@ -229,6 +267,10 @@ func (c *SecureChannel) sendControl(t frame.Type, streamID uint32, payload []byt
 		err := c.werr
 		c.wmu.Unlock()
 		return err
+	}
+	if len(c.wbuf) > maxControlBacklog {
+		c.wmu.Unlock()
+		return errControlBacklog
 	}
 	if err := c.appendFrameLocked(t, 0, streamID, payload, 0); err != nil {
 		c.wmu.Unlock()
@@ -312,6 +354,40 @@ func (c *SecureChannel) sealLocked(slot []byte) error {
 	}
 	start := len(c.wbuf) - len(sealed) - 4
 	binary.BigEndian.PutUint32(c.wbuf[start:start+4], uint32(len(sealed)))
+	if c.rekey && c.send.n >= rekeyInterval {
+		return c.rekeySendLocked()
+	}
+	return nil
+}
+
+// rekeySendLocked seals a CONTROL/REKEY record under the current key
+// and switches the send state to the next key.
+func (c *SecureChannel) rekeySendLocked() error {
+	plain := frame.HeaderSize + 1
+	slot := c.reserveLocked(plain)
+	frame.PutHeader(slot, frame.TypeControl, 0, 0, 1, 0)
+	slot[frame.HeaderSize] = controlRekey
+	sealed, err := c.send.Encrypt(slot[:0], nil, slot)
+	if err != nil {
+		c.wbuf = c.wbuf[:len(c.wbuf)-plain-recordOverhead]
+		return fmt.Errorf("secure: encrypt: %w", err)
+	}
+	start := len(c.wbuf) - len(sealed) - 4
+	binary.BigEndian.PutUint32(c.wbuf[start:start+4], uint32(len(sealed)))
+	c.send.rotate()
+	return nil
+}
+
+// rekeyRecv follows a peer's CONTROL/REKEY. Called by the dispatcher,
+// which reads records sequentially, so the next record is decrypted
+// with the new key.
+func (c *SecureChannel) rekeyRecv() error {
+	if !c.rekey {
+		return errors.New("secure: unexpected REKEY (not negotiated)")
+	}
+	c.recvMu.Lock()
+	c.recv.rotate()
+	c.recvMu.Unlock()
 	return nil
 }
 

@@ -148,6 +148,11 @@ const minUsefulCredit = 2048
 // errFlowControl marks a stream the peer overran.
 var errFlowControl = errors.New("stream: peer exceeded flow-control window")
 
+var errSessionBuffer = errors.New("stream: session receive buffer limit reached")
+
+// maxTxCredit caps send credit (the largest window VWP/1 can express).
+const maxTxCredit = 1 << 31
+
 // Type reports whether the stream carries a reliable byte stream
 // (TCP CONNECT semantics) or len-prefixed UDP datagrams. Forward
 // servers branch on this to choose between net.DialTCP and a UDP
@@ -180,6 +185,7 @@ func (s *Stream) Read(p []byte) (int, error) {
 	for {
 		if s.rxq.size > 0 {
 			n := s.rxq.read(p)
+			s.sess.buffered.Add(-int64(n))
 			emit := s.consumedLocked(n)
 			s.rxMu.Unlock()
 			if emit > 0 {
@@ -249,6 +255,7 @@ func (s *Stream) CopyTo(w io.Writer, count func(n int) bool) (int64, error) {
 			n += len(c.data)
 			k++
 		}
+		s.sess.buffered.Add(-int64(n))
 		emit := s.consumedLocked(n)
 		s.rxMu.Unlock()
 		if emit > 0 {
@@ -502,16 +509,26 @@ func (s *Stream) deliver(rec, payload []byte, fin bool) (kept bool) {
 		s.rxMu.Unlock()
 		return false
 	}
-	overrun := false
+	var overrun error
 	if len(payload) > 0 {
-		if uint64(s.rxq.size)+uint64(len(payload)) > uint64(s.rxWindow) {
-			overrun = true
-			s.rxErr = errFlowControl
+		switch {
+		case uint64(s.rxq.size)+uint64(len(payload)) > uint64(s.rxWindow):
+			overrun = errFlowControl
+		case s.sess.buffered.Load()+int64(len(payload)) > s.sess.maxBuffered:
+			// Every stream is within its window, but together they
+			// exceed what one session may pin in memory: abort this
+			// one (its reader is evidently not keeping up).
+			overrun = errSessionBuffer
+		}
+		if overrun != nil {
+			s.rxErr = overrun
+			s.sess.buffered.Add(-int64(s.rxq.size))
 			s.rxq.release()
 		} else {
 			if s.rxEpoch.IsZero() {
 				s.rxEpoch = time.Now()
 			}
+			s.sess.buffered.Add(int64(len(payload)))
 			kept = s.rxq.push(rec, payload)
 		}
 	}
@@ -521,8 +538,8 @@ func (s *Stream) deliver(rec, payload []byte, fin bool) (kept bool) {
 	s.rxCond.Signal()
 	s.rxMu.Unlock()
 
-	if overrun {
-		s.sess.logger.Warn("stream flow-control violation; aborting stream", "stream", s.id)
+	if overrun != nil {
+		s.sess.logger.Warn("aborting stream", "stream", s.id, "reason", overrun)
 		s.abortLocalTx()
 		_ = s.sess.secure.sendControl(frame.TypeStreamClose, s.id, nil) // dispatcher: never flush here
 		s.sess.removeStream(s.id)
@@ -538,7 +555,9 @@ func (s *Stream) deliver(rec, payload []byte, fin bool) (kept bool) {
 // frees buffer space and tells us we may send more.
 func (s *Stream) addCredit(inc uint32) {
 	s.txMu.Lock()
-	s.txCredit += int64(inc)
+	// Clamp: a peer repeating WINDOW_UPDATEs must not push the
+	// credit past what any honest receiver could have buffered.
+	s.txCredit = min(s.txCredit+int64(inc), maxTxCredit)
 	s.txCreditCond.Broadcast()
 	s.txMu.Unlock()
 }
@@ -567,6 +586,25 @@ func (s *Stream) abort(err error) {
 	s.rxCond.Broadcast()
 	s.rxMu.Unlock()
 	s.abortLocalTx()
+}
+
+// Reset abandons the stream: it closes our send side (STREAM_CLOSE),
+// discards everything buffered or still arriving, and removes the
+// stream from the session at once. Use it instead of Close when the
+// local consumer is gone (e.g. the outbound socket died): a stream
+// that is only half-closed stays registered — and keeps its buffer —
+// until the peer closes too, which a hostile peer never does.
+func (s *Stream) Reset() {
+	_ = s.Close()
+	s.rxMu.Lock()
+	s.sess.buffered.Add(-int64(s.rxq.size))
+	s.rxq.release()
+	if s.rxErr == nil {
+		s.rxErr = ErrStreamClosed
+	}
+	s.rxCond.Broadcast()
+	s.rxMu.Unlock()
+	s.sess.removeStream(s.id)
 }
 
 func (s *Stream) abortLocalTx() {

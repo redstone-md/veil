@@ -92,7 +92,19 @@ type Session struct {
 	start      time.Time    // monotonic epoch for PING timestamps
 	srtt       atomic.Int64 // smoothed RTT in ns (0 = no sample yet)
 	lastRecv   atomic.Int64 // ns since start of the last received record
-	bytesIn    atomic.Int64 // record bytes received
+
+	// Outstanding PING tokens (handlePong accepts only these).
+	pingMu   sync.Mutex
+	pings    [4]uint64
+	pingNext uint32
+
+	// Peer-opened streams currently registered, and the cap.
+	peerStreams    int
+	maxPeerStreams int
+	// Bytes queued across every stream's receive buffer, and the cap.
+	buffered    atomic.Int64
+	maxBuffered int64
+	bytesIn     atomic.Int64 // record bytes received
 
 	closeOnce sync.Once
 	closeErr  error
@@ -126,7 +138,20 @@ type Options struct {
 	// StallTimeout is the floor of the stall detector (see
 	// keepAliveLoop); 0 selects DefaultStallTimeout.
 	StallTimeout time.Duration
+	// MaxPeerStreams caps concurrently open peer-initiated streams;
+	// further STREAM_OPENs are refused. 0 = DefaultMaxPeerStreams.
+	MaxPeerStreams int
+	// MaxSessionBuffer caps bytes queued in all receive buffers of
+	// the session; a stream whose data would exceed it is aborted.
+	// 0 = DefaultMaxSessionBuffer.
+	MaxSessionBuffer int64
 }
+
+// Resource caps protecting a server from one authenticated peer.
+const (
+	DefaultMaxPeerStreams   = 1024
+	DefaultMaxSessionBuffer = 64 << 20
+)
 
 // Shaper is the subset of the mimicry interface the session needs.
 // It is declared here as an interface (rather than importing the
@@ -154,18 +179,20 @@ func New(secure *SecureChannel, opts Options) *Session {
 		keepAlive = DefaultKeepAlive
 	}
 	s := &Session{
-		secure:     secure,
-		role:       opts.Role,
-		logger:     logger,
-		shaper:     opts.Shaper,
-		streams:    make(map[uint32]*Stream),
-		incoming:   make(chan *Stream, 64),
-		closed:     make(chan struct{}),
-		maxWindow:  maxWin,
-		keepAlive:  keepAlive,
-		noEarlyPad: opts.DisableEarlyPadding,
-		stallFloor: cmp.Or(opts.StallTimeout, DefaultStallTimeout),
-		start:      time.Now(),
+		secure:         secure,
+		role:           opts.Role,
+		logger:         logger,
+		shaper:         opts.Shaper,
+		streams:        make(map[uint32]*Stream),
+		incoming:       make(chan *Stream, 64),
+		closed:         make(chan struct{}),
+		maxWindow:      maxWin,
+		keepAlive:      keepAlive,
+		noEarlyPad:     opts.DisableEarlyPadding,
+		stallFloor:     cmp.Or(opts.StallTimeout, DefaultStallTimeout),
+		maxPeerStreams: cmp.Or(opts.MaxPeerStreams, DefaultMaxPeerStreams),
+		maxBuffered:    cmp.Or(opts.MaxSessionBuffer, DefaultMaxSessionBuffer),
+		start:          time.Now(),
 	}
 	switch opts.Role {
 	case RoleClient:
@@ -332,15 +359,37 @@ func (s *Session) BytesReceived() int64 { return s.bytesIn.Load() }
 // PONG echo yields an RTT sample.
 func (s *Session) sendPing() error {
 	var p [8]byte
-	binary.BigEndian.PutUint64(p[:], uint64(time.Since(s.start)))
+	tok := uint64(time.Since(s.start))
+	binary.BigEndian.PutUint64(p[:], tok)
+	s.pingMu.Lock()
+	s.pings[s.pingNext%uint32(len(s.pings))] = tok
+	s.pingNext++
+	s.pingMu.Unlock()
 	return s.secure.sendControl(frame.TypePing, 0, p[:])
 }
 
+// handlePong accepts only echoes of tokens we actually sent (and each
+// once): an unsolicited PONG could otherwise inflate the RTT estimate,
+// which disables stall detection and over-grows windows.
 func (s *Session) handlePong(f *frame.Frame) {
 	if len(f.Payload) != 8 {
 		return
 	}
-	sent := time.Duration(binary.BigEndian.Uint64(f.Payload))
+	tok := binary.BigEndian.Uint64(f.Payload)
+	s.pingMu.Lock()
+	found := false
+	for i, t := range s.pings {
+		if t != 0 && t == tok {
+			s.pings[i] = 0
+			found = true
+			break
+		}
+	}
+	s.pingMu.Unlock()
+	if !found {
+		return
+	}
+	sent := time.Duration(tok)
 	sample := time.Since(s.start) - sent
 	if sample <= 0 || sample > time.Minute {
 		return // not one of ours, or garbage
@@ -377,13 +426,23 @@ func (s *Session) dispatch(f *frame.Frame, buf []byte) (kept bool, err error) {
 		}
 		return false, nil
 	case frame.TypePing:
+		// §5.2: the token is exactly 8 octets. Echoing arbitrary
+		// lengths would let a peer that stops reading make us queue
+		// 16 KiB PONGs without bound.
+		if len(f.Payload) != 8 {
+			return false, nil
+		}
 		return false, s.secure.sendControl(frame.TypePong, 0, f.Payload)
 	case frame.TypePong:
 		s.handlePong(f)
 		return false, nil
 	case frame.TypeControl:
-		// Capability / rekey ops land here. Phase 1 ignores them.
-		return false, nil
+		if len(f.Payload) >= 1 && f.Payload[0] == controlRekey {
+			// The peer switched its sending key after this record;
+			// switch our receiving key to match.
+			return false, s.secure.rekeyRecv()
+		}
+		return false, nil // other / unknown ops are ignored
 	case frame.TypePaddingOnly:
 		return false, nil
 	default:
@@ -399,12 +458,18 @@ func (s *Session) handleStreamOpen(f *frame.Frame) error {
 	if !s.isPeerInitiatedID(f.StreamID) {
 		return fmt.Errorf("stream open with locally-owned id %d", f.StreamID)
 	}
-	st := s.newStream(f.StreamID, payload.Target, payload.StreamType, payload.InitialWindow)
+	st := s.newStream(f.StreamID, payload.Target, payload.StreamType, payload.InitialWindow, true)
 	s.streamsMu.Lock()
 	if _, dup := s.streams[f.StreamID]; dup {
 		s.streamsMu.Unlock()
 		return fmt.Errorf("duplicate stream id %d", f.StreamID)
 	}
+	if s.peerStreams >= s.maxPeerStreams {
+		s.streamsMu.Unlock()
+		// Refuse (not fatal): the peer sees an immediate close.
+		return s.secure.sendControl(frame.TypeStreamClose, f.StreamID, nil)
+	}
+	s.peerStreams++
 	s.streams[f.StreamID] = st
 	s.streamsMu.Unlock()
 
@@ -458,7 +523,10 @@ func (s *Session) OpenStreamFull(ctx context.Context, target frame.Address, stre
 	if initialWindow == 0 {
 		initialWindow = DefaultStreamRecvBuffer
 	}
-	id := s.allocateOutboundID()
+	id, err := s.allocateOutboundID()
+	if err != nil {
+		return nil, err
+	}
 
 	open := &frame.StreamOpenPayload{
 		StreamType:    streamType,
@@ -469,9 +537,13 @@ func (s *Session) OpenStreamFull(ctx context.Context, target frame.Address, stre
 	if err != nil {
 		return nil, err
 	}
-	st := s.newStream(id, target, streamType, initialWindow)
+	st := s.newStream(id, target, streamType, initialWindow, false)
 
 	s.streamsMu.Lock()
+	if _, dup := s.streams[id]; dup {
+		s.streamsMu.Unlock()
+		return nil, fmt.Errorf("stream id %d still in use", id)
+	}
 	s.streams[id] = st
 	s.streamsMu.Unlock()
 
@@ -529,15 +601,27 @@ func (s *Session) lookup(id uint32) *Stream {
 
 func (s *Session) removeStream(id uint32) {
 	s.streamsMu.Lock()
-	delete(s.streams, id)
+	if _, ok := s.streams[id]; ok {
+		delete(s.streams, id)
+		if s.isPeerInitiatedID(id) {
+			s.peerStreams--
+		}
+	}
 	s.streamsMu.Unlock()
 }
 
-func (s *Session) allocateOutboundID() uint32 {
+var errStreamIDsExhausted = errors.New("session: stream id space exhausted; reconnect")
+
+func (s *Session) allocateOutboundID() (uint32, error) {
 	// Streams are spaced by two so client (odd) and server (even)
 	// allocators never collide. ID 0 is reserved for session-scope
-	// frames.
-	return s.nextOutbound.Add(2) - 2
+	// frames. IDs are never reused (§6.1): when the 31-bit space runs
+	// out the session must be replaced.
+	id := s.nextOutbound.Add(2) - 2
+	if id == 0 || id >= 1<<31 {
+		return 0, errStreamIDsExhausted
+	}
+	return id, nil
 }
 
 func (s *Session) isPeerInitiatedID(id uint32) bool {
@@ -553,7 +637,7 @@ func (s *Session) isPeerInitiatedID(id uint32) bool {
 	return false
 }
 
-func (s *Session) newStream(id uint32, target frame.Address, streamType frame.StreamType, initialWindow uint32) *Stream {
+func (s *Session) newStream(id uint32, target frame.Address, streamType frame.StreamType, initialWindow uint32, peerOpened bool) *Stream {
 	if streamType == 0 {
 		streamType = frame.StreamTypeReliable
 	}
@@ -565,6 +649,12 @@ func (s *Session) newStream(id uint32, target frame.Address, streamType frame.St
 	// an absurd InitialWindow from a hostile peer must not translate
 	// into a licence to park gigabytes in our queue.
 	rxWindow := min(initialWindow, max(s.maxWindow, DefaultStreamRecvBuffer))
+	if peerOpened {
+		// A peer-opened stream starts at our default window whatever
+		// the opener asked for; auto-tuning grows it if the consumer
+		// keeps up. Otherwise each STREAM_OPEN could claim 16 MiB.
+		rxWindow = min(initialWindow, DefaultStreamRecvBuffer)
+	}
 	st := &Stream{
 		id:         id,
 		sess:       s,

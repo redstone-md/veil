@@ -134,7 +134,9 @@ func (s *Server) Run(ctx context.Context) error {
 }
 
 func (s *Server) handle(ctx context.Context, st *session.Stream) {
-	defer st.Close()
+	// Reset, not Close: once we are done the stream must leave the
+	// session even if the peer never closes its side.
+	defer st.Reset()
 
 	target := st.Target().String()
 	logger := s.logger.With("stream", st.ID(), "target", target)
@@ -184,7 +186,7 @@ func (s *Server) viaUpstream(ctx context.Context, st *session.Stream, logger *sl
 		logger.Warn("upstream open failed", "err", err)
 		return
 	}
-	defer up.Close()
+	defer up.Reset()
 	// client → exit is "tx", exit → client is "rx".
 	relay.PipeStreams(st, up, counter(s.accountant, "tx"), counter(s.accountant, "rx"))
 }

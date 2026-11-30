@@ -32,6 +32,8 @@ type Established struct {
 	// Cipher is the negotiated transport AEAD (see capability
 	// negotiation below). Zero value = ChaCha20-Poly1305.
 	Cipher crypto.TransportCipher
+	// Rekey: both sides support CONTROL/REKEY key rotation.
+	Rekey bool
 	// PeerStatic is the long-term public key of the authenticated
 	// peer. For an initiator this equals the pinned RemoteStatic
 	// it provided. For a responder this is the freshly-learned
@@ -68,7 +70,7 @@ func HandshakeAsResponder(conn transport.Conn, local crypto.Keypair) (*Establish
 }
 
 func runInitiator(conn transport.Conn, hs *noise.HandshakeState, remoteStatic []byte) (*Established, error) {
-	// XK pattern: -> e
+	// XK pattern: -> e, es
 	// msg1 payload: random padding only (encrypted under es; every
 	// responder, including pre-padding releases, ignores it).
 	msg, _, _, err := hs.WriteMessage(nil, handshakePadding(padMsg1Min, padMsg1Max))
@@ -79,7 +81,7 @@ func runInitiator(conn transport.Conn, hs *noise.HandshakeState, remoteStatic []
 		return nil, err
 	}
 
-	// <- e, ee, s, es
+	// <- e, ee
 	in, err := readFramed(conn)
 	if err != nil {
 		return nil, err
@@ -93,12 +95,16 @@ func runInitiator(conn transport.Conn, hs *noise.HandshakeState, remoteStatic []
 	// encrypted) offer. A responder that predates negotiation sends
 	// an empty payload, which parses as "no capabilities".
 	cipher := crypto.CipherChaChaPoly
-	var selection []byte
-	if parseCaps(offer)&capAESGCM != 0 && crypto.HasAESGCMHardware() {
+	offered := parseCaps(offer)
+	var sel uint8
+	if offered&capAESGCM != 0 && crypto.HasAESGCMHardware() {
 		cipher = crypto.CipherAES256GCM
-		selection = encodeCaps(capAESGCM)
+		sel |= capAESGCM
 	}
-	selection = withPadding(selection, padMsg3Min, padMsg3Max)
+	if offered&capRekey != 0 {
+		sel |= capRekey
+	}
+	selection := withPadding(encodeCaps(sel), padMsg3Min, padMsg3Max)
 
 	// -> s, se
 	msg, sendCS, recvCS, err := hs.WriteMessage(nil, selection)
@@ -115,12 +121,13 @@ func runInitiator(conn transport.Conn, hs *noise.HandshakeState, remoteStatic []
 		Send:       sendCS,
 		Recv:       recvCS,
 		Cipher:     cipher,
+		Rekey:      sel&capRekey != 0,
 		PeerStatic: remoteStatic,
 	}, nil
 }
 
 func runResponder(conn transport.Conn, hs *noise.HandshakeState) (*Established, error) {
-	// -> e
+	// -> e, es
 	in, err := readFramed(conn)
 	if err != nil {
 		return nil, err
@@ -129,10 +136,10 @@ func runResponder(conn transport.Conn, hs *noise.HandshakeState) (*Established, 
 		return nil, fmt.Errorf("xk msg1 read: %w", err)
 	}
 
-	// <- e, ee, s, es — carrying our capability offer. The payload is
-	// encrypted under es and authenticated by the transcript hash, so
+	// <- e, ee — carrying our capability offer. The payload is
+	// encrypted under es+ee and bound into the transcript hash, so
 	// an on-path attacker can neither read nor strip it.
-	var offer uint8
+	offer := capRekey
 	if crypto.HasAESGCMHardware() {
 		offer |= capAESGCM
 	}
@@ -157,7 +164,8 @@ func runResponder(conn transport.Conn, hs *noise.HandshakeState) (*Established, 
 		return nil, errors.New("handshake produced no cipher states")
 	}
 	cipher := crypto.CipherChaChaPoly
-	if sel := parseCaps(selection); sel&capAESGCM != 0 {
+	sel := parseCaps(selection)
+	if sel&capAESGCM != 0 {
 		if offer&capAESGCM == 0 {
 			return nil, errors.New("xk msg3: initiator selected a cipher we did not offer")
 		}
@@ -167,6 +175,7 @@ func runResponder(conn transport.Conn, hs *noise.HandshakeState) (*Established, 
 		Send:       sendCS,
 		Recv:       recvCS,
 		Cipher:     cipher,
+		Rekey:      sel&capRekey != 0,
 		PeerStatic: hs.PeerStatic(),
 	}, nil
 }
@@ -176,7 +185,7 @@ func runResponder(conn transport.Conn, hs *noise.HandshakeState) (*Established, 
 // expected (~96-byte) handshake message but rejects garbage early.
 const maxHandshakeMessage = 4096
 
-// Capability negotiation (docs/PROTOCOL.md §3.4). Handshake payloads
+// Capability negotiation (docs/PROTOCOL.md §3.7). Handshake payloads
 // are versioned bitmasks: [capsVersion, flags...]. Unknown versions,
 // unknown bits and trailing bytes are ignored, so future capabilities
 // can be added without breaking older peers — which in turn ignore
@@ -187,6 +196,10 @@ const (
 	// AES-GCM"; in msg3 (initiator → responder) "switch the transport
 	// phase to AES-256-GCM".
 	capAESGCM uint8 = 1 << 0
+	// capRekey: in msg2 "I understand CONTROL/REKEY"; in msg3 "so do
+	// I — rotate transport keys" (§5.4). Peers that never negotiated
+	// it keep one key per direction for the session's lifetime.
+	capRekey uint8 = 1 << 1
 )
 
 // Handshake padding (docs/PROTOCOL.md §3.7). Without it the three

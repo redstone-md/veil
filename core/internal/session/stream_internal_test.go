@@ -76,7 +76,7 @@ func TestRxQueueCompaction(t *testing.T) {
 func newTestStream(rtt time.Duration, window uint32) *Stream {
 	s := &Session{maxWindow: MaxStreamRecvBuffer, start: time.Now(), streams: map[uint32]*Stream{}}
 	s.srtt.Store(int64(rtt))
-	return s.newStream(1, frame.Address{Host: "x", Port: 1}, frame.StreamTypeReliable, window)
+	return s.newStream(1, frame.Address{Host: "x", Port: 1}, frame.StreamTypeReliable, window, false)
 }
 
 func TestWindowAutoTuneGrowsWhenWindowLimited(t *testing.T) {

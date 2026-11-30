@@ -98,6 +98,9 @@ func runPair(t *testing.T, cli, srv hsFn) (*SecureChannel, *SecureChannel) {
 	if c.est.Cipher != s.est.Cipher {
 		t.Fatalf("cipher mismatch: cli=%s srv=%s", c.est.Cipher, s.est.Cipher)
 	}
+	if c.est.Rekey != s.est.Rekey {
+		t.Fatalf("rekey mismatch: cli=%v srv=%v", c.est.Rekey, s.est.Rekey)
+	}
 	return NewSecureChannel(&tconn{a}, c.est), NewSecureChannel(&tconn{b}, s.est)
 }
 
@@ -145,6 +148,9 @@ func TestCipherNegotiation(t *testing.T) {
 			a, b := runPair(t, tc.cli, tc.srv)
 			if a.Cipher() != tc.expect {
 				t.Fatalf("got %s, want %s", a.Cipher(), tc.expect)
+			}
+			if wantRekey := tc.name == "both-aes" || tc.name == "no-hw-aes"; a.rekey != wantRekey || b.rekey != wantRekey {
+				t.Fatalf("rekey negotiated cli=%v srv=%v, want %v", a.rekey, b.rekey, wantRekey)
 			}
 			roundTrip(t, a, b)
 			roundTrip(t, b, a)

@@ -111,34 +111,53 @@ by `1` for each message sent in that direction.
 
 ### 3.4 Key rotation
 
-A session MUST rotate keys after the **earlier** of:
-- 1 GiB of plaintext encrypted in either direction; or
-- 60 minutes of wall-clock session time.
+Key rotation is negotiated with the `CAP_REKEY` handshake flag
+(§3.7). When both peers set it, each sender rotates its transport key
+after every **2^23 records** (≤ 128 GiB at the 16 KiB record limit):
 
-Rotation is performed by issuing a `CONTROL/REKEY` frame
-(see §5.3). Both parties derive new ephemeral DH keys, perform
-a sub-handshake, and switch to the new `CipherState` instances.
+1. it seals one more record under the current key: a CONTROL frame
+   with op `REKEY` (`0x02`, §5.3) and no op payload;
+2. every later record in that direction uses
+   `k' = HKDF-SHA256(ikm = k, salt = empty, info = "VWP/1 rekey", L = 32)`
+   — where `k` is the pre-derivation key of §3.7, so for AES-256-GCM
+   `k_aes` is re-derived from `k'` — with the nonce counter reset to 0.
 
-Implementations MUST NOT exceed 2^60 messages in either direction
-without rotation, regardless of the time/bytes thresholds.
+The receiver switches its receive key after decrypting the REKEY
+record. Records are processed strictly in order on a reliable
+transport, so no key-overlap window is needed. A REKEY received when
+`CAP_REKEY` was not negotiated is a protocol error.
+
+The interval keeps AES-256-GCM far below its per-key usage bounds
+(2^32 invocations; distinguishing advantage ≈ 2^-32 at 2^36 blocks).
+ChaCha20-Poly1305 has no practical per-key limit, but rotates on the
+same schedule for uniformity.
+
+Rotation is a symmetric ratchet, not a new DH exchange: it limits
+per-key data volume and gives forward secrecy within a session
+(old keys are not derivable from new ones), but compromise of a
+current key reveals all *future* keys of that session. Sessions are
+re-established on every reconnect, which gives fresh ephemeral DH.
+
+Peers that did not negotiate `CAP_REKEY` (releases before 2026-11)
+use one key per direction for the session's lifetime; with
+AES-256-GCM such a session becomes unsafe only after ~2^32 records
+(~64 TiB), and implementations SHOULD close it before then.
 
 ### 3.5 Anti-replay
 
-Each AEAD message includes its 64-bit counter as the nonce.
-The receiver maintains a sliding window of size **1024** messages.
-
-A message is REJECTED if:
-- Its counter is more than 1024 below the highest counter seen, OR
-- Its counter has already been received within the current window.
-
-A rejected message MUST NOT be processed and MUST be logged at
-WARN level. Repeated rejections from the same peer SHOULD trigger
-a connection reset.
+Each record's nonce is its implicit 64-bit counter, which is never
+transmitted. VWP/1 runs over reliable, ordered transports (TCP / a
+QUIC stream), so the receiver simply expects counter `n+1` after
+`n`: a replayed, reordered, dropped or modified record fails
+authentication and the session is torn down. No sliding window is
+needed or used. (Replay of the *outer* TLS-Reality ClientHello is
+handled by the transport, §9.2.)
 
 ### 3.6 Forward secrecy
 
-Each rotation generates a fresh ephemeral DH pair. After rotation,
-the previous session keys MUST be securely zeroed from memory.
+Every session starts from fresh ephemeral keys (Noise XK `e, ee`), so
+compromise of a static key does not reveal past sessions. Within a
+session see §3.4.
 
 ### 3.7 Handshake payloads and transport-cipher negotiation
 
@@ -153,6 +172,10 @@ flags bit 0 (CAP_AESGCM)
   msg 2, responder → initiator:  "I have hardware AES-GCM"
   msg 3, initiator → responder:  "switch the transport phase to
                                   AES-256-GCM"
+
+flags bit 1 (CAP_REKEY)
+  msg 2, responder → initiator:  "I understand CONTROL/REKEY"
+  msg 3, initiator → responder:  "so do I: rotate keys (§3.4)"
 ```
 
 Rules:
@@ -287,7 +310,11 @@ For `Stream Type = 0x01`, the metadata blob is:
 ### 5.2 PING / PONG
 
 Both frames carry an 8-octet opaque token in the payload. The PONG
-MUST echo the token from the corresponding PING.
+MUST echo the token from the corresponding PING. A PING whose payload
+is not exactly 8 octets MUST be ignored (not answered), and a PONG
+whose token does not match an outstanding PING MUST be ignored —
+otherwise a peer could make the receiver queue large echoes, or skew
+its RTT estimate.
 
 PING SHOULD be sent at intervals jittered around 30 seconds when
 the connection is otherwise idle.
@@ -312,10 +339,12 @@ Payload format:
 
 | Op Code | Name              | Description                                  |
 |---------|-------------------|----------------------------------------------|
-| `0x01`  | CAPABILITIES      | Negotiate supported features (see §7)        |
-| `0x02`  | REKEY             | Trigger a key rotation                       |
-| `0x03`  | DISCONNECT        | Graceful close with reason                   |
-| `0x04`  | SERVER_CONFIG_HINT| Server-side hints (e.g. recommended SNI list seed) |
+| `0x01`  | CAPABILITIES      | Reserved (see §7); not sent by the reference implementation |
+| `0x02`  | REKEY             | Sender's later records use the next key (§3.4) |
+| `0x03`  | DISCONNECT        | Reserved                                     |
+| `0x04`  | SERVER_CONFIG_HINT| Reserved                                     |
+
+Unknown and reserved ops MUST be ignored.
 
 ### 5.4 PADDING_ONLY
 
@@ -357,8 +386,25 @@ session-level frames (PING, CONTROL, etc.).
         CLOSED
 ```
 
-Either side MAY send STREAM_CLOSE at any time, which transitions
-the stream to CLOSED for both sides.
+STREAM_CLOSE closes the **sender's** direction only (like a TCP FIN):
+the receiver delivers what it has buffered, then reports end of
+stream, and may keep sending until it sends STREAM_CLOSE itself. A
+stream is removed once both directions are closed. This half-close
+is what carries TCP half-close end to end.
+
+To abandon a stream (e.g. the local consumer died), an endpoint sends
+STREAM_CLOSE, discards everything buffered and still arriving for it,
+and forgets the stream at once; frames that later arrive for an
+unknown stream ID are ignored.
+
+Resource limits (reference implementation, server side): at most
+1024 concurrently open peer-initiated streams per session (further
+STREAM_OPENs are answered with STREAM_CLOSE), a peer-opened stream
+starts with at most the default 256 KiB receive window whatever its
+`Initial Window` asks for (auto-tuning grows it, §6.3), and at most
+64 MiB is buffered across all streams of a session (a stream whose
+data would exceed it is aborted). An endpoint that runs out of stream
+IDs (2^31) MUST open a new session instead of wrapping.
 
 ### 6.3 Flow control
 
@@ -464,7 +510,12 @@ effect is fewer syscalls and fewer, fuller TLS records under load.
 
 ## 7. Capability negotiation
 
-The first CONTROL frame in each direction MUST be a CAPABILITIES op.
+> **Status: not implemented.** VWP/1 implementations negotiate
+> features in the Noise handshake payloads (§3.7). The CAPABILITIES
+> op below is a reserved design for a future revision; current peers
+> neither send nor require it.
+
+The first CONTROL frame in each direction would be a CAPABILITIES op.
 Each side advertises:
 
 ```

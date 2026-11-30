@@ -149,7 +149,7 @@ func tunnelConn(ctx context.Context, conn transport.Conn, g *upstream.Group) {
 		logger.Warn("tunnel: no upstream available", "err", err)
 		return
 	}
-	defer st.Close()
+	defer st.Reset()
 	logger.Debug("tunnel open", "stream", st.ID())
 	relay.Pipe(st, conn, nil, nil)
 }
@@ -165,9 +165,9 @@ type tunnelStreamConn struct {
 // half-close, which would leave a pending Read (e.g. the handshake
 // timeout firing mid-handshake) blocked.
 func (c *tunnelStreamConn) Close() error {
-	err := c.Stream.Close()
+	c.Stream.Reset()
 	_ = c.SetDeadline(time.Now())
-	return err
+	return nil
 }
 
 func (c *tunnelStreamConn) LocalAddr() net.Addr { return nil }
