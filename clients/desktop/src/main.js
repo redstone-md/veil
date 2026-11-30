@@ -945,13 +945,13 @@ listen("veil-event", (msg) => {
         const dt = dtMs / 1000;
         const dn = Math.max(0, (liveStats.bytesRx - throughput.lastRx) / dt);
         const up = Math.max(0, (liveStats.bytesTx - throughput.lastTx) / dt);
-        // Adaptive scale: peak of last buffer becomes the ceiling so
-        // a steady 4 MB/s link doesn't render as a tiny smear at the
-        // bottom of a 100 MB/s axis.
-        const peak = Math.max(0.5 * 1024 * 1024, ...throughput.down, ...throughput.up, dn, up);
-        const norm = (n) => Math.min(1, n / peak);
-        throughput.down.push(norm(dn));
-        throughput.up.push(norm(up));
+        // Raw bytes/s go into the buffers; chartSeries() normalises
+        // against the window's peak at draw time. (Normalising on
+        // insert compared each new rate with already-normalised
+        // 0..1 values, so every sample became its own peak and the
+        // chart sat pinned at the ceiling.)
+        throughput.down.push(dn);
+        throughput.up.push(up);
         if (throughput.down.length > 60) throughput.down.shift();
         if (throughput.up.length   > 60) throughput.up.shift();
         // Also stash the raw rate for the header readout.
@@ -1241,7 +1241,11 @@ function chartSeries() {
   const up = throughput.up.slice(-CHART_N);
   while (dn.length < CHART_N) dn.unshift(0);
   while (up.length < CHART_N) up.unshift(0);
-  return { dn, up };
+  // Adaptive scale: the window's peak (floor 0.5 MB/s) is the ceiling,
+  // so a steady 4 MB/s link doesn't render as a smear at the bottom of
+  // a 100 MB/s axis, and an idle link doesn't amplify noise.
+  const peak = Math.max(0.5 * 1024 * 1024, ...dn, ...up);
+  return { dn: dn.map((v) => v / peak), up: up.map((v) => v / peak) };
 }
 
 function buildChart() {

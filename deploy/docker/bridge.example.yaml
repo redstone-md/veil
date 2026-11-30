@@ -21,8 +21,8 @@ authorized_keys_path: "/etc/veil/authorized_keys"
 
 upstreams:
   # veil:// link minted ON THE EXIT for this bridge:
-  #   veil user add --name bridge-msk
-  #   veil user link --server-pubkey <exit key> --server-addr exit:443 \
+  #   veil user add --name bridge-msk          # prints <id> and the private key
+  #   veil user show-config <id> --server-pubkey <exit key> --server-addr exit:443 \
   #     --transport reality --sni <exit sni> --fingerprint rotate \
   #     --client-key-b64 <bridge private key>
   - name: de-1

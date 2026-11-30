@@ -97,7 +97,7 @@ function Root() {
       const s = useStore.getState();
       if (s.status !== "connected") return;
       const dn = Math.max(0, s.bytesRx - s.prevRx);
-      s.pushThruSample(Math.min(1, dn / (10 * 1024 * 1024)));
+      s.pushThruSample(dn); // raw bytes/s; ThruChart scales to the window peak
       if (s.startedAt) {
         const e = Math.floor((Date.now() - s.startedAt) / 1000);
         const h = Math.floor(e / 3600), m = Math.floor((e % 3600) / 60), sec = e % 60;
@@ -203,7 +203,7 @@ function ConnectScreen() {
       <View style={[styles.card, { marginTop: 16 }]}>
         <View style={styles.thruRow}>
           <Text style={styles.thruDown}>
-            {(thru[thru.length - 1] * 10).toFixed(1)}
+            {(thru[thru.length - 1] / (1024 * 1024)).toFixed(1)}
             <Text style={styles.thruUnit}>  MB/s ↓</Text>
           </Text>
           <Text style={styles.thruMeta}>60s</Text>
@@ -430,7 +430,7 @@ function Orb({ status, onPress }) {
 
 // ─── Throughput chart (bar histogram) ────────────────────
 function ThruChart({ data }) {
-  const max = Math.max(0.05, ...data);
+  const max = Math.max(512 * 1024, ...data); // bytes/s; floor keeps idle noise flat
   return (
     <View style={styles.chart}>
       {data.map((v, i) => (

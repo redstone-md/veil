@@ -17,6 +17,32 @@ releases are appended below it as `## [vMAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### README, screenshots, infographics
+
+- New README: banner, highlights, real screenshots of the desktop client and
+  the admin web UI, infographics (benchmarks vs Xray, single-flow vs RTT,
+  bridges vs L4 forwarding, anti-DPI matrix, architecture). The long phase
+  list moved to [docs/ROADMAP.md](docs/ROADMAP.md).
+- `tools/readme-art/generate.py` regenerates the SVGs (light + dark themes,
+  CVD-checked palette); `tools/screenshots/` renders the UIs headlessly
+  (the desktop app against a mocked Tauri runtime).
+
+### Fixed — clients and admin UI (found while taking the screenshots)
+
+- Desktop: the throughput chart was always pinned to the ceiling. Every new
+  rate was normalised against already-normalised samples, so each sample was
+  its own peak.
+- Mobile: throughput was clamped to 10 MB/s, both in the chart and in the
+  number on screen.
+- Admin web UI: the "Aggregate throughput" chart showed one-second spikes
+  every 30 s and an invented upload series (18 % of download). It now averages
+  each persisted usage batch; usage is flushed every 10 s instead of 30 s.
+  "Active sessions" was really active users and is relabelled. Byte figures
+  used binary maths with GB/TB labels: a 300 GB quota read "279.4 GB". They
+  are now decimal (SI).
+- Docs referred to a non-existent `veil user link`; the command is
+  `veil user show-config`.
+
 ### Bridges — see [docs/BRIDGES.md](docs/BRIDGES.md)
 
 - **Native bridges with multiplexed upstreams.** A server with

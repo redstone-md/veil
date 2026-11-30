@@ -1,25 +1,147 @@
-# Veil
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="Veil — self-hosted, censorship-resistant VPN" width="920">
+</p>
 
-> Self-hosted, censorship-resistant VPN platform with adaptive multi-transport and active DPI evasion.
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-5b4bdb.svg" alt="License: Apache 2.0"></a>
+  <a href="docs/ROADMAP.md"><img src="https://img.shields.io/badge/status-pre--alpha-orange.svg" alt="Status: pre-alpha"></a>
+  <a href="docs/AUDIT_PREP.md"><img src="https://img.shields.io/badge/external_audit-pending-yellow.svg" alt="External audit: pending"></a>
+  <img src="https://img.shields.io/badge/Go-1.25-00ADD8.svg?logo=go&logoColor=white" alt="Go 1.25">
+  <img src="https://img.shields.io/badge/clients-Windows_·_macOS_·_Linux_·_Android_·_iOS-30363d.svg" alt="Platforms">
+</p>
 
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Status: Pre-Alpha](https://img.shields.io/badge/Status-Pre--Alpha-orange.svg)](#project-status)
-[![Audit: Pending](https://img.shields.io/badge/External_audit-Pending-yellow.svg)](docs/AUDIT_PREP.md)
+<p align="center">
+  <a href="#-download">Download</a> ·
+  <a href="#-quick-start">Quick start</a> ·
+  <a href="#-performance">Performance</a> ·
+  <a href="#-built-against-real-dpi">Anti-DPI</a> ·
+  <a href="#-bridges">Bridges</a> ·
+  <a href="#-documentation">Docs</a>
+</p>
 
-> ⚠️ **Pre-alpha. No external security audit yet. Do not use this for anything you can't afford to leak.**
->
+> [!WARNING]
+> **Pre-alpha. No external security audit yet. Do not use this for anything you can't afford to leak.**
 > The protocol design is documented and the code is reviewable, but it has not been validated by
 > an independent reviewer. Treat it as a research / development artefact until the v0.1.0-alpha.1
 > tag and the first audit report ship together.
 
-Veil is an open-source VPN platform built for environments with active deep-packet inspection
-(Russia, China, Iran, and similar). It is designed around a single principle:
-**make blocking expensive enough to break the legitimate web.**
+**Veil** is an open-source VPN you run on your own server, built for networks with active
+deep-packet inspection — Russia, China, Iran and similar. It is designed around one principle:
+**make blocking expensive enough to break the legitimate web.** Your traffic looks like an
+ordinary HTTPS visit to a real website; probes see that real website; and a single connection
+carries everything your devices do.
 
-This repository contains the protocol core, server, command-line client, GUI installer,
-desktop and mobile client apps, deployment recipes, and SDK bindings.
+This repository contains the protocol core, server, command-line client, desktop and mobile
+apps, the GUI installer, deployment recipes and SDK bindings.
 
-## Download
+## ✨ Highlights
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**🕶 Invisible by design**<br>
+TLS-Reality on port 443 shaped like the real site it borrows (certificate size, ALPN,
+TLS 1.3), browser ClientHellos via uTLS, padded handshakes. Probes and replays are spliced
+to the genuine website.
+
+</td>
+<td width="50%" valign="top">
+
+**⚡ Faster than Xray**<br>
+Zero-allocation data path, hardware AES-256-GCM, group-commit writes and RTT-tuned flow
+control: **2.6× Xray's single-flow download** on the same box, at the same CPU cost.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**🌉 Native bridges**<br>
+Put a node inside an allowed network; it reaches your exit over **2 multiplexed sessions**
+instead of one connection per user. Blind *tunnel* mode keeps traffic end-to-end encrypted.
+
+</td>
+<td valign="top">
+
+**🏠 Yours, end to end**<br>
+One static Go binary: server, client, admin web UI, user quotas. No accounts, no telemetry,
+no central control plane. Desktop, mobile, CLI and a stable C API.
+
+</td>
+</tr>
+</table>
+
+## 📸 Screenshots
+
+<p align="center">
+  <img src="docs/assets/screenshots/desktop-connection.png" alt="Desktop client — connected, live throughput, latency, open streams and negotiated cipher" width="860">
+</p>
+<p align="center">
+  <img src="docs/assets/screenshots/desktop-profiles.png" alt="Desktop client — server profiles" width="49%">
+  <img src="docs/assets/screenshots/desktop-settings.png" alt="Desktop client — settings: transport, mimicry, TUN or SOCKS5" width="49%">
+</p>
+<p align="center"><sub>Desktop client (Tauri): live throughput, RTT, open streams, negotiated cipher; profiles from <code>veil://</code> links; system-wide TUN or per-app SOCKS5.</sub></p>
+
+<p align="center">
+  <img src="docs/assets/screenshots/admin-dashboard.png" alt="Admin web UI — overview with live throughput, usage and quotas" width="920">
+</p>
+<p align="center"><sub>Built-in admin web UI (<code>veil admin serve</code>): live aggregate throughput, monthly usage, per-user quotas and expiry, QR share links.</sub></p>
+
+## 📈 Performance
+
+<p align="center">
+  <img src="docs/assets/perf.svg" alt="Veil vs Xray: 6.7 vs 2.6 Gbit/s single-flow download, 6.8 vs 3.3 Gbit/s with 8 flows, 6.8 vs 6.1 Gbit/s upload; new flow 0.44 vs 2.27 ms; CPU 9.3 vs 9.3 s; client RAM 40 vs 83 MiB" width="920">
+</p>
+
+<p align="center">
+  <img src="docs/assets/rtt.svg" alt="Single-flow throughput: 1525 Mbit/s at 50 ms RTT (previous release: 40), 800 at 100 ms, 392 at 200 ms" width="920">
+</p>
+
+Loopback numbers on one 4-core machine — they measure the *cost* of moving bytes, not what a
+censored link will deliver. Method, caveats and tuning: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+Reproduce with [`tools/bench`](tools/bench/README.md) (Xray optional).
+
+## 🛡 Built against real DPI
+
+<p align="center">
+  <img src="docs/assets/anti-dpi.svg" alt="Censor techniques and Veil countermeasures" width="920">
+</p>
+
+The list comes from a year of field reports on Russian filtering; the assessment, what is
+fixed and what still needs deployment work is in [docs/RUSSIA.md](docs/RUSSIA.md).
+
+## 🌉 Bridges
+
+<p align="center">
+  <img src="docs/assets/bridges.svg" alt="30 users through an L4 forward: 30 TCP connections to the exit; through a Veil bridge: 2" width="920">
+</p>
+
+```yaml
+# server.yaml on the bridge — users connect here, everything rides 2 sessions to the exit
+transports:
+  - { type: reality, listen: "0.0.0.0:443", target_sni: "your-domain.example",
+      target_addr: "127.0.0.1:8443", tunnel: true }   # blind: end-to-end to the exit
+upstreams:
+  - { name: de-1, link: "veil://…", connections: 2 }
+routing:
+  direct_domains: ["preset:ru"]                         # relay mode: RU sites straight from the bridge
+```
+
+Two modes — **tunnel** (the bridge never sees keys or destinations) and **relay**
+(domestic sites go direct) — plus load balancing across exits:
+[docs/BRIDGES.md](docs/BRIDGES.md).
+
+## 🧭 How it works
+
+<p align="center">
+  <img src="docs/assets/architecture.svg" alt="Devices → camouflaged transport → optional bridge → exit server → internet; layers: outer TLS camouflage, Noise XK, VWP/1 streams" width="920">
+</p>
+
+Wire format: [docs/PROTOCOL.md](docs/PROTOCOL.md) · threat model:
+[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) · design: [PRD.md](PRD.md).
+
+## 📦 Download
 
 **Regular users — just connect to a Veil server someone shared with you:**
 
@@ -38,292 +160,7 @@ Go binary) is attached to every release as `veil-{linux,darwin,windows}-{amd64,a
 plus a `libveil` shared library + `veil.h` header if you want to embed the protocol
 directly via the Rust / Python / Swift SDK bindings.
 
----
-
-## Known limitations (pre-alpha)
-
-The roadmap below tracks what's wired and what isn't. As of this revision, the rough shape:
-
-- ✅ **Server + CLI client + SDKs** are exercised end-to-end against a real VPS — three
-  transports (Reality / WSS / QUIC) plus the MASQUE roundtrip, multi-stream multiplex,
-  cosign-signed releases.
-- ⚠️ **Desktop GUI client** (Tauri 2) functions in SOCKS5 mode end-to-end. The system-wide
-  TUN mode is wired through Wintun but has not been exercised on a wide hardware matrix yet.
-- ⚠️ **Mobile clients** (React Native + iOS NEPacketTunnelProvider + Android VpnService)
-  are scaffolded with the platform-specific TUN code wired into libveil; bring-up against
-  Xcode / Android NDK builds is the operator's job until we ship signed binaries.
-- ⚠️ **Per-app split tunneling on Windows** is not a thing yet (would require a signed
-  kernel driver). The desktop instead supports CIDR-level split routing — game IPs / LAN
-  ranges that bypass the tunnel without kernel-mode work.
-- ❌ **External security audit** — pending. Funding-gated. Until then every cryptographic
-  claim is "the design says so", not "an independent auditor confirmed it".
-
----
-
-## Project status
-
-**Pre-alpha. Under active development. Not ready for production use.**
-
-Where we are on the [roadmap](PRD.md#18-roadmap):
-
-- [x] **Phase 0** — Foundation: spec, threat model, ADRs, QUIC + Noise XK skeleton.
-- [x] **Phase 1** — Core MVP: VWP/1 frames, multiplexed sessions, SOCKS5 client,
-      end-to-end TCP forwarding, Docker Compose deploy.
-- [x] **Phase 2** — Anti-DPI layer: WebSocket-over-TLS transport, uTLS browser
-      fingerprint mimicry, multi-transport listener / fall-back dialer, dynamic
-      SNI pool, cover-traffic decoy engine.
-- [x] **Phase 2.5** — TLS-Reality transport: client embeds an HMAC-derived
-      auth tag in the TLS SessionID; server verifies against the per-deployment
-      secret derived from its static Noise XK key. Probe traffic (anything
-      without a valid tag) is transparently spliced to the configured target
-      origin so probes see a real, third-party TLS response (real cert, real
-      content). Authenticated clients get a forged TLS cert whose SAN names
-      the target SNI, then run a Noise XK + VWP/1 session inside.
-- [x] **Phase 3** — Self-host UX (CLI half): SQLite-backed user store with
-      quotas / expiry / status flags, `veil user` CRUD subcommands, an
-      embedded admin HTTP API protected by HTTP Basic auth backed by an
-      `admin_users` table, a minimal HTML dashboard served from the same
-      binary, and an [INSTALL guide](docs/INSTALL.md) walking through
-      end-to-end bring-up.
-- [x] **Phase 3.5** — Operator polish: caddyserver/certmagic-backed
-      ACME (Let's Encrypt) for WSS/Reality, per-user quota enforcement
-      in the data path (in-flight cutoff, monthly reset), polished
-      Web admin UI (sortable / filterable table, inline quota and
-      expiry editors), and a Tauri installer **scaffold** with the
-      Docker compose generator workflow wired up. SSH and edge
-      installer paths land in the next milestone.
-- [x] **Phase 3.6 (installer SSH workflow + real-world bring-up)** —
-      The Tauri installer's SSH workflow is now functional: connect,
-      upload the bundled `veil` binary, write `/etc/veil/server.yaml`
-      and a systemd unit, enable + start the service, tail the
-      logs back to the operator. Backed by `russh` (ring crypto
-      backend, no NASM dependency on Windows) wrapped in two
-      `#[tauri::command]` handlers (`ssh_probe`, `ssh_install`).
-      [docs/REAL_WORLD_VERIFICATION.md](docs/REAL_WORLD_VERIFICATION.md)
-      captures the first end-to-end run against a real Lithuania
-      VPS — three transports (Reality, WSS, QUIC) bound at once,
-      30-stream multiplex, throughput numbers vs direct, Reality
-      probe behaviour.
-- [x] **Phase 3.7 (installer release + edge bundle generator)** —
-      a tag-triggered cross-platform installer build matrix
-      (`.github/workflows/installer.yml`) producing
-      `.AppImage` / `.deb` / `.dmg` / `.app` / `.msi` artefacts
-      and attaching them to the matching GitHub Release.
-      Plus the installer's Edge workflow is now functional:
-      pick Deno Deploy or Fly.io, fill in origin host/port/path,
-      hit Generate, and the GUI emits a complete folder of
-      worker source + provider config + DEPLOY recipe that the
-      operator runs through `deployctl deploy` / `fly deploy`.
-- [x] **Phase 3.8 (auto-fetch + codesigning hooks)** — the
-      installer's SSH workflow now auto-detects the remote
-      architecture, downloads the matching `veil` binary from
-      the latest GitHub Release, and uploads it without an
-      operator file-pick step. The installer CI workflow gains
-      opt-in macOS / Windows codesigning hooks (`APPLE_*`,
-      `WINDOWS_*`, `TAURI_SIGNING_*` secrets) — missing secrets
-      fall back to an unsigned build, present secrets sign +
-      notarise. `docs/RELEASING.md` walks operators through
-      the secret setup.
-- [x] **Phase 3.9 (direct edge deploy)** — installer pushes the
-      generated edge bundle straight to the provider's API via a
-      paste-in personal-access token. `installer/src-tauri/src/edge_deploy.rs`
-      drives Deno Deploy (`POST /v1/projects` + `/deployments`) and
-      Fly.io Machines (`POST /v1/apps` + `/machines`); two Tauri
-      commands (`edge_deploy_deno`, `edge_deploy_fly`) surface the
-      flow to the GUI, which adds a token + app input + deploy
-      button to the existing edge form. Token stays in process
-      memory for the duration of one API call (never written to
-      disk) — operator revokes from the provider dashboard after.
-- [x] **Phase 6.5 (distribution channels)** — release.yml now
-      builds + pushes a multi-arch (`linux/amd64,linux/arm64`)
-      Veil server image to `ghcr.io/redstone-md/veil:vX.Y.Z` and
-      `:latest` on every tag, with cosign-keyless signing of the
-      image manifest. Homebrew formula skeleton at
-      `deploy/homebrew/veil.rb` and Scoop manifest at
-      `deploy/scoop/veil.json` (with checkver / autoupdate blocks)
-      land alongside docs walking maintainers through the per-
-      release update of the tap and bucket repos.
-- [x] **Phase 4 (CLI/SDK half)** — Refactor of the connect path into
-      a reusable `internal/client.Client`, a CGO-built libveil shared
-      library exposing a stable C ABI (`core/pkg/cgo` +
-      `core/pkg/cgo/include/veil.h`), a safe Rust crate over that ABI
-      at `sdks/veil-rs`, a ctypes Python package at `sdks/veil-py`,
-      and a `veil://` share-link URI scheme so client configs can be
-      distributed as a single one-line string (printed by
-      `veil user show-config`, accepted by `veil connect --link`).
-- [x] **Phase 4.5 (desktop client scaffold)** — `clients/desktop/`
-      Tauri 2 app linking the safe `veil-rs` SDK; `veil_start` /
-      `veil_stop` / `veil_metrics_json` Tauri commands drive an
-      in-process Veil session and forward every runtime event to
-      the JS frontend via the `"veil-event"` channel. Status panel
-      with status dot, transport label, byte counters, last-event
-      line, and a paste-in config text-area persisting through
-      `localStorage`. The libveil shared library ships next to the
-      binary (built from `core/pkg/cgo`).
-- [x] **Phase 4.7 (desktop polish)** — system tray with
-      Connect/Disconnect/Show/Quit menu and click-to-restore;
-      close-to-tray (window hide instead of process exit); OS
-      notifications on connect/error/transport-switch via
-      `tauri-plugin-notification`; launch-at-login toggle via
-      `tauri-plugin-autostart` (LSSharedFileList / xdg autostart /
-      Windows Run key); profile manager (multi-config dropdown with
-      add/delete/save) plus a settings panel (autostart, mimicry,
-      decoy, notifications), persisted through `tauri-plugin-store`;
-      in-app update check + apply that delegates to the bundled
-      `veil update` CLI (new `--json` flag on `veil update check`).
-- [x] **Phase 4.6 (mobile + Node bindings, scaffold)** —
-      `sdks/veil-node/` napi-rs crate that wraps `veil-rs` to ship
-      a `@veil/node` package (Veil class with start/stop/metrics +
-      ThreadsafeFunction-bridged event callback);
-      `clients/mobile/` Expo bare React Native app sharing the
-      desktop UX (status, profiles, settings, log) over a thin
-      `src/veil.js` native-bridge module;
-      `clients/mobile/android/` Kotlin `VeilVpnService` + RN
-      `VeilBridgeModule` handling the `VpnService.prepare()`
-      consent dance and forwarding events to JS;
-      `clients/mobile/ios/PacketTunnelProvider/` Swift
-      `NEPacketTunnelProvider` + `VeilSession` wrapper over the C
-      ABI through a bridging header. The platform-side `cgo` entry
-      points (`jni_android.go`, `ne_ios.go`) for TUN ingestion are
-      pending; tracked in the per-platform READMEs.
-- [x] **Phase 5 (hardening half)** — statistical mimicry profiles
-      (browse / video / messaging / search) wired into the data path
-      via packet padding + inter-arrival jitter; multi-listen per
-      transport so a single config entry can bind several IPs/ports;
-      Go-native fuzz tests for the binary parsers (frame codec,
-      Reality ClientHello, share-link) plus a nightly `fuzz.yml`
-      workflow; an `AUDIT_PREP.md` checklist that scopes the
-      upcoming external review.
-- [x] **Phase 5.5 (auto-update + skeletons)** — `veil update`
-      subcommand: GitHub releases query, platform asset download,
-      SHA-256 checksum verification, atomic binary replace
-      (Unix rename / Windows aside-stage). MASQUE transport
-      skeleton + ADR-0003 documenting the design. Edge-backend
-      reference Deno Deploy worker (`deploy/edge/deno/`) +
-      ADR-0004 documenting the trust model and Fly.io variant
-      plan.
-- [x] **Phase 5.6 (auto-update + edge polish)** — Sigstore
-      cosign-keyless signature verification on auto-updates
-      (`veil update apply --cosign`), a Fly.io edge worker
-      (`deploy/edge/fly/`) functionally equivalent to the Deno
-      Deploy reference but suitable for operators who need the
-      regions / bandwidth / container debuggability Fly offers,
-      and a deeper ADR-0003 update with the concrete `masque-go`
-      v0.3 API findings + nested-QUIC architecture sketch.
-- [x] **Phase 5.7 (functional MASQUE)** — wired
-      `github.com/quic-go/masque-go` v0.3 into `transport/masquetr`
-      as a real listener + dialer pair. Server is an HTTP/3 endpoint
-      whose CONNECT-UDP handler forwards every datagram to a
-      configured loopback inner-QUIC listener; client composes
-      outer-QUIC + HTTP/3 + CONNECT-UDP + inner-QUIC in one Dial and
-      returns the inner stream. Outer `EnableDatagrams` plus a
-      1350-byte `InitialPacketSize` are required so the inner QUIC's
-      1200 MTU survives the proxy hop. End-to-end roundtrip test in
-      `roundtrip_test.go`.
-- [x] **Phase 6 (release machinery)** — tag-triggered cross-platform
-      `release.yml` workflow that builds the full asset matrix,
-      signs every artefact with cosign keyless via the workflow's
-      GitHub OIDC identity, generates per-binary SBOMs via syft,
-      and uploads everything to a GitHub Release. CHANGELOG in the
-      Keep a Changelog 1.1 format covering every shipped phase.
-      `docs/RELEASING.md` operator process, `docs/LAUNCH_CHECKLIST.md`
-      pre-GA verification checklist.
-- [ ] **Phase 6.6** — external security audit kickoff (depends on
-      funding); first tagged release end-to-end through the full
-      release pipeline.
-
-APIs, configuration formats, and the wire protocol are unstable and will
-change without notice until the v1.0 release.
-
----
-
-## Why Veil
-
-Existing tools fall into two categories: **easy but blockable**
-(WireGuard, OpenVPN, Outline / Shadowsocks) or **strong but hard to deploy**
-(XRay-core, Sing-box, hand-rolled XTLS-Reality setups).
-Veil targets the gap: an **easy-to-deploy, end-user-friendly product**
-that ships a state-of-the-art anti-censorship core.
-
-| Capability                             | Veil | Amnezia | Outline | XRay-core |
-|----------------------------------------|:----:|:-------:|:-------:|:---------:|
-| One-click GUI server install           |  🟡  |   ✅    |    ✅   |     ❌    |
-| Multi-transport adaptive runtime       |  ✅  |   ❌    |    ❌   |     🟡    |
-| Dynamic SNI pool per user              |  ✅  |   ❌    |    ❌   |     ❌    |
-| Decoy traffic engine                   |  ✅  |   ❌    |    ❌   |     ❌    |
-| uTLS browser fingerprint mimicry       |  ✅  |   ❌    |    ❌   |     ✅    |
-| Statistical traffic mimicry            |  🟡  |   ❌    |    ❌   |     ❌    |
-| Edge-function backend support          |  🟡  |   ❌    |    ❌   |     ❌    |
-| Zero phone-home / no central control   |  ✅  |   ✅    |    ❌   |     ✅    |
-| Stable C-API for third-party apps      |  🟡  |   ❌    |    ❌   |     🟡    |
-
-(✅ = supported, 🟡 = partial / via add-ons, ❌ = not supported.)
-
-### Performance
-
-On the same 4-core box, Veil's Reality transport vs Xray
-VLESS + REALITY + Vision ([details and caveats](docs/PERFORMANCE.md),
-reproducible with [`tools/bench`](tools/bench/README.md)):
-
-| Loopback                         | Veil          | Xray         |
-|----------------------------------|--------------:|-------------:|
-| Single-flow download             | **6.7 Gbit/s** | 2.6 Gbit/s  |
-| 8-flow download                  | **6.8 Gbit/s** | 3.3 Gbit/s  |
-| Single-flow upload               | **6.8 Gbit/s** | 6.1 Gbit/s  |
-| CPU per GiB moved (srv + cli)    | ≈ same        | ≈ same       |
-| New connection → first byte      | **0.44 ms**   | 2.27 ms      |
-| RSS, 500 idle conns (srv / cli)  | **50 / 40 MiB** | 79 / 83 MiB |
-
-The zero-allocation record path, group-commit write coalescing,
-hardware-negotiated AES-256-GCM, RTT-driven flow-control windows and
-lazily allocated buffers behind these numbers are described in
-[docs/PERFORMANCE.md](docs/PERFORMANCE.md).
-
----
-
-## Architecture overview
-
-```
-┌─ End-user devices ──────────────────────────┐
-│   Desktop (Tauri)   Mobile (RN)   CLI / SDK  │
-└──────────────────────┬───────────────────────┘
-                       │ Veil Wire Protocol (VWP/1)
-                       │ adaptive: QUIC | TLS-Reality | WSS | MASQUE
-                       ▼
-┌─ User-owned infrastructure ──────────────────┐
-│   VPS (systemd or Docker)                     │
-│        OR                                     │
-│   Edge function (Deno Deploy / Fly.io)        │
-└──────────────────────┬───────────────────────┘
-                       │
-                       ▼
-                  The Internet
-```
-
-For the full design, see the [PRD](PRD.md), the [protocol spec](docs/PROTOCOL.md),
-and the [threat model](docs/THREAT_MODEL.md).
-
----
-
-## Repository layout
-
-```
-core/         Single-binary Go core: server, client, admin, CLI, C-API
-installer/    Tauri GUI for one-click server deployment
-clients/      Desktop (Tauri) and mobile (React Native) end-user apps
-deploy/       Docker, Ansible, Terraform, edge-function recipes
-sdks/         Language bindings (Rust, Python, Node, Swift, Kotlin)
-docs/         Specifications, threat model, ADRs, install guides
-scripts/      Build, release, and helper scripts
-```
-
----
-
-## Getting started
-
-> Installation flows for non-technical users (GUI installer, mobile clients)
-> are not yet available. The instructions below are for developers building
-> from source during the pre-alpha phase.
+## 🚀 Quick start
 
 ### Prerequisites
 
@@ -385,34 +222,86 @@ curl --proxy socks5h://127.0.0.1:1080 https://example.com
 ```
 
 For real deployments mint `veil://` share links with `veil user add`
-and `veil user link` instead of hand-editing keys, and prefer the
+and `veil user show-config` (server with `user_db_path`) instead of hand-editing keys, and prefer the
 `reality` transport on TCP 443 — see [docs/INSTALL.md](docs/INSTALL.md).
 
 ### Run a server in Docker
 
-See [`deploy/docker/README.md`](deploy/docker/README.md).
+See [`deploy/docker/README.md`](deploy/docker/README.md) (single server) and
+[`deploy/docker/bridge.example.yaml`](deploy/docker/bridge.example.yaml) (bridge).
 
-(GUI installer, mobile clients, and signed releases land in Phases 3–5.)
+## 🆚 Compared with
 
----
+Existing tools fall into two camps: **easy but blockable** (WireGuard, OpenVPN,
+Outline / Shadowsocks) or **strong but hard to deploy** (Xray-core, sing-box, hand-rolled
+XTLS-Reality setups). Veil aims at the gap: an easy-to-run product with a state-of-the-art
+anti-censorship core.
 
-## Documentation
+| Capability                                  | Veil | Amnezia | Outline | Xray-core |
+|---------------------------------------------|:----:|:-------:|:-------:|:---------:|
+| One-click GUI server install                |  🟡  |   ✅    |   ✅    |    ❌     |
+| Multi-transport adaptive runtime            |  ✅  |   ❌    |   ❌    |    🟡     |
+| Reality-style probe splicing                |  ✅  |   ❌    |   ❌    |    ✅     |
+| Many flows over one connection (built in)   |  ✅  |   ❌    |   ❌    |    🟡     |
+| Native multiplexed bridges / cascades       |  ✅  |   ❌    |   ❌    |    🟡     |
+| uTLS browser fingerprint mimicry            |  ✅  |   ❌    |   ❌    |    ✅     |
+| Dynamic SNI pool · decoy traffic            |  ✅  |   ❌    |   ❌    |    ❌     |
+| Per-user quotas + admin web UI              |  ✅  |   🟡    |   🟡    |    ❌     |
+| Zero phone-home / no central control        |  ✅  |   ✅    |   ❌    |    ✅     |
+| Stable C API for third-party apps           |  🟡  |   ❌    |   ❌    |    🟡     |
 
-- [PRD](PRD.md) — product requirements, scope, roadmap
-- [docs/PROTOCOL.md](docs/PROTOCOL.md) — Veil Wire Protocol specification
-- [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — data-path design, benchmarks vs Xray, tuning knobs
-- [docs/BRIDGES.md](docs/BRIDGES.md) — bridges: multiplexed relay/tunnel nodes in front of exits (RU)
-- [docs/RUSSIA.md](docs/RUSSIA.md) — how Veil fares against Russian TSPU filtering, operator recipe, gaps (RU)
+<sub>✅ supported · 🟡 partial / via add-ons or manual configuration · ❌ not supported</sub>
+
+## ⚠️ Known limitations (pre-alpha)
+
+The [roadmap](docs/ROADMAP.md) tracks what's wired and what isn't. As of this revision, the rough shape:
+
+- ✅ **Server + CLI client + SDKs** are exercised end-to-end against a real VPS — three
+  transports (Reality / WSS / QUIC) plus the MASQUE roundtrip, multi-stream multiplex,
+  cosign-signed releases.
+- ⚠️ **Desktop GUI client** (Tauri 2) functions in SOCKS5 mode end-to-end. The system-wide
+  TUN mode is wired through Wintun but has not been exercised on a wide hardware matrix yet.
+- ⚠️ **Mobile clients** (React Native + iOS NEPacketTunnelProvider + Android VpnService)
+  are scaffolded with the platform-specific TUN code wired into libveil; bring-up against
+  Xcode / Android NDK builds is the operator's job until we ship signed binaries.
+- ⚠️ **Per-app split tunneling on Windows** is not a thing yet (would require a signed
+  kernel driver). The desktop instead supports CIDR-level split routing — game IPs / LAN
+  ranges that bypass the tunnel without kernel-mode work.
+- ❌ **External security audit** — pending. Funding-gated. Until then every cryptographic
+  claim is "the design says so", not "an independent auditor confirmed it".
+
+## 🗺 Project status
+
+**Pre-alpha, under active development.** Phases 0–6 (protocol, anti-DPI layer, self-host
+UX, installer, SDKs, release machinery) are done; the external audit is next. Phase by
+phase: [docs/ROADMAP.md](docs/ROADMAP.md) · changes: [CHANGELOG.md](CHANGELOG.md).
+APIs, configuration formats and the wire protocol may change until v1.0.
+
+## 🗂 Repository layout
+
+```
+core/         Single-binary Go core: server, client, admin, CLI, C API (libveil)
+clients/      Desktop (Tauri) and mobile (React Native + native tunnels) apps
+installer/    Tauri GUI for one-click server deployment
+deploy/       Docker, edge-function and package-manager recipes
+sdks/         Language bindings (Rust, Python, Node)
+tools/        Benchmarks, screenshot and README-art generators
+docs/         Protocol, threat model, ADRs, install / bridge / performance guides
+```
+
+## 📚 Documentation
+
 - [docs/INSTALL.md](docs/INSTALL.md) — end-to-end server + client bring-up
+- [docs/BRIDGES.md](docs/BRIDGES.md) — bridges: multiplexed tunnel / relay nodes in front of exits (RU)
+- [docs/RUSSIA.md](docs/RUSSIA.md) — how Veil fares against Russian TSPU filtering, operator recipe (RU)
+- [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — data-path design, benchmarks vs Xray, tuning
+- [docs/PROTOCOL.md](docs/PROTOCOL.md) — Veil Wire Protocol specification
 - [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) — adversaries, assets, mitigations
+- [docs/ROADMAP.md](docs/ROADMAP.md) · [PRD.md](PRD.md) — roadmap and product requirements
 - [docs/architecture/](docs/architecture/) — Architecture Decision Records
-- [SECURITY.md](SECURITY.md) — vulnerability reporting
-- [CONTRIBUTING.md](CONTRIBUTING.md) — how to contribute
-- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — community standards
+- [SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 
----
-
-## Funding
+## 💜 Funding
 
 Veil is sustained by donations. There is no commercial offering, no enterprise
 edition, and no paid features. If the project is useful to you, consider supporting
@@ -425,7 +314,7 @@ All financial flows will be public via OpenCollective.
 
 ---
 
-## License
+## 📄 License
 
 Veil is licensed under the [Apache License 2.0](LICENSE).
 
@@ -440,7 +329,7 @@ avoid user confusion.
 
 ---
 
-## Disclaimer
+## ⚖️ Disclaimer
 
 Veil is a tool. Like any tool, it can be used responsibly or irresponsibly.
 Users are solely responsible for compliance with the laws of their jurisdiction.

@@ -82,7 +82,7 @@ type UpstreamConfig struct {
 	// Name labels the upstream in logs and metrics.
 	Name string `yaml:"name"`
 	// Link is a veil:// share link for this bridge, minted on the exit
-	// with `veil user link` (embed the key with --client-key-b64).
+	// with `veil user show-config` (embed the key with --client-key-b64).
 	// Alternatively give the client fields inline (servers,
 	// server_static_key_b64, static_key_path / static_key_inline_b64).
 	Link string `yaml:"link"`

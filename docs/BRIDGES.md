@@ -78,13 +78,15 @@ L4-проброс открывает к выходу **одно TCP-соедин
 ### 1. На выходе: завести учётку для моста
 
 ```bash
-veil user add --name bridge-msk            # печатает приватный ключ моста
-veil user link --server-pubkey <ключ выхода> --server-addr exit.example:443 \
+veil user add --name bridge-msk            # печатает id и приватный ключ моста
+veil user show-config <id> --server-pubkey <ключ выхода> --server-addr exit.example:443 \
   --transport reality --sni www.example.com --fingerprint rotate \
-  --client-key-b64 <приватный ключ моста>  # → veil://…  (ссылка для моста)
+  --client-key-b64 <приватный ключ моста>  # → печатает YAML и veil://… (ссылка для моста)
 ```
 
-Выход должен быть этой (или более новой) версии: tunnel-потоки по
+(`veil user` работает с базой пользователей, `user_db_path`. Если выход
+использует только `authorized_keys`, добавьте туда публичный ключ моста и
+соберите ссылку вручную.) Выход должен быть этой (или более новой) версии: tunnel-потоки по
 умолчанию принимаются (`accept_tunnels: true`).
 
 ### 2. Мост: `server.yaml`
@@ -123,7 +125,7 @@ routing:
   ```bash
   # на выходе
   veil user add --name alice
-  veil user link --server-pubkey <ключ ВЫХОДА> --server-addr bridge.example:443 \
+  veil user show-config <id alice> --server-pubkey <ключ ВЫХОДА> --server-addr bridge.example:443 \
     --transport reality --sni your-domain.example --fingerprint rotate \
     --client-key-b64 <ключ alice>
   ```

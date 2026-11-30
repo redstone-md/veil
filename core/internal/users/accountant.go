@@ -52,7 +52,7 @@ func NewAccountant(store *Store, user *User, logger *slog.Logger) *Accountant {
 		userID:     user.ID,
 		used:       user.UsedBytesCurrentMonth,
 		logger:     logger,
-		flushEvery: 30 * time.Second,
+		flushEvery: 10 * time.Second,
 	}
 	if user.QuotaBytesPerMonth != nil {
 		a.quotaCap = *user.QuotaBytesPerMonth

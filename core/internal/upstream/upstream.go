@@ -80,7 +80,7 @@ type PoolConfig struct {
 	Name string
 	// Client is the exit's client configuration (servers, server key,
 	// the bridge's own static key) — typically decoded from a veil://
-	// link minted on the exit with `veil user link`.
+	// link minted on the exit with `veil user show-config`.
 	Client *config.ClientConfig
 	// Connections is the number of parallel sessions (default 2).
 	Connections int
