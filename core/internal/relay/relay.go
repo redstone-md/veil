@@ -25,7 +25,6 @@ package relay
 import (
 	"errors"
 	"io"
-	"net"
 	"sync"
 	"time"
 
@@ -49,7 +48,7 @@ type Counter func(n int) bool
 // the stream (STREAM_CLOSE) and vice versa (TCP FIN via CloseWrite);
 // any error tears both sides down so neither goroutine can linger on
 // a dead peer.
-func Pipe(st *session.Stream, c net.Conn, fromConn, toConn Counter) (sent, received int64) {
+func Pipe(st *session.Stream, c io.ReadWriteCloser, fromConn, toConn Counter) (sent, received int64) {
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -79,7 +78,7 @@ func Pipe(st *session.Stream, c net.Conn, fromConn, toConn Counter) (sent, recei
 
 // ConnToStream copies c into st until EOF. A nil error means c
 // reached a clean EOF.
-func ConnToStream(st *session.Stream, c net.Conn, count Counter) (int64, error) {
+func ConnToStream(st *session.Stream, c io.Reader, count Counter) (int64, error) {
 	var total int64
 	for {
 		buf, n, err := readPooled(c)
@@ -106,7 +105,7 @@ func ConnToStream(st *session.Stream, c net.Conn, count Counter) (int64, error) 
 	}
 }
 
-func closeWrite(c net.Conn) {
+func closeWrite(c io.Closer) {
 	if cw, ok := c.(interface{ CloseWrite() error }); ok {
 		_ = cw.CloseWrite()
 		return
@@ -116,8 +115,45 @@ func closeWrite(c net.Conn) {
 
 // readBlocking is the portable fallback: a pooled buffer held across
 // a normal blocking Read.
-func readBlocking(c net.Conn) ([]byte, int, error) {
+func readBlocking(c io.Reader) ([]byte, int, error) {
 	buf := bufpool.Get(readBufSize)
 	n, err := c.Read(buf)
 	return buf, n, err
+}
+
+// PipeStreams splices two Veil streams (a bridge in relay mode:
+// client stream ↔ upstream stream). Each direction hands received
+// record buffers straight to the other stream's write path; END_STREAM
+// is propagated as a half-close, an error tears both down. aToB counts
+// bytes moved from a to b.
+func PipeStreams(a, b *session.Stream, aToB, bToA Counter) (ab, ba int64) {
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		var err error
+		ba, err = b.CopyTo(a, bToA)
+		if err != nil {
+			abortStreams(a, b)
+			return
+		}
+		_ = a.Close()
+	}()
+	var err error
+	ab, err = a.CopyTo(b, aToB)
+	if err != nil {
+		abortStreams(a, b)
+	} else {
+		_ = b.Close()
+	}
+	wg.Wait()
+	return ab, ba
+}
+
+func abortStreams(ss ...*session.Stream) {
+	now := time.Now()
+	for _, s := range ss {
+		_ = s.Close()
+		_ = s.SetDeadline(now)
+	}
 }

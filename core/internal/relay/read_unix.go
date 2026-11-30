@@ -22,7 +22,7 @@ import (
 // the buffer back before returning false, which tells the runtime to
 // park the goroutine on the netpoller until the fd is readable and
 // then invoke the callback again. Read deadlines on c still apply.
-func readPooled(c net.Conn) ([]byte, int, error) {
+func readPooled(c io.Reader) ([]byte, int, error) {
 	sc, ok := c.(syscall.Conn)
 	if !ok {
 		return readBlocking(c)

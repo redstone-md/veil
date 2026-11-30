@@ -421,7 +421,36 @@ TLS-in-TLS fingerprint. Padding is part of the frame format (§4), so
 receivers of any release skip it. Padding does not count against
 flow-control credit.
 
-### 6.6 Record coalescing
+### 6.6 Tunnel streams (bridges)
+
+`StreamType = 0x03` (TUNNEL) carries a complete VWP/1 connection of
+another client — its Noise XK handshake and every record after it —
+as opaque bytes. A bridge opens a tunnel stream on one of its
+long-lived sessions to an exit for every client connection it
+forwards blind. The exit runs a Noise XK responder on the stream
+exactly as on a fresh transport connection: it authenticates the
+inner client against its own authorisation backend and serves the
+inner session normally. The bridge never sees the inner keys or
+targets.
+
+- The STREAM_OPEN target of a tunnel stream is the placeholder
+  `tunnel.veil.invalid:1`. A server predating this section treats it
+  as a TCP destination, fails to resolve the reserved `.invalid` TLD
+  and closes the stream, so bridges fail fast instead of connecting
+  anywhere.
+- A server MAY refuse tunnel streams (`accept_tunnels: false`) by
+  closing them.
+- Flow control, keep-alive and stall detection apply to the inner and
+  outer sessions independently.
+- On a Reality listener a bridge accepts the auth secret derived from
+  each exit's static key (§9.2.1) in addition to its own. The matching
+  secret tells it which exit the client pinned. The certificate it
+  forges is bound to that secret, so the client's binding check
+  passes.
+
+See [BRIDGES.md](BRIDGES.md) for deployment.
+
+### 6.7 Record coalescing
 
 Several AEAD records MAY be written to the transport in one write;
 the receiver parses the byte stream record by record (§4) and cannot

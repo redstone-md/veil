@@ -19,7 +19,18 @@ type StreamType uint8
 const (
 	StreamTypeReliable StreamType = 0x01
 	StreamTypeDatagram StreamType = 0x02
+	// StreamTypeTunnel carries a complete, still-encrypted VWP/1
+	// session of another client (bridge "tunnel" mode, PROTOCOL.md
+	// §6.7). The receiving server runs a Noise XK responder on the
+	// stream exactly as if it were a fresh transport connection.
+	StreamTypeTunnel StreamType = 0x03
 )
+
+// TunnelTarget is the placeholder STREAM_OPEN target of tunnel
+// streams. The ".invalid" TLD (RFC 6761) guarantees that a server
+// predating tunnel support, which would try to dial it as a TCP
+// destination, fails fast instead of connecting anywhere.
+var TunnelTarget = Address{Host: "tunnel.veil.invalid", Port: 1}
 
 // Address-type codes inside a STREAM_OPEN payload.
 const (

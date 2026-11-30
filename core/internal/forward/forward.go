@@ -14,7 +14,9 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/bufpool"
@@ -51,6 +53,15 @@ type Server struct {
 	logger     *slog.Logger
 	dialer     *net.Dialer
 	accountant Accountant
+	upstream   StreamOpener
+	direct     func(frame.Address) bool
+	tunnel     func(context.Context, *session.Stream)
+}
+
+// StreamOpener opens a stream on another Veil session — a bridge's
+// upstream group (see internal/upstream).
+type StreamOpener interface {
+	Open(ctx context.Context, target frame.Address, typ frame.StreamType) (*session.Stream, error)
 }
 
 // Options configures NewServer.
@@ -58,6 +69,24 @@ type Options struct {
 	Logger     *slog.Logger
 	Dialer     *net.Dialer
 	Accountant Accountant
+
+	// Upstream, when set, carries streams onward over a bridge's
+	// multiplexed upstream sessions instead of dialing the target
+	// from this host ("relay" bridge mode).
+	Upstream StreamOpener
+	// Direct, when set together with Upstream, selects targets that
+	// are dialed directly from this host anyway (e.g. domestic sites
+	// on a Russian bridge).
+	Direct func(frame.Address) bool
+	// Tunnel handles StreamTypeTunnel streams: a bridge forwarding a
+	// whole client session. nil rejects them.
+	Tunnel func(context.Context, *session.Stream)
+	// AllowPrivateTargets permits targets in loopback, private,
+	// link-local, CGNAT and other non-public ranges. Off by default:
+	// otherwise any authenticated client can reach services bound to
+	// the server's localhost or LAN (admin API, cloud metadata at
+	// 169.254.169.254, a bridge's internal endpoints).
+	AllowPrivateTargets bool
 }
 
 // NewServer constructs a forwarding server bound to sess. Pass a nil
@@ -69,11 +98,23 @@ func NewServer(sess *session.Session, opts Options) *Server {
 	if opts.Dialer == nil {
 		opts.Dialer = &net.Dialer{Timeout: DialTimeout}
 	}
+	d := opts.Dialer
+	if !opts.AllowPrivateTargets {
+		guarded := *d
+		// Checked on the resolved address of every connection attempt,
+		// so DNS names pointing at private space (rebinding) are
+		// caught too.
+		guarded.Control = denyNonPublic
+		d = &guarded
+	}
 	return &Server{
 		sess:       sess,
 		logger:     opts.Logger,
-		dialer:     opts.Dialer,
+		dialer:     d,
 		accountant: opts.Accountant,
+		upstream:   opts.Upstream,
+		direct:     opts.Direct,
+		tunnel:     opts.Tunnel,
 	}
 }
 
@@ -103,6 +144,20 @@ func (s *Server) handle(ctx context.Context, st *session.Stream) {
 		return
 	}
 
+	if st.Type() == frame.StreamTypeTunnel {
+		if s.tunnel == nil {
+			logger.Debug("tunnel stream rejected: tunnels disabled")
+			return
+		}
+		s.tunnel(ctx, st)
+		return
+	}
+
+	if s.upstream != nil && (s.direct == nil || !s.direct(st.Target())) {
+		s.viaUpstream(ctx, st, logger)
+		return
+	}
+
 	if st.Type() == frame.StreamTypeDatagram {
 		s.handleDatagram(ctx, st, logger)
 		return
@@ -110,7 +165,8 @@ func (s *Server) handle(ctx context.Context, st *session.Stream) {
 
 	upstream, err := s.dialer.DialContext(ctx, "tcp", target)
 	if err != nil {
-		logger.Warn("dial upstream failed", "err", err)
+		// Debug, not Warn: destinations are user browsing data.
+		logger.Debug("dial upstream failed", "err", err)
 		return
 	}
 	defer upstream.Close()
@@ -120,6 +176,19 @@ func (s *Server) handle(ctx context.Context, st *session.Stream) {
 	relay.Pipe(st, upstream, counter(s.accountant, "rx"), counter(s.accountant, "tx"))
 }
 
+// viaUpstream carries a stream (reliable or datagram — the bytes are
+// relayed verbatim) onward over the bridge's upstream sessions.
+func (s *Server) viaUpstream(ctx context.Context, st *session.Stream, logger *slog.Logger) {
+	up, err := s.upstream.Open(ctx, st.Target(), st.Type())
+	if err != nil {
+		logger.Warn("upstream open failed", "err", err)
+		return
+	}
+	defer up.Close()
+	// client → exit is "tx", exit → client is "rx".
+	relay.PipeStreams(st, up, counter(s.accountant, "tx"), counter(s.accountant, "rx"))
+}
+
 // handleDatagram services a Datagram (UDP-relay) stream. Reads len-
 // prefixed records from the stream and forwards each as a UDP packet
 // to st.Target(); reads UDP responses from the same socket and sends
@@ -127,14 +196,14 @@ func (s *Server) handle(ctx context.Context, st *session.Stream) {
 // closes or after UDPIdleTimeout of inactivity.
 func (s *Server) handleDatagram(ctx context.Context, st *session.Stream, logger *slog.Logger) {
 	target := st.Target().String()
-	udpAddr, err := net.ResolveUDPAddr("udp", target)
+	nc, err := s.dialer.DialContext(ctx, "udp", target)
 	if err != nil {
-		logger.Warn("udp resolve failed", "err", err)
+		logger.Debug("udp dial failed", "err", err)
 		return
 	}
-	conn, err := net.DialUDP("udp", nil, udpAddr)
-	if err != nil {
-		logger.Warn("udp dial failed", "err", err)
+	conn, ok := nc.(*net.UDPConn)
+	if !ok {
+		_ = nc.Close()
 		return
 	}
 	defer func() { _ = conn.Close() }()
@@ -223,4 +292,34 @@ func counter(acc Accountant, dir string) relay.Counter {
 		acc.Add(dir, n)
 		return true
 	}
+}
+
+// errNonPublic is returned for targets in non-public address space.
+var errNonPublic = errors.New("forward: target address is not public (allow_private_targets is off)")
+
+// denyNonPublic is a net.Dialer Control hook rejecting connections to
+// loopback, private, link-local, CGNAT, multicast and unspecified
+// addresses.
+func denyNonPublic(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return err
+	}
+	if !IsPublic(ip) {
+		return errNonPublic
+	}
+	return nil
+}
+
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+// IsPublic reports whether ip is a globally routable unicast address.
+func IsPublic(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsValid() && ip.IsGlobalUnicast() && !ip.IsPrivate() &&
+		!ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !cgnat.Contains(ip)
 }

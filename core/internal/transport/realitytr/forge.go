@@ -185,30 +185,44 @@ var subdomainLabels = []string{
 	"media", "video", "assets", "s", "app", "id", "pay", "status",
 }
 
-// forgedCert holds the certificate currently served to authenticated
-// clients; it is swapped atomically when a target probe completes.
+// forgedCert holds the certificates served to authenticated clients,
+// one per accepted auth secret (the certificate serial is bound to the
+// secret the client authenticated with), swapped atomically when a
+// target probe completes.
 type forgedCert struct {
-	cur atomic.Pointer[tls.Certificate]
-	h2  atomic.Bool
+	secrets [][]byte
+	certs   []atomic.Pointer[tls.Certificate]
 }
 
-// forgedTLSConfig returns the server config for authenticated
-// clients: TLS 1.3 only (in 1.2 the certificate would travel in clear
-// text) and ALPN h2 / http/1.1 like a real web server.
-func (f *forgedCert) tlsConfig() *tls.Config {
+func newForgedCert(sni string, secrets [][]byte) (*forgedCert, error) {
+	f := &forgedCert{secrets: secrets, certs: make([]atomic.Pointer[tls.Certificate], len(secrets))}
+	for i, sec := range secrets {
+		c, err := forgeCertificate(sni, &defaultProfile, sec)
+		if err != nil {
+			return nil, err
+		}
+		f.certs[i].Store(&c)
+	}
+	return f, nil
+}
+
+// tlsConfig returns the server config for clients that authenticated
+// with secret i: TLS 1.3 only (in 1.2 the certificate would travel in
+// clear text) and ALPN h2 / http/1.1 like a real web server.
+func (f *forgedCert) tlsConfig(i int) *tls.Config {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS13,
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-			return f.cur.Load(), nil
+			return f.certs[i].Load(), nil
 		},
 		NextProtos: []string{"h2", "http/1.1"},
 	}
 }
 
-// matchTarget probes the target and re-forges the certificate in its
+// matchTarget probes the target and re-forges the certificates in its
 // shape. Runs in the background so a slow or unreachable target never
 // delays startup; until it finishes the default profile is served.
-func (f *forgedCert) matchTarget(addr, sni string, secret []byte, logf func(msg string, args ...any)) {
+func (f *forgedCert) matchTarget(addr, sni string, logf func(msg string, args ...any)) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	p, err := probeTarget(ctx, addr, sni)
@@ -217,13 +231,14 @@ func (f *forgedCert) matchTarget(addr, sni string, secret []byte, logf func(msg 
 			"target", addr, "err", err)
 		return
 	}
-	cert, err := forgeCertificate(sni, p, secret)
-	if err != nil {
-		logf("reality: forge certificate failed", "err", err)
-		return
+	for i, sec := range f.secrets {
+		cert, err := forgeCertificate(sni, p, sec)
+		if err != nil {
+			logf("reality: forge certificate failed", "err", err)
+			return
+		}
+		f.certs[i].Store(&cert)
 	}
-	f.cur.Store(&cert)
-	f.h2.Store(p.h2)
 	logf("reality: certificate matched to target",
 		"target", addr, "key", p.keyAlg.String(), "chain_bytes", p.chainDER, "certs", p.certs)
 }

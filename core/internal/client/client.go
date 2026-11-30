@@ -188,23 +188,9 @@ func (c *Client) Run(ctx context.Context) error {
 		socksAddr = "127.0.0.1:1080"
 	}
 
-	var staticKP *crypto.Keypair
-	if c.cfg.StaticKeyInlineB64 != "" {
-		priv, derr := base64.StdEncoding.DecodeString(c.cfg.StaticKeyInlineB64)
-		if derr != nil {
-			return c.fail("decode inline static key", derr)
-		}
-		kp, derr := crypto.KeypairFromPrivate(priv)
-		if derr != nil {
-			return c.fail("inline static key", derr)
-		}
-		staticKP = kp
-	} else {
-		kp, lerr := crypto.LoadOrCreateKeypair(c.cfg.StaticKeyPath)
-		if lerr != nil {
-			return c.fail("load static key", lerr)
-		}
-		staticKP = kp
+	staticKP, err := LoadStaticKey(c.cfg)
+	if err != nil {
+		return c.fail("static key", err)
 	}
 	c.logger.Info("client static key ready",
 		"public_key_b64", crypto.EncodePublicKey(staticKP.Public),
@@ -215,13 +201,9 @@ func (c *Client) Run(ctx context.Context) error {
 		return c.fail("server static key", err)
 	}
 
-	fb := transport.NewFallback(c.logger)
-	for i, s := range c.cfg.Servers {
-		d, err := buildDialer(s, serverPub)
-		if err != nil {
-			return c.fail(fmt.Sprintf("client.servers[%d]", i), err)
-		}
-		fb.Add(string(s.Type), s.Addr, d)
+	fb, err := BuildFallback(c.cfg, serverPub, c.logger)
+	if err != nil {
+		return c.fail("transports", err)
 	}
 
 	// Bind the SOCKS5 listener ONCE, outside the reconnect loop, so
@@ -578,6 +560,33 @@ func (c *Client) startDecoy(ctx context.Context, userKey []byte) {
 			c.logger.Warn("decoy engine stopped", "err", err)
 		}
 	}()
+}
+
+// LoadStaticKey returns the client's Noise static keypair from the
+// inline key or the key file (created on first use).
+func LoadStaticKey(cfg *config.ClientConfig) (*crypto.Keypair, error) {
+	if cfg.StaticKeyInlineB64 != "" {
+		priv, err := base64.StdEncoding.DecodeString(cfg.StaticKeyInlineB64)
+		if err != nil {
+			return nil, fmt.Errorf("decode inline static key: %w", err)
+		}
+		return crypto.KeypairFromPrivate(priv)
+	}
+	return crypto.LoadOrCreateKeypair(cfg.StaticKeyPath)
+}
+
+// BuildFallback assembles the racing multi-transport dialer for every
+// server entry of cfg. Shared by the client and by bridge upstreams.
+func BuildFallback(cfg *config.ClientConfig, serverPub []byte, logger *slog.Logger) (*transport.FallbackDialer, error) {
+	fb := transport.NewFallback(logger)
+	for i, s := range cfg.Servers {
+		d, err := buildDialer(s, serverPub)
+		if err != nil {
+			return nil, fmt.Errorf("servers[%d]: %w", i, err)
+		}
+		fb.Add(string(s.Type), s.Addr, d)
+	}
+	return fb, nil
 }
 
 func buildDialer(s config.ClientServer, serverStaticPub []byte) (transport.Dialer, error) {

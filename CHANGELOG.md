@@ -17,6 +17,29 @@ releases are appended below it as `## [vMAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Bridges — see [docs/BRIDGES.md](docs/BRIDGES.md)
+
+- **Native bridges with multiplexed upstreams.** A server with
+  `upstreams` keeps `connections` (default 2) long-lived sessions to
+  each exit and carries every user flow as a stream inside them —
+  30 users cost 2 bridge→exit TCP connections instead of 30 with an
+  L4 forwarder (nginx stream / socat / DNAT).
+- **tunnel mode** (blind bridge): whole client sessions are forwarded
+  still encrypted end to end as TUNNEL streams (new stream type 0x03);
+  the exit authenticates users, and the bridge sees neither keys nor
+  destinations. On Reality the bridge tells clients of different exits
+  (and its own local clients) apart by their auth secret.
+- **relay mode** (terminating bridge): flows go on to the exit, with
+  `routing.direct_domains` / `direct_cidrs` (incl. `preset:ru`) dialed
+  straight from the bridge.
+- Strategies `least-rtt` (default), `failover` and `round-robin` across
+  exits; per-session reconnect with backoff and stall detection;
+  failover of new flows to surviving sessions or exits.
+- Security: servers no longer let clients reach loopback, private,
+  link-local (cloud metadata) or CGNAT addresses — checked after DNS
+  resolution (`allow_private_targets: true` restores the old
+  behaviour). Target addresses are no longer logged at WARN.
+
 ### Anti-detection (TSPU, Russia) — see [docs/RUSSIA.md](docs/RUSSIA.md)
 
 - **Reality certificate shaping:** the certificate shown to

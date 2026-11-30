@@ -7,6 +7,6 @@
 
 package relay
 
-import "net"
+import "io"
 
-func readPooled(c net.Conn) ([]byte, int, error) { return readBlocking(c) }
+func readPooled(c io.Reader) ([]byte, int, error) { return readBlocking(c) }
