@@ -4,9 +4,6 @@
 <meta charset="utf-8">
 <title>Veil Admin</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
   :root {
     color-scheme: dark;
@@ -29,8 +26,8 @@
     --warnSoft:  rgba(245,194,107,0.18);
     --err:       #FF6B6B;
     --errSoft:   rgba(255,107,107,0.14);
-    --fontSans:  "Inter Tight", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-    --fontMono:  "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    --fontSans:  -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, sans-serif;
+    --fontMono:  ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
@@ -405,20 +402,44 @@
   <div class="main" id="main"></div>
 </div>
 
-<div class="overlay" id="overlay" onclick="if(event.target===this)closeModal()"></div>
+<div class="overlay" id="overlay"></div>
 <div id="toast"></div>
 
-<script type="importmap">
-{
-  "imports": {
-    "zustand/vanilla":           "https://esm.sh/zustand@5.0.0/vanilla",
-    "@tanstack/query-core":      "https://esm.sh/@tanstack/query-core@5.59.0"
+<script type="module">
+// No third-party code: the admin page holds credentials and can
+// create users, so it loads nothing from outside its own origin
+// (enforced by the server's Content-Security-Policy). These two
+// helpers replace the zustand / TanStack Query subset we used.
+function zCreate(init) {
+  let state = init();
+  const subs = new Set();
+  return {
+    getState: () => state,
+    setState(patch) {
+      const prev = state;
+      state = { ...state, ...(typeof patch === 'function' ? patch(state) : patch) };
+      subs.forEach(fn => fn(state, prev));
+    },
+    subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
+  };
+}
+class QueryClient {
+  constructor(opts) { this.staleTime = opts?.defaultOptions?.queries?.staleTime ?? 0; this.cache = new Map(); }
+  async fetchQuery({ queryKey, queryFn, staleTime }) {
+    const key = JSON.stringify(queryKey);
+    const hit = this.cache.get(key);
+    const ttl = staleTime ?? this.staleTime;
+    if (hit && Date.now() - hit.at < ttl) return hit.data;
+    const data = await queryFn();
+    this.cache.set(key, { data, at: Date.now() });
+    return data;
+  }
+  invalidateQueries({ queryKey } = {}) {
+    const prefix = queryKey ? JSON.stringify(queryKey).slice(0, -1) : '';
+    for (const k of [...this.cache.keys()]) if (k.startsWith(prefix)) this.cache.delete(k);
+    return Promise.resolve();
   }
 }
-</script>
-<script type="module">
-import { createStore as zCreate } from "zustand/vanilla";
-import { QueryClient }            from "@tanstack/query-core";
 
 //──────────────────────────────────────────────────────────────
 // Zustand store + TanStack QueryClient
@@ -556,7 +577,10 @@ let AUTH = null; // "Basic ..."
 let USERNAME = '';
 
 async function api(path, opts = {}) {
-  const headers = Object.assign({}, opts.headers || {});
+  // X-Veil-Admin: a custom header no cross-site form or image can
+  // send, so the server can reject CSRF outright.
+  const headers = Object.assign({ 'X-Veil-Admin': '1' }, opts.headers || {});
+  if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
   if (AUTH) headers.Authorization = AUTH;
   const r = await fetch(path, Object.assign({}, opts, { headers }));
   if (!r.ok) {
@@ -596,6 +620,9 @@ function toast(msg, kind) {
 //──────────────────────────────────────────────────────────────
 function initLogin() {
   document.getElementById('loginMark').appendChild(veilMark(18));
+  document.getElementById('overlay').addEventListener('click', ev => {
+    if (ev.target === ev.currentTarget) closeModal();
+  });
   const saved = sessionStorage.getItem('veil.auth');
   const savedU = sessionStorage.getItem('veil.user');
   if (saved && savedU) {
@@ -607,9 +634,20 @@ function initLogin() {
     ev.preventDefault();
     const u = document.getElementById('u').value;
     const p = document.getElementById('p').value;
-    AUTH = 'Basic ' + btoa(u + ':' + p);
-    USERNAME = u;
     document.getElementById('loginErr').textContent = '';
+    // Exchange the password for a short-lived session token; the
+    // password itself is never stored in the browser.
+    try {
+      AUTH = 'Basic ' + btoa(unescape(encodeURIComponent(u + ':' + p)));
+      const r = await api('/api/login', { method: 'POST', body: '{}' });
+      AUTH = 'Bearer ' + r.token;
+      USERNAME = u;
+      document.getElementById('p').value = '';
+    } catch (e) {
+      AUTH = null;
+      document.getElementById('loginErr').textContent = e.message;
+      return;
+    }
     await tryEnter();
   });
 }
@@ -629,7 +667,8 @@ async function tryEnter() {
   }
 }
 
-function logout() {
+async function logout() {
+  try { await api('/api/logout', { method: 'POST', body: '{}' }); } catch {}
   sessionStorage.clear();
   location.reload();
 }

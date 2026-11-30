@@ -134,7 +134,11 @@ fn basic(c: &ServerCreds) -> String {
 }
 
 fn client() -> Result<reqwest::Client> {
+    // The admin API rejects requests without X-Veil-Admin (CSRF guard).
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert("X-Veil-Admin", reqwest::header::HeaderValue::from_static("1"));
     reqwest::Client::builder()
+        .default_headers(headers)
         // Self-signed certs are common during the first month of a
         // deployment; trust the operator's stated host.
         .danger_accept_invalid_certs(true)

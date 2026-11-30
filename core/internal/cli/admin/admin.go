@@ -59,6 +59,10 @@ func serveCmd() *cli.Command {
 				Usage: "host:port to bind",
 				Value: "127.0.0.1:8443",
 			},
+			&cli.StringSliceFlag{
+				Name:  "allowed-host",
+				Usage: "Extra Host name the admin UI may be reached under (repeatable). IP literals and localhost are always allowed; other names are refused to stop DNS rebinding.",
+			},
 			&cli.StringFlag{
 				Name:  "server-config",
 				Usage: "Path to the running veil server's YAML config. When set, /api/server-info exposes the server's static pubkey + transport list so installers / GUI clients can assemble share-links without operator copy-paste.",
@@ -89,9 +93,10 @@ func serveCmd() *cli.Command {
 			}
 
 			srv, err := admin.New(admin.Config{
-				Addr:       cmd.String("addr"),
-				Store:      s,
-				ServerInfo: info,
+				Addr:         cmd.String("addr"),
+				Store:        s,
+				ServerInfo:   info,
+				AllowedHosts: cmd.StringSlice("allowed-host"),
 			})
 			if err != nil {
 				return err

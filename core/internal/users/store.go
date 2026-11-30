@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -67,12 +68,26 @@ type Store struct {
 	// guard so multiple sessions don't trip over each other.
 	accumMu sync.Mutex
 	accum   map[string]int64
+
+	// Shared per-user accountants (see AcquireAccountant).
+	accMu sync.Mutex
+	accs  map[string]*sharedAcc
 }
 
 // Open opens (or creates) a SQLite-backed user store at path. The
 // schema is migrated to the latest version automatically.
 func Open(path string) (*Store, error) {
-	db, err := sql.Open("sqlite", path)
+	// The database holds admin password hashes and every user's key:
+	// create it owner-only. SQLite gives the -wal / -shm side files
+	// the main file's permissions.
+	if f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600); err == nil {
+		_ = f.Close()
+		_ = os.Chmod(path, 0o600)
+	}
+	// busy_timeout: concurrent writers (per-session flushes, the admin
+	// API, the CLI) wait for the lock instead of failing with
+	// SQLITE_BUSY and dropping usage counts.
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, fmt.Errorf("users: open db: %w", err)
 	}
@@ -273,14 +288,18 @@ func (s *Store) FlushAccumulator(ctx context.Context) (int64, error) {
 	if len(pending) == 0 {
 		return 0, nil
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		// Restore accum so we don't lose counts.
+	// On any failure the counts go back into the accumulator, so a
+	// transient error delays accounting instead of losing it.
+	restore := func() {
 		s.accumMu.Lock()
 		for k, v := range pending {
 			s.accum[k] += v
 		}
 		s.accumMu.Unlock()
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		restore()
 		return 0, fmt.Errorf("users: flush begin: %w", err)
 	}
 	stmt, err := tx.PrepareContext(ctx, `
@@ -290,6 +309,7 @@ SET used_bytes_current_month = used_bytes_current_month + ?,
 WHERE id = ?`)
 	if err != nil {
 		_ = tx.Rollback()
+		restore()
 		return 0, fmt.Errorf("users: flush prepare: %w", err)
 	}
 	defer stmt.Close()
@@ -298,11 +318,13 @@ WHERE id = ?`)
 	for id, n := range pending {
 		if _, err := stmt.ExecContext(ctx, n, now, id); err != nil {
 			_ = tx.Rollback()
+			restore()
 			return 0, fmt.Errorf("users: flush update %s: %w", id, err)
 		}
 		total += n
 	}
 	if err := tx.Commit(); err != nil {
+		restore()
 		return 0, fmt.Errorf("users: flush commit: %w", err)
 	}
 	return total, nil
@@ -310,19 +332,37 @@ WHERE id = ?`)
 
 // ResetMonthlyQuotas zeroes used_bytes_current_month for every user
 // whose quota_period_start is older than 30 days, advancing the
-// period start forward.
-func (s *Store) ResetMonthlyQuotas(ctx context.Context) error {
+// period start forward, and re-activates users that were suspended
+// only for exceeding last period's quota. Returns the IDs reset.
+// `veil serve` runs it periodically.
+func (s *Store) ResetMonthlyQuotas(ctx context.Context) ([]string, error) {
 	cutoff := time.Now().Add(-30 * 24 * time.Hour).Unix()
 	now := time.Now().Unix()
-	_, err := s.db.ExecContext(ctx, `
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM users WHERE quota_period_start <= ?`, cutoff)
+	if err != nil {
+		return nil, fmt.Errorf("users: reset quotas: %w", err)
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	_ = rows.Close()
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	_, err = s.db.ExecContext(ctx, `
 UPDATE users
 SET used_bytes_current_month = 0,
-    quota_period_start = ?
-WHERE quota_period_start <= ?`, now, cutoff)
+    quota_period_start = ?,
+    status = CASE WHEN status = ? THEN ? ELSE status END
+WHERE quota_period_start <= ?`, now, string(StatusQuotaExceeded), string(StatusActive), cutoff)
 	if err != nil {
-		return fmt.Errorf("users: reset quotas: %w", err)
+		return nil, fmt.Errorf("users: reset quotas: %w", err)
 	}
-	return nil
+	return ids, nil
 }
 
 // CountActive returns the number of users with status = active.
@@ -364,12 +404,20 @@ func (s *Store) VerifyAdminPassword(ctx context.Context, username, password stri
 		`SELECT password_hash FROM admin_users WHERE username = ?`, username)
 	if err := row.Scan(&hash); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			// Burn the same bcrypt time as a real check so response
+			// timing does not reveal which usernames exist.
+			_ = bcrypt.CompareHashAndPassword(dummyHash(), []byte(password))
 			return ErrNotFound
 		}
 		return fmt.Errorf("users: lookup admin: %w", err)
 	}
 	return bcrypt.CompareHashAndPassword(hash, []byte(password))
 }
+
+var dummyHash = sync.OnceValue(func() []byte {
+	h, _ := bcrypt.GenerateFromPassword([]byte("veil-timing-equaliser"), bcrypt.DefaultCost)
+	return h
+})
 
 // CountAdmins returns how many admin logins exist.
 func (s *Store) CountAdmins(ctx context.Context) (int, error) {

@@ -11,7 +11,6 @@ package admin
 
 import (
 	"context"
-	"crypto/subtle"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
@@ -34,11 +33,14 @@ var indexHTML []byte
 
 // Server is the embedded admin HTTP service.
 type Server struct {
-	store      *users.Store
-	logger     *slog.Logger
-	addr       string
-	srv        *http.Server
-	serverInfo *ServerInfo
+	store        *users.Store
+	logger       *slog.Logger
+	addr         string
+	srv          *http.Server
+	serverInfo   *ServerInfo
+	sessions     sessionStore
+	limiter      *loginLimiter
+	allowedHosts map[string]bool
 }
 
 // Config parameterises a Server.
@@ -57,6 +59,12 @@ type Config struct {
 	// installer / GUI consumers can compose share-links without
 	// asking the operator to type or copy these values by hand.
 	ServerInfo *ServerInfo
+
+	// AllowedHosts are extra Host-header names (besides IP literals
+	// and localhost) the admin UI may be reached under, e.g. a name
+	// used through a reverse proxy. Everything else is rejected as a
+	// possible DNS-rebinding attempt.
+	AllowedHosts []string
 }
 
 // ServerInfo describes a running Veil server enough for clients to
@@ -87,17 +95,24 @@ func New(cfg Config) (*Server, error) {
 	}
 
 	host, _, _ := net.SplitHostPort(cfg.Addr)
-	if host == "0.0.0.0" || host == "::" || host == "" {
-		cfg.Logger.Warn("admin endpoint bound to public interface",
+	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		// Plain HTTP: credentials and freshly generated private keys
+		// would cross the network unencrypted.
+		cfg.Logger.Warn("admin endpoint bound to a non-loopback address over plain HTTP",
 			"addr", cfg.Addr,
-			"hint", "bind to 127.0.0.1 and expose via SSH local forward")
+			"hint", "bind to 127.0.0.1 and reach it through an SSH local forward")
 	}
 
 	s := &Server{
-		store:      cfg.Store,
-		logger:     cfg.Logger,
-		addr:       cfg.Addr,
-		serverInfo: cfg.ServerInfo,
+		store:        cfg.Store,
+		logger:       cfg.Logger,
+		addr:         cfg.Addr,
+		serverInfo:   cfg.ServerInfo,
+		limiter:      newLoginLimiter(),
+		allowedHosts: map[string]bool{},
+	}
+	for _, h := range cfg.AllowedHosts {
+		s.allowedHosts[strings.ToLower(h)] = true
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleIndex)
@@ -106,10 +121,15 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("/api/users/", s.requireAuth(s.handleUserOne))
 	mux.HandleFunc("/api/version", s.handleVersion)
 	mux.HandleFunc("/api/server-info", s.requireAuth(s.handleServerInfo))
+	mux.HandleFunc("/api/login", s.handleLogin)
+	mux.HandleFunc("/api/logout", s.requireAuth(s.handleLogout))
 	s.srv = &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           mux,
+		Handler:           securityHeaders(s.guard(mux)),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		MaxHeaderBytes:    16 << 10,
 	}
 	return s, nil
 }
@@ -129,30 +149,111 @@ func (s *Server) Run(ctx context.Context) error {
 	return nil
 }
 
-// requireAuth wraps a handler with HTTP Basic auth backed by the
-// admin_users table.
+// guard rejects requests that arrive under a foreign Host name (DNS
+// rebinding) and, for the API, requests without the X-Veil-Admin
+// header: browsers only send custom headers on same-origin requests
+// (there is no CORS), so this stops cross-site request forgery even
+// when the browser holds credentials.
+func (s *Server) guard(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !hostAllowed(r, s.allowedHosts) {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/version" {
+			if r.Header.Get("X-Veil-Admin") != "1" {
+				http.Error(w, "missing X-Veil-Admin header", http.StatusForbidden)
+				return
+			}
+			if r.Method != http.MethodGet && r.Method != http.MethodDelete &&
+				!strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+				http.Error(w, "content-type must be application/json", http.StatusUnsupportedMediaType)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// requireAuth accepts a session token (Authorization: Bearer, from
+// /api/login) or HTTP Basic credentials (scripts / curl). Password
+// checks go through the brute-force limiter.
 func (s *Server) requireAuth(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		user, pass, ok := r.BasicAuth()
-		if !ok {
+		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+			if s.sessions.valid(tok) {
+				h(w, r)
+				return
+			}
 			s.respondAuth(w)
 			return
 		}
-		if err := s.store.VerifyAdminPassword(r.Context(), user, pass); err != nil {
-			// constant-time-ish: same delay regardless of which
-			// failure happened, mostly to discourage username
-			// enumeration via timing.
-			time.Sleep(100 * time.Millisecond)
-			_ = subtle.ConstantTimeCompare([]byte(user), []byte("x"))
-			s.respondAuth(w)
-			return
+		if _, ok := s.checkPassword(w, r); ok {
+			h(w, r)
 		}
-		h(w, r)
 	}
 }
 
+// checkPassword verifies HTTP Basic credentials under the limiter and
+// writes the error response itself on failure.
+func (s *Server) checkPassword(w http.ResponseWriter, r *http.Request) (string, bool) {
+	user, pass, ok := r.BasicAuth()
+	if !ok {
+		s.respondAuth(w)
+		return "", false
+	}
+	ip := clientIP(r)
+	if !s.limiter.allow(ip) {
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, "too many failed logins; try again later", http.StatusTooManyRequests)
+		return "", false
+	}
+	select {
+	case s.limiter.sem <- struct{}{}:
+	case <-r.Context().Done():
+		return "", false
+	}
+	err := s.store.VerifyAdminPassword(r.Context(), user, pass)
+	<-s.limiter.sem
+	if err != nil {
+		s.limiter.failed(ip)
+		s.logger.Warn("admin login failed", "remote", ip)
+		s.respondAuth(w)
+		return "", false
+	}
+	s.limiter.succeeded(ip)
+	return user, true
+}
+
+// handleLogin exchanges Basic credentials for a session token, so the
+// web UI never keeps the password.
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	user, ok := s.checkPassword(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token":      s.sessions.issue(user),
+		"expires_in": int(sessionTTL.Seconds()),
+	})
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		s.sessions.revoke(tok)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// respondAuth answers 401 without a WWW-Authenticate challenge: the
+// browser must never cache Basic credentials for this origin (that is
+// what made cross-site requests carry them).
 func (s *Server) respondAuth(w http.ResponseWriter) {
-	w.Header().Set("WWW-Authenticate", `Basic realm="Veil Admin"`)
 	http.Error(w, "Unauthorized", http.StatusUnauthorized)
 }
 
@@ -232,8 +333,12 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad json: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		if body.Name == "" {
-			http.Error(w, "name is required", http.StatusBadRequest)
+		if body.Name == "" || len(body.Name) > 128 {
+			http.Error(w, "name is required (max 128 chars)", http.StatusBadRequest)
+			return
+		}
+		if body.PubkeyB64 != "" && !validPubkey(body.PubkeyB64) {
+			http.Error(w, "pubkey_b64 must be a base64 X25519 public key (32 bytes)", http.StatusBadRequest)
 			return
 		}
 		// When the caller does not bring its own keypair, generate
@@ -306,8 +411,8 @@ func (s *Server) handleUserOne(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad json", http.StatusBadRequest)
 			return
 		}
-		if body.PubkeyB64 == "" {
-			http.Error(w, "pubkey_b64 required", http.StatusBadRequest)
+		if !validPubkey(body.PubkeyB64) {
+			http.Error(w, "pubkey_b64 must be a base64 X25519 public key (32 bytes)", http.StatusBadRequest)
 			return
 		}
 		if err := s.store.RegenKey(r.Context(), id, body.PubkeyB64); err != nil {
@@ -333,6 +438,12 @@ func (s *Server) handleUserPatch(w http.ResponseWriter, r *http.Request, id stri
 		return
 	}
 	if body.Status != nil {
+		switch users.Status(*body.Status) {
+		case users.StatusActive, users.StatusRevoked, users.StatusExpired, users.StatusQuotaExceeded:
+		default:
+			http.Error(w, "unknown status", http.StatusBadRequest)
+			return
+		}
 		if err := s.store.SetStatus(r.Context(), id, users.Status(*body.Status)); err != nil {
 			s.respondNotFoundOrErr(w, err)
 			return
@@ -344,6 +455,10 @@ func (s *Server) handleUserPatch(w http.ResponseWriter, r *http.Request, id stri
 			return
 		}
 	} else if body.QuotaBytesPerMonth != nil {
+		if *body.QuotaBytesPerMonth < 0 {
+			http.Error(w, "quota must be >= 0 (0 = unlimited)", http.StatusBadRequest)
+			return
+		}
 		if err := s.store.SetQuota(r.Context(), id, body.QuotaBytesPerMonth); err != nil {
 			s.respondNotFoundOrErr(w, err)
 			return
@@ -436,3 +551,8 @@ func mapUsers(in []*users.User) []userView {
 
 // _ keeps strconv referenced even if removed from later code paths.
 var _ = strconv.Itoa
+
+func validPubkey(b64 string) bool {
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	return err == nil && len(raw) == 32
+}

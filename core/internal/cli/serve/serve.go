@@ -78,6 +78,7 @@ func run(ctx context.Context, cfgPath string) error {
 	}
 	if store != nil {
 		defer store.Close()
+		go maintainUsers(ctx, store)
 	}
 
 	acmeMgr, err := buildACME(cfg)
@@ -319,12 +320,23 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 	var acc *users.Accountant
 	if store != nil && res.UserID != "" {
 		u, err := store.GetUser(ctx, res.UserID)
-		if err == nil {
-			acc = users.NewAccountant(store, u, logger)
-			if acc.QuotaExceeded() {
-				logger.Warn("session refused: user already over quota")
-				return
-			}
+		if err != nil {
+			// Fail closed: without the user row there is no quota
+			// accounting, so don't serve the session at all.
+			logger.Warn("session refused: user lookup failed", "err", err)
+			return
+		}
+		// One accountant per user across all of their sessions, so
+		// parallel sessions share (and cannot multiply) the quota.
+		acc = store.AcquireAccountant(u, logger)
+		defer func() {
+			flushCtx, fcancel := context.WithTimeout(context.Background(), 5*time.Second)
+			acc.Release(flushCtx)
+			fcancel()
+		}()
+		if acc.QuotaExceeded() {
+			logger.Warn("session refused: user already over quota")
+			return
 		}
 	}
 
@@ -359,7 +371,29 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 	fwdErr := make(chan error, 1)
 	go func() { fwdErr <- fwd.Run(connCtx) }()
 
+	// Authorisation is not a one-time event: a user revoked, deleted,
+	// re-keyed or expired while connected loses the session within
+	// reauthEvery (and the client's reconnect is then refused).
+	authLost := make(chan error, 1)
+	go func() {
+		t := time.NewTicker(reauthEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-connCtx.Done():
+				return
+			case <-t.C:
+				if _, err := authn.Verify(connCtx, peerB64); err != nil && connCtx.Err() == nil {
+					authLost <- err
+					return
+				}
+			}
+		}
+	}()
+
 	select {
+	case err := <-authLost:
+		logger.Warn("session closed: authorisation withdrawn", "err", err)
 	case err := <-runErr:
 		if err != nil {
 			logger.Info("session ended", "err", err)
@@ -373,10 +407,36 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 	case <-ctx.Done():
 	}
 	_ = sess.Close()
-	if acc != nil {
-		flushCtx, fcancel := context.WithTimeout(context.Background(), 5*time.Second)
-		acc.FlushFinal(flushCtx)
-		fcancel()
+}
+
+// reauthEvery is how often a live session's credentials are
+// re-verified against the authoriser.
+var reauthEvery = 30 * time.Second
+
+// maintainUsers periodically starts new quota periods and pushes
+// quota changes made through the admin API / CLI into the accountants
+// of connected users.
+func maintainUsers(ctx context.Context, store *users.Store) {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	lastReset := time.Time{}
+	for {
+		var reset []string
+		if time.Since(lastReset) > 10*time.Minute {
+			ids, err := store.ResetMonthlyQuotas(ctx)
+			if err != nil {
+				slog.Warn("quota period reset failed", "err", err)
+			} else if len(ids) > 0 {
+				slog.Info("new quota period started", "users", len(ids))
+			}
+			reset, lastReset = ids, time.Now()
+		}
+		store.RefreshAccountants(ctx, reset)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
 	}
 }
 

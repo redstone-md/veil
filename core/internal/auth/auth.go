@@ -171,6 +171,9 @@ func (b *StoreBackend) Verify(ctx context.Context, pubkeyB64 string) (*Result, e
 	if u.Status != users.StatusActive {
 		return nil, fmt.Errorf("%w: status=%s", ErrUnauthorized, u.Status)
 	}
+	if u.ExpiresAt != nil && !time.Now().Before(*u.ExpiresAt) {
+		return nil, fmt.Errorf("%w: expired at %s", ErrUnauthorized, u.ExpiresAt.UTC().Format(time.RFC3339))
+	}
 	return &Result{UserID: u.ID, Name: u.Name}, nil
 }
 
