@@ -261,7 +261,9 @@ type ClientConfig struct {
 	StaticKeyInlineB64 string `yaml:"static_key_inline_b64"`
 
 	// SOCKS5Listen is the host:port the local SOCKS5 proxy binds to.
-	// Defaults to "127.0.0.1:1080" when empty.
+	// Defaults to "127.0.0.1:1080" when empty; SOCKS5Off ("off")
+	// disables the listener (the mobile VPN paths dial in-process and
+	// need no local proxy that other apps on the device could use).
 	SOCKS5Listen string `yaml:"socks5_listen"`
 
 	// Decoy controls the optional cover-traffic generator.
@@ -425,3 +427,6 @@ func CheckServerAddr(addr string) error {
 }
 
 var hostnameRE = regexp.MustCompile(`^(?i)[a-z0-9_]([a-z0-9_-]{0,62})(\.[a-z0-9_]([a-z0-9_-]{0,62}))*\.?$`)
+
+// SOCKS5Off as ClientConfig.SOCKS5Listen disables the SOCKS5 listener.
+const SOCKS5Off = "off"

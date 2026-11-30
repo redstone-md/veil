@@ -675,6 +675,15 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            // The store holds server links with inline private keys:
+            // keep the app data directory private to this user (the
+            // default umask leaves it world-readable on Linux).
+            #[cfg(unix)]
+            if let Ok(dir) = app.path().app_data_dir() {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+            }
             build_tray(app.handle())?;
             #[cfg(debug_assertions)]
             {

@@ -1367,7 +1367,9 @@ function extractServerHosts(cfg) {
 }
 function decodeShareLink(link) {
   const b64 = link.slice("veil://".length).replace(/-/g, "+").replace(/_/g, "/");
-  const padded = b64 + "==".slice((b64.length % 4) ? -(4 - (b64.length % 4)) : 0);
+  // Pad to a multiple of 4 ("".padEnd keeps already-aligned input as is;
+  // the old slice() form appended "==" to it and broke atob).
+  const padded = b64.padEnd(b64.length + ((4 - (b64.length % 4)) % 4), "=");
   return JSON.parse(atob(padded));
 }
 

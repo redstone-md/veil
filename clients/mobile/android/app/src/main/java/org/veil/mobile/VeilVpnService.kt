@@ -132,14 +132,28 @@ class VeilVpnService : VpnService() {
 
         // 3. start libveil with the TUN fd. The JNI side calls
         //    veil_create + veil_start, then sets up tun2socks.
-        try {
-            sessionHandle = nativeStart(configText, tunPfd.fd)
-            Log.i(TAG, "libveil session started: handle=$sessionHandle")
-            running = this
+        //    Ownership of the fd moves to libveil (tun2socks closes it
+        //    on stop), so detach it: if the ParcelFileDescriptor kept
+        //    it too, both sides would close the same number and the
+        //    second close could hit an unrelated, reused descriptor.
+        val fd = tunPfd.detachFd()
+        tun = null
+        val handle = try {
+            nativeStart(configText, fd)
         } catch (e: Throwable) {
             Log.e(TAG, "nativeStart failed", e)
-            stopSession()
+            0L
         }
+        if (handle == 0L) {
+            Log.e(TAG, "libveil failed to start")
+            // libveil did not take the fd: release it ourselves.
+            try { ParcelFileDescriptor.adoptFd(fd).close() } catch (_: Exception) {}
+            stopSession()
+            return
+        }
+        sessionHandle = handle
+        Log.i(TAG, "libveil session started: handle=$sessionHandle")
+        running = this
     }
 
     @Synchronized

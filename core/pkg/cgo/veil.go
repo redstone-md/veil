@@ -18,8 +18,11 @@
 //   - Strings returned by veil_get_metrics / veil_version_string MUST
 //     be released by the caller via veil_free_string.
 //   - The opaque VeilHandle is an integer; it is safe to copy.
-//   - Event-callback pointers must remain valid for the lifetime of
-//     the started handle.
+//   - Event-callback pointers must remain valid until veil_destroy
+//     returns. veil_destroy stops the client, waits for it to wind
+//     down and for any in-flight callback to return; no callback is
+//     invoked after it returns. Do not call veil_destroy from inside
+//     a callback.
 //
 // Thread safety: every exported function is safe for concurrent use
 // across handles. Operations on a single handle serialise internally.
@@ -66,6 +69,7 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"gopkg.in/yaml.v3"
@@ -82,9 +86,15 @@ type instance struct {
 	cfg    *config.ClientConfig
 	logger *slog.Logger
 
+	// cb/user are read under cbMu.RLock for the whole callback
+	// invocation, so veil_destroy (cbMu.Lock) cannot free them while
+	// a callback is running.
 	cb   C.VeilEventCallback
 	user unsafe.Pointer
-	cbMu sync.Mutex
+	cbMu sync.RWMutex
+	dead bool // set by veil_destroy; no callbacks afterwards
+
+	done chan struct{} // closed when the Run goroutine exits
 
 	mu      sync.Mutex
 	cli     *client.Client
@@ -197,18 +207,24 @@ func veil_start(handle C.uint64_t, cb C.VeilEventCallback, user unsafe.Pointer) 
 		inst.mu.Unlock()
 		return C.VEIL_ERR_ALREADY_RUNNING
 	}
+	inst.cbMu.Lock()
 	inst.cb = cb
 	inst.user = user
+	inst.cbMu.Unlock()
 	inst.cli = client.New(inst.cfg, inst.logger,
 		client.ListenerFunc(inst.onEvent))
 	ctx, cancel := context.WithCancel(context.Background())
 	inst.cancel = cancel
+	done := make(chan struct{})
+	inst.done = done
 	inst.running.Store(true)
+	cli := inst.cli
 	inst.mu.Unlock()
 
 	go func() {
+		defer close(done)
 		defer inst.running.Store(false)
-		_ = inst.cli.Run(ctx)
+		_ = cli.Run(ctx)
 	}()
 	return C.VEIL_OK
 }
@@ -221,20 +237,24 @@ func veil_stop(handle C.uint64_t) C.int {
 	if inst == nil {
 		return C.VEIL_ERR_BAD_HANDLE
 	}
+	if !inst.running.Load() {
+		return C.VEIL_ERR_NOT_RUNNING
+	}
+	inst.stop()
+	return C.VEIL_OK
+}
+
+func (inst *instance) stop() {
 	inst.mu.Lock()
 	cancel := inst.cancel
 	cli := inst.cli
 	inst.mu.Unlock()
-	if !inst.running.Load() {
-		return C.VEIL_ERR_NOT_RUNNING
-	}
 	if cli != nil {
 		cli.Stop()
 	}
 	if cancel != nil {
 		cancel()
 	}
-	return C.VEIL_OK
 }
 
 // veil_destroy — free all resources associated with a handle. The
@@ -247,10 +267,10 @@ func veil_destroy(handle C.uint64_t) {
 	if inst == nil {
 		return
 	}
-	if inst.running.Load() {
-		veil_stop(handle)
-	}
+	drop(uint64(handle)) // no new calls can find the handle
+	inst.stop()
 	inst.mu.Lock()
+	done := inst.done
 	fd := inst.fdPipe
 	cb := inst.cbPipe
 	wt := inst.wintun
@@ -267,7 +287,19 @@ func veil_destroy(handle C.uint64_t) {
 	if wt != nil {
 		wt.Close()
 	}
-	drop(uint64(handle))
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			inst.logger.Warn("libveil: client did not stop within 10s; callbacks disabled anyway")
+		}
+	}
+	// Waits for an in-flight callback, then disables callbacks for good.
+	inst.cbMu.Lock()
+	inst.dead = true
+	inst.cb = nil
+	inst.user = nil
+	inst.cbMu.Unlock()
 }
 
 // veil_get_metrics — return a JSON-encoded snapshot of the client's
@@ -318,19 +350,17 @@ func veil_version_string() *C.char {
 
 // onEvent dispatches a Go-side event into the C callback if any.
 func (inst *instance) onEvent(e client.Event) {
-	inst.cbMu.Lock()
-	cb := inst.cb
-	user := inst.user
-	inst.cbMu.Unlock()
-	if cb == nil {
-		return
-	}
 	payload, err := json.Marshal(e)
 	if err != nil {
 		return
 	}
+	inst.cbMu.RLock()
+	defer inst.cbMu.RUnlock()
+	if inst.cb == nil || inst.dead {
+		return
+	}
 	cstr := C.CString(string(payload))
-	C.veil_invoke_event_cb(cb, C.int(e.Type), cstr, user)
+	C.veil_invoke_event_cb(inst.cb, C.int(e.Type), cstr, inst.user)
 	// We free the payload after the callback returns. Callers that
 	// need to retain the string MUST copy it before the callback
 	// returns; this matches the documented contract.

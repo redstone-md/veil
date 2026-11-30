@@ -69,7 +69,7 @@ func Decode(link string) (*config.ClientConfig, error) {
 // written, or smuggle non-address strings into server addresses (the
 // desktop client turns those into bypass routes).
 func sanitize(c *config.ClientConfig) error {
-	if c.SOCKS5Listen != "" {
+	if c.SOCKS5Listen != "" && c.SOCKS5Listen != config.SOCKS5Off {
 		host, _, err := net.SplitHostPort(c.SOCKS5Listen)
 		ip := net.ParseIP(host)
 		if err != nil || (host != "localhost" && (ip == nil || !ip.IsLoopback())) {

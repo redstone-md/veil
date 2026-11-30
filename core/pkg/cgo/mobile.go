@@ -49,6 +49,7 @@ import "C"
 import (
 	"unsafe"
 
+	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/mobile"
 )
 
@@ -62,6 +63,7 @@ import (
 //
 //export veil_mobile_start_with_tun
 func veil_mobile_start_with_tun(handle C.uint64_t, tunFd C.int, cb C.VeilEventCallback, user unsafe.Pointer) C.int {
+	noLocalProxy(handle)
 	if tunFd < 0 {
 		return C.int(C.VEIL_MOBILE_ERR_INTERNAL)
 	}
@@ -94,6 +96,7 @@ func veil_mobile_start_with_tun(handle C.uint64_t, tunFd C.int, cb C.VeilEventCa
 //
 //export veil_ne_start
 func veil_ne_start(handle C.uint64_t, cb C.VeilEventCallback, emit C.VeilEmitPacketCallback, user unsafe.Pointer) C.int {
+	noLocalProxy(handle)
 	rc := veil_start(handle, cb, user)
 	if rc != 0 {
 		return rc
@@ -110,6 +113,11 @@ func veil_ne_start(handle C.uint64_t, cb C.VeilEventCallback, emit C.VeilEmitPac
 		emitFn = func(p []byte, family int) {
 			if len(p) == 0 {
 				return
+			}
+			inst.cbMu.RLock()
+			defer inst.cbMu.RUnlock()
+			if inst.dead {
+				return // veil_destroy returned; user may be freed
 			}
 			C.veil_invoke_emit_cb(emit, (*C.uint8_t)(unsafe.Pointer(&p[0])), C.int(len(p)), C.int(family), user)
 		}
@@ -150,4 +158,18 @@ func veil_ne_ingest_packet(handle C.uint64_t, data *C.uint8_t, n C.int, family C
 	buf := C.GoBytes(unsafe.Pointer(data), n)
 	pipe.Ingest(buf, int(family))
 	return C.int(C.VEIL_MOBILE_OK)
+}
+
+// noLocalProxy turns the SOCKS5 listener off for the mobile VPN
+// paths: tun2socks dials through the session in-process, and a
+// loopback proxy would let any app on the device use (or detect) the
+// tunnel, bypassing per-app VPN rules.
+func noLocalProxy(handle C.uint64_t) {
+	if inst := lookup(uint64(handle)); inst != nil {
+		inst.mu.Lock()
+		if !inst.running.Load() {
+			inst.cfg.SOCKS5Listen = config.SOCKS5Off
+		}
+		inst.mu.Unlock()
+	}
 }

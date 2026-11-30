@@ -220,7 +220,9 @@ func (c *Client) Run(ctx context.Context) error {
 		}
 	})
 	socksErr := make(chan error, 1)
-	go func() { socksErr <- socksProxy.ListenAndServe(ctx, socksAddr) }()
+	if c.cfg.SOCKS5Listen != config.SOCKS5Off {
+		go func() { socksErr <- socksProxy.ListenAndServe(ctx, socksAddr) }()
+	}
 
 	if c.cfg.Decoy.Enabled {
 		c.startDecoy(ctx, staticKP.Public)
@@ -232,7 +234,11 @@ func (c *Client) Run(ctx context.Context) error {
 	go c.trafficTicker(ctx, tickerStop)
 	defer close(tickerStop)
 
-	c.logger.Info("ready", "socks5", socksAddr)
+	if c.cfg.SOCKS5Listen == config.SOCKS5Off {
+		c.logger.Info("ready", "socks5", "off")
+	} else {
+		c.logger.Info("ready", "socks5", socksAddr)
+	}
 
 	// Reconnect loop. Each iteration: race transports, handshake,
 	// install fresh session in the SOCKS5 proxy, run until session
@@ -441,8 +447,14 @@ func (c *Client) Stop() {
 // parsing the configuration.
 func (c *Client) SOCKSAddr() string {
 	addr := c.cfg.SOCKS5Listen
-	if addr == "" {
+	switch addr {
+	case "":
 		addr = "127.0.0.1:1080"
+	case config.SOCKS5Off:
+		// Nothing listens here: a privileged port no app can bind,
+		// so a flow that would use the SOCKS path fails closed
+		// instead of reaching another app's proxy.
+		addr = "127.0.0.1:9"
 	}
 	return addr
 }

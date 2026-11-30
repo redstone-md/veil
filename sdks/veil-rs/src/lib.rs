@@ -179,7 +179,9 @@ pub type EventHandler = Arc<dyn Fn(Event) + Send + Sync + 'static>;
 /// and releases all native resources.
 pub struct Veil {
     handle: ffi::VeilHandle,
-    callback: Mutex<Option<EventHandler>>,
+    // Boxed so its address — the user_data libveil hands back to the
+    // trampoline — stays fixed when the Veil value itself is moved.
+    callback: Box<Mutex<Option<EventHandler>>>,
 }
 
 unsafe impl Send for Veil {}
@@ -197,7 +199,7 @@ impl Veil {
         }
         Ok(Veil {
             handle,
-            callback: Mutex::new(None),
+            callback: Box::new(Mutex::new(None)),
         })
     }
 
@@ -209,13 +211,13 @@ impl Veil {
             let mut slot = self.callback.lock().expect("callback poisoned");
             *slot = callback;
         }
-        // Pass `self` as the user_data so the trampoline can locate
-        // the callback. The handle's lifetime is bounded by Drop on
-        // Veil, which calls veil_stop before veil_destroy.
-        let user = self as *const Veil as *mut c_void;
-        // SAFETY: trampoline reads through user only while the Veil
-        // instance is alive; Drop tears the callback down before the
-        // instance disappears.
+        // user_data is the heap slot, not `self`: a Veil may be moved
+        // after start (returned, pushed into a Vec), which would leave
+        // a pointer to `self` dangling.
+        let user = &*self.callback as *const Mutex<Option<EventHandler>> as *mut c_void;
+        // SAFETY: the slot lives as long as the Veil; Drop calls
+        // veil_destroy, which returns only after the last callback
+        // has finished, before the slot is freed.
         let rc = unsafe { ffi::veil_start(self.handle, Some(event_trampoline), user) };
         if rc == 0 {
             Ok(())
@@ -280,7 +282,7 @@ impl Drop for Veil {
     }
 }
 
-/// Trampoline reachable from C. user_data is the *const Veil we
+/// Trampoline reachable from C. user_data is the callback slot we
 /// supplied at start time.
 unsafe extern "C" fn event_trampoline(kind: c_int, json: *const c_char, user: *mut c_void) {
     if user.is_null() || json.is_null() {
@@ -290,8 +292,8 @@ unsafe extern "C" fn event_trampoline(kind: c_int, json: *const c_char, user: *m
     // pointer we registered in veil.start; lifetime is bounded by
     // Drop on Veil which clears the callback before the instance
     // disappears.
-    let veil = unsafe { &*(user as *const Veil) };
-    let cb = match veil.callback.lock() {
+    let slot = unsafe { &*(user as *const Mutex<Option<EventHandler>>) };
+    let cb = match slot.lock() {
         Ok(g) => g.clone(),
         Err(_) => return,
     };

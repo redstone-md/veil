@@ -215,7 +215,10 @@ class Veil:
             raise VeilError(LibCode.INVALID_CONFIG.value, "invalid configuration")
         self._handle = handle
         self._on_event: Optional[Callable[[Event], None]] = None
-        self._cb_holder = None  # keeps ctypes callback alive
+        # Every ctypes callback ever handed to libveil stays referenced
+        # until close(): libveil may call it until veil_destroy returns,
+        # and freeing a live thunk crashes the process.
+        self._cb_holders: list = []
         self._lock = threading.Lock()
 
     def start(self, on_event: Optional[Callable[[Event], None]] = None) -> None:
@@ -226,6 +229,7 @@ class Veil:
         the payload and dispatch into the application's own runtime.
         """
         with self._lock:
+            prev = self._on_event
             self._on_event = on_event
 
             def trampoline(kind: int, json_ptr: int, user: int) -> None:
@@ -245,12 +249,13 @@ class Veil:
                     pass
 
             cb = _EVENT_CB(trampoline)
-            self._cb_holder = cb  # keep ref alive
+            self._cb_holders.append(cb)
 
             rc = _lib.veil_start(self._handle, cb, None)
             if rc != 0:
-                self._on_event = None
-                self._cb_holder = None
+                # A failed start (e.g. already running) leaves the
+                # previous run and its callback in place.
+                self._on_event = prev
                 raise VeilError(rc, "veil_start failed")
 
     def stop(self) -> None:
@@ -280,9 +285,10 @@ class Veil:
 
     def close(self) -> None:
         if self._handle:
+            # veil_destroy waits for in-flight callbacks; none run after.
             _lib.veil_destroy(self._handle)
             self._handle = 0
-            self._cb_holder = None
+            self._cb_holders.clear()
             self._on_event = None
 
     # Context manager + finalizer ------------------------------------

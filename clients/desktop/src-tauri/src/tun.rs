@@ -108,20 +108,18 @@ unsafe extern "C" fn tun_event_trampoline(kind: c_int, json: *const c_char, user
     // from the Go scheduler thread (mirrors what veil_start does).
     tauri::async_runtime::spawn(async move {
         let _ = app.emit("veil-event", ev);
-        // P1 fail-safe: if the tunnel hits a fatal Error or an
-        // unexpected Disconnect while routes are still installed,
-        // tear the routes down ourselves. Without this the Wintun
-        // adapter stays as the OS default route and ALL outbound
-        // traffic blackholes — user loses internet entirely until
-        // they hit Disconnect manually.
-        if kind_i == 3 {
-            auto_teardown(&app).await;
-        }
+        // Fail closed: an Error event is usually transient (a dial
+        // failure while the core reconnects). Tearing the routes down
+        // here would silently send the user's traffic outside the
+        // tunnel; keeping them blackholes it until the session is
+        // back or the user disconnects — kill-switch behaviour.
+        let _ = kind_i;
     });
 }
 
 /// Pull the live TUN session out of state and run tun_stop on it.
 /// Idempotent — if no session is parked, returns silently.
+#[allow(dead_code)]
 async fn auto_teardown(app: &AppHandle) {
     use tauri::Manager;
     let session = {
@@ -232,17 +230,21 @@ pub fn tun_start(app: &AppHandle, args: TunStartArgs) -> Result<(TunStatus, TunS
     // 2. Compute the bypass route set: server IPs (mandatory — without
     //    them libveil's outbound dial loops through its own TUN) plus
     //    user-supplied "always direct" CIDRs.
+    //    Every entry must be a literal IPv4 address / CIDR: the values
+    //    become arguments of `route`, where e.g. "-f" would flush the
+    //    routing table.
     let mut bypass: Vec<String> = Vec::new();
-    for ip in &args.server_ips {
-        let cidr = if ip.contains('/') { ip.clone() } else { format!("{ip}/32") };
-        if !bypass.contains(&cidr) {
-            bypass.push(cidr);
+    for host in &args.server_ips {
+        for cidr in resolve_server(host)? {
+            if !bypass.contains(&cidr) {
+                bypass.push(cidr);
+            }
         }
     }
     for c in &args.bypass_cidrs {
         let c = c.trim();
         if c.is_empty() { continue; }
-        let cidr = if c.contains('/') { c.into() } else { format!("{c}/32") };
+        let cidr = normalize_cidr(c).map_err(|e| format!("bypass list: {e}"))?;
         if !bypass.contains(&cidr) {
             bypass.push(cidr);
         }
@@ -366,6 +368,31 @@ fn configure_adapter() -> Result<(), String> {
         "route",
         &["add", "0.0.0.0", "mask", "0.0.0.0", TUN_GATEWAY, "metric", "5"],
     )?;
+    // IPv6: the tunnel carries IPv4 only, so without these routes
+    // every IPv6 connection (and AAAA-preferred site) would bypass it.
+    // ::/1 + 8000::/1 out-prefix the physical default route; with no
+    // IPv6 path behind the adapter such traffic fails closed and
+    // applications fall back to IPv4 through the tunnel.
+    for half in ["::/1", "8000::/1"] {
+        let _ = sh(
+            "netsh",
+            &[
+                "interface", "ipv6", "add", "route", half,
+                &format!("interface={ADAPTER_NAME}"),
+                "metric=5", "store=active",
+            ],
+        );
+    }
+    // Prefer this adapter for name resolution: Windows queries the
+    // DNS servers of the lowest-metric interface first.
+    let _ = sh(
+        "netsh",
+        &[
+            "interface", "ipv4", "set", "interface",
+            &format!("interface={ADAPTER_NAME}"),
+            "metric=1",
+        ],
+    );
     // 1.1.1.1 / 9.9.9.9 DNS so the OS resolver doesn't hang on a
     // route-loop.
     sh(
@@ -392,7 +419,57 @@ fn restore_routes() -> Result<(), String> {
     // adapter when Wintun closes; explicit `route delete` is a safety
     // net for the rare case where the adapter survives the process.
     let _ = sh("route", &["delete", "0.0.0.0", TUN_GATEWAY]);
+    for half in ["::/1", "8000::/1"] {
+        let _ = sh(
+            "netsh",
+            &["interface", "ipv6", "delete", "route", half, &format!("interface={ADAPTER_NAME}")],
+        );
+    }
     Ok(())
+}
+
+/// Turns a server host (IPv4 literal or DNS name) into /32 routes.
+/// Names are resolved here, before the tunnel's routes exist.
+fn resolve_server(host: &str) -> Result<Vec<String>, String> {
+    let host = host.trim();
+    if let Ok(c) = normalize_cidr(host) {
+        return Ok(vec![c]);
+    }
+    let valid_name = !host.is_empty()
+        && host.len() <= 253
+        && !host.starts_with('-')
+        && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    if !valid_name {
+        return Err(format!("server address {host:?} is neither an IPv4 address nor a host name"));
+    }
+    use std::net::ToSocketAddrs;
+    let addrs = (host, 0u16)
+        .to_socket_addrs()
+        .map_err(|e| format!("resolve {host}: {e}"))?;
+    let v4: Vec<String> = addrs
+        .filter_map(|a| match a.ip() {
+            std::net::IpAddr::V4(ip) => Some(format!("{ip}/32")),
+            _ => None,
+        })
+        .collect();
+    if v4.is_empty() {
+        return Err(format!("{host} has no IPv4 address"));
+    }
+    Ok(v4)
+}
+
+/// Validates an IPv4 address or CIDR and returns it as "a.b.c.d/n".
+fn normalize_cidr(s: &str) -> Result<String, String> {
+    let s = s.trim();
+    let (ip, bits) = match s.split_once('/') {
+        Some((ip, p)) => (ip, p.parse::<u8>().map_err(|_| format!("bad prefix in {s:?}"))?),
+        None => (s, 32),
+    };
+    let ip: std::net::Ipv4Addr = ip.parse().map_err(|_| format!("{s:?} is not an IPv4 address"))?;
+    if bits > 32 {
+        return Err(format!("prefix > 32 in {s:?}"));
+    }
+    Ok(format!("{ip}/{bits}"))
 }
 
 fn add_bypass_route(cidr: &str, gateway: &str) -> Result<(), String> {

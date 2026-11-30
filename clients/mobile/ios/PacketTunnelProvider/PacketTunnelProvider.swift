@@ -46,7 +46,16 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             subnetMasks: ["255.255.255.0"]
         )
         settings.ipv4Settings?.includedRoutes = [NEIPv4Route.default()]
+        // Claim IPv6 too. Without IPv6 settings iOS keeps sending IPv6
+        // traffic over the physical interface, outside the tunnel.
+        settings.ipv6Settings = NEIPv6Settings(
+            addresses: ["fd42:42::2"],
+            networkPrefixLengths: [64]
+        )
+        settings.ipv6Settings?.includedRoutes = [NEIPv6Route.default()]
         settings.dnsSettings = NEDNSSettings(servers: ["1.1.1.1", "9.9.9.9"])
+        // Send every DNS query to these servers, through the tunnel.
+        settings.dnsSettings?.matchDomains = [""]
         settings.mtu = 1380
 
         setTunnelNetworkSettings(settings) { [weak self] error in
