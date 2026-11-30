@@ -6,7 +6,7 @@
 # final layer is distroless/static so the deployed container has
 # nothing in it that the worker does not actually need.
 
-ARG GO_VERSION=1.22
+ARG GO_VERSION=1.26.11
 
 FROM golang:${GO_VERSION}-alpine AS build
 WORKDIR /src

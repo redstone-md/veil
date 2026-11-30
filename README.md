@@ -5,8 +5,9 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-5b4bdb.svg" alt="License: Apache 2.0"></a>
   <a href="docs/ROADMAP.md"><img src="https://img.shields.io/badge/status-pre--alpha-orange.svg" alt="Status: pre-alpha"></a>
-  <a href="docs/AUDIT_PREP.md"><img src="https://img.shields.io/badge/external_audit-pending-yellow.svg" alt="External audit: pending"></a>
-  <img src="https://img.shields.io/badge/Go-1.25-00ADD8.svg?logo=go&logoColor=white" alt="Go 1.25">
+  <a href="docs/SECURITY_REVIEW_2026-11.md"><img src="https://img.shields.io/badge/security_review-2026--11_(internal)-blue.svg" alt="Security review: 2026-11, internal"></a>
+  <a href="docs/AUDIT_PREP.md"><img src="https://img.shields.io/badge/independent_audit-not_yet-yellow.svg" alt="Independent audit: not yet"></a>
+  <img src="https://img.shields.io/badge/Go-1.26-00ADD8.svg?logo=go&logoColor=white" alt="Go 1.26">
   <img src="https://img.shields.io/badge/clients-Windows_·_macOS_·_Linux_·_Android_·_iOS-30363d.svg" alt="Platforms">
 </p>
 
@@ -20,10 +21,11 @@
 </p>
 
 > [!WARNING]
-> **Pre-alpha. No external security audit yet. Do not use this for anything you can't afford to leak.**
-> The protocol design is documented and the code is reviewable, but it has not been validated by
-> an independent reviewer. Treat it as a research / development artefact until the v0.1.0-alpha.1
-> tag and the first audit report ship together.
+> **Pre-alpha, not independently audited. Do not use it for anything you can't afford to leak.**
+> An internal security review in November 2026 found 28 issues and fixed 27 of them (one is
+> partially fixed); its [report](docs/SECURITY_REVIEW_2026-11.md) lists the method, every finding
+> and what is still open. That review was AI-assisted and done by the same side that wrote much of
+> the code, so it does not replace an independent third-party audit, which is still needed.
 
 **Veil** is an open-source VPN you run on your own server, built for networks with active
 deep-packet inspection — Russia, China, Iran and similar. It is designed around one principle:
@@ -164,7 +166,7 @@ directly via the Rust / Python / Swift SDK bindings.
 
 ### Prerequisites
 
-- Go 1.25 or newer (with the default `GOTOOLCHAIN=auto`, an older Go
+- Go 1.26 or newer (with the default `GOTOOLCHAIN=auto`, an older Go
   fetches the right toolchain automatically)
 - Git
 
@@ -267,13 +269,16 @@ The [roadmap](docs/ROADMAP.md) tracks what's wired and what isn't. As of this re
 - ⚠️ **Per-app split tunneling on Windows** is not a thing yet (would require a signed
   kernel driver). The desktop instead supports CIDR-level split routing — game IPs / LAN
   ranges that bypass the tunnel without kernel-mode work.
-- ❌ **External security audit** — pending. Funding-gated. Until then every cryptographic
-  claim is "the design says so", not "an independent auditor confirmed it".
+- ⚠️ **Security review** — an internal, AI-assisted review (November 2026) is done and its
+  fixes are in; open items are listed in the [report](docs/SECURITY_REVIEW_2026-11.md).
+- ❌ **Independent audit** — not done yet (funding-gated). Until then the cryptographic claims
+  mean "the design and an internal review say so", not "an independent auditor confirmed it".
 
 ## 🗺 Project status
 
 **Pre-alpha, under active development.** Phases 0–6 (protocol, anti-DPI layer, self-host
-UX, installer, SDKs, release machinery) are done; the external audit is next. Phase by
+UX, installer, SDKs, release machinery) and an internal security review are done; an
+independent audit is next. Phase by
 phase: [docs/ROADMAP.md](docs/ROADMAP.md) · changes: [CHANGELOG.md](CHANGELOG.md).
 APIs, configuration formats and the wire protocol may change until v1.0.
 
@@ -297,6 +302,8 @@ docs/         Protocol, threat model, ADRs, install / bridge / performance guide
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — data-path design, benchmarks vs Xray, tuning
 - [docs/PROTOCOL.md](docs/PROTOCOL.md) — Veil Wire Protocol specification
 - [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) — adversaries, assets, mitigations
+- [docs/SECURITY_REVIEW_2026-11.md](docs/SECURITY_REVIEW_2026-11.md) — internal security review: findings, fixes, open items
+- [docs/AUDIT_PREP.md](docs/AUDIT_PREP.md) — scope and material for an independent audit
 - [docs/ROADMAP.md](docs/ROADMAP.md) · [PRD.md](PRD.md) — roadmap and product requirements
 - [docs/architecture/](docs/architecture/) — Architecture Decision Records
 - [SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)

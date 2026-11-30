@@ -165,7 +165,7 @@ type tunnelStreamConn struct {
 // half-close, which would leave a pending Read (e.g. the handshake
 // timeout firing mid-handshake) blocked.
 func (c *tunnelStreamConn) Close() error {
-	c.Stream.Reset()
+	c.Reset()
 	_ = c.SetDeadline(time.Now())
 	return nil
 }

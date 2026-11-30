@@ -76,25 +76,31 @@ vulnerability?" decisions hang on what the model claims to defend.
 
 | Primitive | Use site | Source |
 |-----------|----------|--------|
-| Noise XK (`Noise_XK_25519_ChaChaPoly_BLAKE2s`) | Server↔client mutual auth + AEAD session keys | `internal/crypto`, driven by `flynn/noise` |
-| ChaCha20-Poly1305 (RFC 8439) | Per-frame AEAD on top of Noise CipherStates | via `flynn/noise`'s CipherSuite |
-| HMAC-SHA-256 | Reality auth tag construction | `internal/transport/realitytr/auth.go` (stdlib `crypto/hmac`) |
-| HKDF-SHA-256 | Reality PSK derivation from server static pubkey | `internal/transport/realitytr/auth.go` (stdlib `crypto/sha256`) |
-| ECDSA-P256 | Self-signed certs (Reality forge, WSS dev fallback) | stdlib `crypto/ecdsa` |
+| Noise XK (`Noise_XK_25519_ChaChaPoly_BLAKE2s`) | Server↔client mutual auth + session keys | `internal/crypto`, driven by `flynn/noise` |
+| ChaCha20-Poly1305 (RFC 8439) | Per-record AEAD (default) | `internal/session/secure.go` (allocation-free wrapper over `x/crypto/chacha20poly1305`; wire-compatible with `flynn/noise`) |
+| AES-256-GCM | Per-record AEAD when both peers have hardware AES (negotiated in the handshake payloads, PROTOCOL.md §3.7) | `internal/session/secure.go` (stdlib `crypto/aes`, `crypto/cipher`) |
+| HKDF-SHA-256 | AES key derivation from the Noise split keys; key rotation (`CONTROL/REKEY`, §3.4) | `internal/session/secure.go` (`x/crypto/hkdf`) |
+| SHA-256 / HMAC-SHA-256 | Reality auth secret (SHA-256 over a label and the server static pubkey), auth tag bound to the ClientHello (v2), certificate binding serial | `internal/transport/realitytr/auth.go`, `forge.go` |
+| ECDSA-P256 / RSA | Forged Reality certificates shaped like the target's; self-signed QUIC / WSS fallback certs | stdlib `crypto/ecdsa`, `crypto/rsa` |
 | TLS 1.2/1.3 | WSS transport (server-side terminator); Reality post-auth termination | stdlib `crypto/tls`; client side via `refraction-networking/utls` |
 | bcrypt | Admin login passwords in SQLite store | `golang.org/x/crypto/bcrypt` |
 
-All primitives are stdlib or audited libraries. No primitive is
-implemented in-tree.
+All primitives come from the Go standard library or `golang.org/x/crypto`
+(the Noise state machine from `flynn/noise`, TLS ClientHellos from
+`refraction-networking/utls`). No primitive is implemented in-tree.
 
 Areas an auditor should pay particular attention to:
 
-- The Reality auth scheme reuses the server's long-term Noise
-  static public key (via HKDF) as the PSK for the auth tag. ADR-0002
+- The Reality auth scheme derives its PSK from the server's long-term
+  Noise static public key (SHA-256 with a domain label), so every
+  share link carries it. ADR-0002
   explains the rationale and the trade-off (no per-handshake
   forward secrecy on the auth layer; data plane keeps FS via Noise).
-- The session-layer SecureChannel relies on Noise CipherStates'
-  internal nonce counters. Misuse here would be silent.
+- The session-layer SecureChannel keeps its own nonce counters and
+  key-rotation state (the Noise CipherStates are only used to obtain
+  the split keys). Misuse here would be silent.
+- Bridges (docs/BRIDGES.md): tunnel mode forwards whole client
+  sessions as streams; relay mode terminates them on the bridge.
 - The Reality listener writes a freshly-forged certificate whose
   CN matches the impersonated SNI. Clients must skip TLS chain
   validation; this is by design (Noise is the auth anchor) but is
@@ -215,10 +221,11 @@ Top dependencies an auditor should inspect:
 
 | Date | Reviewer | Scope | Findings | Result |
 |------|----------|-------|----------|--------|
-| (pending) | (pending) | — | — | — |
+| 2026-11 | Internal, AI-assisted (not independent) | Core, transports, bridges, server/admin, libveil + SDKs, clients, installer, supply chain | 28 (7 high, 11 medium, 9 low, 1 info) | 27 fixed, 1 partially fixed; 10 open items / accepted risks — [report](SECURITY_REVIEW_2026-11.md) |
+| (pending) | Independent third party | — | — | — |
 
-This table is empty by design; we will populate it as reviews
-happen and link the public reports back here.
+An independent audit is still outstanding. The internal review is
+preparation for it, not a substitute.
 
 ---
 

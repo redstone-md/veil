@@ -17,6 +17,45 @@ releases are appended below it as `## [vMAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Security — internal review, November 2026
+
+Report: [docs/SECURITY_REVIEW_2026-11.md](docs/SECURITY_REVIEW_2026-11.md).
+The review was internal and AI-assisted, not an independent audit.
+28 findings: 27 fixed, 1 partially fixed (V-05, see below); 10 open
+items and accepted risks are listed in the report.
+
+Behaviour and compatibility changes operators should know about:
+
+- **Reality auth v2.** Clients bind the auth tag to the whole
+  ClientHello. Servers accept old (v1) tags until you set
+  `require_bound_auth: true` on the Reality transport; do that once
+  every client is upgraded.
+- **Clients refuse legacy Reality servers** (pre-certificate-binding
+  releases) unless `VEIL_REALITY_LEGACY_SERVER=1` is set.
+- **Key rotation.** New peers negotiate `CONTROL/REKEY` and rotate
+  transport keys every 2^23 records; older peers are unaffected.
+- **Revocation is immediate.** Revoking, deleting, re-keying or
+  expiring a user closes their live sessions within 30 s. Quotas are
+  shared across a user's parallel sessions and reset monthly.
+- **Admin API**: requests need the `X-Veil-Admin: 1` header and a JSON
+  body type; `/api/login` returns a session token; foreign `Host`
+  headers are refused (`--allowed-host` to add names). Share links are
+  issued once, on user creation or by rotating the user's key.
+- **`veil update`** verifies the cosign signature by default and refuses
+  downgrades (`--allow-downgrade`).
+- **Share links** can no longer set a non-loopback SOCKS5 address or a
+  key-file path.
+- **Mobile** runs without the local SOCKS5 listener
+  (`socks5_listen: off`).
+- **Server limits per session**: 1024 peer-opened streams, 64 MiB of
+  buffered data.
+- **Go 1.26** (toolchain go1.26.11) is now required to build the core;
+  vulnerable dependencies were upgraded (Go stdlib, x/net, quic-go,
+  sigstore, russh, …).
+- The installer pins SSH host keys after first use, checks downloaded
+  binaries against the release checksums, and no longer simulates an
+  SSH install it does not perform.
+
 ### README, screenshots, infographics
 
 - New README: banner, highlights, real screenshots of the desktop client and

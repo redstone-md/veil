@@ -69,8 +69,24 @@ func DeriveAuthSecret(serverStaticPub []byte) ([]byte, error) {
 	return realitytr.DeriveAuthSecret(serverStaticPub)
 }
 
-// BuildAuthSessionID returns a fresh 32-octet auth-bearing SessionID for
-// secret. Exposed for callers that drive the ClientHello themselves.
+// BuildAuthSessionID returns a v1 SessionID, which is not bound to the
+// ClientHello.
+//
+// Deprecated: servers with require_bound_auth refuse it. Callers that
+// drive the ClientHello themselves should marshal it with a zeroed
+// 32-octet SessionID, hash it with HashHello and use
+// BuildBoundSessionID.
 func BuildAuthSessionID(secret []byte) ([]byte, error) {
-	return realitytr.BuildAuthSessionID(secret)
+	return realitytr.BuildAuthSessionID(secret) //nolint:staticcheck // deprecated wrapper of a deprecated function
+}
+
+// HashHello returns the binding hash of a ClientHello handshake message
+// (see BuildBoundSessionID).
+func HashHello(msg []byte) ([32]byte, bool) { return realitytr.HashHello(msg) }
+
+// BuildBoundSessionID returns a SessionID whose auth tag is bound to
+// the ClientHello with hash helloHash; patch it into the hello's
+// SessionID bytes.
+func BuildBoundSessionID(secret []byte, helloHash [32]byte) ([]byte, error) {
+	return realitytr.BuildBoundSessionID(secret, helloHash)
 }

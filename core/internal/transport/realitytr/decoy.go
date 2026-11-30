@@ -45,7 +45,9 @@ func browseLikeAClient(c interface {
 
 	var resp *http.Response
 	if c.ConnectionStateALPN() == "h2" {
-		cc, err := (&http2.Transport{}).NewClientConn(c)
+		// http.Transport.NewClientConn (the suggested replacement)
+		// dials on its own; we need h2 over this existing conn.
+		cc, err := (&http2.Transport{}).NewClientConn(c) //nolint:staticcheck // see above
 		if err != nil {
 			return
 		}

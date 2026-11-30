@@ -64,10 +64,20 @@ transports:
     listen: "0.0.0.0:443"
     target_sni: "www.microsoft.com"
     target_addr: "www.microsoft.com:443"
+    # Refuse the pre-2026-11 auth tag, which is not bound to the
+    # ClientHello. Turn on once every client is on 2026-11 or later.
+    # require_bound_auth: true
 
 static_key_path: "/var/lib/veil/server.key"
 user_db_path:    "/var/lib/veil/users.db"
 ```
+
+> **Share links are secrets.** A `veil://` link carries the user's
+> private key and the server key; anyone holding it can connect as that
+> user and can confirm the server runs Veil. Send links over a private
+> channel. On Android and iOS the client runs without a local SOCKS5
+> listener; on desktop it listens on `127.0.0.1:1080` without
+> authentication, so on a shared machine prefer TUN mode.
 
 > **Choosing `target_sni`.** Pick a host that is reachable from
 > *every* network your clients will run from. `www.cloudflare.com`

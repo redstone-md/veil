@@ -161,7 +161,8 @@ from organisations such as Access Now or EFF.
   used to deploy).
 - Standard cryptographic primitives (X25519, ChaCha20-Poly1305,
   BLAKE2s, Noise framework).
-- The Go runtime and the audited dependencies pinned in `go.mod`.
+- The Go runtime and the dependencies pinned in `go.mod` / `go.sum`
+  (scanned with `govulncheck`; not independently audited).
 
 **Trusted only as far as their position requires:**
 - The VPS provider — sees traffic, operates the infrastructure;
@@ -233,9 +234,10 @@ and of the [Veil Wire Protocol spec](PROTOCOL.md).
 
 | Threat | Adversary | Mitigation |
 |--------|-----------|------------|
-| Brute-force admin password | external | Rate limiting; bcrypt with high cost; optional WebAuthn |
-| Session hijack | network MITM | TLS 1.3 only; HSTS; secure-cookie defaults; CSRF tokens |
-| Default-exposed | misconfig | 127.0.0.1 default; installer-shown SSH-tunnel command; loud warning if user binds publicly |
+| Brute-force admin password | external | Per-IP lockout with exponential backoff; cap on concurrent bcrypt checks; bcrypt; constant-time handling of unknown usernames |
+| Cross-site requests / DNS rebinding | malicious web page in the operator's browser | Host allow-list; mandatory `X-Veil-Admin` header and JSON content type on the API; strict CSP; no third-party scripts |
+| Session hijack | network MITM | The admin server speaks plain HTTP: reach it over an SSH tunnel or a TLS reverse proxy. Logins are exchanged for 12-hour random tokens; the password is not kept in the browser |
+| Default-exposed | misconfig | 127.0.0.1 default; warning when bound to any non-loopback address |
 
 ### AS7 — Server static keypair
 
@@ -248,16 +250,16 @@ and of the [Veil Wire Protocol spec](PROTOCOL.md).
 
 | Threat | Adversary | Mitigation |
 |--------|-----------|------------|
-| Lost client device | A6, opportunistic | Per-user key revocation via admin UI; immediate effect on next handshake |
+| Lost client device | A6, opportunistic | Per-user key revocation via admin UI or CLI; new handshakes are refused at once and live sessions are closed within 30 s |
 | Server-side dump | A3 | Only public keys stored server-side; private keys live only on client |
 
 ### AS9 — Release artifacts
 
 | Threat | Adversary | Mitigation |
 |--------|-----------|------------|
-| Tampered binary in release | supply-chain | Reproducible builds; Sigstore signatures; SLSA Level 3 target |
-| Tampered update | supply-chain | Update binary verifies signature before applying; rollback if new version crashes within 60s |
-| Compromised release key | maintainer compromise | Sigstore keyless signing where possible; key custody plan documented |
+| Tampered binary in release | supply-chain | `-trimpath` builds, SHA-256 checksums, Sigstore (cosign keyless) signatures and SBOMs for server binaries and libveil. Reproducible builds and SLSA L3 are goals, not yet verified. Desktop / installer bundles are not cosign-signed yet |
+| Tampered update | supply-chain | `veil update` requires a valid cosign signature and a matching checksum by default and refuses downgrades. No automatic rollback |
+| Compromised release key | maintainer compromise | Keyless signing bound to the release workflow's OIDC identity; no long-lived signing key |
 
 ---
 
@@ -311,6 +313,13 @@ remain and should be communicated to users:
 - **ClientHello presets age.** uTLS browser presets lag real browsers;
   outdated ones become a blocking signal (Russia, May 2026). Refresh
   uTLS with every release and offer rotation.
+- **A leaked share link lets its holder confirm the server.** The
+  Reality auth secret is derived from the server public key in every
+  link. Treat links as secrets; rotate the server key if they leak
+  widely.
+- **Not independently audited.** The 2026-11 review
+  ([SECURITY_REVIEW_2026-11.md](SECURITY_REVIEW_2026-11.md)) was
+  internal and AI-assisted; its open items apply.
 - **First-time deployment leaks operator identity to the VPS provider.**
   Pay anonymously where possible (Mullvad-style cash, Monero) if
   this matters.
