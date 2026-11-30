@@ -17,6 +17,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/redstone-md/veil/core/internal/config"
@@ -53,5 +56,38 @@ func Decode(link string) (*config.ClientConfig, error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("sharelink: json: %w", err)
 	}
+	if err := sanitize(&cfg); err != nil {
+		return nil, err
+	}
 	return &cfg, nil
 }
+
+// sanitize limits what a link — data from whoever sent it — may
+// decide on the receiving device. A link describes a server and the
+// user's key; it must not open listeners beyond loopback (an open,
+// unauthenticated proxy on the victim's LAN), choose where files are
+// written, or smuggle non-address strings into server addresses (the
+// desktop client turns those into bypass routes).
+func sanitize(c *config.ClientConfig) error {
+	if c.SOCKS5Listen != "" {
+		host, _, err := net.SplitHostPort(c.SOCKS5Listen)
+		ip := net.ParseIP(host)
+		if err != nil || (host != "localhost" && (ip == nil || !ip.IsLoopback())) {
+			c.SOCKS5Listen = "" // client default: 127.0.0.1:1080
+		}
+	}
+	if c.StaticKeyPath != "" {
+		base := filepath.Base(c.StaticKeyPath)
+		if base != c.StaticKeyPath || !safeFileName.MatchString(base) {
+			c.StaticKeyPath = "veil-client.key"
+		}
+	}
+	for i, s := range c.Servers {
+		if err := config.CheckServerAddr(s.Addr); err != nil {
+			return fmt.Errorf("sharelink: servers[%d]: %w", i, err)
+		}
+	}
+	return nil
+}
+
+var safeFileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)

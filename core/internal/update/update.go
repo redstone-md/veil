@@ -31,6 +31,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -182,7 +183,10 @@ func (c *Client) FetchChecksum(ctx context.Context, r *Release, assetName string
 				}
 				name := strings.TrimPrefix(fields[len(fields)-1], "*")
 				if name == assetName {
-					return fields[0], nil
+					if !sha256Hex.MatchString(fields[0]) {
+						return "", fmt.Errorf("update: malformed checksum for %s", assetName)
+					}
+					return strings.ToLower(fields[0]), nil
 				}
 			}
 			return "", fmt.Errorf("update: %s not in checksums.txt", assetName)
@@ -214,8 +218,22 @@ func (c *Client) download(ctx context.Context, url string) ([]byte, error) {
 		return nil, fmt.Errorf("update: download: HTTP %d: %s",
 			res.StatusCode, strings.TrimSpace(string(body)))
 	}
-	return io.ReadAll(res.Body)
+	// Cap the size: a hostile or broken server must not be able to
+	// exhaust memory with an endless body.
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxDownload+1))
+	if err != nil {
+		return nil, fmt.Errorf("update: download: %w", err)
+	}
+	if len(body) > maxDownload {
+		return nil, fmt.Errorf("update: download larger than %d bytes", maxDownload)
+	}
+	return body, nil
 }
+
+// maxDownload bounds any single release asset fetched by the updater.
+const maxDownload = 256 << 20
+
+var sha256Hex = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 
 // Replace installs blob at targetPath atomically (best-effort
 // across OSes). On Unix this is a same-directory rename; on Windows

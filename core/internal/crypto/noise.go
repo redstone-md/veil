@@ -7,12 +7,14 @@
 package crypto
 
 import (
+	"bytes"
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 
 	"github.com/flynn/noise"
@@ -77,7 +79,13 @@ func LoadOrCreateKeypair(path string) (*Keypair, error) {
 		if gerr != nil {
 			return nil, gerr
 		}
-		if werr := writeKeypair(path, kp); werr != nil {
+		werr := writeKeypair(path, kp)
+		if errors.Is(werr, os.ErrExist) {
+			// Another process created it between our read and write:
+			// use theirs rather than clobbering it.
+			return LoadOrCreateKeypair(path)
+		}
+		if werr != nil {
 			return nil, werr
 		}
 		return kp, nil
@@ -85,18 +93,32 @@ func LoadOrCreateKeypair(path string) (*Keypair, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read keypair: %w", err)
 	}
+	if st, serr := os.Stat(path); serr == nil && st.Mode().Perm()&0o077 != 0 {
+		slog.Warn("private key file is readable by other users; run chmod 600",
+			"path", path, "mode", st.Mode().Perm().String())
+	}
 	return parseKeypair(data)
 }
 
+// writeKeypair creates the key file exclusively (O_EXCL: never follows
+// or overwrites an existing file or symlink) with owner-only access.
 func writeKeypair(path string, kp *Keypair) error {
 	body := base64.StdEncoding.EncodeToString(kp.Private) + "\n" +
 		base64.StdEncoding.EncodeToString(kp.Public) + "\n"
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
 		return fmt.Errorf("write keypair: %w", err)
 	}
-	return nil
+	if _, err := f.WriteString(body); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("write keypair: %w", err)
+	}
+	return f.Close()
 }
 
+// parseKeypair reads "private\npublic\n" (base64). The public half is
+// re-derived from the private key and must match the stored one, so a
+// truncated or hand-edited file cannot yield an inconsistent identity.
 func parseKeypair(data []byte) (*Keypair, error) {
 	var priv64, pub64 string
 	if _, err := fmt.Sscanf(string(data), "%s\n%s\n", &priv64, &pub64); err != nil {
@@ -110,7 +132,14 @@ func parseKeypair(data []byte) (*Keypair, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode public key: %w", err)
 	}
-	return &Keypair{Private: priv, Public: pub}, nil
+	kp, err := KeypairFromPrivate(priv)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(kp.Public, pub) {
+		return nil, errors.New("keypair: public key does not match the private key")
+	}
+	return kp, nil
 }
 
 // HandshakeRole identifies which side of a Noise XK handshake the

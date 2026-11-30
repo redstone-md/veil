@@ -17,6 +17,8 @@ import (
 	"runtime"
 	"strings"
 
+	"golang.org/x/mod/semver"
+
 	"github.com/urfave/cli/v3"
 
 	"github.com/redstone-md/veil/core/internal/buildinfo"
@@ -103,7 +105,11 @@ func applyCmd() *cli.Command {
 			repoFlag(),
 			&cli.BoolFlag{
 				Name:  "force",
-				Usage: "Install even if the latest tag matches the running version",
+				Usage: "Reinstall even if the latest tag matches the running version",
+			},
+			&cli.BoolFlag{
+				Name:  "allow-downgrade",
+				Usage: "Permit installing a release older than the running version",
 			},
 			&cli.StringFlag{
 				Name:  "target",
@@ -111,7 +117,8 @@ func applyCmd() *cli.Command {
 			},
 			&cli.BoolFlag{
 				Name:  "cosign",
-				Usage: "Require a valid Sigstore (cosign keyless) signature on the asset",
+				Value: true,
+				Usage: "Require a valid Sigstore (cosign keyless) signature from the project's release workflow (default on; --cosign=false falls back to the release's own checksum, which only detects corruption, not tampering)",
 			},
 			&cli.StringFlag{
 				Name:  "cosign-subject",
@@ -133,7 +140,14 @@ func applyCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			if !cmd.Bool("force") && !isNewer(r.TagName, buildinfo.Version) {
+			switch cmp := compareVersions(r.TagName, buildinfo.Version); {
+			case cmp < 0 && !cmd.Bool("allow-downgrade"):
+				// A stale or rolled-back "latest" (or a compromised
+				// release listing) must not walk users back to an
+				// older, signed but vulnerable build.
+				return fmt.Errorf("latest release %s is older than the running %s; pass --allow-downgrade to install it anyway",
+					r.TagName, buildinfo.Version)
+			case cmp == 0 && !cmd.Bool("force"):
 				fmt.Printf("Already on %s; pass --force to reinstall.\n", buildinfo.Version)
 				return nil
 			}
@@ -154,6 +168,9 @@ func applyCmd() *cli.Command {
 			verifiers := []upd.Verifier{upd.ChecksumVerifier{ExpectedHex: expected}}
 			fmt.Printf("Verifying SHA-256 (%s…)…\n", expected[:12])
 
+			if !cmd.Bool("cosign") {
+				fmt.Println("WARNING: signature verification disabled (--cosign=false); only the release's own checksum is checked.")
+			}
 			if cmd.Bool("cosign") {
 				bundle, err := fetchCosignBundle(ctx, c, r, asset.Name+".sigstore")
 				if err != nil {
@@ -219,16 +236,30 @@ func defaultCosignSubject(repo, tag string) string {
 	)
 }
 
-// isNewer is a deliberately conservative semver comparator: it
-// returns true when latest != current and current does not begin
-// with latest. The full semver dance is overkill for the present
-// release cadence (single linear `vX.Y.Z` tags); we will swap in
-// `golang.org/x/mod/semver` once pre-release tags appear.
+// isNewer reports whether latestTag is a strictly newer release than
+// the running version.
 func isNewer(latestTag, currentVersion string) bool {
-	latest := strings.TrimPrefix(latestTag, "v")
-	current := strings.TrimPrefix(currentVersion, "v")
-	if current == "dev" || current == "" {
-		return latest != ""
+	return compareVersions(latestTag, currentVersion) > 0
+}
+
+// compareVersions compares release tags by semantic version (+1 when
+// latest is newer). Development builds ("dev", "", non-semver) sort
+// before every release; an unparsable latest tag sorts before
+// everything, so it is never installed as an "upgrade".
+func compareVersions(latestTag, currentVersion string) int {
+	norm := func(v string) string {
+		v = strings.TrimSpace(v)
+		if v != "" && v[0] != 'v' {
+			v = "v" + v
+		}
+		return v
 	}
-	return latest != current
+	latest, current := norm(latestTag), norm(currentVersion)
+	if !semver.IsValid(latest) {
+		return -1
+	}
+	if !semver.IsValid(current) {
+		return 1
+	}
+	return semver.Compare(latest, current)
 }

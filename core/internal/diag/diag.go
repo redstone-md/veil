@@ -49,14 +49,29 @@ func startPprof() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/debug/pprof/", pprof.Index)
-	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+	// No /debug/pprof/cmdline: the command line can carry secrets
+	// (veil connect --link embeds the private key).
 	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
 	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
 
+	// Host check: a web page using DNS rebinding reaches loopback
+	// under its own domain name; only IP literals / localhost pass.
+	guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h, _, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			h = r.Host
+		}
+		h = strings.Trim(h, "[]")
+		if h != "localhost" && net.ParseIP(h) == nil {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           mux,
+		Handler:           guarded,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {

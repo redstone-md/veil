@@ -8,7 +8,10 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
+	"regexp"
+	"strconv"
 
 	"gopkg.in/yaml.v3"
 )
@@ -350,8 +353,8 @@ func (c *ClientConfig) Validate() error {
 		if s.Type == "" {
 			return fmt.Errorf("client.servers[%d].type is required", i)
 		}
-		if s.Addr == "" {
-			return fmt.Errorf("client.servers[%d].addr is required", i)
+		if err := CheckServerAddr(s.Addr); err != nil {
+			return fmt.Errorf("client.servers[%d]: %w", i, err)
 		}
 	}
 	if c.ServerStaticKeyB64 == "" {
@@ -394,3 +397,26 @@ func LoadClient(path string) (*ClientConfig, error) {
 	}
 	return &cfg, nil
 }
+
+// CheckServerAddr requires a plain host:port: a DNS name or an IP
+// literal and a numeric port. Rejects CIDRs, URLs, whitespace and
+// anything else a crafted config could use to smuggle routes or
+// arguments into the platform layers.
+func CheckServerAddr(addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("addr %q: want host:port", addr)
+	}
+	if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+		return fmt.Errorf("addr %q: bad port", addr)
+	}
+	if net.ParseIP(host) != nil {
+		return nil
+	}
+	if !hostnameRE.MatchString(host) || len(host) > 253 {
+		return fmt.Errorf("addr %q: host must be a DNS name or IP address", addr)
+	}
+	return nil
+}
+
+var hostnameRE = regexp.MustCompile(`^(?i)[a-z0-9_]([a-z0-9_-]{0,62})(\.[a-z0-9_]([a-z0-9_-]{0,62}))*\.?$`)
