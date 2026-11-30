@@ -29,26 +29,43 @@ use russh::keys::PrivateKeyWithHashAlg;
 use russh::{ChannelMsg, Disconnect};
 use serde::{Deserialize, Serialize};
 
-/// One opaque host-key acceptance policy. The reference installer
-/// trusts every host key on first contact (TOFU) and surfaces the
-/// fingerprint to the operator after the first connect so they can
-/// pin it on subsequent invocations.
-pub struct AcceptAllHandler;
+/// Host-key policy: trust on first use, then pin.
+///
+/// With no pinned fingerprint the key is accepted and recorded, and
+/// the caller returns the fingerprint to the UI, which shows it and
+/// stores it for this host. Every later connection passes that pin and
+/// is refused if the server presents a different key — so the root
+/// password / SSH key and the uploaded binary cannot be handed to a
+/// machine-in-the-middle after the first contact.
+pub struct PinnedHostKey {
+    expected: Option<String>,
+    seen: Arc<std::sync::Mutex<Option<String>>>,
+}
 
-impl Handler for AcceptAllHandler {
+/// SHA-256 fingerprint in OpenSSH notation ("SHA256:base64").
+pub fn fingerprint(key: &russh::keys::PublicKey) -> String {
+    key.fingerprint(russh::keys::HashAlg::Sha256).to_string()
+}
+
+impl Handler for PinnedHostKey {
     type Error = russh::Error;
 
-    // russh 0.54's Handler trait declares this as
-    // `fn check_server_key(...) -> impl Future<...> + Send`. Returning
-    // `async move { Ok(true) }` matches the lifetime constraints
-    // without involving the async-trait macro.
     fn check_server_key(
         &mut self,
-        _server_public_key: &russh::keys::PublicKey,
+        server_public_key: &russh::keys::PublicKeyOrCertificate,
     ) -> impl std::future::Future<Output = Result<bool, Self::Error>> + Send {
-        async move { Ok(true) }
+        // A host certificate is pinned by the key it certifies.
+        let fp = fingerprint(&server_public_key.public_key());
+        let ok = match &self.expected {
+            Some(want) => want.trim() == fp,
+            None => true,
+        };
+        *self.seen.lock().expect("host key mutex") = Some(fp);
+        async move { Ok(ok) }
     }
 }
+
+pub type Session = client::Handle<PinnedHostKey>;
 
 /// SSH connection parameters surfaced through the frontend form.
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -56,7 +73,14 @@ pub struct SshTarget {
     pub host: String,
     #[serde(default = "default_port")]
     pub port: u16,
+    // The UI historically sent `user`; accept both.
+    #[serde(alias = "user")]
     pub username: String,
+
+    /// Pinned host-key fingerprint ("SHA256:..."). None = first
+    /// contact (trust on first use; the fingerprint is reported back).
+    #[serde(default)]
+    pub host_key_sha256: Option<String>,
 
     /// Either `password` or `private_key_pem` MUST be set.
     pub password: Option<String>,
@@ -80,21 +104,32 @@ pub struct ExecResult {
     pub status: u32,
     pub stdout: String,
     pub stderr: String,
+    /// Fingerprint of the server's host key on this connection.
+    #[serde(default)]
+    pub host_key_sha256: Option<String>,
 }
 
 /// Connect, run one command, return its capture. Used by the frontend
 /// for cheap one-shot probes (`uname -a`, `df -h /`, etc).
 pub async fn run_one(target: &SshTarget, command: &str) -> Result<ExecResult> {
-    let mut session = connect(target).await?;
+    let (mut session, fp) = connect_pinned(target).await?;
     let result = exec_capture(&mut session, command).await;
     let _ = session
         .disconnect(Disconnect::ByApplication, "", "en")
         .await;
-    result
+    result.map(|mut r| {
+        r.host_key_sha256 = Some(fp);
+        r
+    })
 }
 
 /// Build the russh config and authenticate.
-pub async fn connect(target: &SshTarget) -> Result<client::Handle<AcceptAllHandler>> {
+pub async fn connect(target: &SshTarget) -> Result<Session> {
+    connect_pinned(target).await.map(|(s, _)| s)
+}
+
+/// connect, also returning the host-key fingerprint seen.
+pub async fn connect_pinned(target: &SshTarget) -> Result<(Session, String)> {
     if target.password.is_none() && target.private_key_pem.is_none() {
         bail!("ssh: password or private_key_pem is required");
     }
@@ -103,13 +138,34 @@ pub async fn connect(target: &SshTarget) -> Result<client::Handle<AcceptAllHandl
         ..Default::default()
     });
     let addr = format!("{}:{}", target.host, target.port);
-    let mut session =
-        tokio::time::timeout(Duration::from_secs(target.timeout_secs), async {
-            client::connect(cfg, addr, AcceptAllHandler).await
-        })
-        .await
-        .map_err(|_| anyhow!("ssh: connect timeout"))?
-        .with_context(|| "ssh: tcp/handshake failed")?;
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let handler = PinnedHostKey {
+        expected: target.host_key_sha256.clone().filter(|s| !s.trim().is_empty()),
+        seen: seen.clone(),
+    };
+    let connected = tokio::time::timeout(Duration::from_secs(target.timeout_secs), async {
+        client::connect(cfg, addr, handler).await
+    })
+    .await
+    .map_err(|_| anyhow!("ssh: connect timeout"))?;
+    let fp = seen.lock().expect("host key mutex").clone().unwrap_or_default();
+    let mut session = match connected {
+        Ok(s) => s,
+        Err(e) => {
+            if let Some(want) = &target.host_key_sha256 {
+                if !fp.is_empty() && want.trim() != fp {
+                    bail!(
+                        "ssh: HOST KEY CHANGED for {} — expected {want}, got {fp}. \
+                         Refusing to connect (possible interception). If the server \
+                         was reinstalled, clear the pinned key and verify the new one \
+                         out of band.",
+                        target.host
+                    );
+                }
+            }
+            return Err(anyhow::Error::new(e).context("ssh: tcp/handshake failed"));
+        }
+    };
 
     let authed = if let Some(pw) = &target.password {
         session.authenticate_password(&target.username, pw).await?
@@ -128,12 +184,12 @@ pub async fn connect(target: &SshTarget) -> Result<client::Handle<AcceptAllHandl
     if !authed.success() {
         bail!("ssh: authentication failed");
     }
-    Ok(session)
+    Ok((session, fp))
 }
 
 /// Run a command, capture its stdout, stderr, and exit status.
 pub async fn exec_capture(
-    session: &mut client::Handle<AcceptAllHandler>,
+    session: &mut Session,
     command: &str,
 ) -> Result<ExecResult> {
     let mut channel = session.channel_open_session().await?;
@@ -160,6 +216,7 @@ pub async fn exec_capture(
         status: status.unwrap_or(255),
         stdout: String::from_utf8_lossy(&stdout).into_owned(),
         stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        host_key_sha256: None,
     })
 }
 
@@ -167,7 +224,7 @@ pub async fn exec_capture(
 /// expected to already exist (use exec_capture("mkdir -p ...") first
 /// when in doubt).
 pub async fn upload_file(
-    session: &mut client::Handle<AcceptAllHandler>,
+    session: &mut Session,
     remote_path: &str,
     contents: &[u8],
     mode: u32,
@@ -176,7 +233,14 @@ pub async fn upload_file(
     // sftp subsystem may be disabled on minimal sshd configs and
     // the cat path works against any POSIX shell.
     let mut channel = session.channel_open_session().await?;
-    let cmd = format!("cat > '{}' && chmod {:o} '{}'", remote_path, mode, remote_path);
+    // Write a private temp file, set its mode, then rename it into
+    // place: a config with keys is never briefly world-readable, and a
+    // running binary is replaced atomically instead of being truncated.
+    let cmd = format!(
+        "umask 077 && cat > '{p}.veil-tmp' && chmod {:o} '{p}.veil-tmp' && mv -f '{p}.veil-tmp' '{p}'",
+        mode,
+        p = remote_path
+    );
     channel.exec(true, cmd.as_str()).await?;
     channel.data(contents).await?;
     channel.eof().await?;
@@ -415,7 +479,20 @@ ExecStart=/usr/local/bin/veil serve --config /etc/veil/server.yaml
 Restart=on-failure
 RestartSec=5s
 AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 User=root
 StateDirectory=veil
 ConfigurationDirectory=veil

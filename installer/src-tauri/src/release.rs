@@ -124,6 +124,39 @@ pub async fn download(asset: &Asset) -> Result<Vec<u8>> {
     Ok(bytes.to_vec())
 }
 
+/// Download an asset and check it against the release's
+/// `checksums.txt` (sha256sum format). A missing checksum file, a
+/// missing entry or a mismatch is an error: an unverified binary is
+/// never uploaded to a server.
+///
+/// This proves integrity against the published checksums, not who
+/// published them; checking the cosign bundle (`*.sigstore`) as well is
+/// tracked in docs/SECURITY_REVIEW_2026-11.md.
+pub async fn download_verified(release: &Release, asset: &Asset) -> Result<Vec<u8>> {
+    use sha2::{Digest, Sha256};
+    let sums_asset = pick_asset(release, "checksums.txt")
+        .context("release has no checksums.txt; refusing an unverified binary")?;
+    let sums = String::from_utf8(download(sums_asset).await?).context("checksums.txt is not UTF-8")?;
+    let want = expected_sha256(&sums, &asset.name)
+        .ok_or_else(|| anyhow!("checksums.txt has no entry for {}", asset.name))?;
+    let bytes = download(asset).await?;
+    let got: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    if got != want {
+        bail!("checksum mismatch for {}: expected {want}, got {got}", asset.name);
+    }
+    Ok(bytes)
+}
+
+/// Finds `name` in sha256sum output ("<64 hex>  <name>" or "*<name>").
+pub fn expected_sha256(sums: &str, name: &str) -> Option<String> {
+    sums.lines().find_map(|line| {
+        let (hash, file) = line.split_once(char::is_whitespace)?;
+        let file = file.trim_start().trim_start_matches('*');
+        (file == name && hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit()))
+            .then(|| hash.to_ascii_lowercase())
+    })
+}
+
 fn http_client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .user_agent(concat!("veil-installer/", env!("CARGO_PKG_VERSION")))

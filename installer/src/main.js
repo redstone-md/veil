@@ -898,11 +898,24 @@ async function sshProbe() {
   const ssh = state.deploy.ssh;
   if (!ssh.host) { toast("Host required.", "error"); return; }
   ssh.busy = true; render();
+  const port = parseInt(ssh.port, 10) || 22;
+  const pinKey = `veil.hostkey.${ssh.host}:${port}`;
+  let pinned = null;
+  try { pinned = localStorage.getItem(pinKey); } catch {}
   try {
     ssh.probe = await invoke("ssh_probe", {
-      target: { host: ssh.host, port: parseInt(ssh.port, 10) || 22, user: ssh.user, password: ssh.password },
+      target: { host: ssh.host, port, username: ssh.user, password: ssh.password, host_key_sha256: pinned },
     });
-    toast("Probe ok.", "success");
+    const fp = ssh.probe.host_key_sha256;
+    if (fp && !pinned) {
+      // Trust on first use: show the fingerprint so the operator can
+      // compare it with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`
+      // on the server, then pin it for every later connection.
+      try { localStorage.setItem(pinKey, fp); } catch {}
+      toast(`New host key pinned: ${fp}. Verify it on the server.`, "info");
+    } else {
+      toast("Probe ok.", "success");
+    }
   } catch (e) {
     toast("Probe failed: " + e, "error");
   } finally {
@@ -983,8 +996,8 @@ function renderDeploySSHProgress(host) {
   if (!ssh.progressSteps.length) {
     ssh.progressSteps = [
       { l: "Probe remote architecture", s: "done" },
-      { l: "Download veil v0.1.0-alpha.1 · linux/amd64", s: "active" },
-      { l: "Verify signature", s: "pending" },
+      { l: "Download the latest veil release", s: "active" },
+      { l: "Verify checksum", s: "pending" },
       { l: "Upload to /usr/local/bin/veil", s: "pending" },
       { l: "Write /etc/veil/server.yaml", s: "pending" },
       { l: "Install systemd unit · enable + start", s: "pending" },
@@ -1035,27 +1048,22 @@ function renderDeploySSHProgress(host) {
 
   host.append(el("div", { class: "row between" },
     el("button", { class: "btn ghost", onclick: () => { state.view = "deploy-ssh-config"; render(); }, disabled: ssh.busy }, "← Back"),
-    el("button", { class: "btn primary", disabled: ssh.busy, onclick: () => { state.view = "deploy-ssh-done"; render(); } },
+    el("button", { class: "btn primary", disabled: ssh.busy || !ssh.progressSteps.every((x) => x.s === "done"), onclick: () => { state.view = "deploy-ssh-done"; render(); } },
       "Continue", chevronSvg(12)),
   ));
 }
 
 async function sshInstall() {
-  state.deploy.ssh.busy = true;
-  render();
-  // Real install path is left as scaffolding (the Tauri ssh_install
-  // command needs a built veil binary to upload). Walk the canned
-  // step list so the UI demonstrates the flow end-to-end.
-  for (let i = 1; i < state.deploy.ssh.progressSteps.length; i++) {
-    await new Promise((r) => setTimeout(r, 700));
-    state.deploy.ssh.progressSteps[i].s = "active";
-    if (i > 0) state.deploy.ssh.progressSteps[i - 1].s = "done";
-    render();
-  }
-  await new Promise((r) => setTimeout(r, 700));
-  state.deploy.ssh.progressSteps[state.deploy.ssh.progressSteps.length - 1].s = "done";
+  // The one-click SSH install is not wired up in this release (it
+  // needs a generated server.yaml and key provisioning). It used to
+  // play a canned animation ending in "Your server is live" with a
+  // placeholder link, which reported success for an install that never
+  // happened. Fail honestly instead and point at the manual guide.
+  const steps = state.deploy.ssh.progressSteps;
+  steps.forEach((s, i) => { s.s = i === 0 ? "done" : "pending"; });
   state.deploy.ssh.busy = false;
   render();
+  toast("One-click SSH install is not available in this release. Install the server by following docs/INSTALL.md.", "error");
 }
 
 // ── Done screen (shared between ssh + edge) ──────────────

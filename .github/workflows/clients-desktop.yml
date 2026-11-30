@@ -148,7 +148,7 @@ jobs:
 
       - name: install JS deps
         working-directory: clients/desktop
-        run: npm ci || npm install
+        run: npm ci
 
       # ---- Optional installer codesigning -----------------------
       # Mirrors installer.yml. Each secret is opt-in; missing

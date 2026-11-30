@@ -45,11 +45,22 @@ jobs:
         with:
           fetch-depth: 0
       - id: set
+        # The tag reaches the shell through env, never by expression
+        # interpolation into the script (a crafted workflow_dispatch
+        # input would otherwise be executed), and must look like a
+        # version tag.
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ inputs.tag }}"
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            VERSION="$INPUT_TAG"
           else
             VERSION="${GITHUB_REF##*/}"
+          fi
+          if ! printf '%s' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "refusing to release: '$VERSION' is not a vX.Y.Z[-pre] tag" >&2
+            exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
@@ -214,6 +225,7 @@ jobs:
       # continue-on-error so a transient asset-metadata flake
       # doesn't fail the whole release.
       - uses: softprops/action-gh-release@v2
+        id: upload
         continue-on-error: true
         with:
           tag_name: ${{ needs.meta.outputs.version }}
@@ -227,6 +239,24 @@ jobs:
             dist/checksums.txt
             dist/*.sigstore
             dist/*.sbom.json
+      # The upload step tolerates the action's asset-metadata race,
+      # so check the result explicitly: every local artifact must be
+      # on the release, or the job fails.
+      - name: verify uploaded assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.version }}
+        run: |
+          remote=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.assets[].name')
+          missing=0
+          for f in dist/veil-* dist/libveil-* dist/veil.h dist/checksums.txt dist/*.sigstore dist/*.sbom.json; do
+            n=$(basename "$f")
+            if ! printf '%s\n' "$remote" | grep -qxF "$n"; then
+              echo "missing on release: $n" >&2
+              missing=1
+            fi
+          done
+          exit $missing
 
   docker:
     name: Push Docker image to ghcr.io

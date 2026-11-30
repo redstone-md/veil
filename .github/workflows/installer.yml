@@ -77,7 +77,7 @@ jobs:
 
       - name: install JS deps
         working-directory: installer
-        run: npm ci || npm install
+        run: npm ci
 
       # ---- Optional codesigning ---------------------------------
       #

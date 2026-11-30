@@ -168,7 +168,7 @@ async fn release_fetch_veil(params: FetchVeilParams) -> Result<String, String> {
     let asset_name = release::asset_name_for(&params.uname_m, target)
         .map_err(|e| format!("{e:#}"))?;
     let asset = release::pick_asset(&r, &asset_name).map_err(|e| format!("{e:#}"))?;
-    let bytes = release::download(asset).await.map_err(|e| format!("{e:#}"))?;
+    let bytes = release::download_verified(&r, asset).await.map_err(|e| format!("{e:#}"))?;
     Ok(B64.encode(bytes))
 }
 
