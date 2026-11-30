@@ -20,7 +20,7 @@ type Accountant struct {
 	store    *Store
 	userID   string
 	quotaCap atomic.Int64 // 0 == unlimited
-	used     int64 // accumulator within this session
+	used     int64        // accumulator within this session
 	logger   *slog.Logger
 
 	exceeded atomic.Bool
