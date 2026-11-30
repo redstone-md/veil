@@ -254,4 +254,3 @@ func TestRekeyRoundTrip(t *testing.T) {
 		_ = b.Close()
 	}
 }
-
