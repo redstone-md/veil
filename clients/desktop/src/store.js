@@ -85,6 +85,9 @@ export const liveStats = {
   // Latest TUN bring-up progress event ({ step, total, label }) — the
   // home view's status sub-line reads it while status === "connecting".
   tunProgress: null,
+  // Latest session detail from the metrics poller:
+  // { connected, cipher, rtt_ms, streams, reconnects, uptime_s }.
+  session: null,
 };
 
 export const store = createStore(() => ({ ...initial }));

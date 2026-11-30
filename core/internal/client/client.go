@@ -83,6 +83,81 @@ type Client struct {
 
 	bytesTx atomic.Int64
 	bytesRx atomic.Int64
+
+	// Live connection state for metrics / the in-process TUN dialer.
+	sess       atomic.Pointer[session.Session]
+	sessReady  chan struct{} // closed+replaced each time a session comes up
+	readyMu    sync.Mutex
+	transport  atomic.Pointer[string]
+	remote     atomic.Pointer[string]
+	since      atomic.Int64 // unix nanos the current session came up
+	reconnects atomic.Int64
+	rateTx     atomic.Int64 // bytes/s over the last ticker second
+	rateRx     atomic.Int64
+}
+
+// Session returns the live session, or nil while (re)connecting.
+func (c *Client) Session() *session.Session { return c.sess.Load() }
+
+// WaitSession blocks until a session is up or ctx ends. In-process
+// dialers use it so flows opened during a reconnect wait briefly
+// instead of failing outright.
+func (c *Client) WaitSession(ctx context.Context) (*session.Session, error) {
+	for {
+		if s := c.sess.Load(); s != nil {
+			select {
+			case <-s.Done():
+			default:
+				return s, nil
+			}
+		}
+		c.readyMu.Lock()
+		if c.sessReady == nil {
+			c.sessReady = make(chan struct{})
+		}
+		ready := c.sessReady
+		c.readyMu.Unlock()
+		if s := c.sess.Load(); s != nil {
+			select {
+			case <-s.Done():
+			default:
+				return s, nil
+			}
+		}
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func (c *Client) setSession(s *session.Session, transport, remote string) {
+	c.sess.Store(s)
+	if s == nil {
+		c.since.Store(0)
+		return
+	}
+	c.transport.Store(&transport)
+	c.remote.Store(&remote)
+	c.since.Store(time.Now().UnixNano())
+	c.readyMu.Lock()
+	if c.sessReady != nil {
+		close(c.sessReady)
+	}
+	c.sessReady = make(chan struct{})
+	c.readyMu.Unlock()
+}
+
+// AddTraffic accounts bytes moved by an in-process front-end (the TUN
+// dialer) that bypasses the SOCKS5 listener.
+func (c *Client) AddTraffic(tx, rx int64) {
+	if tx > 0 {
+		c.bytesTx.Add(tx)
+	}
+	if rx > 0 {
+		c.bytesRx.Add(rx)
+	}
 }
 
 // New constructs a Client. cfg MUST already have been validated.
@@ -113,23 +188,9 @@ func (c *Client) Run(ctx context.Context) error {
 		socksAddr = "127.0.0.1:1080"
 	}
 
-	var staticKP *crypto.Keypair
-	if c.cfg.StaticKeyInlineB64 != "" {
-		priv, derr := base64.StdEncoding.DecodeString(c.cfg.StaticKeyInlineB64)
-		if derr != nil {
-			return c.fail("decode inline static key", derr)
-		}
-		kp, derr := crypto.KeypairFromPrivate(priv)
-		if derr != nil {
-			return c.fail("inline static key", derr)
-		}
-		staticKP = kp
-	} else {
-		kp, lerr := crypto.LoadOrCreateKeypair(c.cfg.StaticKeyPath)
-		if lerr != nil {
-			return c.fail("load static key", lerr)
-		}
-		staticKP = kp
+	staticKP, err := LoadStaticKey(c.cfg)
+	if err != nil {
+		return c.fail("static key", err)
 	}
 	c.logger.Info("client static key ready",
 		"public_key_b64", crypto.EncodePublicKey(staticKP.Public),
@@ -140,13 +201,9 @@ func (c *Client) Run(ctx context.Context) error {
 		return c.fail("server static key", err)
 	}
 
-	fb := transport.NewFallback(c.logger)
-	for i, s := range c.cfg.Servers {
-		d, err := buildDialer(s, serverPub)
-		if err != nil {
-			return c.fail(fmt.Sprintf("client.servers[%d]", i), err)
-		}
-		fb.Add(string(s.Type), s.Addr, d)
+	fb, err := BuildFallback(c.cfg, serverPub, c.logger)
+	if err != nil {
+		return c.fail("transports", err)
 	}
 
 	// Bind the SOCKS5 listener ONCE, outside the reconnect loop, so
@@ -238,9 +295,11 @@ func (c *Client) reconnectLoop(
 			continue
 		}
 
-		// First successful handshake (or recovery from drop) → reset
-		// backoff, the next failure starts fresh.
-		backoff = minBackoff
+		// Backoff is NOT reset here: a server that completes the Noise
+		// handshake and then drops us (unknown key, quota, overload)
+		// would otherwise be hammered in a tight loop. It resets only
+		// once a session has proven healthy (see stableSession below).
+		sessStart := time.Now()
 		c.logger.Info("session established")
 		c.emit(Event{
 			Type: EventConnected, Transport: label,
@@ -260,29 +319,47 @@ func (c *Client) reconnectLoop(
 		// Hot-swap into the SOCKS5 listener so new accepts use the
 		// fresh session immediately.
 		socksProxy.SetSession(sess)
+		c.setSession(sess, label, conn.RemoteAddr().String())
+		c.logger.Info("transport cipher", "cipher", secure.Cipher().String())
 
 		runErr := make(chan error, 1)
 		go func() { runErr <- sess.Run() }()
 
 		select {
 		case err := <-runErr:
+			c.setSession(nil, "", "")
+			c.reconnects.Add(1)
 			_ = sess.Close()
 			_ = conn.Close()
 			c.emit(Event{Type: EventDisconnected, Transport: label})
+			if time.Since(sessStart) >= stableSession {
+				// The session was healthy for a while: this is a
+				// fresh outage, start the backoff ladder over.
+				backoff = minBackoff
+			}
+			if cause := sess.CloseCause(); cause != nil {
+				err = cause
+			}
+			if hint := diagnoseDeath(err, sess.BytesReceived(), time.Since(sessStart)); hint != "" {
+				c.logger.Warn(hint)
+				c.emit(Event{Type: EventError, Transport: label, Message: hint})
+			}
 			if err != nil {
 				c.logger.Warn("session died, reconnecting",
 					"err", err, "backoff", backoff)
-				if !sleepBackoff(ctx, backoff) {
-					return nil
-				}
-				backoff = nextBackoff(backoff, maxBackoff)
-				continue
+			} else {
+				// Clean close by the peer. Right after the handshake
+				// this usually means the server rejected our key.
+				c.logger.Warn("session closed by server, reconnecting",
+					"lived", time.Since(sessStart).Round(time.Millisecond), "backoff", backoff)
 			}
-			// Clean session close (peer EOF) — keep retrying since
-			// we don't have a "graceful shutdown" signal yet; the
-			// caller cancels ctx if they actually want to stop.
+			if !sleepBackoff(ctx, backoff) {
+				return nil
+			}
+			backoff = nextBackoff(backoff, maxBackoff)
 			continue
 		case err := <-socksErr:
+			c.setSession(nil, "", "")
 			_ = sess.Close()
 			_ = conn.Close()
 			if err != nil {
@@ -290,6 +367,7 @@ func (c *Client) reconnectLoop(
 			}
 			return nil
 		case <-ctx.Done():
+			c.setSession(nil, "", "")
 			_ = sess.Close()
 			_ = conn.Close()
 			c.emit(Event{Type: EventDisconnected, Transport: label})
@@ -301,6 +379,30 @@ func (c *Client) reconnectLoop(
 // nextBackoff doubles the current delay up to a cap. A small jitter
 // would be nicer (avoid thundering-herd reconnects across clients
 // when a server reboots) but keep it deterministic for now.
+// tcpBlockSuspect is the received-bytes ceiling under which a stalled
+// session is attributed to the TSPU "16-20 KB" TCP block.
+const tcpBlockSuspect = 64 * 1024
+
+// diagnoseDeath turns a session death into an actionable hint for the
+// user, or "" when there is nothing specific to say.
+func diagnoseDeath(err error, received int64, lived time.Duration) string {
+	if !errors.Is(err, session.ErrStalled) && !errors.Is(err, session.ErrKeepAliveTimeout) {
+		return ""
+	}
+	if received <= tcpBlockSuspect {
+		return fmt.Sprintf("connection froze after %d KB: this looks like the TSPU \"16-20 KB\" block "+
+			"of the server's IP/ASN (common for Hetzner, OVH, AWS, DigitalOcean). Move the server to a "+
+			"provider/ASN that is not blocked, put a Russian bridge node in front of it, or try another "+
+			"transport (QUIC / WSS through a CDN)", received/1024)
+	}
+	return fmt.Sprintf("connection froze after %s (%d KB received): the path stopped passing traffic, "+
+		"reconnecting", lived.Round(time.Second), received/1024)
+}
+
+// stableSession is how long a session must survive before its loss
+// resets the reconnect backoff to the minimum.
+const stableSession = 30 * time.Second
+
 func nextBackoff(cur, max time.Duration) time.Duration {
 	next := cur * 2
 	if next > max {
@@ -347,17 +449,56 @@ func (c *Client) SOCKSAddr() string {
 
 // MetricsJSON returns a snapshot of the client's current metrics
 // in JSON. Suitable for exposing across the C-API.
-func (c *Client) MetricsJSON() string {
-	snap := struct {
-		Running bool  `json:"running"`
-		BytesTx int64 `json:"bytes_tx"`
-		BytesRx int64 `json:"bytes_rx"`
-	}{
-		Running: c.running.Load(),
-		BytesTx: c.bytesTx.Load(),
-		BytesRx: c.bytesRx.Load(),
+// Metrics is the live client snapshot exposed through MetricsJSON
+// (and veil_get_metrics in libveil). Fields are additive: consumers
+// must ignore keys they don't know.
+type Metrics struct {
+	Running    bool    `json:"running"`
+	Connected  bool    `json:"connected"`
+	Transport  string  `json:"transport,omitempty"`
+	Remote     string  `json:"remote,omitempty"`
+	Cipher     string  `json:"cipher,omitempty"`
+	RTTMillis  float64 `json:"rtt_ms,omitempty"`
+	UptimeSecs int64   `json:"uptime_s,omitempty"`
+	Streams    int     `json:"streams"`
+	Reconnects int64   `json:"reconnects"`
+	BytesTx    int64   `json:"bytes_tx"`
+	BytesRx    int64   `json:"bytes_rx"`
+	RateTx     int64   `json:"rate_tx_bps"`
+	RateRx     int64   `json:"rate_rx_bps"`
+}
+
+// Snapshot returns the current metrics.
+func (c *Client) Snapshot() Metrics {
+	m := Metrics{
+		Running:    c.running.Load(),
+		Reconnects: c.reconnects.Load(),
+		BytesTx:    c.bytesTx.Load(),
+		BytesRx:    c.bytesRx.Load(),
+		RateTx:     c.rateTx.Load(),
+		RateRx:     c.rateRx.Load(),
 	}
-	b, _ := json.Marshal(snap)
+	if s := c.sess.Load(); s != nil {
+		m.Connected = true
+		m.Cipher = s.Cipher().String()
+		m.Streams = s.NumStreams()
+		m.RTTMillis = float64(s.RTT().Microseconds()) / 1000
+		if t := c.transport.Load(); t != nil {
+			m.Transport = *t
+		}
+		if r := c.remote.Load(); r != nil {
+			m.Remote = *r
+		}
+		if since := c.since.Load(); since > 0 {
+			m.UptimeSecs = int64(time.Since(time.Unix(0, since)).Seconds())
+		}
+	}
+	return m
+}
+
+// MetricsJSON renders Snapshot as JSON.
+func (c *Client) MetricsJSON() string {
+	b, _ := json.Marshal(c.Snapshot())
 	return string(b)
 }
 
@@ -377,9 +518,14 @@ func (c *Client) fail(stage string, err error) error {
 func (c *Client) trafficTicker(ctx context.Context, stop chan struct{}) {
 	t := time.NewTicker(1 * time.Second)
 	defer t.Stop()
+	var lastTx, lastRx int64
 	for {
 		select {
 		case <-t.C:
+			tx, rx := c.bytesTx.Load(), c.bytesRx.Load()
+			c.rateTx.Store(tx - lastTx)
+			c.rateRx.Store(rx - lastRx)
+			lastTx, lastRx = tx, rx
 			c.emit(Event{
 				Type:    EventTraffic,
 				BytesTx: c.bytesTx.Load(),
@@ -416,6 +562,33 @@ func (c *Client) startDecoy(ctx context.Context, userKey []byte) {
 	}()
 }
 
+// LoadStaticKey returns the client's Noise static keypair from the
+// inline key or the key file (created on first use).
+func LoadStaticKey(cfg *config.ClientConfig) (*crypto.Keypair, error) {
+	if cfg.StaticKeyInlineB64 != "" {
+		priv, err := base64.StdEncoding.DecodeString(cfg.StaticKeyInlineB64)
+		if err != nil {
+			return nil, fmt.Errorf("decode inline static key: %w", err)
+		}
+		return crypto.KeypairFromPrivate(priv)
+	}
+	return crypto.LoadOrCreateKeypair(cfg.StaticKeyPath)
+}
+
+// BuildFallback assembles the racing multi-transport dialer for every
+// server entry of cfg. Shared by the client and by bridge upstreams.
+func BuildFallback(cfg *config.ClientConfig, serverPub []byte, logger *slog.Logger) (*transport.FallbackDialer, error) {
+	fb := transport.NewFallback(logger)
+	for i, s := range cfg.Servers {
+		d, err := buildDialer(s, serverPub)
+		if err != nil {
+			return nil, fmt.Errorf("servers[%d]: %w", i, err)
+		}
+		fb.Add(string(s.Type), s.Addr, d)
+	}
+	return fb, nil
+}
+
 func buildDialer(s config.ClientServer, serverStaticPub []byte) (transport.Dialer, error) {
 	switch s.Type {
 	case config.TransportQUIC:
@@ -447,9 +620,25 @@ func buildDialer(s config.ClientServer, serverStaticPub []byte) (transport.Diale
 		if err != nil {
 			return nil, err
 		}
+		fp := utlsdial.Fingerprint(s.Fingerprint)
+		switch fp {
+		case "off":
+			fp = ""
+		case utlsdial.FingerprintRandomized, "randomized":
+			return nil, fmt.Errorf("reality: fingerprint %q is not supported — randomised ClientHellos often "+
+				"lack TLS 1.3, which Reality requires; use \"rotate\" (random realistic browser per connection) "+
+				"or chrome / firefox / safari / edge / ios", s.Fingerprint)
+		case "rotate":
+			return realitytr.NewDialer(realitytr.DialConfig{Secret: secret, SNI: s.SNI, Rotate: true}), nil
+		}
+		hello, err := utlsdial.HelloID(fp)
+		if err != nil {
+			return nil, err
+		}
 		return realitytr.NewDialer(realitytr.DialConfig{
-			Secret: secret,
-			SNI:    s.SNI,
+			Secret:      secret,
+			SNI:         s.SNI,
+			Fingerprint: hello,
 		}), nil
 	case config.TransportMASQUE:
 		return masquetr.NewDialer(masquetr.DialConfig{

@@ -28,6 +28,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/crypto"
 	"github.com/redstone-md/veil/core/internal/forward"
+	"github.com/redstone-md/veil/core/internal/route"
 	"github.com/redstone-md/veil/core/internal/session"
 	"github.com/redstone-md/veil/core/internal/transport"
 	"github.com/redstone-md/veil/core/internal/transport/masquetr"
@@ -84,6 +85,23 @@ func run(ctx context.Context, cfgPath string) error {
 		return err
 	}
 
+	srv := &server{
+		staticKP:      *staticKP,
+		authn:         authn,
+		store:         store,
+		acceptTunnels: cfg.TunnelsAccepted(),
+		allowPrivate:  cfg.AllowPrivateTargets,
+	}
+	var br *bridge
+	if len(cfg.Upstreams) > 0 {
+		if br, err = buildBridge(cfg); err != nil {
+			return err
+		}
+		srv.upstream = br.group
+		srv.direct = br.rules
+		go br.group.Run(ctx)
+	}
+
 	fanIn := transport.NewFanIn(slog.Default())
 	for i, t := range cfg.Transports {
 		addrs := t.Listens
@@ -94,9 +112,16 @@ func run(ctx context.Context, cfgPath string) error {
 			leaf := t
 			leaf.Listen = addr
 			leaf.Listens = nil
-			ln, err := buildListener(leaf, staticKP.Public, acmeMgr)
+			var extra [][]byte
+			if t.Tunnel && t.Type == config.TransportReality {
+				extra = br.realitySecrets
+			}
+			ln, err := buildListener(leaf, staticKP.Public, extra, acmeMgr)
 			if err != nil {
 				return fmt.Errorf("transport[%d] %s @ %s: %w", i, t.Type, addr, err)
+			}
+			if t.Tunnel {
+				ln = br.tunnelListener(ln, t.Type == config.TransportReality)
 			}
 			label := fmt.Sprintf("%s@%s", t.Type, addr)
 			fanIn.Add(label, ln)
@@ -119,7 +144,7 @@ func run(ctx context.Context, cfgPath string) error {
 			slog.Error("accept failed", "err", err)
 			return err
 		}
-		go handleConn(ctx, conn, *staticKP, authn, store)
+		go srv.serveConn(ctx, conn)
 	}
 }
 
@@ -173,7 +198,7 @@ func buildACME(cfg *config.ServerConfig) (*acme.Manager, error) {
 	})
 }
 
-func buildListener(t config.ServerTransport, serverStaticPub []byte, acmeMgr *acme.Manager) (transport.Listener, error) {
+func buildListener(t config.ServerTransport, serverStaticPub []byte, extraSecrets [][]byte, acmeMgr *acme.Manager) (transport.Listener, error) {
 	switch t.Type {
 	case config.TransportQUIC:
 		return quictr.Listen(t.Listen)
@@ -193,11 +218,12 @@ func buildListener(t config.ServerTransport, serverStaticPub []byte, acmeMgr *ac
 			return nil, err
 		}
 		return realitytr.Listen(realitytr.ListenConfig{
-			Addr:       t.Listen,
-			Secret:     secret,
-			TargetSNI:  t.TargetSNI,
-			TargetAddr: t.TargetAddr,
-			Logger:     slog.Default(),
+			Addr:         t.Listen,
+			Secret:       secret,
+			ExtraSecrets: extraSecrets,
+			TargetSNI:    t.TargetSNI,
+			TargetAddr:   t.TargetAddr,
+			Logger:       slog.Default(),
 		})
 	case config.TransportMASQUE:
 		if t.TargetAddr == "" {
@@ -239,11 +265,40 @@ func buildServerTLS(t config.ServerTransport, acmeMgr *acme.Manager) (*tls.Confi
 	return wsstr.SelfSignedTLSConfig(host)
 }
 
-func handleConn(ctx context.Context, conn transport.Conn, staticKP crypto.Keypair, authn auth.Authenticator, store *users.Store) {
+// server carries what every accepted connection needs.
+type server struct {
+	staticKP      crypto.Keypair
+	authn         auth.Authenticator
+	store         *users.Store
+	upstream      forward.StreamOpener // bridge relay mode; nil = dial targets here
+	direct        *route.Rules
+	acceptTunnels bool
+	allowPrivate  bool
+}
+
+// serveConn dispatches an accepted connection: tunnel-routed ones go
+// (still encrypted) to an exit, the rest get a local session.
+func (s *server) serveConn(ctx context.Context, conn transport.Conn) {
+	if rc, ok := conn.(*routedConn); ok {
+		if rc.group != nil {
+			tunnelConn(ctx, rc.Conn, rc.group)
+			return
+		}
+		conn = rc.Conn
+	}
+	s.handleConn(ctx, conn)
+}
+
+func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
+	staticKP, authn, store := s.staticKP, s.authn, s.store
 	defer conn.Close()
 	logger := slog.With("peer", conn.RemoteAddr().String())
 
+	// Bound the handshake so a client that connects and stalls can't
+	// pin a goroutine (slowloris). Closing the conn unblocks the read.
+	hsTimer := time.AfterFunc(handshakeTimeout, func() { _ = conn.Close() })
 	established, err := session.HandshakeAsResponder(conn, staticKP)
+	hsTimer.Stop()
 	if err != nil {
 		logger.Warn("handshake failed", "err", err)
 		return
@@ -282,10 +337,25 @@ func handleConn(ctx context.Context, conn transport.Conn, staticKP crypto.Keypai
 	runErr := make(chan error, 1)
 	go func() { runErr <- sess.Run() }()
 
-	fwd := forward.NewServer(sess, forward.Options{
-		Logger:     logger,
-		Accountant: accountantOrNil(acc),
-	})
+	fopts := forward.Options{
+		Logger:              logger,
+		Accountant:          accountantOrNil(acc),
+		AllowPrivateTargets: s.allowPrivate,
+	}
+	if s.upstream != nil {
+		fopts.Upstream = s.upstream
+		if !s.direct.Empty() {
+			fopts.Direct = s.direct.Direct
+		}
+	}
+	if s.acceptTunnels {
+		// A bridge forwarded a whole client session: authenticate and
+		// serve it exactly like a direct connection.
+		fopts.Tunnel = func(ctx context.Context, st *session.Stream) {
+			s.handleConn(ctx, &tunnelStreamConn{Stream: st, via: conn.RemoteAddr()})
+		}
+	}
+	fwd := forward.NewServer(sess, fopts)
 	fwdErr := make(chan error, 1)
 	go func() { fwdErr <- fwd.Run(connCtx) }()
 
@@ -309,6 +379,9 @@ func handleConn(ctx context.Context, conn transport.Conn, staticKP crypto.Keypai
 		fcancel()
 	}
 }
+
+// handshakeTimeout bounds the Noise XK handshake per connection.
+const handshakeTimeout = 15 * time.Second
 
 // accountantOrNil returns a forward.Accountant only when the
 // concrete *users.Accountant is non-nil. Direct passing trips Go's

@@ -49,6 +49,33 @@ struct UiEvent {
     remote: String,
     bytes_tx: i64,
     bytes_rx: i64,
+    /// Live session detail, attached to Traffic (type 4) events from
+    /// the metrics poller; zero / empty on native events.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session: Option<SessionInfo>,
+}
+
+#[derive(Debug, Serialize, Clone, Default)]
+struct SessionInfo {
+    connected: bool,
+    cipher: String,
+    rtt_ms: f64,
+    streams: i64,
+    reconnects: i64,
+    uptime_s: i64,
+}
+
+impl From<&veil::Metrics> for SessionInfo {
+    fn from(m: &veil::Metrics) -> Self {
+        SessionInfo {
+            connected: m.connected,
+            cipher: m.cipher.clone(),
+            rtt_ms: m.rtt_ms,
+            streams: m.streams,
+            reconnects: m.reconnects,
+            uptime_s: m.uptime_s,
+        }
+    }
 }
 
 impl From<Event> for UiEvent {
@@ -60,6 +87,7 @@ impl From<Event> for UiEvent {
             remote: e.remote,
             bytes_tx: e.bytes_tx,
             bytes_rx: e.bytes_rx,
+            session: None,
         }
     }
 }
@@ -161,6 +189,7 @@ fn spawn_metrics_poller(app: AppHandle) {
                     remote: String::new(),
                     bytes_tx: m.bytes_tx,
                     bytes_rx: m.bytes_rx,
+                    session: Some(SessionInfo::from(&m)),
                 });
             } else {
                 // No change — back off a bit so an idle tunnel doesn't
@@ -176,6 +205,7 @@ fn spawn_metrics_poller(app: AppHandle) {
                         remote: String::new(),
                         bytes_tx: m.bytes_tx,
                         bytes_rx: m.bytes_rx,
+                        session: Some(SessionInfo::from(&m)),
                     });
                 }
             }

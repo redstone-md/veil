@@ -14,11 +14,11 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/frame"
+	"github.com/redstone-md/veil/core/internal/relay"
 	"github.com/redstone-md/veil/core/internal/session"
 )
 
@@ -439,31 +439,15 @@ func writeSocksReply(c net.Conn, rep byte) error {
 	return err
 }
 
-// pipe runs full-duplex io.Copy between a Veil stream and a TCP
-// connection, optionally accounting for the bytes shuttled in each
-// direction via counter (nil = no accounting).
-func pipe(stream io.ReadWriteCloser, downstream net.Conn, counter ByteCounter) {
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		// downstream → stream is the client's outbound direction (TX).
-		n, _ := io.Copy(stream, downstream)
-		if counter != nil && n > 0 {
-			counter(n, 0)
-		}
-		_ = stream.Close()
-	}()
-	go func() {
-		defer wg.Done()
-		// stream → downstream is the server's response (RX).
-		n, _ := io.Copy(downstream, stream)
-		if counter != nil && n > 0 {
-			counter(0, n)
-		}
-		if tc, ok := downstream.(*net.TCPConn); ok {
-			_ = tc.CloseWrite()
-		}
-	}()
-	wg.Wait()
+// pipe splices a Veil stream to the local client connection,
+// reporting bytes to counter incrementally (so live throughput
+// readouts stay accurate for long-lived flows).
+func pipe(stream *session.Stream, downstream net.Conn, counter ByteCounter) {
+	var tx, rx relay.Counter
+	if counter != nil {
+		tx = func(n int) bool { counter(int64(n), 0); return true }
+		rx = func(n int) bool { counter(0, int64(n)); return true }
+	}
+	// downstream → stream is the client's outbound direction (TX).
+	relay.Pipe(stream, downstream, tx, rx)
 }

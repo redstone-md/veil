@@ -24,13 +24,15 @@ import (
 
 	"github.com/redstone-md/veil/core/internal/buildinfo"
 	"github.com/redstone-md/veil/core/internal/cli"
+	"github.com/redstone-md/veil/core/internal/diag"
 )
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
-		Level: slog.LevelInfo,
+		Level: diag.LogLevelFromEnv(slog.LevelInfo),
 	}))
 	slog.SetDefault(logger)
+	diag.StartPprofFromEnv()
 
 	ctx, cancel := signal.NotifyContext(
 		context.Background(),

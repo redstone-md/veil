@@ -10,11 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/redstone-md/veil/core/internal/bufpool"
 )
 
 // MaxDatagramSize bounds one UDP datagram carried over a Datagram
-// stream. The 64 KiB ceiling matches the IPv4/IPv6 MTU upper limit.
-const MaxDatagramSize = 64 * 1024
+// stream. It is the largest value the 2-octet length prefix can
+// carry (and the IPv4/IPv6 UDP payload upper limit).
+const MaxDatagramSize = 64*1024 - 1
 
 // WriteDatagram emits a single UDP datagram on a Datagram stream as
 // a length-prefixed (2-byte big-endian) record. Returns the number
@@ -33,10 +36,11 @@ func WriteDatagram(w io.Writer, payload []byte) error {
 	// Send fires one secure frame, not two. (Two writes would also
 	// fragment across SecureChannel records, breaking framing on
 	// the peer side.)
-	buf := make([]byte, 2+len(payload))
+	buf := bufpool.Get(2 + len(payload))
 	copy(buf[:2], hdr[:])
 	copy(buf[2:], payload)
 	_, err := w.Write(buf)
+	bufpool.Put(buf)
 	return err
 }
 

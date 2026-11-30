@@ -7,8 +7,11 @@ re-implementing the C ABI.
 
 ## Status
 
-Pre-alpha skeleton. Connect / disconnect, status indicator,
-traffic counters, paste-in config (veil:// link or YAML) work.
+Pre-alpha. Connect / disconnect, status indicator, live throughput
+chart, traffic counters, session latency (RTT from keep-alive pings),
+open-stream count, negotiated cipher, and paste-in config (veil://
+link or YAML) work. The live session fields come from libveil's
+metrics JSON via the 250 ms metrics poller in `src-tauri/src/lib.rs`.
 
 The Tauri host links libveil at runtime via the SDK's dynamic-load
 path; the desktop bundle MUST ship `libveil.{so,dylib,dll}`

@@ -8,18 +8,11 @@ package realitytr
 import (
 	"bufio"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"math/big"
 	"net"
 	"sync"
 	"time"
@@ -36,6 +29,13 @@ type ListenConfig struct {
 	// from the server's static Noise XK public key via
 	// DeriveAuthSecret).
 	Secret []byte
+
+	// ExtraSecrets are further accepted auth secrets. A bridge in
+	// tunnel mode lists the secrets derived from each exit's key, so
+	// it can tell which exit a client is headed for; Accept reports
+	// the matched index through SecretIndex (0 = Secret, i+1 =
+	// ExtraSecrets[i]).
+	ExtraSecrets [][]byte
 
 	// TargetSNI is the real host name probes will appear to be
 	// connecting to. Reality forges a certificate matching this
@@ -56,12 +56,11 @@ type ListenConfig struct {
 // that carried a valid auth tag. Probe traffic is silently spliced
 // to the real target and never surfaces to Accept callers.
 type Listener struct {
-	cfg      ListenConfig
-	tcpLn    net.Listener
-	verifier *Verifier
-	logger   *slog.Logger
-
-	tlsCfg *tls.Config
+	cfg       ListenConfig
+	tcpLn     net.Listener
+	verifiers []*Verifier
+	tlsCfgs   []*tls.Config
+	logger    *slog.Logger
 
 	accepts chan transport.Conn
 	closed  chan struct{}
@@ -87,20 +86,37 @@ func Listen(cfg ListenConfig) (*Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("realitytr: tcp listen: %w", err)
 	}
-	tlsCfg, err := forgedTLSConfig(cfg.TargetSNI)
+	secrets := append([][]byte{cfg.Secret}, cfg.ExtraSecrets...)
+	for _, sec := range secrets {
+		if len(sec) < 16 {
+			_ = tcpLn.Close()
+			return nil, ErrAuthShortSecret
+		}
+	}
+	// Certificates for authenticated clients (one per secret): start
+	// with a generic RSA-2048-chain-sized one, then re-forge them in
+	// the real target's shape once a background probe completes.
+	forged, err := newForgedCert(cfg.TargetSNI, secrets)
 	if err != nil {
 		_ = tcpLn.Close()
 		return nil, err
 	}
+	go forged.matchTarget(cfg.TargetAddr, cfg.TargetSNI, cfg.Logger.Info)
+	verifiers := make([]*Verifier, len(secrets))
+	tlsCfgs := make([]*tls.Config, len(secrets))
+	for i, sec := range secrets {
+		verifiers[i] = NewVerifier(sec)
+		tlsCfgs[i] = forged.tlsConfig(i)
+	}
 
 	l := &Listener{
-		cfg:      cfg,
-		tcpLn:    tcpLn,
-		verifier: NewVerifier(cfg.Secret),
-		logger:   cfg.Logger,
-		tlsCfg:   tlsCfg,
-		accepts:  make(chan transport.Conn, 16),
-		closed:   make(chan struct{}),
+		cfg:       cfg,
+		tcpLn:     tcpLn,
+		verifiers: verifiers,
+		tlsCfgs:   tlsCfgs,
+		logger:    cfg.Logger,
+		accepts:   make(chan transport.Conn, 16),
+		closed:    make(chan struct{}),
 	}
 
 	go l.acceptLoop()
@@ -131,6 +147,7 @@ func (l *Listener) Close() error {
 }
 
 func (l *Listener) acceptLoop() {
+	backoff := 5 * time.Millisecond
 	for {
 		raw, err := l.tcpLn.Accept()
 		if err != nil {
@@ -139,8 +156,20 @@ func (l *Listener) acceptLoop() {
 				return
 			default:
 			}
-			l.logger.Warn("realitytr accept", "err", err)
-			return
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			// Transient (EMFILE under a connection flood, ...): back
+			// off and keep serving instead of silently going deaf.
+			l.logger.Warn("realitytr accept", "err", err, "backoff", backoff)
+			time.Sleep(backoff)
+			backoff = min(backoff*2, time.Second)
+			continue
+		}
+		backoff = 5 * time.Millisecond
+		if tc, ok := raw.(*net.TCPConn); ok {
+			_ = tc.SetKeepAlive(true)
+			_ = tc.SetKeepAlivePeriod(30 * time.Second)
 		}
 		go l.handle(raw)
 	}
@@ -151,11 +180,20 @@ func (l *Listener) handle(raw net.Conn) {
 	br := bufio.NewReaderSize(raw, 16*1024)
 	hello, helloRaw, err := ParseClientHello(br)
 
+	idx := -1
+	if err == nil {
+		for i, v := range l.verifiers {
+			if v.Verify(hello.SessionID) == nil {
+				idx = i
+				break
+			}
+		}
+	}
 	switch {
-	case err == nil && l.verifier.Verify(hello.SessionID) == nil:
+	case idx >= 0:
 		// Genuine Veil client. Drain anything bufio buffered
 		// beyond the ClientHello so the TLS handshake reads it.
-		l.upgrade(raw, br, hello, helloRaw)
+		l.upgrade(raw, br, hello, helloRaw, idx)
 	default:
 		if err != nil {
 			l.logger.Debug("reality probe / parse miss",
@@ -171,23 +209,27 @@ func (l *Listener) handle(raw net.Conn) {
 // upgrade clears the deadline, hands the connection to crypto/tls
 // (with the prepended ClientHello bytes restored), waits for the TLS
 // handshake to complete, and forwards the result to Accept.
-func (l *Listener) upgrade(raw net.Conn, br *bufio.Reader, hello *HelloInfo, helloRaw []byte) {
+func (l *Listener) upgrade(raw net.Conn, br *bufio.Reader, hello *HelloInfo, helloRaw []byte, idx int) {
 	_ = raw.SetDeadline(time.Time{})
 	prefixed := &prependConn{
 		Conn:   raw,
 		prefix: append(append([]byte(nil), helloRaw...), drainBuffered(br)...),
 	}
-	tlsConn := tls.Server(prefixed, l.tlsCfg)
-	if err := tlsConn.HandshakeContext(context.Background()); err != nil {
+	cork := &corkConn{Conn: prefixed}
+	tlsConn := tls.Server(cork, l.tlsCfgs[idx])
+	hsCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	err := tlsConn.HandshakeContext(hsCtx)
+	cancel()
+	if err != nil {
 		l.logger.Warn("reality tls handshake failed",
 			"sni", hello.SNI, "remote", raw.RemoteAddr().String(), "err", err)
 		_ = raw.Close()
 		return
 	}
-	wrapped := &realityConn{Conn: tlsConn, raw: raw}
+	wrapped := &realityConn{Conn: tlsConn, raw: raw, cork: cork, secretIdx: idx}
 	select {
 	case l.accepts <- wrapped:
-		l.logger.Info("reality client accepted",
+		l.logger.Debug("reality client accepted",
 			"sni", hello.SNI, "remote", raw.RemoteAddr().String())
 	case <-l.closed:
 		_ = wrapped.Close()
@@ -272,49 +314,17 @@ func (p *prependConn) Read(b []byte) (int, error) {
 
 // realityConn is the transport.Conn handed out by Accept.
 type realityConn struct {
-	net.Conn
-	raw net.Conn
+	net.Conn  // *tls.Conn
+	raw       net.Conn
+	cork      *corkConn
+	secretIdx int
 }
+
+// SecretIndex reports which auth secret the client presented: 0 for
+// ListenConfig.Secret, i+1 for ExtraSecrets[i].
+func (c *realityConn) SecretIndex() int { return c.secretIdx }
+
+func (c *realityConn) Write(p []byte) (int, error) { return corkedWrite(c.cork, c.Conn.Write, p) }
 
 func (c *realityConn) RemoteAddr() net.Addr { return c.raw.RemoteAddr() }
 func (c *realityConn) LocalAddr() net.Addr  { return c.raw.LocalAddr() }
-
-// forgedTLSConfig produces a tls.Config bearing a freshly-generated
-// self-signed ECDSA P-256 certificate whose SAN/CN names the target
-// SNI. Probes never reach this config (they are spliced earlier);
-// only authenticated Veil clients see it, and they skip TLS chain
-// validation because Noise XK is the real authentication anchor.
-func forgedTLSConfig(sni string) (*tls.Config, error) {
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, fmt.Errorf("realitytr: ecdsa generate: %w", err)
-	}
-	template := &x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: sni},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(90 * 24 * time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames:     []string{sni},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &priv.PublicKey, priv)
-	if err != nil {
-		return nil, fmt.Errorf("realitytr: x509 create: %w", err)
-	}
-	keyDER, err := x509.MarshalECPrivateKey(priv)
-	if err != nil {
-		return nil, fmt.Errorf("realitytr: marshal ec key: %w", err)
-	}
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
-
-	cert, err := tls.X509KeyPair(certPEM, keyPEM)
-	if err != nil {
-		return nil, fmt.Errorf("realitytr: x509 keypair: %w", err)
-	}
-	return &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		MinVersion:   tls.VersionTLS12,
-	}, nil
-}

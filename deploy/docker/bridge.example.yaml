@@ -1,0 +1,45 @@
+# Example Veil BRIDGE configuration — see docs/BRIDGES.md.
+#
+# The bridge accepts users on TCP 443 (Reality) and carries everything
+# to one or more exits over a few multiplexed sessions per exit.
+
+transports:
+  - type: reality
+    listen: "0.0.0.0:443"
+    # Best: your own domain with a real site on loopback ("selfsteal").
+    target_sni: "your-domain.example"
+    target_addr: "127.0.0.1:8443"
+    # Accept users pinned to an exit's key and forward their sessions
+    # blind (end-to-end encrypted). Users pinned to THIS server's key
+    # are still served locally (relay mode).
+    tunnel: true
+
+# The bridge's own identity (relay-mode users pin this key).
+static_key_path: "/var/lib/veil/server.key"
+# Relay-mode users. Tunnel users are authorised by the exit.
+authorized_keys_path: "/etc/veil/authorized_keys"
+
+upstreams:
+  # veil:// link minted ON THE EXIT for this bridge:
+  #   veil user add --name bridge-msk          # prints <id> and the private key
+  #   veil user show-config <id> --server-pubkey <exit key> --server-addr exit:443 \
+  #     --transport reality --sni <exit sni> --fingerprint rotate \
+  #     --client-key-b64 <bridge private key>
+  - name: de-1
+    link: "veil://REPLACE_ME"
+    connections: 2
+  # Inline form instead of a link:
+  # - name: nl-1
+  #   connections: 2
+  #   servers: [{type: reality, addr: "exit2.example:443", sni: "www.example.com", fingerprint: rotate}]
+  #   server_static_key_b64: "EXIT2_PUBLIC_KEY"
+  #   static_key_path: "/var/lib/veil/upstream-nl-1.key"
+
+routing:
+  strategy: least-rtt          # least-rtt | failover | round-robin
+  # Relay mode only: dial these from the bridge instead of the exit.
+  direct_domains: ["preset:ru"]
+  direct_cidrs: []
+
+# Never let users reach the bridge's localhost / LAN / cloud metadata.
+allow_private_targets: false

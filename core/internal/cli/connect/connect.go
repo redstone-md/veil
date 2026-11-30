@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/urfave/cli/v3"
 
@@ -37,6 +38,10 @@ func Command() *cli.Command {
 				Aliases: []string{"l"},
 				Usage:   "veil:// share link (alternative to --config)",
 			},
+			&cli.DurationFlag{
+				Name:  "stats",
+				Usage: "Log a one-line status summary (throughput, RTT, cipher, streams) at this interval, e.g. 10s; 0 disables",
+			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			cfgPath := cmd.String("config")
@@ -47,12 +52,12 @@ func Command() *cli.Command {
 			if cfgPath != "" && link != "" {
 				return errors.New("connect: --config and --link are mutually exclusive")
 			}
-			return run(ctx, cfgPath, link)
+			return run(ctx, cfgPath, link, cmd.Duration("stats"))
 		},
 	}
 }
 
-func run(ctx context.Context, cfgPath, link string) error {
+func run(ctx context.Context, cfgPath, link string, statsEvery time.Duration) error {
 	var cfg *config.ClientConfig
 	switch {
 	case cfgPath != "":
@@ -79,14 +84,52 @@ func run(ctx context.Context, cfgPath, link string) error {
 
 	logger := slog.Default()
 	cli := client.New(cfg, logger, client.ListenerFunc(func(e client.Event) {
+		// Traffic ticks fire every second; they feed GUIs, not logs
+		// (use --stats for a periodic summary instead).
+		if e.Type == client.EventTraffic {
+			return
+		}
 		// At the CLI level events surface as info-level slog
 		// records; the structured fields make them grep-friendly.
 		logger.Info("event", "type", e.Type, "msg", e.Message,
 			"transport", e.Transport, "remote", e.Remote)
 	}))
+	if statsEvery > 0 {
+		go logStats(ctx, cli, logger, statsEvery)
+	}
 	if err := cli.Run(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "veil:", err)
 		return err
 	}
 	return nil
+}
+
+// logStats prints a compact status line every interval.
+func logStats(ctx context.Context, c *client.Client, logger *slog.Logger, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		m := c.Snapshot()
+		if !m.Connected {
+			logger.Info("stats", "connected", false, "reconnects", m.Reconnects)
+			continue
+		}
+		logger.Info("stats",
+			"transport", m.Transport,
+			"cipher", m.Cipher,
+			"rtt_ms", m.RTTMillis,
+			"streams", m.Streams,
+			"down_mbps", float64(m.RateRx)*8/1e6,
+			"up_mbps", float64(m.RateTx)*8/1e6,
+			"rx_total", m.BytesRx,
+			"tx_total", m.BytesTx,
+			"uptime_s", m.UptimeSecs,
+			"reconnects", m.Reconnects,
+		)
+	}
 }

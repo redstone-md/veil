@@ -7,9 +7,12 @@ package realitytr
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
+	mrand "math/rand/v2"
 	"net"
+	"sync/atomic"
 	"time"
 
 	utls "github.com/refraction-networking/utls"
@@ -36,6 +39,20 @@ type DialConfig struct {
 	// Fingerprint selects the uTLS browser preset for the
 	// ClientHello. An empty value defaults to HelloChrome_Auto.
 	Fingerprint utls.ClientHelloID
+
+	// Rotate, when set, picks a realistic browser preset at random
+	// for every dial (ignoring Fingerprint), so a single blocked
+	// fingerprint cannot take every connection down.
+	Rotate bool
+}
+
+// rotatePresets are the ClientHellos Rotate chooses from. Fully
+// randomised hellos are deliberately absent: a large share of them
+// offer no TLS 1.3, which the Reality server requires (in TLS 1.2 the
+// certificate would be visible on the wire).
+var rotatePresets = []utls.ClientHelloID{
+	utls.HelloChrome_Auto, utls.HelloFirefox_Auto, utls.HelloSafari_Auto,
+	utls.HelloEdge_Auto, utls.HelloIOS_Auto,
 }
 
 // Dial opens a Reality session to addr (host:port) on the server.
@@ -63,16 +80,33 @@ func Dial(ctx context.Context, addr string, cfg DialConfig) (transport.Conn, err
 	}
 
 	hello := cfg.Fingerprint
+	if cfg.Rotate {
+		hello = rotatePresets[mrand.IntN(len(rotatePresets))]
+	}
 	if hello == (utls.ClientHelloID{}) {
 		hello = utls.HelloChrome_Auto
 	}
 
+	// Chain validation is skipped (Noise XK is the trust anchor), but
+	// the leaf must carry the serial our server derives from the
+	// shared secret. Anything else means the handshake was relayed to
+	// the real site — TSPU "active spoofing". We must not error out
+	// here (a bad_certificate alert is itself a tell); instead the
+	// handshake completes and we behave like a browser below.
+	var spoofed atomic.Bool
 	uCfg := &utls.Config{
 		ServerName:         cfg.SNI,
 		InsecureSkipVerify: true, // Noise XK is the real anchor
 		MinVersion:         utls.VersionTLS12,
+		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			if !verifyBinding(cfg.Secret, raw) {
+				spoofed.Store(true)
+			}
+			return nil
+		},
 	}
-	uConn := utls.UClient(tcp, uCfg, hello)
+	cork := &corkConn{Conn: tcp}
+	uConn := utls.UClient(cork, uCfg, hello)
 
 	// Build the Chrome-shaped Hello, then overwrite its SessionId
 	// with our auth-bearing 32-octet value before we send it on
@@ -91,13 +125,25 @@ func Dial(ctx context.Context, addr string, cfg DialConfig) (transport.Conn, err
 		_ = tcp.Close()
 		return nil, fmt.Errorf("realitytr: tls handshake: %w", err)
 	}
-	return &realityClientConn{UConn: uConn, raw: tcp}, nil
+	if spoofed.Load() {
+		// Look like what the ClientHello claimed to be: a browser
+		// fetching the page. Then give up on this connection.
+		browseLikeAClient(alpnConn{uConn}, cfg.SNI)
+		_ = tcp.Close()
+		return nil, ErrSpoofed
+	}
+	return &realityClientConn{UConn: uConn, raw: tcp, cork: cork}, nil
 }
 
 // realityClientConn is the transport.Conn returned to callers.
 type realityClientConn struct {
 	*utls.UConn
-	raw net.Conn
+	raw  net.Conn
+	cork *corkConn
+}
+
+func (c *realityClientConn) Write(p []byte) (int, error) {
+	return corkedWrite(c.cork, c.UConn.Write, p)
 }
 
 func (c *realityClientConn) RemoteAddr() net.Addr { return c.raw.RemoteAddr() }
@@ -116,3 +162,8 @@ func NewDialer(cfg DialConfig) *Dialer { return &Dialer{Config: cfg} }
 func (d *Dialer) Dial(ctx context.Context, addr string) (transport.Conn, error) {
 	return Dial(ctx, addr, d.Config)
 }
+
+// alpnConn exposes the negotiated ALPN to browseLikeAClient.
+type alpnConn struct{ *utls.UConn }
+
+func (a alpnConn) ConnectionStateALPN() string { return a.ConnectionState().NegotiatedProtocol }

@@ -66,6 +66,44 @@ type ServerTransport struct {
 	// transport's TLS certificate is provisioned automatically via
 	// Let's Encrypt instead of falling back to a self-signed cert.
 	Domain string `yaml:"domain"`
+
+	// Tunnel makes this listener a blind bridge entry (docs/BRIDGES.md):
+	// client connections are forwarded, still encrypted end to end,
+	// as tunnel streams over the multiplexed upstream sessions, and
+	// the exit authenticates the user. For type=reality the listener
+	// additionally keeps accepting clients of this server's own key
+	// (handled locally), and routes each tunnel client to the exit
+	// whose key it authenticated against. Requires upstreams.
+	Tunnel bool `yaml:"tunnel"`
+}
+
+// UpstreamConfig is one exit server a bridge forwards to.
+type UpstreamConfig struct {
+	// Name labels the upstream in logs and metrics.
+	Name string `yaml:"name"`
+	// Link is a veil:// share link for this bridge, minted on the exit
+	// with `veil user show-config` (embed the key with --client-key-b64).
+	// Alternatively give the client fields inline (servers,
+	// server_static_key_b64, static_key_path / static_key_inline_b64).
+	Link string `yaml:"link"`
+	// Connections is how many parallel multiplexed sessions to keep
+	// to this exit (default 2). Every user flow becomes a stream on
+	// one of them.
+	Connections int `yaml:"connections"`
+
+	ClientConfig `yaml:",inline"`
+}
+
+// RoutingConfig controls where a relay bridge sends terminated flows.
+type RoutingConfig struct {
+	// Strategy picks among upstreams: "least-rtt" (default),
+	// "failover" or "round-robin".
+	Strategy string `yaml:"strategy"`
+	// DirectDomains are domain suffixes dialed from this host instead
+	// of the exit (e.g. "preset:ru", "ru", "yandex.net").
+	DirectDomains []string `yaml:"direct_domains"`
+	// DirectCIDRs are IP networks dialed from this host.
+	DirectCIDRs []string `yaml:"direct_cidrs"`
 }
 
 // ACMEConfig drives the embedded Let's Encrypt client.
@@ -117,7 +155,28 @@ type ServerConfig struct {
 	// against the database, quotas are enforced, and the admin
 	// HTTP API operates on the same store.
 	UserDBPath string `yaml:"user_db_path"`
+
+	// Upstreams turns this server into a bridge: flows of locally
+	// terminated sessions travel on to these exits over a few
+	// multiplexed sessions ("relay" mode), and transports marked
+	// tunnel forward whole client sessions to them ("tunnel" mode).
+	Upstreams []UpstreamConfig `yaml:"upstreams"`
+
+	// Routing applies to relay mode (see RoutingConfig).
+	Routing RoutingConfig `yaml:"routing"`
+
+	// AcceptTunnels lets authenticated peers (bridges) open tunnel
+	// streams carrying other clients' sessions, which this server then
+	// authenticates as usual. Default true.
+	AcceptTunnels *bool `yaml:"accept_tunnels"`
+
+	// AllowPrivateTargets lets clients reach loopback / private /
+	// link-local addresses from this server. Default false.
+	AllowPrivateTargets bool `yaml:"allow_private_targets"`
 }
+
+// TunnelsAccepted reports the effective accept_tunnels value.
+func (c *ServerConfig) TunnelsAccepted() bool { return c.AcceptTunnels == nil || *c.AcceptTunnels }
 
 // ClientServer describes one reachable Veil server endpoint a client
 // may connect through. A client config can list several; the dialer
@@ -255,6 +314,29 @@ func (c *ServerConfig) Validate() error {
 	}
 	if c.AuthorizedKeysPath == "" && c.UserDBPath == "" {
 		return errors.New("server.user_db_path or server.authorized_keys_path is required")
+	}
+	names := map[string]bool{}
+	for i, u := range c.Upstreams {
+		if u.Name == "" {
+			return fmt.Errorf("server.upstreams[%d].name is required", i)
+		}
+		if names[u.Name] {
+			return fmt.Errorf("server.upstreams: duplicate name %q", u.Name)
+		}
+		names[u.Name] = true
+		if u.Link == "" && len(u.Servers) == 0 {
+			return fmt.Errorf("server.upstreams[%s]: link or servers is required", u.Name)
+		}
+	}
+	for i, t := range c.Transports {
+		if t.Tunnel && len(c.Upstreams) == 0 {
+			return fmt.Errorf("server.transports[%d]: tunnel requires upstreams", i)
+		}
+	}
+	switch c.Routing.Strategy {
+	case "", "least-rtt", "failover", "round-robin":
+	default:
+		return fmt.Errorf("server.routing.strategy %q: want least-rtt, failover or round-robin", c.Routing.Strategy)
 	}
 	return nil
 }

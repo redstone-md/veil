@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"sync"
+	"time"
 )
 
 // FanInListener accepts from N underlying listeners and exposes a
@@ -54,15 +56,36 @@ func (f *FanInListener) Add(label string, ln Listener) {
 	f.mu.Unlock()
 
 	go func() {
+		backoff := 5 * time.Millisecond
 		for {
 			conn, err := ln.Accept(context.Background())
 			if err != nil {
 				select {
-				case f.accepted <- acceptResult{err: err, from: label}:
 				case <-f.closed:
+					return
+				default:
 				}
-				return
+				if errors.Is(err, net.ErrClosed) {
+					select {
+					case f.accepted <- acceptResult{err: err, from: label}:
+					case <-f.closed:
+					}
+					return
+				}
+				// Transient (EMFILE, a peer aborting mid-accept, ...):
+				// keep serving, like net/http does, with a capped
+				// backoff so a hot error loop can't spin a core.
+				f.logger.Warn("transport accept error; retrying",
+					"transport", label, "err", err, "backoff", backoff)
+				select {
+				case <-time.After(backoff):
+				case <-f.closed:
+					return
+				}
+				backoff = min(backoff*2, time.Second)
+				continue
 			}
+			backoff = 5 * time.Millisecond
 			select {
 			case f.accepted <- acceptResult{conn: conn, from: label}:
 			case <-f.closed:

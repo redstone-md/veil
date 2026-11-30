@@ -25,8 +25,14 @@ type Accountant struct {
 
 	exceeded atomic.Bool
 
-	// flushedAt records when we last hit the store-side accumulator.
-	flushedAt time.Time
+	// pending holds bytes not yet handed to the store accumulator.
+	pending atomic.Int64
+	// final is set by FlushFinal.
+	final atomic.Bool
+
+	// flushedAt records (unix nanos) when we last hit the store-side
+	// accumulator. Atomic: Add runs concurrently from every stream.
+	flushedAt atomic.Int64
 
 	// flushEvery sets the minimum delay between flush calls so a
 	// chatty session doesn't hammer SQLite.
@@ -46,8 +52,7 @@ func NewAccountant(store *Store, user *User, logger *slog.Logger) *Accountant {
 		userID:     user.ID,
 		used:       user.UsedBytesCurrentMonth,
 		logger:     logger,
-		flushedAt:  time.Now(),
-		flushEvery: 30 * time.Second,
+		flushEvery: 10 * time.Second,
 	}
 	if user.QuotaBytesPerMonth != nil {
 		a.quotaCap = *user.QuotaBytesPerMonth
@@ -55,6 +60,7 @@ func NewAccountant(store *Store, user *User, logger *slog.Logger) *Accountant {
 	if a.quotaCap > 0 && a.used >= a.quotaCap {
 		a.exceeded.Store(true)
 	}
+	a.flushedAt.Store(time.Now().UnixNano())
 	return a
 }
 
@@ -64,12 +70,19 @@ func (a *Accountant) Add(direction string, n int) {
 		return
 	}
 	atomic.AddInt64(&a.used, int64(n))
-	a.store.AccumulateBytes(a.userID, int64(n))
+	// Accumulate locally; the shared store map (one global mutex for
+	// every user's every stream) is touched only on flush.
+	a.pending.Add(int64(n))
+	if a.final.Load() {
+		// Session already flushed: late bytes from relays still
+		// draining go straight to the store for the next flush.
+		a.drain()
+	}
 	if a.quotaCap > 0 && atomic.LoadInt64(&a.used) >= a.quotaCap {
 		a.markExceeded()
 	}
-	if time.Since(a.flushedAt) > a.flushEvery {
-		a.flushedAt = time.Now()
+	now := time.Now().UnixNano()
+	if last := a.flushedAt.Load(); now-last > int64(a.flushEvery) && a.flushedAt.CompareAndSwap(last, now) {
 		go a.flushOnce()
 	}
 }
@@ -97,7 +110,15 @@ func (a *Accountant) markExceeded() {
 	}()
 }
 
+// drain hands locally pending bytes to the store accumulator.
+func (a *Accountant) drain() {
+	if n := a.pending.Swap(0); n > 0 {
+		a.store.AccumulateBytes(a.userID, n)
+	}
+}
+
 func (a *Accountant) flushOnce() {
+	a.drain()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := a.store.FlushAccumulator(ctx); err != nil {
@@ -111,6 +132,8 @@ func (a *Accountant) FlushFinal(ctx context.Context) {
 	if a == nil {
 		return
 	}
+	a.final.Store(true)
+	a.drain()
 	if _, err := a.store.FlushAccumulator(ctx); err != nil {
 		a.logger.Warn("final flush accumulator failed", "err", err)
 	}

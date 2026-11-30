@@ -27,60 +27,6 @@
 
 package main
 
-import (
-	"log/slog"
-	"net"
-	"net/http"
-	"net/http/pprof"
-	"os"
-	"strings"
-	"time"
-)
+import "github.com/redstone-md/veil/core/internal/diag"
 
-const pprofEnvVar = "VEIL_PPROF_ADDR"
-
-func init() {
-	addr := strings.TrimSpace(os.Getenv(pprofEnvVar))
-	if addr == "" {
-		return
-	}
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		slog.Warn("pprof: VEIL_PPROF_ADDR ignored; expected host:port", "value", addr, "err", err)
-		return
-	}
-	if !isLoopbackHost(host) {
-		slog.Warn("pprof: VEIL_PPROF_ADDR rejected; only loopback binds allowed", "host", host)
-		return
-	}
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/debug/pprof/", pprof.Index)
-	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
-	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
-	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
-	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
-
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	go func() {
-		slog.Info("pprof: listening (loopback only)", "addr", addr)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			slog.Warn("pprof: server exited", "err", err)
-		}
-	}()
-}
-
-func isLoopbackHost(host string) bool {
-	switch strings.ToLower(host) {
-	case "localhost", "127.0.0.1", "::1", "[::1]":
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.IsLoopback()
-	}
-	return false
-}
+func init() { diag.StartPprofFromEnv() }

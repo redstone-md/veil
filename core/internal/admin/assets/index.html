@@ -526,17 +526,20 @@ function veilMark(size = 18) {
 function fmtBytes(n) {
   if (n === null || n === undefined) return '∞';
   if (n === 0) return '0 B';
-  if (n < 1024) return n + ' B';
-  const u = ['KB','MB','GB','TB'];
+  // Decimal (SI) units: quotas are entered in bytes and operators
+  // think of "300 GB" the way providers bill it, as 300·10⁹. The old
+  // 1024-based maths showed that quota as "279.4 GB".
+  if (n < 1000) return n + ' B';
+  const u = ['KB','MB','GB','TB','PB'];
   let i = -1, v = n;
-  do { v /= 1024; i++; } while (v >= 1024 && i < u.length - 1);
+  do { v /= 1000; i++; } while (v >= 1000 && i < u.length - 1);
   return v.toFixed(v < 10 ? 2 : 1) + ' ' + u[i];
 }
 function fmtRate(bps) {
   if (!bps) return '0';
-  if (bps < 1024) return bps.toFixed(0) + ' B/s';
-  if (bps < 1024 * 1024) return (bps / 1024).toFixed(1) + ' KB/s';
-  return (bps / 1024 / 1024).toFixed(2) + ' MB/s';
+  if (bps < 1000) return bps.toFixed(0) + ' B/s';
+  if (bps < 1000 * 1000) return (bps / 1000).toFixed(1) + ' KB/s';
+  return (bps / 1e6).toFixed(2) + ' MB/s';
 }
 function fmtDate(t) { return t ? new Date(t * 1000).toISOString().slice(0, 10) : '—'; }
 
@@ -739,8 +742,8 @@ function renderOverview(root) {
   // stat row
   const totalBytes = STATE.users.reduce((s, u) => s + (u.used_bytes_current_month || 0), 0);
   const stats = [
-    { label: 'Active sessions', val: d.users_active ?? 0,                                  sub: `${d.users_total || 0} total`, color: 'var(--text)' },
-    { label: 'Throughput now',  val: '—', unit: 'MB/s',                                    sub: 'live · sampled 1Hz',           color: 'var(--accent)' },
+    { label: 'Active users',    val: d.users_active ?? 0,                                  sub: `${d.users_total || 0} total`, color: 'var(--text)' },
+    { label: 'Throughput now',  val: '—', unit: 'MB/s',                                    sub: 'all users · avg over last batch',           color: 'var(--accent)' },
     { label: 'Used this month', val: fmtBytes(totalBytes).split(' ')[0],
       unit: fmtBytes(totalBytes).split(' ')[1],                                            sub: `across ${d.users_total || 0} users`, color: 'var(--text)' },
     { label: 'At quota',        val: d.users_at_quota ?? 0,                                sub: `${d.users_with_quota || 0} have quotas`, color: (d.users_at_quota || 0) > 0 ? 'var(--warn)' : 'var(--text)' },
@@ -763,7 +766,7 @@ function renderOverview(root) {
   const chartCard = el('div', { class: 'card flush' },
     el('div', { class: 'card-head' },
       el('div', { class: 't' }, 'Aggregate throughput'),
-      el('div', { class: 'meta' }, '60s window · sampled 1Hz'),
+      el('div', { class: 'meta' }, '60s window · ~10 s resolution'),
     ),
   );
   chartCard.appendChild(buildChart(120));
@@ -988,7 +991,7 @@ function renderSettings(root) {
 //──────────────────────────────────────────────────────────────
 // Throughput chart (live, 60s rolling buffer)
 //──────────────────────────────────────────────────────────────
-let _samplerTimer = null, _down = [], _up = [], _lastBytes = null;
+let _samplerTimer = null, _down = [], _up = [], _lastBytes = null, _lastChangeAt = 0, _rate = 0;
 const N_SAMPLES = 60;
 
 function buildChart(h = 120) {
@@ -1052,7 +1055,7 @@ function updateChartPaths() {
   const valEl = document.querySelector('.stat-row .stat:nth-child(2) .val span:first-child');
   if (valEl && _down.length) {
     const lastDown = _down[_down.length - 1] || 0;
-    valEl.textContent = (lastDown / 1024 / 1024).toFixed(2);
+    valEl.textContent = (lastDown / 1e6).toFixed(2);
   }
 }
 
@@ -1061,16 +1064,29 @@ function startThroughputSampler() {
   const tick = async () => {
     try {
       const dash = await api('/api/dashboard');
+      // The server persists usage in batches (every ~10 s per active
+      // session), so the counter moves in steps. Spread each step over
+      // the time since the previous one to get a real average rate and
+      // hold it until the next step, instead of drawing one-second
+      // spikes. Usage is counted in both directions combined, so a
+      // single series is drawn (no invented up/down split).
       const cur = dash.bytes_used_current_month || 0;
-      if (_lastBytes !== null) {
-        const delta = Math.max(0, cur - _lastBytes);
-        _down.push(delta);
-        _up.push(delta * 0.18); // upload approx 18% of download
-        if (_down.length > N_SAMPLES) _down.shift();
-        if (_up.length > N_SAMPLES) _up.shift();
-        updateChartPaths();
+      const now = performance.now();
+      if (_lastBytes === null) {
+        _lastChangeAt = now;
+      } else if (cur !== _lastBytes) {
+        const secs = Math.max(1, (now - _lastChangeAt) / 1000);
+        _rate = Math.max(0, cur - _lastBytes) / secs;
+        _lastChangeAt = now;
+      } else if (now - _lastChangeAt > 25000) {
+        _rate = 0; // no batch for a while: idle
       }
       _lastBytes = cur;
+      _down.push(_rate);
+      _up.push(0);
+      if (_down.length > N_SAMPLES) _down.shift();
+      if (_up.length > N_SAMPLES) _up.shift();
+      updateChartPaths();
     } catch {}
   };
   tick();

@@ -1,0 +1,149 @@
+// Veil VPN
+// Copyright 2026 Veil VPN Project Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+
+package mobile
+
+import (
+	"context"
+	"errors"
+	"net"
+	"time"
+
+	M "github.com/xjasonlyu/tun2socks/v2/metadata"
+
+	"github.com/redstone-md/veil/core/internal/bufpool"
+	"github.com/redstone-md/veil/core/internal/client"
+	"github.com/redstone-md/veil/core/internal/frame"
+	"github.com/redstone-md/veil/core/internal/session"
+)
+
+// sessionDialer is a tun2socks proxy.Dialer that opens Veil streams
+// on the client's live session directly, instead of looping every
+// TUN flow through the local SOCKS5 listener. That removes, per flow,
+// a loopback TCP connection (two extra sockets, a SOCKS negotiation
+// round trip) and, per byte, two extra copies and four syscalls.
+type sessionDialer struct {
+	cli *client.Client
+}
+
+// sessionWait bounds how long a new flow waits for a session during
+// a reconnect before failing (tun2socks then RSTs the app's flow).
+const sessionWait = 5 * time.Second
+
+func (d *sessionDialer) session(ctx context.Context) (*session.Session, error) {
+	wctx, cancel := context.WithTimeout(ctx, sessionWait)
+	defer cancel()
+	return d.cli.WaitSession(wctx)
+}
+
+func target(m *M.Metadata) frame.Address {
+	ip := m.DstIP.Unmap()
+	return frame.Address{IP: net.IP(ip.AsSlice()), Port: m.DstPort}
+}
+
+// DialContext implements proxy.Dialer for TCP flows.
+func (d *sessionDialer) DialContext(ctx context.Context, m *M.Metadata) (net.Conn, error) {
+	sess, err := d.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	st, err := sess.OpenStream(ctx, target(m))
+	if err != nil {
+		return nil, err
+	}
+	return &streamConn{Stream: st, cli: d.cli, remote: m.TCPAddr()}, nil
+}
+
+// DialUDP implements proxy.Dialer for UDP flows: one Datagram stream
+// per flow (tun2socks wraps the result in a symmetric-NAT filter, so
+// a flow only ever talks to its original destination).
+func (d *sessionDialer) DialUDP(m *M.Metadata) (net.PacketConn, error) {
+	sess, err := d.session(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	st, err := sess.OpenStreamWithType(context.Background(), target(m), frame.StreamTypeDatagram)
+	if err != nil {
+		return nil, err
+	}
+	return &datagramConn{st: st, cli: d.cli, remote: m.UDPAddr()}, nil
+}
+
+// streamConn adapts a session.Stream to net.Conn and counts traffic.
+type streamConn struct {
+	*session.Stream
+	cli    *client.Client
+	remote net.Addr
+}
+
+var veilAddr = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}
+
+func (c *streamConn) Read(p []byte) (int, error) {
+	n, err := c.Stream.Read(p)
+	c.cli.AddTraffic(0, int64(n))
+	return n, err
+}
+
+func (c *streamConn) Write(p []byte) (int, error) {
+	n, err := c.Stream.Write(p)
+	c.cli.AddTraffic(int64(n), 0)
+	return n, err
+}
+
+// CloseWrite half-closes (STREAM_CLOSE); reads keep draining.
+func (c *streamConn) CloseWrite() error { return c.Close() } // Stream.Close is a half-close
+
+func (c *streamConn) LocalAddr() net.Addr { return veilAddr }
+func (c *streamConn) RemoteAddr() net.Addr {
+	if c.remote == nil {
+		return veilAddr
+	}
+	return c.remote
+}
+
+// datagramConn adapts a Datagram stream to net.PacketConn.
+type datagramConn struct {
+	st     *session.Stream
+	cli    *client.Client
+	remote net.Addr
+}
+
+func (c *datagramConn) ReadFrom(p []byte) (int, net.Addr, error) {
+	buf, pooled := p, false
+	if len(buf) < session.MaxDatagramSize {
+		buf, pooled = bufpool.Get(session.MaxDatagramSize), true
+		defer bufpool.Put(buf)
+	}
+	n, err := session.ReadDatagram(c.st, buf)
+	if err != nil {
+		return 0, nil, err
+	}
+	if pooled {
+		if n > len(p) {
+			n = copy(p, buf[:n]) // truncate like a short UDP read
+		} else {
+			copy(p, buf[:n])
+		}
+	}
+	c.cli.AddTraffic(0, int64(n))
+	return n, c.remote, nil
+}
+
+func (c *datagramConn) WriteTo(p []byte, _ net.Addr) (int, error) {
+	if len(p) > session.MaxDatagramSize {
+		return 0, errors.New("mobile: datagram too large")
+	}
+	if err := session.WriteDatagram(c.st, p); err != nil {
+		return 0, err
+	}
+	c.cli.AddTraffic(int64(len(p)), 0)
+	return len(p), nil
+}
+
+func (c *datagramConn) Close() error                       { return c.st.Close() }
+func (c *datagramConn) LocalAddr() net.Addr                { return &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)} }
+func (c *datagramConn) SetDeadline(t time.Time) error      { return c.st.SetDeadline(t) }
+func (c *datagramConn) SetReadDeadline(t time.Time) error  { return c.st.SetReadDeadline(t) }
+func (c *datagramConn) SetWriteDeadline(t time.Time) error { return c.st.SetWriteDeadline(t) }

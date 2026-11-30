@@ -17,6 +17,166 @@ releases are appended below it as `## [vMAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### README, screenshots, infographics
+
+- New README: banner, highlights, real screenshots of the desktop client and
+  the admin web UI, infographics (benchmarks vs Xray, single-flow vs RTT,
+  bridges vs L4 forwarding, anti-DPI matrix, architecture). The long phase
+  list moved to [docs/ROADMAP.md](docs/ROADMAP.md).
+- `tools/readme-art/generate.py` regenerates the SVGs (light + dark themes,
+  CVD-checked palette); `tools/screenshots/` renders the UIs headlessly
+  (the desktop app against a mocked Tauri runtime).
+
+### Fixed — clients and admin UI (found while taking the screenshots)
+
+- Desktop: the throughput chart was always pinned to the ceiling. Every new
+  rate was normalised against already-normalised samples, so each sample was
+  its own peak.
+- Mobile: throughput was clamped to 10 MB/s, both in the chart and in the
+  number on screen.
+- Admin web UI: the "Aggregate throughput" chart showed one-second spikes
+  every 30 s and an invented upload series (18 % of download). It now averages
+  each persisted usage batch; usage is flushed every 10 s instead of 30 s.
+  "Active sessions" was really active users and is relabelled. Byte figures
+  used binary maths with GB/TB labels: a 300 GB quota read "279.4 GB". They
+  are now decimal (SI).
+- Docs referred to a non-existent `veil user link`; the command is
+  `veil user show-config`.
+
+### Bridges — see [docs/BRIDGES.md](docs/BRIDGES.md)
+
+- **Native bridges with multiplexed upstreams.** A server with
+  `upstreams` keeps `connections` (default 2) long-lived sessions to
+  each exit and carries every user flow as a stream inside them —
+  30 users cost 2 bridge→exit TCP connections instead of 30 with an
+  L4 forwarder (nginx stream / socat / DNAT).
+- **tunnel mode** (blind bridge): whole client sessions are forwarded
+  still encrypted end to end as TUNNEL streams (new stream type 0x03);
+  the exit authenticates users, and the bridge sees neither keys nor
+  destinations. On Reality the bridge tells clients of different exits
+  (and its own local clients) apart by their auth secret.
+- **relay mode** (terminating bridge): flows go on to the exit, with
+  `routing.direct_domains` / `direct_cidrs` (incl. `preset:ru`) dialed
+  straight from the bridge.
+- Strategies `least-rtt` (default), `failover` and `round-robin` across
+  exits; per-session reconnect with backoff and stall detection;
+  failover of new flows to surviving sessions or exits.
+- Security: servers no longer let clients reach loopback, private,
+  link-local (cloud metadata) or CGNAT addresses — checked after DNS
+  resolution (`allow_private_targets: true` restores the old
+  behaviour). Target addresses are no longer logged at WARN.
+
+### Anti-detection (TSPU, Russia) — see [docs/RUSSIA.md](docs/RUSSIA.md)
+
+- **Reality certificate shaping:** the certificate shown to
+  authenticated clients now matches the real target's key type and
+  chain size (it was a 0.5 KB ECDSA certificate whose length gave the
+  server away). TLS 1.3 only, ALPN h2.
+- **Active-spoofing defence:** the forged certificate is bound to the
+  deployment secret. If a middlebox answers the handshake with the real
+  site's certificate, the client behaves like a browser (plain
+  `GET /`) instead of sending Veil bytes.
+- **Handshake padding:** the three Noise XK messages are randomly
+  padded. They used to have fixed 34 / 50 / 66-byte lengths.
+- **Early-frame padding** of each stream's first frames in both
+  directions against TLS-in-TLS fingerprinting.
+- **Stall detector:** the TSPU "16-20 KB" TCP block (connection
+  silently frozen) is detected in ~8-10 s instead of 60 s. The client
+  explains the likely cause.
+- `fingerprint: rotate` for Reality (random realistic browser per
+  connection); `random`/`randomized` rejected for Reality — 75% of
+  randomised hellos lack TLS 1.3.
+- All changes are wire-compatible with earlier releases in both
+  directions.
+
+### Performance — data path overhaul
+
+Measured with [`tools/bench`](tools/bench/README.md) on loopback; see
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md) for methodology and the
+full comparison with Xray VLESS + REALITY + Vision.
+
+- **Zero-allocation record path.** Frames are sealed and opened in
+  place inside pooled buffers; the per-record allocations of the old
+  path (decrypt output, frame struct, nonce slice inside flynn/noise)
+  are gone — 0 allocs/op in the session benchmarks, down from 33–53.
+- **Group-commit write coalescing.** Concurrent streams' records are
+  batched into one transport write without a Nagle timer; on Reality
+  the TLS records of a batch go out in one syscall ("cork").
+- **AES-256-GCM transport cipher** negotiated inside the Noise XK
+  handshake when both peers have hardware AES (ChaCha20-Poly1305
+  otherwise). Wire-compatible with earlier releases in both
+  directions — see [PROTOCOL.md §3.7](docs/PROTOCOL.md).
+- **Flow control that scales with the path.** WINDOW_UPDATE is sent
+  per quarter window instead of per data frame, and each stream's
+  window auto-tunes from 256 KiB up to 16 MiB using keep-alive RTT
+  measurements. Single-flow throughput through a 50 ms RTT path went
+  from ~40 Mbit/s (the old window never actually grew) to ~1.4 Gbit/s.
+- **Lazy receive buffers.** The per-stream 256 KiB ring that was
+  allocated up front is replaced by an on-demand chunk queue with
+  zero-copy hand-off of large payloads; idle streams hold no buffers.
+- **Idle connections hold no read buffers** (new `internal/relay`):
+  server forwarder and client SOCKS5 front-end read through a pooled
+  buffer that is released before parking on the netpoller.
+- **TUN mode skips the loopback SOCKS5 hop**: tun2socks flows (Android,
+  iOS, Windows Wintun) open session streams in-process.
+- Per-connection INFO logs on the server data path demoted to DEBUG.
+
+### Added
+
+- Keep-alive PING with RTT measurement and dead-peer detection
+  (sessions silent for 60 s are torn down and the client reconnects).
+- Live client metrics in `veil_get_metrics` / SDKs: `connected`,
+  `transport`, `remote`, `cipher`, `rtt_ms`, `uptime_s`, `streams`,
+  `reconnects`, `rate_tx_bps`, `rate_rx_bps`.
+- Desktop client shows real latency, open-stream count and the
+  negotiated cipher (previously placeholder values).
+- `veil connect --stats 10s` prints a periodic status line; the
+  once-per-second traffic event no longer floods the CLI log.
+- `authorized_keys` is hot-reloaded — adding a client no longer needs
+  a server restart.
+- `VEIL_PPROF_ADDR` (loopback pprof) and `VEIL_LOG_LEVEL` for the CLI;
+  `VEIL_CIPHER=chacha|aes` to force the transport cipher.
+- Stream read/write deadlines (`net.Conn` semantics).
+- `tools/bench` reproducible benchmark harness.
+- Installer: optional kernel network tuning (BBR + fq, 16 MiB socket
+  buffer ceilings) in `/etc/sysctl.d/99-veil.conf`.
+
+### Fixed
+
+- The session dispatcher could end up flushing other streams' queued
+  writes (via PONG / STREAM_CLOSE), stop reading the socket meanwhile,
+  and — with a peer doing the same and both TCP buffers full —
+  deadlock. Dispatcher control frames now never block or flush inline.
+- Keep-alive dead-peer detection stalled during a wedged upload
+  (PING waited behind the full write queue).
+- `Stream.Write` blocked forever when a peer advertised a window
+  smaller than the silly-window floor.
+- Bytes relayed after a session's final quota flush were not persisted.
+- QUIC listener failures are sticky instead of leaving `Accept` blocked.
+- Client reconnect loop retried with no backoff when the server
+  completed the handshake and then closed the session (e.g. a key not
+  yet in `authorized_keys`): hundreds of attempts per second.
+- QUIC listener: one client that completed the QUIC handshake but
+  never opened a stream blocked the accept loop, and its error then
+  stopped the transport permanently.
+- Fan-in and Reality listeners stopped accepting forever after a
+  single transient `Accept` error (e.g. EMFILE); they now back off
+  and retry.
+- No handshake timeout on the server (Noise XK and Reality TLS):
+  stalled connections pinned goroutines indefinitely.
+- A peer overrunning its flow-control window could stall the shared
+  frame dispatcher for every stream; now only that stream is aborted.
+  Hostile `Initial Window` values are clamped.
+- Session teardown surfaced to stream readers as a clean EOF, so
+  relays could hang on the other direction.
+- Datagram length prefix overflowed for a 65 536-byte datagram.
+- STREAM_OPEN IPv4/IPv6 targets aliased the receive buffer.
+- Data race on the per-user accountant's flush timestamp; per-byte
+  accounting no longer takes a global mutex.
+- Reality transport ignored the configured uTLS `fingerprint`.
+- README quick start and `deploy/docker/server.example.yaml` used a
+  configuration format the server no longer accepts.
+
 ### Added — protocol and transports
 
 - **VWP/1 wire protocol** with binary frame codec (`internal/frame`),

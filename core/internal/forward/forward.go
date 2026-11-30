@@ -14,11 +14,14 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"sync"
+	"net/netip"
 	"sync/atomic"
+	"syscall"
 	"time"
 
+	"github.com/redstone-md/veil/core/internal/bufpool"
 	"github.com/redstone-md/veil/core/internal/frame"
+	"github.com/redstone-md/veil/core/internal/relay"
 	"github.com/redstone-md/veil/core/internal/session"
 )
 
@@ -50,6 +53,15 @@ type Server struct {
 	logger     *slog.Logger
 	dialer     *net.Dialer
 	accountant Accountant
+	upstream   StreamOpener
+	direct     func(frame.Address) bool
+	tunnel     func(context.Context, *session.Stream)
+}
+
+// StreamOpener opens a stream on another Veil session — a bridge's
+// upstream group (see internal/upstream).
+type StreamOpener interface {
+	Open(ctx context.Context, target frame.Address, typ frame.StreamType) (*session.Stream, error)
 }
 
 // Options configures NewServer.
@@ -57,6 +69,24 @@ type Options struct {
 	Logger     *slog.Logger
 	Dialer     *net.Dialer
 	Accountant Accountant
+
+	// Upstream, when set, carries streams onward over a bridge's
+	// multiplexed upstream sessions instead of dialing the target
+	// from this host ("relay" bridge mode).
+	Upstream StreamOpener
+	// Direct, when set together with Upstream, selects targets that
+	// are dialed directly from this host anyway (e.g. domestic sites
+	// on a Russian bridge).
+	Direct func(frame.Address) bool
+	// Tunnel handles StreamTypeTunnel streams: a bridge forwarding a
+	// whole client session. nil rejects them.
+	Tunnel func(context.Context, *session.Stream)
+	// AllowPrivateTargets permits targets in loopback, private,
+	// link-local, CGNAT and other non-public ranges. Off by default:
+	// otherwise any authenticated client can reach services bound to
+	// the server's localhost or LAN (admin API, cloud metadata at
+	// 169.254.169.254, a bridge's internal endpoints).
+	AllowPrivateTargets bool
 }
 
 // NewServer constructs a forwarding server bound to sess. Pass a nil
@@ -68,11 +98,23 @@ func NewServer(sess *session.Session, opts Options) *Server {
 	if opts.Dialer == nil {
 		opts.Dialer = &net.Dialer{Timeout: DialTimeout}
 	}
+	d := opts.Dialer
+	if !opts.AllowPrivateTargets {
+		guarded := *d
+		// Checked on the resolved address of every connection attempt,
+		// so DNS names pointing at private space (rebinding) are
+		// caught too.
+		guarded.Control = denyNonPublic
+		d = &guarded
+	}
 	return &Server{
 		sess:       sess,
 		logger:     opts.Logger,
-		dialer:     opts.Dialer,
+		dialer:     d,
 		accountant: opts.Accountant,
+		upstream:   opts.Upstream,
+		direct:     opts.Direct,
+		tunnel:     opts.Tunnel,
 	}
 }
 
@@ -102,6 +144,20 @@ func (s *Server) handle(ctx context.Context, st *session.Stream) {
 		return
 	}
 
+	if st.Type() == frame.StreamTypeTunnel {
+		if s.tunnel == nil {
+			logger.Debug("tunnel stream rejected: tunnels disabled")
+			return
+		}
+		s.tunnel(ctx, st)
+		return
+	}
+
+	if s.upstream != nil && (s.direct == nil || !s.direct(st.Target())) {
+		s.viaUpstream(ctx, st, logger)
+		return
+	}
+
 	if st.Type() == frame.StreamTypeDatagram {
 		s.handleDatagram(ctx, st, logger)
 		return
@@ -109,13 +165,28 @@ func (s *Server) handle(ctx context.Context, st *session.Stream) {
 
 	upstream, err := s.dialer.DialContext(ctx, "tcp", target)
 	if err != nil {
-		logger.Warn("dial upstream failed", "err", err)
+		// Debug, not Warn: destinations are user browsing data.
+		logger.Debug("dial upstream failed", "err", err)
 		return
 	}
 	defer upstream.Close()
-	logger.Info("upstream connected")
+	logger.Debug("upstream connected")
 
-	pipe(st, upstream, s.accountant)
+	// upstream → client is "rx", client → upstream is "tx".
+	relay.Pipe(st, upstream, counter(s.accountant, "rx"), counter(s.accountant, "tx"))
+}
+
+// viaUpstream carries a stream (reliable or datagram — the bytes are
+// relayed verbatim) onward over the bridge's upstream sessions.
+func (s *Server) viaUpstream(ctx context.Context, st *session.Stream, logger *slog.Logger) {
+	up, err := s.upstream.Open(ctx, st.Target(), st.Type())
+	if err != nil {
+		logger.Warn("upstream open failed", "err", err)
+		return
+	}
+	defer up.Close()
+	// client → exit is "tx", exit → client is "rx".
+	relay.PipeStreams(st, up, counter(s.accountant, "tx"), counter(s.accountant, "rx"))
 }
 
 // handleDatagram services a Datagram (UDP-relay) stream. Reads len-
@@ -125,18 +196,18 @@ func (s *Server) handle(ctx context.Context, st *session.Stream) {
 // closes or after UDPIdleTimeout of inactivity.
 func (s *Server) handleDatagram(ctx context.Context, st *session.Stream, logger *slog.Logger) {
 	target := st.Target().String()
-	udpAddr, err := net.ResolveUDPAddr("udp", target)
+	nc, err := s.dialer.DialContext(ctx, "udp", target)
 	if err != nil {
-		logger.Warn("udp resolve failed", "err", err)
+		logger.Debug("udp dial failed", "err", err)
 		return
 	}
-	conn, err := net.DialUDP("udp", nil, udpAddr)
-	if err != nil {
-		logger.Warn("udp dial failed", "err", err)
+	conn, ok := nc.(*net.UDPConn)
+	if !ok {
+		_ = nc.Close()
 		return
 	}
 	defer func() { _ = conn.Close() }()
-	logger.Info("udp relay open")
+	logger.Debug("udp relay open")
 
 	var lastActivity atomic.Int64
 	lastActivity.Store(time.Now().UnixNano())
@@ -146,7 +217,8 @@ func (s *Server) handleDatagram(ctx context.Context, st *session.Stream, logger 
 	streamDone := make(chan struct{})
 	go func() {
 		defer close(streamDone)
-		buf := make([]byte, session.MaxDatagramSize)
+		buf := bufpool.Get(session.MaxDatagramSize)
+		defer bufpool.Put(buf)
 		for {
 			n, err := session.ReadDatagram(st, buf)
 			if err != nil {
@@ -173,7 +245,8 @@ func (s *Server) handleDatagram(ctx context.Context, st *session.Stream, logger 
 	udpDone := make(chan struct{})
 	go func() {
 		defer close(udpDone)
-		buf := make([]byte, session.MaxDatagramSize)
+		buf := bufpool.Get(session.MaxDatagramSize)
+		defer bufpool.Put(buf)
 		for {
 			_ = conn.SetReadDeadline(time.Now().Add(UDPIdleTimeout))
 			n, _, err := conn.ReadFromUDP(buf)
@@ -207,53 +280,46 @@ func (s *Server) handleDatagram(ctx context.Context, st *session.Stream, logger 
 	_ = conn.Close()
 }
 
-// pipe runs full-duplex io.Copy between a Veil stream and a TCP
-// connection, optionally accounting bytes through an Accountant.
-// It returns when either direction is closed.
-func pipe(stream io.ReadWriteCloser, upstream net.Conn, acc Accountant) {
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(countedWriter{w: upstream, dir: "tx", acc: acc},
-			countedReader{r: stream, dir: "tx", acc: acc})
-		if tc, ok := upstream.(*net.TCPConn); ok {
-			_ = tc.CloseWrite()
+// counter adapts an Accountant to a relay.Counter for one direction.
+func counter(acc Accountant, dir string) relay.Counter {
+	if acc == nil {
+		return nil
+	}
+	return func(n int) bool {
+		if acc.QuotaExceeded() {
+			return false
 		}
-	}()
-	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(countedWriter{w: stream, dir: "rx", acc: acc},
-			countedReader{r: upstream, dir: "rx", acc: acc})
-		_ = stream.Close()
-	}()
-	wg.Wait()
-}
-
-// countedReader and countedWriter bracket a Reader/Writer with
-// optional byte accounting. Splitting accounting at the read side
-// keeps it accurate even when the writer drops short or errors.
-type countedReader struct {
-	r   io.Reader
-	dir string
-	acc Accountant
-}
-
-func (c countedReader) Read(p []byte) (int, error) {
-	if c.acc != nil && c.acc.QuotaExceeded() {
-		return 0, io.EOF
+		acc.Add(dir, n)
+		return true
 	}
-	n, err := c.r.Read(p)
-	if n > 0 && c.acc != nil {
-		c.acc.Add(c.dir, n)
+}
+
+// errNonPublic is returned for targets in non-public address space.
+var errNonPublic = errors.New("forward: target address is not public (allow_private_targets is off)")
+
+// denyNonPublic is a net.Dialer Control hook rejecting connections to
+// loopback, private, link-local, CGNAT, multicast and unspecified
+// addresses.
+func denyNonPublic(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
 	}
-	return n, err
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return err
+	}
+	if !IsPublic(ip) {
+		return errNonPublic
+	}
+	return nil
 }
 
-type countedWriter struct {
-	w   io.Writer
-	dir string
-	acc Accountant
-}
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
 
-func (c countedWriter) Write(p []byte) (int, error) { return c.w.Write(p) }
+// IsPublic reports whether ip is a globally routable unicast address.
+func IsPublic(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsValid() && ip.IsGlobalUnicast() && !ip.IsPrivate() &&
+		!ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !cgnat.Contains(ip)
+}

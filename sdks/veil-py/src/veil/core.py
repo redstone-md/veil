@@ -63,6 +63,16 @@ class Metrics:
     running: bool
     bytes_tx: int = 0
     bytes_rx: int = 0
+    connected: bool = False
+    transport: str = ""
+    remote: str = ""
+    cipher: str = ""
+    rtt_ms: float = 0.0
+    uptime_s: int = 0
+    streams: int = 0
+    reconnects: int = 0
+    rate_tx_bps: int = 0
+    rate_rx_bps: int = 0
 
 
 @dataclass
@@ -256,6 +266,16 @@ class Veil:
             running=bool(data.get("running", False)),
             bytes_tx=int(data.get("bytes_tx", 0)),
             bytes_rx=int(data.get("bytes_rx", 0)),
+            connected=bool(data.get("connected", False)),
+            transport=str(data.get("transport", "")),
+            remote=str(data.get("remote", "")),
+            cipher=str(data.get("cipher", "")),
+            rtt_ms=float(data.get("rtt_ms", 0.0)),
+            uptime_s=int(data.get("uptime_s", 0)),
+            streams=int(data.get("streams", 0)),
+            reconnects=int(data.get("reconnects", 0)),
+            rate_tx_bps=int(data.get("rate_tx_bps", 0)),
+            rate_rx_bps=int(data.get("rate_rx_bps", 0)),
         )
 
     def close(self) -> None:

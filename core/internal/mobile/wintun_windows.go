@@ -124,10 +124,10 @@ func (w *WintunPipe) readLoop() {
 			if sizes[i] <= 0 {
 				continue
 			}
-			pkt := make([]byte, sizes[i])
-			copy(pkt, bufs[i][:sizes[i]])
-			// family is decided inside Ingest from the IP header
-			w.pipe.Ingest(pkt, 0)
+			// Ingest copies into a gVisor buffer, so the read buffer
+			// can be reused straight away — no per-packet allocation.
+			// family is decided inside Ingest from the IP header.
+			w.pipe.Ingest(bufs[i][:sizes[i]], 0)
 		}
 	}
 }

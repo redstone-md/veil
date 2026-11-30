@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="482" viewBox="0 0 920 482" role="img" aria-label="DPI techniques and Veil countermeasures"><title>DPI techniques and Veil countermeasures</title>
+<style>
+  .surface { fill:#ffffff; }
+  .card    { fill:#f6f8fa; }
+  .stroke  { stroke:#d0d7de; }
+  .grid    { stroke:#e6e8eb; }
+  .t1 { fill:#191919; } .t2 { fill:#595959; } .t3 { fill:#767676; }
+  .s1 { fill:#257de0; } .s2 { fill:#f47230; } .s3 { fill:#00b894; }
+  .l1 { stroke:#257de0; } .l2 { stroke:#f47230; } .l3 { stroke:#00b894; }
+  .accent { fill:#6a4ce2; } .accentl { stroke:#6a4ce2; }
+  .wash1 { fill:#257de0; fill-opacity:.10; }
+  .lmuted { stroke:#8c959f; }
+  .good { fill:#0a7d1d; }
+  text { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Roboto,Helvetica,Arial,sans-serif; }
+  .mono { font-family:ui-monospace,SFMono-Regular,'JetBrains Mono',Menlo,Consolas,monospace; }
+  @media (prefers-color-scheme: dark) {
+    .surface { fill:#0d1117; }
+    .card    { fill:#161b22; }
+    .stroke  { stroke:#30363d; }
+    .grid    { stroke:#262c34; }
+    .t1 { fill:#efefef; } .t2 { fill:#b1b8c0; } .t3 { fill:#8b949e; }
+    .s1 { fill:#338ced; } .s2 { fill:#e76624; } .s3 { fill:#00a888; }
+    .l1 { stroke:#338ced; } .l2 { stroke:#e76624; } .l3 { stroke:#00a888; }
+    .accent { fill:#9887ef; } .accentl { stroke:#9887ef; }
+    .wash1 { fill:#338ced; fill-opacity:.14; }
+    .lmuted { stroke:#6e7681; }
+    .good { fill:#3fb950; }
+  }
+</style><rect class="surface" width="920" height="482" rx="14"/><text x="28" y="44" class="t1" font-size="22" font-weight="700" text-anchor="start" >Built against how DPI actually blocks</text><text x="28" y="68" class="t3" font-size="13" font-weight="400" text-anchor="start" >Techniques observed on Russian TSPU in 2026 (docs/RUSSIA.md) and what Veil does about each.</text><text x="44" y="102" class="t3" font-size="11" font-weight="700" text-anchor="start" letter-spacing="1">WHAT THE CENSOR DOES</text><text x="470" y="102" class="t3" font-size="11" font-weight="700" text-anchor="start" letter-spacing="1">WHAT VEIL DOES</text><rect class="card" x="28" y="116" width="864" height="40" rx="8"/><text x="44" y="141" class="t2" font-size="13" font-weight="400" text-anchor="start" >Outdated Chrome ClientHello cut (05.2026)</text><circle class="good" cx="451" cy="136" r="9" fill-opacity=".15"/><path d="M446,136 l4,4 l7,-8" fill="none" stroke-width="2" class="l3" stroke-linecap="round" stroke-linejoin="round"/><text x="470" y="141" class="t1" font-size="13" font-weight="500" text-anchor="start" >rotate: a realistic browser ClientHello per connection</text><rect class="card" x="28" y="162" width="864" height="40" rx="8"/><text x="44" y="187" class="t2" font-size="13" font-weight="400" text-anchor="start" >TLS-in-TLS record-size patterns</text><circle class="good" cx="451" cy="182" r="9" fill-opacity=".15"/><path d="M446,182 l4,4 l7,-8" fill="none" stroke-width="2" class="l3" stroke-linecap="round" stroke-linejoin="round"/><text x="470" y="187" class="t1" font-size="13" font-weight="500" text-anchor="start" >random padding of the handshake and first frames</text><rect class="card" x="28" y="208" width="864" height="40" rx="8"/><text x="44" y="233" class="t2" font-size="13" font-weight="400" text-anchor="start" >Server cert doesn't look like the SNI's</text><circle class="good" cx="451" cy="228" r="9" fill-opacity=".15"/><path d="M446,228 l4,4 l7,-8" fill="none" stroke-width="2" class="l3" stroke-linecap="round" stroke-linejoin="round"/><text x="470" y="233" class="t1" font-size="13" font-weight="500" text-anchor="start" >forged cert mimics the real site's key and chain size</text><rect class="card" x="28" y="254" width="864" height="40" rx="8"/><text x="44" y="279" class="t2" font-size="13" font-weight="400" text-anchor="start" >Active spoofing with the site's real cert</text><circle class="good" cx="451" cy="274" r="9" fill-opacity=".15"/><path d="M446,274 l4,4 l7,-8" fill="none" stroke-width="2" class="l3" stroke-linecap="round" stroke-linejoin="round"/><text x="470" y="279" class="t1" font-size="13" font-weight="500" text-anchor="start" >cert bound to the secret; if not ours, act like a browser</text><rect class="card" x="28" y="300" width="864" height="40" rx="8"/><text x="44" y="325" class="t2" font-size="13" font-weight="400" text-anchor="start" >Probes and replayed ClientHellos</text><circle class="good" cx="451" cy="320" r="9" fill-opacity=".15"/><path d="M446,320 l4,4 l7,-8" fill="none" stroke-width="2" class="l3" stroke-linecap="round" stroke-linejoin="round"/><text x="470" y="325" class="t1" font-size="13" font-weight="500" text-anchor="start" >spliced to the real site: the server looks normal</text><rect class="card" x="28" y="346" width="864" height="40" rx="8"/><text x="44" y="371" class="t2" font-size="13" font-weight="400" text-anchor="start" >“16–20 KB” TCP block of hosting ASNs</text><circle class="good" cx="451" cy="366" r="9" fill-opacity=".15"/><path d="M446,366 l4,4 l7,-8" fill="none" stroke-width="2" class="l3" stroke-linecap="round" stroke-linejoin="round"/><text x="470" y="371" class="t1" font-size="13" font-weight="500" text-anchor="start" >stall detector reconnects in ~10 s and says why</text><rect class="card" x="28" y="392" width="864" height="40" rx="8"/><text x="44" y="417" class="t2" font-size="13" font-weight="400" text-anchor="start" >Mobile IP whitelists</text><circle class="good" cx="451" cy="412" r="9" fill-opacity=".15"/><path d="M446,412 l4,4 l7,-8" fill="none" stroke-width="2" class="l3" stroke-linecap="round" stroke-linejoin="round"/><text x="470" y="417" class="t1" font-size="13" font-weight="500" text-anchor="start" >native bridges in an allowed network, multiplexed</text><text x="28" y="466" class="t3" font-size="12" font-weight="400" text-anchor="start" >Protocol-level limits (ASN blocks, whitelists) are solved by deployment: hosting choice and bridges.</text></svg>

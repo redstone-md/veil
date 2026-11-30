@@ -4,9 +4,20 @@
 # The default values below are appropriate for a single-host deployment
 # behind the compose port mapping.
 
-# Bind inside the container; the compose `ports:` line maps host UDP
-# 18443 to this. Change both if you want to expose a different port.
-listen: "0.0.0.0:18443"
+transports:
+  # QUIC on UDP 18443 inside the container; the compose `ports:` line
+  # maps host UDP 18443 to this. Change both if you want to expose a
+  # different port.
+  - type: quic
+    listen: "0.0.0.0:18443"
+
+  # Optional: TLS-Reality on TCP 443 — the most DPI-resistant option.
+  # Probes (anything without a valid auth tag) are spliced to the real
+  # target site. Add "443:443/tcp" to the compose `ports:` list too.
+  # - type: reality
+  #   listen: "0.0.0.0:443"
+  #   target_sni: "www.microsoft.com"
+  #   target_addr: "www.microsoft.com:443"
 
 # Persisted in the `veil-state` volume so it survives container
 # restarts. Generated automatically on first launch.

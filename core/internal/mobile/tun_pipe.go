@@ -43,7 +43,7 @@ import (
 
 	"github.com/xjasonlyu/tun2socks/v2/core"
 	"github.com/xjasonlyu/tun2socks/v2/engine"
-	"github.com/xjasonlyu/tun2socks/v2/proxy"
+	t2slog "github.com/xjasonlyu/tun2socks/v2/log"
 	"github.com/xjasonlyu/tun2socks/v2/tunnel"
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
@@ -105,6 +105,11 @@ func AttachFD(fd int, cli *client.Client, logger *slog.Logger) (*FDPipe, error) 
 	// VpnService process, which matches Android's expectation that
 	// an unusable TUN tears the service down.
 	engine.Start()
+	// The engine wires its dialer to the SOCKS5 URL above; swap in
+	// the in-process session dialer so flows skip the loopback hop.
+	// (Any flow accepted in the instant before this still works —
+	// it just takes the SOCKS5 path.)
+	tunnel.T().SetDialer(&sessionDialer{cli: cli})
 
 	return &FDPipe{fd: fd, cli: cli, logger: logger}, nil
 }
@@ -162,16 +167,14 @@ func AttachCallback(emit func([]byte, int), cli *client.Client, logger *slog.Log
 		return nil, errors.New("mobile: another tun2socks pipe is already running in this process")
 	}
 
-	socks := cli.SOCKSAddr()
-	logger.Info("mobile: starting callback-driven tun2socks pipe",
-		"socks5", socks)
+	logger.Info("mobile: starting callback-driven tun2socks pipe (in-process dialer)")
 
-	socksProxy, err := proxy.NewSocks5(socks, "", "")
-	if err != nil {
-		pipeActive.Store(false)
-		return nil, fmt.Errorf("mobile: socks5 proxy: %w", err)
+	// Per-flow INFO lines from tun2socks cost real CPU on a phone (and
+	// leak browsing metadata into logs); keep warnings only.
+	if lg, err := t2slog.NewLeveled(t2slog.WarnLevel); err == nil {
+		t2slog.SetLogger(lg)
 	}
-	tunnel.T().SetDialer(socksProxy)
+	tunnel.T().SetDialer(&sessionDialer{cli: cli})
 	tunnel.T().ProcessAsync()
 
 	const queueLen = 512

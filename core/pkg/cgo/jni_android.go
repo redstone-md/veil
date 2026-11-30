@@ -7,10 +7,11 @@
 
 // JNI bridge for the Android VpnService.
 //
-// Java declares two native methods on org.veil.mobile.VeilVpnService:
+// Java declares three native methods on org.veil.mobile.VeilVpnService:
 //
 //	private external fun nativeStart(configText: String, tunFd: Int): Long
 //	private external fun nativeStop(handle: Long)
+//	private external fun nativeMetrics(handle: Long): String
 //
 // JNI binds those by symbol name following the
 // `Java_<pkg>_<class>_<method>` convention. The functions in this file
@@ -43,6 +44,10 @@ static inline void veil_jni_release_utf(JNIEnv* env, jstring s, const char* p) {
     if (env != NULL && s != NULL && p != NULL) {
         (*env)->ReleaseStringUTFChars(env, s, p);
     }
+}
+static inline jstring veil_jni_new_utf(JNIEnv* env, const char* p) {
+    if (env == NULL || p == NULL) return NULL;
+    return (*env)->NewStringUTF(env, p);
 }
 */
 import "C"
@@ -86,4 +91,19 @@ func Java_org_veil_mobile_VeilVpnService_nativeStop(_ *C.JNIEnv, _ C.jobject, ha
 		return
 	}
 	veil_destroy(C.uint64_t(handle))
+}
+
+// Java_org_veil_mobile_VeilVpnService_nativeMetrics returns the
+// libveil metrics JSON (see veil_get_metrics) as a Java String.
+//
+//export Java_org_veil_mobile_VeilVpnService_nativeMetrics
+func Java_org_veil_mobile_VeilVpnService_nativeMetrics(env *C.JNIEnv, _ C.jobject, handle C.jlong) C.jstring {
+	if handle == 0 {
+		idle := C.CString(`{"running":false}`)
+		defer C.free(unsafe.Pointer(idle))
+		return C.veil_jni_new_utf(env, idle)
+	}
+	raw := veil_get_metrics(C.uint64_t(handle))
+	defer veil_free_string(raw)
+	return C.veil_jni_new_utf(env, raw)
 }

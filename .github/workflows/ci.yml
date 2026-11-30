@@ -48,6 +48,12 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
+      - name: bench tool vet + gofmt
+        working-directory: tools/bench/benchtool
+        run: |
+          set -e
+          go vet ./...
+          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v7
         with:
