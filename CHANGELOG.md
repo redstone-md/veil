@@ -16,6 +16,14 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Added
+
+- The mobile client builds: `clients/mobile` now carries the Android Gradle
+  project and the iOS Xcode project (app plus Packet Tunnel extension), and
+  the `Mobile` workflow compiles libveil from core for both platforms, builds
+  a debug APK (uploaded as an artifact) and an unsigned iOS app on every
+  change to the app or core. The app moves to Expo SDK 58.
+
 ### Changed
 
 - uTLS moves to current `master`: the default ClientHello is now Chrome 155
