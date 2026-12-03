@@ -21,6 +21,9 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - Desktop bundles now carry the release tag's version. v0.1.1 shipped
   bundles still versioned `0.1.0-alpha.6`, so the in-app updater kept
   offering 0.1.1 to installs that already had it.
+- Windows desktop builds no longer fail on pre-release tags: the MSI gets
+  a numeric version (`0.1.0-alpha.6` → `0.1.0.6`). This is why v0.1.1
+  had no Windows desktop assets.
 
 ## [0.1.1] – 2026-11-30
 

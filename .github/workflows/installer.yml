@@ -79,17 +79,9 @@ jobs:
         working-directory: installer
         run: npm ci || npm install
 
-      # Bundle version = release tag (see clients-desktop.yml). Merged
-      # over tauri.conf.json via `tauri build --config`; dev builds keep
-      # the checked-in value.
-      - name: stamp version from tag
+      - name: stamp bundle version from tag
         shell: bash
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo '{}' > installer/src-tauri/tauri.release.conf.json
-          else
-            jq -n --arg v "${GITHUB_REF_NAME#v}" '{version: $v}' > installer/src-tauri/tauri.release.conf.json
-          fi
+        run: bash .github/scripts/tauri-release-conf.sh installer/src-tauri "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
 
       # ---- Optional codesigning ---------------------------------
       #

@@ -112,16 +112,9 @@ jobs:
           echo "commit=$(git rev-parse --short HEAD)"  >> "$GITHUB_OUTPUT"
           echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"  >> "$GITHUB_OUTPUT"
 
-          # The bundle version must equal the tag: the updater compares
-          # the app's own version against latest.json (built from the
-          # tag), so a stale tauri.conf.json version makes every install
-          # offer itself as an update. Merged over tauri.conf.json via
-          # `tauri build --config`; dev builds keep the checked-in value.
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo '{}' > clients/desktop/src-tauri/tauri.release.conf.json
-          else
-            jq -n --arg v "${VERSION#v}" '{version: $v}' > clients/desktop/src-tauri/tauri.release.conf.json
-          fi
+      - name: stamp bundle version from tag
+        shell: bash
+        run: bash .github/scripts/tauri-release-conf.sh clients/desktop/src-tauri "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
 
       # libveil must exist at sdks/veil-rs/veil.<ext> BEFORE the desktop
       # bundle build runs — Tauri's resource glob in
