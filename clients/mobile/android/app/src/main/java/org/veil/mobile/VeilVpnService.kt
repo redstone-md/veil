@@ -69,9 +69,9 @@ class VeilVpnService : VpnService() {
 
         init {
             // libveil ships next to the APK as `libveil.so` per ABI
-            // (arm64-v8a, armeabi-v7a, x86_64). gradle config in
-            // android/app/build.gradle copies the produced binaries
-            // into src/main/jniLibs/<abi>/ at assemble time.
+            // (arm64-v8a, armeabi-v7a, x86_64).
+            // scripts/build-libveil-android.sh writes them into
+            // src/main/jniLibs/<abi>/, which Gradle packages.
             try {
                 System.loadLibrary("veil")
             } catch (e: UnsatisfiedLinkError) {

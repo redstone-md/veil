@@ -5,8 +5,8 @@
 // VPN connection. The host app (the React Native UI) talks to this
 // provider through NETunnelProviderManager messages.
 //
-// libveil ships as `libveil.dylib` in the extension bundle. The
-// `Veil` Swift wrapper at the bottom of this file calls into the
+// libveil is linked statically into the extension (Libveil.xcframework).
+// The `VeilSession` wrapper in VeilSession.swift calls into the
 // C ABI declared by `core/pkg/cgo/include/veil.h`. The bridging
 // header `Veil-Bridging-Header.h` re-exports the C symbols so
 // Swift can call them directly.
