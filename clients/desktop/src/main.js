@@ -226,7 +226,7 @@ function renderSidebar() {
   sb.append(el("div", { style: "flex:1" }));
   sb.append(el("div", { class: "sb-foot" },
     el("span", { "data-app-version": "1" }, _appVersion || "…"),
-    el("span", { class: "sb-tag" }, "PRE-ALPHA"),
+    el("span", { class: "sb-tag" }, "ALPHA"),
   ));
   return sb;
 }
@@ -1148,7 +1148,7 @@ function renderOnboarding(host) {
     ),
   );
   const foot = el("div", { class: "ob-foot" },
-    el("span", null, "Pre-alpha · No external audit yet"),
+    el("span", null, "Alpha · No external audit yet"),
     el("span", { "data-app-version": "1", style: "font-family: var(--font-mono)" }, _appVersion || "…"),
   );
 

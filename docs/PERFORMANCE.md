@@ -5,7 +5,7 @@ and low resource use, how it compares with Xray-core, and which knobs
 operators can turn. Every number here is reproducible with
 [`tools/bench`](../tools/bench/README.md).
 
-> **Pre-alpha caveat.** These are loopback micro-benchmarks on one
+> **Alpha caveat.** These are loopback micro-benchmarks on one
 > machine. They measure the *cost* of moving bytes through each proxy,
 > not what a real censored link will deliver. Treat them as relative
 > numbers.

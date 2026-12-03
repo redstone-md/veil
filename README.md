@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-5b4bdb.svg" alt="License: Apache 2.0"></a>
-  <a href="docs/ROADMAP.md"><img src="https://img.shields.io/badge/status-pre--alpha-orange.svg" alt="Status: pre-alpha"></a>
+  <a href="docs/ROADMAP.md"><img src="https://img.shields.io/badge/status-alpha-orange.svg" alt="Status: alpha"></a>
   <a href="docs/AUDIT_PREP.md"><img src="https://img.shields.io/badge/external_audit-pending-yellow.svg" alt="External audit: pending"></a>
   <img src="https://img.shields.io/badge/Go-1.25-00ADD8.svg?logo=go&logoColor=white" alt="Go 1.25">
   <img src="https://img.shields.io/badge/clients-Windows_·_macOS_·_Linux_·_Android_·_iOS-30363d.svg" alt="Platforms">
@@ -20,10 +20,10 @@
 </p>
 
 > [!WARNING]
-> **Pre-alpha. No external security audit yet. Do not use this for anything you can't afford to leak.**
+> **Alpha. No external security audit yet. Do not use this for anything you can't afford to leak.**
 > The protocol design is documented and the code is reviewable, but it has not been validated by
-> an independent reviewer. Treat it as a research / development artefact until the v0.1.0-alpha.1
-> tag and the first audit report ship together.
+> an independent reviewer. Treat it as a research / development artefact until the first audit
+> report is published.
 
 **Veil** is an open-source VPN you run on your own server, built for networks with active
 deep-packet inspection — Russia, China, Iran and similar. It is designed around one principle:
@@ -252,7 +252,7 @@ anti-censorship core.
 
 <sub>✅ supported · 🟡 partial / via add-ons or manual configuration · ❌ not supported</sub>
 
-## ⚠️ Known limitations (pre-alpha)
+## ⚠️ Known limitations (alpha)
 
 The [roadmap](docs/ROADMAP.md) tracks what's wired and what isn't. As of this revision, the rough shape:
 
@@ -272,8 +272,9 @@ The [roadmap](docs/ROADMAP.md) tracks what's wired and what isn't. As of this re
 
 ## 🗺 Project status
 
-**Pre-alpha, under active development.** Phases 0–6 (protocol, anti-DPI layer, self-host
-UX, installer, SDKs, release machinery) are done; the external audit is next. Phase by
+**Alpha, under active development.** Phases 0–6 (protocol, anti-DPI layer, self-host
+UX, installer, SDKs, release machinery) are done and tagged releases ship through the full
+signed pipeline; the external audit is next. Phase by
 phase: [docs/ROADMAP.md](docs/ROADMAP.md) · changes: [CHANGELOG.md](CHANGELOG.md).
 APIs, configuration formats and the wire protocol may change until v1.0.
 

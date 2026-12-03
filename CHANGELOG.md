@@ -6,16 +6,32 @@ The format follows [Keep a Changelog 1.1](https://keepachangelog.com/en/1.1.0/),
 and the project's published versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Unreleased work lives at the top under `## [Unreleased]`. Tagged
-releases are appended below it as `## [vMAJOR.MINOR.PATCH] – YYYY-MM-DD`.
+releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
-> **Pre-1.0.** Every entry below describes pre-alpha development
-> work. The first tagged release will be `v0.1.0-alpha.1` once the
-> Phase 6 release pipeline is exercised end-to-end against the
-> repository tags.
+> **Pre-1.0.** The wire protocol and configuration format may still
+> change between minor versions, and no external security audit has
+> been completed yet (see [docs/AUDIT_PREP.md](docs/AUDIT_PREP.md)).
 
 ---
 
 ## [Unreleased]
+
+### Fixed
+
+- Desktop bundles now carry the release tag's version. v0.1.1 shipped
+  bundles still versioned `0.1.0-alpha.6`, so the in-app updater kept
+  offering 0.1.1 to installs that already had it.
+- Windows desktop builds no longer fail on pre-release tags: the MSI gets
+  a numeric version (`0.1.0-alpha.6` → `0.1.0.6`). This is why v0.1.1
+  had no Windows desktop assets.
+- Linux desktop builds ship `libveil.so`: the AppImage bundles it and the
+  deb/rpm install it to `/usr/lib`. Before, AppImage bundling failed (no
+  Linux desktop assets in v0.1.1) and the deb would not have started.
+- Each tag builds the desktop client once: the superseded
+  `desktop-client.yml` workflow, which uploaded stale-version bundles
+  next to the real ones, is gone.
+
+## [0.1.1] – 2026-11-30
 
 ### README, screenshots, infographics
 
@@ -176,6 +192,34 @@ full comparison with Xray VLESS + REALITY + Vision.
 - Reality transport ignored the configured uTLS `fingerprint`.
 - README quick start and `deploy/docker/server.example.yaml` used a
   configuration format the server no longer accepts.
+
+## [core/v0.1.0] – 2026-07-12
+
+### Added
+
+- `core/pkg/vtransport`: public, stable facade over the Reality
+  transport (uTLS ClientHello with an HMAC auth tag in the SessionID,
+  probe splicing to a real origin), so other Go modules can front their
+  own protocol with it.
+
+## [0.1.0-alpha.2 – 0.1.0-alpha.6] – 2026-05-12
+
+Release-pipeline iterations on top of alpha.1.
+
+### Added
+
+- Desktop: in-app updates via `tauri-plugin-updater` with signed
+  bundles and a `latest.json` manifest.
+- Desktop: system-wide TUN is the default mode; SOCKS5 stays available
+  as a fallback.
+
+### Fixed
+
+- Session stream ring capped at 256 KiB and grown on demand up to 1 MiB.
+- Release CI: libveil asset names, manifest built from partial
+  platform matrices, live version label in the desktop client.
+
+## [0.1.0-alpha.1] – 2026-05-12
 
 ### Added — protocol and transports
 
@@ -398,4 +442,8 @@ full comparison with Xray VLESS + REALITY + Vision.
 
 ---
 
-[Unreleased]: https://github.com/redstone-md/veil/compare/HEAD
+[Unreleased]: https://github.com/redstone-md/veil/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/redstone-md/veil/compare/core/v0.1.0...v0.1.1
+[core/v0.1.0]: https://github.com/redstone-md/veil/compare/v0.1.0-alpha.6...core/v0.1.0
+[0.1.0-alpha.2 – 0.1.0-alpha.6]: https://github.com/redstone-md/veil/compare/v0.1.0-alpha.1...v0.1.0-alpha.6
+[0.1.0-alpha.1]: https://github.com/redstone-md/veil/releases/tag/v0.1.0-alpha.1

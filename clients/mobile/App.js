@@ -343,7 +343,7 @@ function SettingsScreen() {
         <SettingRow label="Privacy policy"   right={<Text style={styles.chev}>›</Text>} />
       </View>
 
-      <Text style={styles.foot}>Veil v0.1.0-alpha.1 · Pre-alpha</Text>
+      <Text style={styles.foot}>Veil · Alpha · No external audit yet</Text>
     </ScrollView>
   );
 }

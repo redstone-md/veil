@@ -1,7 +1,7 @@
 # Veil Wire Protocol — VWP/1
 
 **Specification version:** 0.1.0 (Draft)
-**Status:** Pre-alpha. Subject to breaking change without notice
+**Status:** Alpha. Subject to breaking change without notice
 until a `1.0` revision is released.
 
 This document specifies the wire format and operational semantics

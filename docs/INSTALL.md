@@ -8,7 +8,7 @@ arrives in a later phase.
 The instructions assume a Linux server (Debian/Ubuntu/Alpine all
 work) and any modern desktop OS for the client.
 
-> **Status:** Veil is pre-alpha. The wire protocol, configuration
+> **Status:** Veil is alpha software. The wire protocol, configuration
 > formats, and CLI surface will change without notice until the v1.0
 > release. Do not deploy Veil for anyone whose access matters until
 > the v1.0 audit is complete.

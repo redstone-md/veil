@@ -219,7 +219,7 @@ function renderWelcome(host) {
     ),
     el("div", { class: "spacer" }),
     el("div", { class: "foot" },
-      "Pre-alpha · v0.1.0-alpha.1", el("br"),
+      "Pre-alpha", el("br"),
       "github.com/redstone-md/veil",
     ),
   ));

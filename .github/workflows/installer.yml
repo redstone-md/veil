@@ -79,6 +79,10 @@ jobs:
         working-directory: installer
         run: npm ci || npm install
 
+      - name: stamp bundle version from tag
+        shell: bash
+        run: bash .github/scripts/tauri-release-conf.sh installer/src-tauri "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+
       # ---- Optional codesigning ---------------------------------
       #
       # When the corresponding repository secrets are configured the
@@ -151,7 +155,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npm run tauri:build -- --ci
+        run: npm run tauri:build -- --ci --config src-tauri/tauri.release.conf.json
 
       - name: tauri build (signed, Windows)
         if: runner.os == 'Windows' && env.HAS_WIN_SIGNING == 'true'
@@ -162,7 +166,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         shell: bash
-        run: npm run tauri:build -- --ci
+        run: npm run tauri:build -- --ci --config src-tauri/tauri.release.conf.json
 
       - name: tauri build (unsigned)
         if: |
@@ -176,7 +180,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         shell: bash
-        run: npm run tauri:build -- --ci
+        run: npm run tauri:build -- --ci --config src-tauri/tauri.release.conf.json
 
       - uses: actions/upload-artifact@v4
         with:

@@ -112,6 +112,10 @@ jobs:
           echo "commit=$(git rev-parse --short HEAD)"  >> "$GITHUB_OUTPUT"
           echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"  >> "$GITHUB_OUTPUT"
 
+      - name: stamp bundle version from tag
+        shell: bash
+        run: bash .github/scripts/tauri-release-conf.sh clients/desktop/src-tauri "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+
       # libveil must exist at sdks/veil-rs/veil.<ext> BEFORE the desktop
       # bundle build runs — Tauri's resource glob in
       # clients/desktop/src-tauri/tauri.windows.conf.json (and the macOS
@@ -194,7 +198,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npm run tauri:build -- --ci
+        run: npm run tauri:build -- --ci --config src-tauri/tauri.release.conf.json
 
       - name: tauri build (signed, Windows)
         if: runner.os == 'Windows' && env.HAS_WIN_SIGNING == 'true'
@@ -205,7 +209,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         shell: bash
-        run: npm run tauri:build -- --ci
+        run: npm run tauri:build -- --ci --config src-tauri/tauri.release.conf.json
 
       # The "unsigned" path here is misnamed in installer.yml — the
       # Ed25519 updater key still signs the artefact (creating the
@@ -220,8 +224,12 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # The app links libveil.so dynamically; linuxdeploy resolves
+          # it through LD_LIBRARY_PATH to copy it into the AppImage.
+          # deb/rpm ship it via tauri.linux.conf.json.
+          LD_LIBRARY_PATH: ${{ github.workspace }}/sdks/veil-rs
         shell: bash
-        run: npm run tauri:build -- --ci
+        run: npm run tauri:build -- --ci --config src-tauri/tauri.release.conf.json
 
       - uses: actions/upload-artifact@v4
         with:
