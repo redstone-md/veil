@@ -63,9 +63,9 @@ func run(ctx context.Context, cfgPath string) error {
 	if err != nil {
 		return err
 	}
-	deny, err := route.New(cfg.DenyDomains, nil)
+	deny, err := route.New(cfg.DenyDomains, cfg.DenyCIDRs)
 	if err != nil {
-		return fmt.Errorf("deny_domains: %w", err)
+		return fmt.Errorf("deny_domains/deny_cidrs: %w", err)
 	}
 
 	staticKP, err := crypto.LoadOrCreateKeypair(cfg.StaticKeyPath)

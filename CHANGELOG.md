@@ -24,13 +24,25 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   sends Russian IPs direct. The list is generated from RIPE NCC
   delegated-extended stats by `core/internal/route/rugen` and refreshed
   before each release; address lookups binary-search it.
-- Servers can refuse destinations by domain: `deny_domains` (top level of
-  the server config, `preset:ru` supported) lists suffixes the server never
-  dials, so services that blacklist foreign IPs never see the exit's
-  address. Matching TCP and UDP streams, including those of sessions a
-  bridge tunnels in, are closed at once and logged at info level with the
-  user, the target and the matching rule. An unknown preset stops the
-  server at startup; the list is empty by default.
+- libveil exports `veil_route_networks` and `veil_route_complement` (JNI:
+  `nativeRouteNetworks`, `nativeRouteComplement` on `VeilVpnService`). Given
+  the client's network rules, such as `preset:ru`, and an address family,
+  they return the networks to keep off the tunnel and the rest of the address
+  space, merged into the fewest CIDRs, so the platform clients set OS routes
+  without their own copy of the list. See `veil.h` for the format.
+- Servers can refuse destinations: `deny_domains` and `deny_cidrs` (top
+  level of the server config, `preset:ru` supported in both) list domain
+  suffixes and networks the server never dials, so services that
+  blacklist foreign IPs never see the exit's address. Networks are checked
+  on every address the server is about to connect to, after the lookup and
+  even with `allow_private_targets` on, so neither a raw IP nor a name on
+  any TLD leads it into a denied network. Matching TCP and UDP streams,
+  including those of sessions a bridge tunnels in, are closed at once and
+  logged at info level with the user, the target, the matching rule and, for a resolved name, the
+  address. Rule matching ignores any number of trailing dots and IPv6
+  zones, so `test.ru..` cannot slip past `ru`. An unknown preset or a
+  malformed network stops the server at startup; both lists are empty by
+  default.
 - `client.yaml` takes a `routing` block with `direct_domains` and
   `direct_cidrs` (presets such as `preset:ru` included). The SOCKS5
   proxy dials matching CONNECT targets and UDP ASSOCIATE destinations
@@ -59,6 +71,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ### Fixed
 
+- The Android JNI `nativeStop` binding no longer exports two C parameters
+  named `_`, which stopped `jni_android.go` from compiling.
 - The release workflow no longer fails at signing when the Docker job
   finishes first: it downloads only the `veil-*` and `libveil-*`
   artefacts, not the Docker build record it cannot extract.

@@ -196,6 +196,12 @@ type ServerConfig struct {
 	// (e.g. "preset:ru", "ru", "yandex.net"), so the exit's IP never
 	// reaches them. Empty = off.
 	DenyDomains []string `yaml:"deny_domains"`
+
+	// DenyCIDRs are networks this server refuses to dial (e.g.
+	// "preset:ru", "77.88.0.0/18"), checked on every address a target
+	// resolves to, so names on any TLD pointing there are refused too.
+	// Empty = off.
+	DenyCIDRs []string `yaml:"deny_cidrs"`
 }
 
 // TunnelsAccepted reports the effective accept_tunnels value.
