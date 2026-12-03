@@ -10,8 +10,9 @@
 //   - FDPipe — Android. The OS hands us a TUN file descriptor. We
 //     drive xjasonlyu/tun2socks/v2/engine against the fd; the
 //     engine internally builds a gVisor netstack pinned to that fd
-//     and dials each TCP/UDP flow it lifts off the TUN through the
-//     per-session SOCKS5 listener.
+//     and dials each TCP/UDP flow it lifts off the TUN on the live
+//     session, or direct through a socket VpnService.protect keeps
+//     out of the TUN when the client's rules match it.
 //
 //   - CallbackPipe — iOS. NEPacketTunnelProvider exposes
 //     packetFlow.readPackets / writePackets callbacks rather than a
@@ -70,11 +71,13 @@ type FDPipe struct {
 // AttachFD takes ownership of fd and starts the tun2socks engine.
 // The fd is closed when the pipe is closed.
 //
-// The pipe dials the SOCKS5 listener at cli.SOCKSAddr() for every
-// new TCP / UDP flow tun2socks lifts off the TUN. Returns an error
-// if another pipe (FD or callback) is already running in this
-// process.
-func AttachFD(fd int, cli *client.Client, logger *slog.Logger) (*FDPipe, error) {
+// The pipe opens a session stream for every new TCP / UDP flow
+// tun2socks lifts off the TUN. With routed set, flows the client's
+// direct rules match go direct instead (outbound.Router.DialTUN); set
+// it only when the client's direct dialer keeps its sockets out of
+// this TUN (ProtectedDial). Returns an error if another pipe (FD or
+// callback) is already running in this process.
+func AttachFD(fd int, cli *client.Client, routed bool, logger *slog.Logger) (*FDPipe, error) {
 	if fd < 0 {
 		return nil, errors.New("mobile: invalid tun fd")
 	}
@@ -109,7 +112,11 @@ func AttachFD(fd int, cli *client.Client, logger *slog.Logger) (*FDPipe, error) 
 	// the in-process session dialer so flows skip the loopback hop.
 	// (Any flow accepted in the instant before this still works —
 	// it just takes the SOCKS5 path.)
-	tunnel.T().SetDialer(&sessionDialer{cli: cli})
+	d := &sessionDialer{cli: cli}
+	if routed {
+		d.router = cli.Router
+	}
+	tunnel.T().SetDialer(d)
 
 	return &FDPipe{fd: fd, cli: cli, logger: logger}, nil
 }

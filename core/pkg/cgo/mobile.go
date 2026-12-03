@@ -73,7 +73,12 @@ func veil_mobile_start_with_tun(handle C.uint64_t, tunFd C.int, cb C.VeilEventCa
 	if inst == nil {
 		return C.int(C.VEIL_MOBILE_ERR_BAD_HANDLE)
 	}
-	pipe, err := mobile.AttachFD(int(tunFd), inst.cli, inst.logger)
+	// Direct routing needs the host's protected dial (see the JNI
+	// nativeStart); without one every flow takes the tunnel.
+	inst.mu.Lock()
+	routed := inst.directDial != nil
+	inst.mu.Unlock()
+	pipe, err := mobile.AttachFD(int(tunFd), inst.cli, routed, inst.logger)
 	if err != nil {
 		_ = veil_stop(handle)
 		return C.int(C.VEIL_MOBILE_ERR_INTERNAL)
