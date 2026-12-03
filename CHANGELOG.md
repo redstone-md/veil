@@ -27,6 +27,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - Linux desktop builds ship `libveil.so`: the AppImage bundles it and the
   deb/rpm install it to `/usr/lib`. Before, AppImage bundling failed (no
   Linux desktop assets in v0.1.1) and the deb would not have started.
+- Sessions on Windows over a LAN or loopback never got an RTT sample: the
+  round trip fit inside one tick of Go's coarse Windows monotonic clock,
+  read as 0 and was discarded. The client showed no latency, and bridges
+  could not rank such upstreams by RTT.
 - Each tag builds the desktop client once: the superseded
   `desktop-client.yml` workflow, which uploaded stale-version bundles
   next to the real ones, is gone.
