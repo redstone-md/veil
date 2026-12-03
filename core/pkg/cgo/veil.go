@@ -15,8 +15,9 @@
 // ABI does not drift with cgo's auto-generated declarations).
 //
 // Memory rules:
-//   - Strings returned by veil_get_metrics / veil_version_string MUST
-//     be released by the caller via veil_free_string.
+//   - Strings returned by veil_get_metrics / veil_version_string /
+//     veil_route_networks / veil_route_complement MUST be released by
+//     the caller via veil_free_string.
 //   - The opaque VeilHandle is an integer; it is safe to copy.
 //   - Event-callback pointers must remain valid for the lifetime of
 //     the started handle.
@@ -180,6 +181,28 @@ func veil_create(cfgPtr *C.char) C.uint64_t {
 		logger: slog.New(slog.NewTextHandler(os.Stderr, nil)),
 	}
 	return C.uint64_t(newHandle(inst))
+}
+
+// veil_add_direct_rules — add the user's own direct-routing rules to a
+// handle that has not started yet. rules_json is
+// {"direct_domains":[...],"direct_cidrs":[...]}; the profile's own
+// rules stay.
+//
+//export veil_add_direct_rules
+func veil_add_direct_rules(handle C.uint64_t, rulesJSON *C.char) C.int {
+	inst := lookup(uint64(handle))
+	if inst == nil {
+		return C.VEIL_ERR_BAD_HANDLE
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if inst.running.Load() {
+		return C.VEIL_ERR_ALREADY_RUNNING
+	}
+	if err := addDirectRules(inst.cfg, C.GoString(rulesJSON)); err != nil {
+		return C.VEIL_ERR_INVALID_CONFIG
+	}
+	return C.VEIL_OK
 }
 
 // veil_start — bring the client up. The callback (may be NULL)

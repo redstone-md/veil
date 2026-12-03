@@ -14,10 +14,12 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"slices"
 	"sync/atomic"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/frame"
+	"github.com/redstone-md/veil/core/internal/outbound"
 	"github.com/redstone-md/veil/core/internal/relay"
 	"github.com/redstone-md/veil/core/internal/session"
 )
@@ -42,8 +44,8 @@ const (
 	socks5RepCmdNotSupp     = 0x07
 )
 
-// udpFlowIdleTimeout closes a per-(client,dst) Datagram stream after
-// this long without traffic. Discord voice keeps RTP flowing every
+// udpFlowIdleTimeout closes a per-(client,dst) UDP flow after this
+// long without traffic. Discord voice keeps RTP flowing every
 // ~20 ms, so an idle flow really is dead.
 const udpFlowIdleTimeout = 90 * time.Second
 
@@ -65,6 +67,7 @@ type SOCKS5Server struct {
 	sess    atomic.Pointer[session.Session]
 	logger  *slog.Logger
 	counter ByteCounter
+	router  *outbound.Router
 }
 
 // NewSOCKS5 returns a server that maps incoming SOCKS5 CONNECTs onto
@@ -92,6 +95,13 @@ func (s *SOCKS5Server) SetSession(sess *session.Session) {
 // natural shape.
 func (s *SOCKS5Server) SetByteCounter(c ByteCounter) {
 	s.counter = c
+}
+
+// SetRouter installs the router that sends some CONNECT targets and
+// UDP destinations around the tunnel. Without one every target rides
+// the session. Call before ListenAndServe.
+func (s *SOCKS5Server) SetRouter(r *outbound.Router) {
+	s.router = r
 }
 
 // ListenAndServe binds addr (e.g. "127.0.0.1:1080") and serves until
@@ -144,6 +154,10 @@ func (s *SOCKS5Server) handle(ctx context.Context, c net.Conn) {
 }
 
 func (s *SOCKS5Server) handleConnect(ctx context.Context, c net.Conn, target frame.Address) {
+	if d := s.router.Route(target); d.Direct {
+		s.connectDirect(ctx, c, target, d.Rule)
+		return
+	}
 	sess := s.sess.Load()
 	if sess == nil {
 		_ = writeSocksReply(c, socks5RepGeneralFailure)
@@ -162,12 +176,38 @@ func (s *SOCKS5Server) handleConnect(ctx context.Context, c net.Conn, target fra
 	pipe(st, c, s.counter)
 }
 
+// connectDirect serves a CONNECT whose target bypasses the tunnel. A
+// failed dial is reported to the SOCKS client and never retried
+// through the tunnel: that would hand the exit a flow the user wanted
+// kept off it.
+func (s *SOCKS5Server) connectDirect(ctx context.Context, c net.Conn, target frame.Address, rule string) {
+	up, err := s.router.Dial(ctx, "tcp", target)
+	if err != nil {
+		s.logger.Warn("direct dial", "err", err, "target", target.String(), "rule", rule)
+		_ = writeSocksReply(c, socks5RepConnRefused)
+		return
+	}
+	defer up.Close()
+	// Tunnel flows die with the session; a direct flow has no session,
+	// so end it when the proxy stops.
+	stop := context.AfterFunc(ctx, func() {
+		_ = c.Close()
+		_ = up.Close()
+	})
+	defer stop()
+	s.logger.Debug("socks5 direct", "target", target.String(), "rule", rule)
+	if err := writeSocksReply(c, socks5RepSuccess); err != nil {
+		return
+	}
+	spliceConns(c, up)
+}
+
 // handleUDPAssociate services a SOCKS5 UDP ASSOCIATE (cmd 0x03)
 // request. Binds an ephemeral UDP relay socket on 127.0.0.1, replies
-// with its address, and tunnels every received datagram through the
-// Veil session as a Datagram stream (one stream per unique target
-// addr). The TCP control connection MUST stay open; when it closes
-// we tear the UDP relay and all flow streams down.
+// with its address, and forwards every received datagram on a flow per
+// destination: a Datagram stream of the Veil session, or a UDP socket
+// dialed direct when the router says so. The association lasts as long
+// as the TCP control connection (RFC 1928 §6) or the proxy.
 func (s *SOCKS5Server) handleUDPAssociate(ctx context.Context, c net.Conn) {
 	relay, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
 	if err != nil {
@@ -183,17 +223,15 @@ func (s *SOCKS5Server) handleUDPAssociate(ctx context.Context, c net.Conn) {
 	}
 	s.logger.Info("socks5 udp relay", "bound", bound.String())
 
-	sess := s.sess.Load()
-	if sess == nil {
-		return
-	}
-	flows := newUDPFlowMux(ctx, sess, relay, s.counter, s.logger)
+	flows := newUDPFlowMux(ctx, s.sess.Load, s.router, relay, s.counter, s.logger)
 	defer flows.close()
 
-	// Tear UDP down when TCP control conn closes. RFC 1928 §6.
-	tcpDone := make(chan struct{})
+	// The control connection ending, or the proxy stopping, closes the
+	// relay; that ends the read loop below and every flow with it.
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
 	go func() {
-		defer close(tcpDone)
+		defer relay.Close()
 		buf := make([]byte, 1)
 		for {
 			if _, err := c.Read(buf); err != nil {
@@ -206,19 +244,8 @@ func (s *SOCKS5Server) handleUDPAssociate(ctx context.Context, c net.Conn) {
 	// the actual destination addr+port + payload.
 	buf := make([]byte, 64*1024)
 	for {
-		_ = relay.SetReadDeadline(time.Now().Add(udpFlowIdleTimeout))
 		n, src, err := relay.ReadFromUDP(buf)
 		if err != nil {
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
-				select {
-				case <-tcpDone:
-					return
-				case <-ctx.Done():
-					return
-				default:
-					continue
-				}
-			}
 			return
 		}
 		dst, payload, perr := decodeSocksUDPPacket(buf[:n])
@@ -227,13 +254,6 @@ func (s *SOCKS5Server) handleUDPAssociate(ctx context.Context, c net.Conn) {
 			continue
 		}
 		flows.send(src, dst, payload)
-		select {
-		case <-tcpDone:
-			return
-		case <-ctx.Done():
-			return
-		default:
-		}
 	}
 }
 
@@ -268,7 +288,9 @@ func writeSocksReplyAddr(c net.Conn, rep byte, ip net.IP, port uint16) error {
 //	| 2  |   1  |   1  | Variable |     2    | Variable |
 //	+----+------+------+----------+----------+----------+
 //
-// We don't support fragmentation (FRAG must be 0).
+// We don't support fragmentation (FRAG must be 0). The returned
+// address owns its bytes, so a flow may keep it; the payload is a
+// slice of b.
 func decodeSocksUDPPacket(b []byte) (frame.Address, []byte, error) {
 	if len(b) < 4 {
 		return frame.Address{}, nil, errors.New("udp packet too short")
@@ -283,14 +305,14 @@ func decodeSocksUDPPacket(b []byte) (frame.Address, []byte, error) {
 		if len(b) < off+4+2 {
 			return frame.Address{}, nil, errors.New("ipv4 truncated")
 		}
-		addr.IP = net.IP(b[off : off+4])
+		addr.IP = net.IP(slices.Clone(b[off : off+4]))
 		addr.Port = binary.BigEndian.Uint16(b[off+4 : off+6])
 		off += 6
 	case socks5ATYPIPv6:
 		if len(b) < off+16+2 {
 			return frame.Address{}, nil, errors.New("ipv6 truncated")
 		}
-		addr.IP = net.IP(b[off : off+16])
+		addr.IP = net.IP(slices.Clone(b[off : off+16]))
 		addr.Port = binary.BigEndian.Uint16(b[off+16 : off+18])
 		off += 18
 	case socks5ATYPDomain:
@@ -437,6 +459,33 @@ func writeSocksReply(c net.Conn, rep byte) error {
 	}
 	_, err := c.Write(reply)
 	return err
+}
+
+// spliceConns copies between two plain connections until both
+// directions finish, passing a clean EOF on as a half-close.
+func spliceConns(a, b net.Conn) {
+	done := make(chan struct{})
+	go func() {
+		copyHalf(b, a)
+		close(done)
+	}()
+	copyHalf(a, b)
+	<-done
+}
+
+// copyHalf copies src to dst, then half-closes dst when it can, or
+// closes both on an error so the opposite direction ends too.
+func copyHalf(dst, src net.Conn) {
+	if _, err := io.Copy(dst, src); err != nil {
+		_ = dst.Close()
+		_ = src.Close()
+		return
+	}
+	if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+		_ = cw.CloseWrite()
+		return
+	}
+	_ = dst.Close()
 }
 
 // pipe splices a Veil stream to the local client connection,

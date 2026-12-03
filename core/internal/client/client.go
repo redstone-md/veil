@@ -9,12 +9,10 @@ package client
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,13 +23,10 @@ import (
 	"github.com/redstone-md/veil/core/internal/dpi/mimicry"
 	"github.com/redstone-md/veil/core/internal/dpi/snipool"
 	"github.com/redstone-md/veil/core/internal/dpi/utlsdial"
+	"github.com/redstone-md/veil/core/internal/outbound"
 	"github.com/redstone-md/veil/core/internal/proxy"
 	"github.com/redstone-md/veil/core/internal/session"
 	"github.com/redstone-md/veil/core/internal/transport"
-	"github.com/redstone-md/veil/core/internal/transport/masquetr"
-	"github.com/redstone-md/veil/core/internal/transport/quictr"
-	"github.com/redstone-md/veil/core/internal/transport/realitytr"
-	"github.com/redstone-md/veil/core/internal/transport/wsstr"
 )
 
 // EventType identifies a runtime event reported through the Listener
@@ -73,9 +68,10 @@ func (f ListenerFunc) OnEvent(e Event) { f(e) }
 
 // Client is the runnable end of the embeddable client.
 type Client struct {
-	cfg      *config.ClientConfig
-	logger   *slog.Logger
-	listener Listener
+	cfg        *config.ClientConfig
+	logger     *slog.Logger
+	listener   Listener
+	directDial outbound.DialFunc
 
 	mu      sync.Mutex
 	cancel  context.CancelFunc
@@ -169,6 +165,13 @@ func New(cfg *config.ClientConfig, logger *slog.Logger, listener Listener) *Clie
 	return &Client{cfg: cfg, logger: logger, listener: listener}
 }
 
+// SetDirectDialer replaces how flows routed around the tunnel are
+// dialed, e.g. with a socket the platform keeps out of its VPN. Call
+// before Run; nil restores a plain net.Dialer.
+func (c *Client) SetDirectDialer(dial outbound.DialFunc) {
+	c.directDial = dial
+}
+
 // Run brings the client up and blocks until ctx is cancelled or any
 // subsystem terminates.
 func (c *Client) Run(ctx context.Context) error {
@@ -206,11 +209,17 @@ func (c *Client) Run(ctx context.Context) error {
 		return c.fail("transports", err)
 	}
 
+	directRules, err := c.cfg.Routing.Rules()
+	if err != nil {
+		return c.fail("routing", err)
+	}
+
 	// Bind the SOCKS5 listener ONCE, outside the reconnect loop, so
 	// applications pointing at it never see a closed port across
 	// session reestablishments. The proxy holds an atomic.Pointer to
 	// the active session — we hot-swap it on each successful reconnect.
 	socksProxy := proxy.NewSOCKS5(nil, c.logger)
+	socksProxy.SetRouter(outbound.New(directRules, c.directDial))
 	socksProxy.SetByteCounter(func(tx, rx int64) {
 		if tx > 0 {
 			c.bytesTx.Add(tx)
@@ -560,99 +569,4 @@ func (c *Client) startDecoy(ctx context.Context, userKey []byte) {
 			c.logger.Warn("decoy engine stopped", "err", err)
 		}
 	}()
-}
-
-// LoadStaticKey returns the client's Noise static keypair from the
-// inline key or the key file (created on first use).
-func LoadStaticKey(cfg *config.ClientConfig) (*crypto.Keypair, error) {
-	if cfg.StaticKeyInlineB64 != "" {
-		priv, err := base64.StdEncoding.DecodeString(cfg.StaticKeyInlineB64)
-		if err != nil {
-			return nil, fmt.Errorf("decode inline static key: %w", err)
-		}
-		return crypto.KeypairFromPrivate(priv)
-	}
-	return crypto.LoadOrCreateKeypair(cfg.StaticKeyPath)
-}
-
-// BuildFallback assembles the racing multi-transport dialer for every
-// server entry of cfg. Shared by the client and by bridge upstreams.
-func BuildFallback(cfg *config.ClientConfig, serverPub []byte, logger *slog.Logger) (*transport.FallbackDialer, error) {
-	fb := transport.NewFallback(logger)
-	for i, s := range cfg.Servers {
-		d, err := buildDialer(s, serverPub)
-		if err != nil {
-			return nil, fmt.Errorf("servers[%d]: %w", i, err)
-		}
-		fb.Add(string(s.Type), s.Addr, d)
-	}
-	return fb, nil
-}
-
-func buildDialer(s config.ClientServer, serverStaticPub []byte) (transport.Dialer, error) {
-	switch s.Type {
-	case config.TransportQUIC:
-		return quictr.NewDialer(), nil
-	case config.TransportWSS:
-		dc := wsstr.DialConfig{
-			SNI:                s.SNI,
-			Path:               s.Path,
-			InsecureSkipVerify: s.InsecureSkipVerify(),
-		}
-		if s.Fingerprint != "off" {
-			fp := utlsdial.FingerprintChromeAuto
-			if s.Fingerprint != "" {
-				fp = utlsdial.Fingerprint(s.Fingerprint)
-			}
-			hello, err := utlsdial.HelloID(fp)
-			if err != nil {
-				return nil, err
-			}
-			dc.UserAgent = utlsdial.UserAgent(hello)
-			insecure := s.InsecureSkipVerify()
-			dc.TLSDial = func(ctx context.Context, network, addr, sni string) (net.Conn, error) {
-				return utlsdial.Dial(ctx, network, addr, utlsdial.Options{
-					Fingerprint:        fp,
-					SNI:                sni,
-					InsecureSkipVerify: insecure,
-					NextProtos:         []string{"http/1.1"},
-				})
-			}
-		}
-		return wsstr.NewDialer(dc), nil
-	case config.TransportReality:
-		secret, err := realitytr.DeriveAuthSecret(serverStaticPub)
-		if err != nil {
-			return nil, err
-		}
-		fp := utlsdial.Fingerprint(s.Fingerprint)
-		switch fp {
-		case "off":
-			fp = ""
-		case utlsdial.FingerprintRandomized, "randomized":
-			return nil, fmt.Errorf("reality: fingerprint %q is not supported — randomised ClientHellos often "+
-				"lack TLS 1.3, which Reality requires; use \"rotate\" (random realistic browser per connection) "+
-				"or chrome / firefox / safari / edge / ios", s.Fingerprint)
-		case "rotate":
-			return realitytr.NewDialer(realitytr.DialConfig{Secret: secret, SNI: s.SNI, Rotate: true}), nil
-		}
-		hello, err := utlsdial.HelloID(fp)
-		if err != nil {
-			return nil, err
-		}
-		return realitytr.NewDialer(realitytr.DialConfig{
-			Secret:      secret,
-			SNI:         s.SNI,
-			Fingerprint: hello,
-		}), nil
-	case config.TransportMASQUE:
-		return masquetr.NewDialer(masquetr.DialConfig{
-			ProxyAddr:          s.Addr,
-			Path:               s.Path,
-			SNI:                s.SNI,
-			InsecureSkipVerify: s.InsecureSkipVerify(),
-		}), nil
-	default:
-		return nil, fmt.Errorf("unknown transport type %q", s.Type)
-	}
 }

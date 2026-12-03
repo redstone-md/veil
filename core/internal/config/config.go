@@ -11,6 +11,8 @@ import (
 	"os"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/redstone-md/veil/core/internal/route"
 )
 
 // TransportType names a wire-level transport adapter. Values match
@@ -99,11 +101,27 @@ type RoutingConfig struct {
 	// Strategy picks among upstreams: "least-rtt" (default),
 	// "failover" or "round-robin".
 	Strategy string `yaml:"strategy"`
-	// DirectDomains are domain suffixes dialed from this host instead
-	// of the exit (e.g. "preset:ru", "ru", "yandex.net").
+
+	// DirectRules pick the targets dialed from the bridge instead of
+	// an exit.
+	DirectRules `yaml:",inline"`
+}
+
+// DirectRules lists targets this host dials itself instead of sending
+// them on: past the exit on a relay bridge, past the tunnel on a
+// client.
+type DirectRules struct {
+	// DirectDomains are domain suffixes ("ru", "yandex.net") or
+	// presets ("preset:ru").
 	DirectDomains []string `yaml:"direct_domains"`
-	// DirectCIDRs are IP networks dialed from this host.
+	// DirectCIDRs are IP networks, bare addresses or presets.
 	DirectCIDRs []string `yaml:"direct_cidrs"`
+}
+
+// Rules compiles the lists; an unknown preset or a malformed network
+// is an error.
+func (d DirectRules) Rules() (*route.Rules, error) {
+	return route.New(d.DirectDomains, d.DirectCIDRs)
 }
 
 // ACMEConfig drives the embedded Let's Encrypt client.
@@ -173,6 +191,17 @@ type ServerConfig struct {
 	// AllowPrivateTargets lets clients reach loopback / private /
 	// link-local addresses from this server. Default false.
 	AllowPrivateTargets bool `yaml:"allow_private_targets"`
+
+	// DenyDomains are domain suffixes this server refuses to dial
+	// (e.g. "preset:ru", "ru", "yandex.net"), so the exit's IP never
+	// reaches them. Empty = off.
+	DenyDomains []string `yaml:"deny_domains"`
+
+	// DenyCIDRs are networks this server refuses to dial (e.g.
+	// "preset:ru", "77.88.0.0/18"), checked on every address a target
+	// resolves to, so names on any TLD pointing there are refused too.
+	// Empty = off.
+	DenyCIDRs []string `yaml:"deny_cidrs"`
 }
 
 // TunnelsAccepted reports the effective accept_tunnels value.
@@ -260,6 +289,11 @@ type ClientConfig struct {
 
 	// Decoy controls the optional cover-traffic generator.
 	Decoy DecoyConfig `yaml:"decoy"`
+
+	// Routing sends matching targets around the tunnel, dialed from
+	// the user's own address. It is the user's local choice, so
+	// veil:// share links never carry it.
+	Routing DirectRules `yaml:"routing,omitempty" json:",omitzero"`
 
 	// Mimicry selects an outbound traffic-shape profile applied to
 	// every STREAM_DATA frame. Recognised values mirror the
@@ -361,6 +395,9 @@ func (c *ClientConfig) Validate() error {
 	}
 	if c.StaticKeyPath == "" && c.StaticKeyInlineB64 == "" {
 		return errors.New("client.static_key_path or client.static_key_inline_b64 is required")
+	}
+	if _, err := c.Routing.Rules(); err != nil {
+		return fmt.Errorf("client.routing: %w", err)
 	}
 	return nil
 }

@@ -6,6 +6,7 @@
 package sharelink_test
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 
@@ -49,6 +50,46 @@ func TestRoundTrip(t *testing.T) {
 	if got.Servers[1].Type != config.TransportQUIC {
 		t.Errorf("server[1] mismatch: %+v", got.Servers[1])
 	}
+}
+
+// TestLinkNeverCarriesRouting: direct routing is the user's own
+// choice, so a link neither exports it nor imposes one.
+func TestLinkNeverCarriesRouting(t *testing.T) {
+	t.Parallel()
+	cfg := &config.ClientConfig{
+		Servers:            []config.ClientServer{{Type: config.TransportQUIC, Addr: "vps.example.com:443"}},
+		ServerStaticKeyB64: "AAAA",
+		Routing:            config.DirectRules{DirectDomains: []string{"preset:ru"}, DirectCIDRs: []string{"10.0.0.0/8"}},
+	}
+	link, err := sharelink.Encode(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(decodeBody(t, link), "preset:ru") {
+		t.Fatal("encoded link carries the routing block")
+	}
+	if len(cfg.Routing.DirectDomains) != 1 {
+		t.Fatal("Encode modified the caller's config")
+	}
+
+	forged := sharelink.Scheme + base64.RawURLEncoding.EncodeToString(
+		[]byte(`{"ServerStaticKeyB64":"AAAA","Routing":{"DirectDomains":["com"],"DirectCIDRs":["0.0.0.0/0"]}}`))
+	got, err := sharelink.Decode(forged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Routing.DirectDomains) != 0 || len(got.Routing.DirectCIDRs) != 0 {
+		t.Fatalf("decoded link imposed routing: %+v", got.Routing)
+	}
+}
+
+func decodeBody(t *testing.T, link string) string {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(link, sharelink.Scheme))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }
 
 func TestDecodeRejectsBadPrefix(t *testing.T) {

@@ -210,6 +210,31 @@ curl --proxy socks5h://127.0.0.1:1080 https://example.com
 Configure your browser to use `socks5h://127.0.0.1:1080` as a SOCKS
 proxy and you are done.
 
+### 3e. Send some sites around the tunnel (optional)
+
+Sites that block foreign visitors, such as Russian banks and
+marketplaces, should see your own address rather than the server's. List
+them in a `routing` block of `client.yaml`, and the SOCKS5 proxy opens
+connections to them itself instead of sending them through the tunnel:
+
+```yaml
+routing:
+  direct_domains: ["preset:ru", "example.org"]   # suffixes: example.org also covers www.example.org
+  direct_cidrs: ["preset:ru", "203.0.113.0/24"]  # networks or single addresses
+```
+
+`preset:ru` stands for Russian domains and services in `direct_domains`
+and for Russian IP networks in `direct_cidrs`. A domain target is matched
+by its name only and is never resolved locally to check its address, so
+a name outside `direct_domains` always goes through the tunnel. An
+unknown preset or a malformed network stops the client at startup.
+
+The block is local to your machine: `veil://` links never carry it, and
+connecting with `--link` runs without one. It applies to the SOCKS5
+proxy's TCP connections and UDP datagrams alike: one UDP association can
+reach some destinations directly and the rest through the tunnel. The TUN
+modes of the apps still send everything through the tunnel.
+
 ---
 
 ## 4. Operating the server
@@ -221,6 +246,38 @@ Per-user monthly byte quotas reset 30 days after each user's
 `veil user list` (or any other store-touching command) runs against
 a user whose period has expired. (A scheduled flush is on the
 Phase 4 roadmap.)
+
+### Refusing destinations
+
+Services that blacklist foreign IPs, such as Russian banks,
+marketplaces and Gosuslugi, can flag the exit's address the first
+time a user reaches them through it. Two lists at the top level of
+`server.yaml` name what the server never dials: `deny_domains` holds
+domain suffixes and `deny_cidrs` holds IP networks.
+
+```yaml
+deny_domains: ["preset:ru"]   # .ru, .su, .рф and big Russian services on other TLDs
+deny_cidrs: ["preset:ru"]     # networks RIPE NCC has allocated to Russia
+```
+
+Domain entries are suffixes, so `ru` covers `sub.example.ru`, and
+network entries are CIDRs or single addresses. You can mix your own
+(`"example.com"`, `"203.0.113.0/24"`) with presets. A domain is
+checked by name before the server looks it up. Networks are checked
+on every address the server is about to connect to, after the lookup,
+so it never connects into a denied network, whether the target is a
+raw IP or a name on any TLD. A name whose addresses all lie in denied
+networks is refused; one that also has other addresses is reached on
+those. This check runs whether or not `allow_private_targets` is on. An unknown preset or a malformed
+network stops the server at startup. Both lists are empty by
+default, which leaves every destination allowed.
+
+A refused stream is closed straight away, so the user's app fails
+fast instead of timing out, and the server logs `stream denied by
+policy` at info level with the user, the target and the matching
+rule, plus the resolved `addr` when a name was refused for where it
+points. The policy also applies to sessions a bridge tunnels to this
+server ([BRIDGES.md](BRIDGES.md)).
 
 ### Backups
 

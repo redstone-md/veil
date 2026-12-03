@@ -24,7 +24,7 @@ use tauri::{
 };
 use tauri_plugin_autostart::{ManagerExt as AutostartManagerExt, MacosLauncher};
 use tauri_plugin_notification::NotificationExt;
-use veil::{Event, EventHandler, Veil};
+use veil::{DirectRules, Event, EventHandler, Veil};
 
 #[cfg(windows)]
 mod tun;
@@ -92,11 +92,23 @@ impl From<Event> for UiEvent {
     }
 }
 
+/// Build a Veil from the profile text plus the user's own direct
+/// rules (the "Russian sites bypass the VPN" toggle). SOCKS5 and TUN
+/// mode both start here so the rules reach the core either way.
+fn create_veil(config_text: &str, direct_rules: Option<&DirectRules>) -> Result<Veil, String> {
+    let v = Veil::create(config_text).map_err(|e| format!("create: {e}"))?;
+    if let Some(rules) = direct_rules {
+        v.add_direct_rules(rules).map_err(|e| format!("direct rules: {e}"))?;
+    }
+    Ok(v)
+}
+
 #[tauri::command]
 async fn veil_start(
     app: AppHandle,
     state: State<'_, VeilState>,
     config_text: String,
+    direct_rules: Option<DirectRules>,
 ) -> Result<(), String> {
     // If a previous session is still parked in the state slot, tear
     // it down before we install the new one. Treating connect as
@@ -119,7 +131,7 @@ async fn veil_start(
     // location and the first event callback corrupts memory. Putting
     // v into the Mutex first means start() borrows from a stable
     // location.
-    let v = Veil::create(&config_text).map_err(|e| format!("create: {e}"))?;
+    let v = create_veil(&config_text, direct_rules.as_ref())?;
     let mut guard = state.inner.lock().expect("VeilState mutex poisoned");
     *guard = Some(v);
     let v_ref = guard.as_ref().expect("just inserted");

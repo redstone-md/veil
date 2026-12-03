@@ -63,6 +63,10 @@ func run(ctx context.Context, cfgPath string) error {
 	if err != nil {
 		return err
 	}
+	deny, err := route.New(cfg.DenyDomains, cfg.DenyCIDRs)
+	if err != nil {
+		return fmt.Errorf("deny_domains/deny_cidrs: %w", err)
+	}
 
 	staticKP, err := crypto.LoadOrCreateKeypair(cfg.StaticKeyPath)
 	if err != nil {
@@ -92,6 +96,7 @@ func run(ctx context.Context, cfgPath string) error {
 		store:         store,
 		acceptTunnels: cfg.TunnelsAccepted(),
 		allowPrivate:  cfg.AllowPrivateTargets,
+		deny:          deny,
 	}
 	var br *bridge
 	if len(cfg.Upstreams) > 0 {
@@ -275,6 +280,7 @@ type server struct {
 	direct        *route.Rules
 	acceptTunnels bool
 	allowPrivate  bool
+	deny          *route.Rules // targets this server refuses to dial
 }
 
 // serveConn dispatches an accepted connection: tunnel-routed ones go
@@ -342,6 +348,7 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 		Logger:              logger,
 		Accountant:          accountantOrNil(acc),
 		AllowPrivateTargets: s.allowPrivate,
+		Deny:                s.deny,
 	}
 	if s.upstream != nil {
 		fopts.Upstream = s.upstream

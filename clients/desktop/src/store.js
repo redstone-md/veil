@@ -43,6 +43,9 @@ const initial = {
     mode: "tun",
     transport: "auto",
     bypassCidrs: "",
+    // Russian sites dial from the user's own address (preset:ru), so
+    // their IP blocklists never see the exit node's.
+    ruDirect: true,
   },
 
   log: [],
