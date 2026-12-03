@@ -387,7 +387,9 @@ func showConfigCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("# user: %s (id=%s, status=%s)\n", u.Name, u.ID, u.Status)
+			// %q: a name may hold a newline, which would end the comment
+			// and break the YAML below.
+			fmt.Printf("# user: %q (id=%s, status=%s)\n", u.Name, u.ID, u.Status)
 			fmt.Printf("# pubkey on file: %s\n", u.PubkeyB64)
 			if inline == "" {
 				fmt.Printf("# NOTE: this config uses an external key file (--static-key-path).\n")
