@@ -170,6 +170,10 @@ func expand(entries []string, pick func(Preset) []string) ([]string, error) {
 // Empty reports whether no rule is configured.
 func (r *Rules) Empty() bool { return r == nil || (len(r.suffixes) == 0 && len(r.prefixes) == 0) }
 
+// HasDomains reports whether any domain suffix is configured, that is
+// whether a name can match at all.
+func (r *Rules) HasDomains() bool { return r != nil && len(r.suffixes) > 0 }
+
 // Match reports whether target matches a rule, and which: the domain
 // suffix ("ru") or the network ("77.88.0.0/18"). A domain target is
 // matched by name only; resolve it and use MatchAddr to check where

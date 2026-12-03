@@ -7,8 +7,8 @@
 // rides the Veil tunnel or is dialed directly from the user's own
 // address, and opens the direct ones.
 //
-// Every client front end (the SOCKS5 proxy today, TUN flows later)
-// asks the same Router, so one rule set governs all of them. The
+// Every client front end (the SOCKS5 proxy, the flows of a TUN
+// device) asks the same Router, so one rule set governs all of them. The
 // tunnel side stays with the front end, which owns the session; the
 // Router owns the direct side through a dial function the platform
 // may replace (a socket protected from the VPN on Android, bound to
