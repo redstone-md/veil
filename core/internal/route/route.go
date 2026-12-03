@@ -173,16 +173,18 @@ func (r *Rules) Empty() bool { return r == nil || (len(r.suffixes) == 0 && len(r
 // Match reports whether target matches a rule, and which: the domain
 // suffix ("ru") or the network ("77.88.0.0/18"). A domain target is
 // matched by name only; resolve it and use MatchAddr to check where
-// it points.
+// it points. Every trailing dot is dropped first, so "test.ru.." and
+// "127.0.0.1." match like "test.ru" and "127.0.0.1"; an empty label
+// inside a name is just another label to strip on the way to a suffix.
 func (r *Rules) Match(target frame.Address) (rule string, ok bool) {
 	if r == nil {
 		return "", false
 	}
 	if target.Host != "" {
-		if a, err := netip.ParseAddr(target.Host); err == nil {
+		h := strings.ToLower(strings.TrimRight(target.Host, "."))
+		if a, err := netip.ParseAddr(h); err == nil {
 			return r.MatchAddr(a)
 		}
-		h := strings.ToLower(strings.TrimSuffix(target.Host, "."))
 		for {
 			if _, ok := r.suffixes[h]; ok {
 				return h, true
@@ -201,13 +203,14 @@ func (r *Rules) Match(target frame.Address) (rule string, ok bool) {
 }
 
 // MatchAddr reports whether a lies in a rule network, and which. Of
-// nested networks, the widest is the rule. It binary-searches, so a
-// preset of thousands of networks costs a dozen comparisons.
+// nested networks, the widest is the rule. An IPv4-mapped address
+// matches as IPv4 and an IPv6 zone is ignored. It binary-searches, so
+// a preset of thousands of networks costs a dozen comparisons.
 func (r *Rules) MatchAddr(a netip.Addr) (rule string, ok bool) {
 	if r == nil {
 		return "", false
 	}
-	a = a.Unmap()
+	a = a.Unmap().WithZone("")
 	i, found := slices.BinarySearchFunc(r.prefixes, a, func(p netip.Prefix, a netip.Addr) int {
 		return p.Addr().Compare(a)
 	})
