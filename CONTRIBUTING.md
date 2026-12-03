@@ -53,7 +53,7 @@ or pull request.
    go vet ./...
    ```
 5. Open a pull request. Fill in the PR template.
-6. Be patient — reviews may take time during the pre-alpha phase.
+6. Be patient — reviews may take time during the alpha phase.
 
 ### Documentation
 

@@ -4,7 +4,7 @@ This document is the entry point for an external security review of
 the Veil VPN project. It scopes the review, points at the artifacts
 the auditor needs, and tracks what we have already done internally.
 
-> **Status:** Pre-alpha. This file is iterated alongside the code;
+> **Status:** Alpha. This file is iterated alongside the code;
 > by the time we engage an external auditor formally (Phase 6 RC),
 > every section below should be complete and dated.
 

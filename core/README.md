@@ -66,4 +66,4 @@ tuning.
 
 ## Status
 
-Pre-alpha. See the project [README](../README.md) for milestone tracking.
+Alpha. See the project [README](../README.md) for milestone tracking.

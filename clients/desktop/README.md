@@ -7,7 +7,7 @@ re-implementing the C ABI.
 
 ## Status
 
-Pre-alpha. Connect / disconnect, status indicator, live throughput
+Alpha. Connect / disconnect, status indicator, live throughput
 chart, traffic counters, session latency (RTT from keep-alive pings),
 open-stream count, negotiated cipher, and paste-in config (veil://
 link or YAML) work. The live session fields come from libveil's

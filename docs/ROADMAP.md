@@ -1,6 +1,6 @@
 # Roadmap and project status
 
-**Pre-alpha. Under active development. Not ready for production use.**
+**Alpha. Under active development. Not audited, not ready for production use.**
 
 Where we are on the [roadmap](../PRD.md#18-roadmap):
 
@@ -166,9 +166,10 @@ Where we are on the [roadmap](../PRD.md#18-roadmap):
       Keep a Changelog 1.1 format covering every shipped phase.
       `docs/RELEASING.md` operator process, `docs/LAUNCH_CHECKLIST.md`
       pre-GA verification checklist.
-- [ ] **Phase 6.6** — external security audit kickoff (depends on
-      funding); first tagged release end-to-end through the full
-      release pipeline.
+- [x] **Phase 6.6a** — tagged releases end-to-end through the full
+      release pipeline (v0.1.0-alpha.1 onward; latest v0.1.1).
+- [ ] **Phase 6.6b** — external security audit kickoff (depends on
+      funding).
 
 APIs, configuration formats, and the wire protocol are unstable and will
 change without notice until the v1.0 release.

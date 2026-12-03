@@ -9,7 +9,7 @@ seriously and ask that you do the same.
 
 ## Supported versions
 
-While Veil is in pre-alpha, only the `main` branch is supported.
+While Veil is in alpha, only the `main` branch is supported.
 
 After the v1.0 release, the latest minor version and the previous
 minor version will receive security fixes.
