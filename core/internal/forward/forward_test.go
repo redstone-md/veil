@@ -9,6 +9,8 @@ import (
 	"errors"
 	"net/netip"
 	"testing"
+
+	"github.com/redstone-md/veil/core/internal/route"
 )
 
 func TestIsPublic(t *testing.T) {
@@ -22,10 +24,44 @@ func TestIsPublic(t *testing.T) {
 			t.Errorf("%s: got %v want %v", addr, got, want)
 		}
 	}
-	if err := denyNonPublic("tcp", "127.0.0.1:22", nil); !errors.Is(err, errNonPublic) {
-		t.Errorf("loopback dial allowed: %v", err)
+}
+
+// TestDialGuard: the private-address check works as before, alone and
+// next to a deny list, and the deny list applies with private targets
+// allowed.
+func TestDialGuard(t *testing.T) {
+	deny, err := route.New(nil, []string{"203.0.113.0/24", "127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := denyNonPublic("tcp", "1.1.1.1:443", nil); err != nil {
-		t.Errorf("public dial denied: %v", err)
+	if dialGuard(true, nil) != nil {
+		t.Error("guard installed with nothing to check")
+	}
+	denied := func(rule string) func(error) bool {
+		return func(err error) bool {
+			d, ok := errors.AsType[*deniedError](err)
+			return ok && d.rule == rule
+		}
+	}
+	nonPublic := func(err error) bool { return errors.Is(err, errNonPublic) }
+	passes := func(err error) bool { return err == nil }
+	for _, tc := range []struct {
+		allowPrivate bool
+		deny         *route.Rules
+		address      string
+		want         func(error) bool
+	}{
+		{false, nil, "127.0.0.1:22", nonPublic},
+		{false, nil, "1.1.1.1:443", passes},
+		{false, deny, "10.0.0.1:22", nonPublic},
+		{false, deny, "203.0.113.9:443", denied("203.0.113.0/24")},
+		{false, deny, "1.1.1.1:443", passes},
+		{true, deny, "127.0.0.1:22", denied("127.0.0.1/32")},
+		{true, deny, "127.0.0.2:22", passes},
+		{true, deny, "[::ffff:203.0.113.9]:443", denied("203.0.113.0/24")},
+	} {
+		if err := dialGuard(tc.allowPrivate, tc.deny)("tcp", tc.address, nil); !tc.want(err) {
+			t.Errorf("allowPrivate=%v deny=%v %s: err %v", tc.allowPrivate, tc.deny != nil, tc.address, err)
+		}
 	}
 }

@@ -85,17 +85,29 @@ func New(domains, cidrs []string) (*Rules, error) {
 	if err != nil {
 		return nil, err
 	}
-	cidrs, err = expand(cidrs, func(p Preset) []string { return p.CIDRs })
-	if err != nil {
-		return nil, err
-	}
 	for _, d := range domains {
 		d = strings.Trim(strings.ToLower(strings.TrimSpace(d)), ".")
 		if d != "" {
 			r.suffixes[d] = struct{}{}
 		}
 	}
-	for _, c := range cidrs {
+	prefixes, err := parseNetworks(cidrs)
+	if err != nil {
+		return nil, err
+	}
+	r.prefixes = disjoint(prefixes)
+	return r, nil
+}
+
+// parseNetworks turns network entries ("10.0.0.0/8", a bare IP, or
+// "preset:ru") into masked prefixes, skipping blank entries.
+func parseNetworks(entries []string) ([]netip.Prefix, error) {
+	entries, err := expand(entries, func(p Preset) []string { return p.CIDRs })
+	if err != nil {
+		return nil, err
+	}
+	var out []netip.Prefix
+	for _, c := range entries {
 		c = strings.TrimSpace(c)
 		if c == "" {
 			continue
@@ -105,17 +117,16 @@ func New(domains, cidrs []string) (*Rules, error) {
 			if err != nil {
 				return nil, fmt.Errorf("route: bad address %q: %w", c, err)
 			}
-			r.prefixes = append(r.prefixes, netip.PrefixFrom(a, a.BitLen()))
+			out = append(out, netip.PrefixFrom(a, a.BitLen()))
 			continue
 		}
 		p, err := netip.ParsePrefix(c)
 		if err != nil {
 			return nil, fmt.Errorf("route: bad CIDR %q: %w", c, err)
 		}
-		r.prefixes = append(r.prefixes, p.Masked())
+		out = append(out, p.Masked())
 	}
-	r.prefixes = disjoint(r.prefixes)
-	return r, nil
+	return out, nil
 }
 
 // disjoint sorts prefixes by address and drops those nested in a wider
@@ -162,16 +173,18 @@ func (r *Rules) Empty() bool { return r == nil || (len(r.suffixes) == 0 && len(r
 // Match reports whether target matches a rule, and which: the domain
 // suffix ("ru") or the network ("77.88.0.0/18"). A domain target is
 // matched by name only; resolve it and use MatchAddr to check where
-// it points.
+// it points. Every trailing dot is dropped first, so "test.ru.." and
+// "127.0.0.1." match like "test.ru" and "127.0.0.1"; an empty label
+// inside a name is just another label to strip on the way to a suffix.
 func (r *Rules) Match(target frame.Address) (rule string, ok bool) {
 	if r == nil {
 		return "", false
 	}
 	if target.Host != "" {
-		if a, err := netip.ParseAddr(target.Host); err == nil {
+		h := strings.ToLower(strings.TrimRight(target.Host, "."))
+		if a, err := netip.ParseAddr(h); err == nil {
 			return r.MatchAddr(a)
 		}
-		h := strings.ToLower(strings.TrimSuffix(target.Host, "."))
 		for {
 			if _, ok := r.suffixes[h]; ok {
 				return h, true
@@ -190,13 +203,14 @@ func (r *Rules) Match(target frame.Address) (rule string, ok bool) {
 }
 
 // MatchAddr reports whether a lies in a rule network, and which. Of
-// nested networks, the widest is the rule. It binary-searches, so a
-// preset of thousands of networks costs a dozen comparisons.
+// nested networks, the widest is the rule. An IPv4-mapped address
+// matches as IPv4 and an IPv6 zone is ignored. It binary-searches, so
+// a preset of thousands of networks costs a dozen comparisons.
 func (r *Rules) MatchAddr(a netip.Addr) (rule string, ok bool) {
 	if r == nil {
 		return "", false
 	}
-	a = a.Unmap()
+	a = a.Unmap().WithZone("")
 	i, found := slices.BinarySearchFunc(r.prefixes, a, func(p netip.Prefix, a netip.Addr) int {
 		return p.Addr().Compare(a)
 	})

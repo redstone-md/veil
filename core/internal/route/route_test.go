@@ -62,6 +62,23 @@ func TestMatchNamesTheRule(t *testing.T) {
 	}
 }
 
+// TestMatchSeesThroughSpelling: trailing dots, case, empty labels and
+// IPv6 zones do not slip a target past a rule.
+func TestMatchSeesThroughSpelling(t *testing.T) {
+	r, err := New([]string{"test.ru"}, []string{"127.0.0.0/8", "2a02:6b8::/32"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]string{
+		"test.ru.": "test.ru", "test.ru..": "test.ru", "A.TEST.RU...": "test.ru", "a..test.ru": "test.ru",
+		"127.0.0.1.": "127.0.0.0/8", "2a02:6b8::1%eth0": "2a02:6b8::/32", "test.ru.evil..": "",
+	} {
+		if got, _ := r.Match(frame.Address{Host: host, Port: 443}); got != want {
+			t.Errorf("%q: rule %q want %q", host, got, want)
+		}
+	}
+}
+
 func TestNestedNetworksMatchTheWidest(t *testing.T) {
 	r, err := New(nil, []string{"10.1.0.0/16", "192.0.2.0/24", "10.0.0.0/8", "10.200.0.0/16", "2a02:6b8::/32", "2a02::/16"})
 	if err != nil {
