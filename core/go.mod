@@ -1,6 +1,6 @@
 module github.com/redstone-md/veil/core
 
-go 1.26.0
+go 1.27
 
 toolchain go1.27.4
 
@@ -10,7 +10,7 @@ require (
 	github.com/flynn/noise v1.1.0
 	github.com/quic-go/masque-go v0.3.0
 	github.com/quic-go/quic-go v0.59.1
-	github.com/refraction-networking/utls v1.8.2
+	github.com/refraction-networking/utls v1.8.3-0.20261118233537-360383f893fb
 	github.com/sigstore/sigstore-go v1.2.1
 	github.com/urfave/cli/v3 v3.8.0
 	github.com/xjasonlyu/tun2socks/v2 v2.6.0
@@ -27,7 +27,6 @@ require (
 
 require (
 	github.com/ajg/form v1.5.1 // indirect
-	github.com/andybalholm/brotli v1.2.7 // indirect
 	github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2 // indirect
 	github.com/blang/semver v3.5.1+incompatible // indirect
 	github.com/caddyserver/zerossl v0.1.5 // indirect
@@ -84,6 +83,7 @@ require (
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/mholt/acmez/v3 v3.1.6 // indirect
 	github.com/miekg/dns v1.1.72 // indirect
+	github.com/molecule-man/go-brrr v1.2.0 // indirect
 	github.com/ncruces/go-strftime v1.0.0 // indirect
 	github.com/oklog/ulid/v2 v2.1.2 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect

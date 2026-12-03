@@ -93,9 +93,19 @@ func Dial(ctx context.Context, network, addr string, opt Options) (net.Conn, err
 // (empty = Chrome).
 func HelloID(fp Fingerprint) (utls.ClientHelloID, error) { return selectHelloID(fp) }
 
+// Rotation is the pool "fingerprint: rotate" draws from: only presets
+// that track current browser releases. Stale ones (iOS 14, OkHttp)
+// stay selectable by name but are never picked at random, since an
+// outdated hello is exactly what DPI blocks by.
+var Rotation = []utls.ClientHelloID{
+	utls.HelloChrome_Auto, utls.HelloFirefox_Auto, utls.HelloSafari_Auto,
+}
+
 func selectHelloID(fp Fingerprint) (utls.ClientHelloID, error) {
 	switch fp {
-	case FingerprintNone, FingerprintChromeAuto:
+	// Edge is Chromium and sends Chrome's ClientHello; uTLS's own Edge
+	// presets are years old, so "edge" is an alias of "chrome".
+	case FingerprintNone, FingerprintChromeAuto, FingerprintEdgeAuto:
 		return utls.HelloChrome_Auto, nil
 	case FingerprintFirefoxAuto:
 		return utls.HelloFirefox_Auto, nil
@@ -105,11 +115,36 @@ func selectHelloID(fp Fingerprint) (utls.ClientHelloID, error) {
 		return utls.HelloIOS_Auto, nil
 	case FingerprintAndroid11:
 		return utls.HelloAndroid_11_OkHttp, nil
-	case FingerprintEdgeAuto:
-		return utls.HelloEdge_Auto, nil
 	case FingerprintRandomized:
 		return utls.HelloRandomizedALPN, nil
 	default:
 		return utls.ClientHelloID{}, fmt.Errorf("utlsdial: unknown fingerprint %q", fp)
 	}
+}
+
+// UserAgent returns the User-Agent of the client whose ClientHello
+// hello imitates, so HTTP requests sent over that TLS connection tell
+// the same story. The version comes from the uTLS preset, so the two
+// stay in step whenever uTLS is updated. Unknown clients get Chrome's.
+func UserAgent(hello utls.ClientHelloID) string {
+	v := hello.Version
+	switch hello.Client {
+	case utls.HelloFirefox_Auto.Client:
+		return "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:" + v + ".0) Gecko/20100101 Firefox/" + v + ".0"
+	case utls.HelloSafari_Auto.Client:
+		return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/" + v + " Safari/605.1.15"
+	case utls.HelloIOS_Auto.Client:
+		return "Mozilla/5.0 (iPhone; CPU iPhone OS " + v + "_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/" + v + ".0 Mobile/15E148 Safari/604.1"
+	case utls.HelloAndroid_11_OkHttp.Client:
+		return "okhttp/4.12.0"
+	case utls.HelloChrome_Auto.Client:
+		return chromeUA(v)
+	default:
+		return chromeUA(utls.HelloChrome_Auto.Version)
+	}
+}
+
+// chromeUA is Chrome's reduced User-Agent: only the major version is real.
+func chromeUA(major string) string {
+	return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + major + ".0.0.0 Safari/537.36"
 }

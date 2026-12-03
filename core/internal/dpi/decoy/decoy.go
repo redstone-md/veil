@@ -213,22 +213,13 @@ func (e *Engine) defaultHTTPDo(ctx context.Context, method, url string) (*http.R
 	if err != nil {
 		return nil, fmt.Errorf("decoy build req: %w", err)
 	}
-	req.Header.Set("User-Agent", browserUA(fp))
+	hello, err := utlsdial.HelloID(fp)
+	if err != nil {
+		return nil, fmt.Errorf("decoy: %w", err)
+	}
+	req.Header.Set("User-Agent", utlsdial.UserAgent(hello))
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
 	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	req.Header.Set("Accept-Encoding", "gzip, deflate")
 	return client.Do(req)
-}
-
-func browserUA(fp utlsdial.Fingerprint) string {
-	switch fp {
-	case utlsdial.FingerprintFirefoxAuto:
-		return "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
-	case utlsdial.FingerprintSafariAuto, utlsdial.FingerprintIOSAuto:
-		return "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_4) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"
-	case utlsdial.FingerprintEdgeAuto:
-		return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Edg/126.0.0.0"
-	default:
-		return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-	}
 }
