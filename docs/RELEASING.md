@@ -20,6 +20,18 @@ users do not need to read this document.
   `HelloSafari_Auto` on uTLS `master` with `core/go.mod` and bump if they
   moved (`go get github.com/refraction-networking/utls@<commit>`). Stale
   ClientHellos are what DPI blocks first (see [RUSSIA.md](RUSSIA.md)).
+- The Russian networks list is fresh. `preset:ru` embeds the networks
+  RIPE NCC has handed out to Russia, and they move every week.
+  Regenerate the list from the latest statistics and commit it if it
+  changed:
+
+  ```bash
+  curl -fsSLo /tmp/ripe.txt https://ftp.ripe.net/pub/stats/ripencc/delegated-ripencc-extended-latest
+  cd core
+  go run ./internal/route/rugen -o internal/route/ru_networks.txt /tmp/ripe.txt
+  go test ./internal/route/...
+  git commit -m "chore(route): refresh the Russian networks list" internal/route/ru_networks.txt
+  ```
 - The next version number is decided. Veil follows
   [Semantic Versioning](https://semver.org/); pre-1.0 releases
   are tagged `v0.MINOR.PATCH` with the strong pre-release

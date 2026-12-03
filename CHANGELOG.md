@@ -16,6 +16,15 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Added
+
+- `preset:ru` now also works in network lists: it expands to the IPv4 and
+  IPv6 networks RIPE NCC has allocated or assigned to Russia (about 8,700
+  and 2,200 aggregated CIDRs). A bridge with `direct_cidrs: [preset:ru]`
+  sends Russian IPs direct. The list is generated from RIPE NCC
+  delegated-extended stats by `core/internal/route/rugen` and refreshed
+  before each release; address lookups binary-search it.
+
 ### Changed
 
 - uTLS moves to current `master`: the default ClientHello is now Chrome 155

@@ -113,7 +113,7 @@ upstreams:
 routing:
   strategy: least-rtt                        # least-rtt | failover | round-robin
   direct_domains: ["preset:ru"]              # relay: российские домены напрямую
-  direct_cidrs: []                           # и сети (для TUN-клиентов, которые шлют IP)
+  direct_cidrs: ["preset:ru"]                # и российские IP-сети (для TUN-клиентов, которые шлют IP)
 ```
 
 Полный пример — [`deploy/docker/bridge.example.yaml`](../deploy/docker/bridge.example.yaml).
