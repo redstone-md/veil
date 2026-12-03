@@ -62,12 +62,15 @@ export const useStore = create((set, get) => ({
   setUptime: (uptime) => set({ uptime }),
 
   // Live session detail polled from libveil's metrics JSON:
-  // { cipher, rtt_ms, streams, reconnects, directRequired }. null until
-  // the first poll (and with libveil builds that predate these fields).
-  // directRequired: the server denies Russian sites, so the core sends
-  // them direct whatever settings.ruDirect says.
+  // { cipher, rtt_ms, streams, reconnects }. null until the first poll
+  // (and with libveil builds that predate these fields).
   session: null,
   setSession: (session) => set({ session }),
+
+  // The connected server denies Russian sites, so the core sends them
+  // direct whatever settings.ruDirect says. Polled from the metrics.
+  directRequired: false,
+  setDirectRequired: (directRequired) => set({ directRequired }),
 }));
 
 // ── QueryClient ─────────────────────────────────────────────────

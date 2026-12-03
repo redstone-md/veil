@@ -80,10 +80,12 @@ function Root() {
         case veil.EVENT_TYPES.DISCONNECTED:
           st.setStatus(useStore.getState().status === "connecting" ? "error" : "stopped");
           st.setStartedAt(0);
+          st.setDirectRequired(false);
           break;
         case veil.EVENT_TYPES.ERROR:
           st.setStatus("error");
           st.setStartedAt(0);
+          st.setDirectRequired(false);
           break;
       }
     });
@@ -95,6 +97,25 @@ function Root() {
   useEffect(() => {
     const t = setInterval(() => {
       const s = useStore.getState();
+      if (s.status === "idle" || s.status === "stopped") return;
+      // Session detail (RTT, cipher, open streams) from libveil. Read
+      // while connecting too: the Android service emits no CONNECTED
+      // event, and whether the server requires direct routing has to
+      // show regardless.
+      veil.metricsJson()
+        .then((raw) => {
+          const m = JSON.parse(raw || "{}");
+          const st = useStore.getState();
+          st.setDirectRequired(!!(m.connected && m.direct_required));
+          if (!m.connected) return;
+          st.setSession({
+            cipher: m.cipher || "",
+            rtt_ms: m.rtt_ms || 0,
+            streams: typeof m.streams === "number" ? m.streams : null,
+            reconnects: m.reconnects || 0,
+          });
+        })
+        .catch(() => {});
       if (s.status !== "connected") return;
       const dn = Math.max(0, s.bytesRx - s.prevRx);
       s.pushThruSample(dn); // raw bytes/s; ThruChart scales to the window peak
@@ -103,20 +124,6 @@ function Root() {
         const h = Math.floor(e / 3600), m = Math.floor((e % 3600) / 60), sec = e % 60;
         s.setUptime(`${pad2(h)}:${pad2(m)}:${pad2(sec)}`);
       }
-      // Session detail (RTT, cipher, open streams) from libveil.
-      veil.metricsJson()
-        .then((raw) => {
-          const m = JSON.parse(raw || "{}");
-          if (!m.connected) return;
-          useStore.getState().setSession({
-            cipher: m.cipher || "",
-            rtt_ms: m.rtt_ms || 0,
-            streams: typeof m.streams === "number" ? m.streams : null,
-            reconnects: m.reconnects || 0,
-            directRequired: !!m.direct_required,
-          });
-        })
-        .catch(() => {});
     }, 1000);
     return () => clearInterval(t);
   }, []);
@@ -355,7 +362,7 @@ function SettingsScreen() {
 // while connected to one it shows on and locked.
 function RuDirectRow() {
   const ruDirect = useStore((s) => !!s.settings.ruDirect);
-  const directRequired = useStore((s) => s.status === "connected" && !!s.session?.directRequired);
+  const directRequired = useStore((s) => s.directRequired);
   return (
     <SettingRow
       label="Russian sites bypass the VPN"
