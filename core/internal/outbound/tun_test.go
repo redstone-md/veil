@@ -246,3 +246,27 @@ func TestTUNFlowToServerFirstPortSkipsTheWait(t *testing.T) {
 	}
 	direct.expectNoDial(t)
 }
+
+// TestTUNFlowSniffsForServerRequiredDomains: with no local rules, the
+// domains a server requires direct still get the first-bytes check, so
+// a name under them on a foreign address goes direct.
+func TestTUNFlowSniffsForServerRequiredDomains(t *testing.T) {
+	direct, tunnel := newEndpoint(), newEndpoint()
+	r := New(nil, direct.dial)
+	required, err := route.New([]string{"preset:ru"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.SetRequired(required)
+	dst := netip.MustParseAddrPort("203.0.113.5:443")
+	flow, err := r.DialTUN(t.Context(), dst, tunnel.tunnel(dst))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer flow.Close()
+
+	if dial, _ := sendFirstBytes(t, flow, clientHello(t, "bank.ru"), 700, direct); dial != "tcp 203.0.113.5:443" {
+		t.Fatalf("direct dial = %q", dial)
+	}
+	tunnel.expectNoDial(t)
+}

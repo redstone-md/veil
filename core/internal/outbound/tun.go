@@ -44,7 +44,8 @@ type TunnelFunc func(ctx context.Context) (net.Conn, error)
 
 // DialTUN opens a TCP flow lifted off a TUN device, where only the
 // destination address is known. A destination in a direct network is
-// dialed direct at once. Otherwise, when the rules name domains and the
+// dialed direct at once. Otherwise, when the rules (local or required
+// by the server) name domains and the
 // port is not a server-speaks-first one, the flow waits for the
 // client's first bytes and goes direct when the TLS SNI or HTTP Host
 // they carry matches; anything else, including bytes that never come,
@@ -59,7 +60,7 @@ func (r *Router) DialTUN(ctx context.Context, dst netip.AddrPort, tunnel TunnelF
 	if r.Route(target).Direct {
 		return r.Dial(ctx, "tcp", target)
 	}
-	if r == nil || !r.rules.HasDomains() || serverFirst(dst.Port()) {
+	if r == nil || !(r.rules.HasDomains() || r.required.Load().HasDomains()) || serverFirst(dst.Port()) {
 		return tunnel(ctx)
 	}
 	f := &firstBytesConn{
