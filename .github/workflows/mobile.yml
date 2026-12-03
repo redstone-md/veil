@@ -12,6 +12,9 @@ name: Mobile
 
 on:
   push:
+    # Branches only: path filters are not applied to tag pushes, so
+    # without this every release tag would rebuild the apps.
+    branches: ["**"]
     paths:
       - "clients/mobile/**"
       - "core/**"
