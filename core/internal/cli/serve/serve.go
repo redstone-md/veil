@@ -28,6 +28,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/crypto"
 	"github.com/redstone-md/veil/core/internal/forward"
+	"github.com/redstone-md/veil/core/internal/frame"
 	"github.com/redstone-md/veil/core/internal/route"
 	"github.com/redstone-md/veil/core/internal/session"
 	"github.com/redstone-md/veil/core/internal/transport"
@@ -345,7 +346,7 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 	if s.upstream != nil {
 		fopts.Upstream = s.upstream
 		if !s.direct.Empty() {
-			fopts.Direct = s.direct.Direct
+			fopts.Direct = func(a frame.Address) bool { _, ok := s.direct.Match(a); return ok }
 		}
 	}
 	if s.acceptTunnels {

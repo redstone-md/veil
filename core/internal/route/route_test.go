@@ -12,7 +12,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/frame"
 )
 
-func TestDirect(t *testing.T) {
+func TestMatch(t *testing.T) {
 	r, err := New([]string{"preset:ru", ".example.org", "Corp.Local."}, []string{"10.0.0.0/8", "2a02:6b8::/32", "1.2.3.4"})
 	if err != nil {
 		t.Fatal(err)
@@ -24,21 +24,59 @@ func TestDirect(t *testing.T) {
 		"10.1.2.3": true, "11.0.0.1": false, "2a02:6b8::1": true, "1.2.3.4": true,
 	}
 	for host, want := range cases {
-		if got := r.Direct(frame.Address{Host: host, Port: 443}); got != want {
+		if got := matches(r, frame.Address{Host: host, Port: 443}); got != want {
 			t.Errorf("%s: got %v want %v", host, got, want)
 		}
 	}
-	if !r.Direct(frame.Address{IP: net.ParseIP("10.9.9.9"), Port: 1}) {
-		t.Error("IP target in CIDR not direct")
+	if !matches(r, frame.Address{IP: net.ParseIP("10.9.9.9"), Port: 1}) {
+		t.Error("IP target in CIDR not matched")
 	}
-	if r.Direct(frame.Address{IP: net.ParseIP("8.8.8.8"), Port: 1}) {
-		t.Error("8.8.8.8 direct")
+	if matches(r, frame.Address{IP: net.ParseIP("8.8.8.8"), Port: 1}) {
+		t.Error("8.8.8.8 matched")
 	}
 	if _, err := New([]string{"preset:nope"}, nil); err == nil {
 		t.Error("unknown preset accepted")
 	}
 	var nilRules *Rules
-	if nilRules.Direct(frame.Address{Host: "yandex.ru"}) {
-		t.Error("nil rules route direct")
+	if matches(nilRules, frame.Address{Host: "yandex.ru"}) {
+		t.Error("nil rules match")
+	}
+}
+
+func matches(r *Rules, a frame.Address) bool {
+	_, ok := r.Match(a)
+	return ok
+}
+
+func TestMatchNamesTheRule(t *testing.T) {
+	r, err := New([]string{"example.org"}, []string{"10.0.0.0/8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rule, _ := r.Match(frame.Address{Host: "a.example.org"}); rule != "example.org" {
+		t.Errorf("domain rule = %q", rule)
+	}
+	if rule, _ := r.Match(frame.Address{Host: "10.1.2.3"}); rule != "10.0.0.0/8" {
+		t.Errorf("network rule = %q", rule)
+	}
+}
+
+func TestPresetInNetworkList(t *testing.T) {
+	saved := Presets["ru"]
+	t.Cleanup(func() { Presets["ru"] = saved })
+	Presets["ru"] = Preset{Domains: saved.Domains, CIDRs: []string{"192.0.2.0/24"}}
+
+	r, err := New(nil, []string{"preset:ru"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !matches(r, frame.Address{Host: "192.0.2.7"}) {
+		t.Error("preset network not matched")
+	}
+	if matches(r, frame.Address{Host: "yandex.ru"}) {
+		t.Error("preset in a network list brought in its domains")
+	}
+	if _, err := New(nil, []string{"preset:nope"}); err == nil {
+		t.Error("unknown preset accepted in a network list")
 	}
 }
