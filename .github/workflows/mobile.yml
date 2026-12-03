@@ -138,4 +138,5 @@ jobs:
           path: |
             clients/mobile/ios/Podfile.lock
             clients/mobile/ios/Veil.xcodeproj/project.pbxproj
+            clients/mobile/ios/Veil/PrivacyInfo.xcprivacy
           retention-days: 3
