@@ -22,6 +22,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/bufpool"
 	"github.com/redstone-md/veil/core/internal/frame"
 	"github.com/redstone-md/veil/core/internal/relay"
+	"github.com/redstone-md/veil/core/internal/route"
 	"github.com/redstone-md/veil/core/internal/session"
 )
 
@@ -56,6 +57,7 @@ type Server struct {
 	upstream   StreamOpener
 	direct     func(frame.Address) bool
 	tunnel     func(context.Context, *session.Stream)
+	deny       *route.Rules
 }
 
 // StreamOpener opens a stream on another Veil session — a bridge's
@@ -87,6 +89,10 @@ type Options struct {
 	// the server's localhost or LAN (admin API, cloud metadata at
 	// 169.254.169.254, a bridge's internal endpoints).
 	AllowPrivateTargets bool
+	// Deny lists targets this host refuses to dial (an exit's deny
+	// policy): matching TCP and datagram streams are closed at once.
+	// Streams relayed to an upstream are left to that exit's policy.
+	Deny *route.Rules
 }
 
 // NewServer constructs a forwarding server bound to sess. Pass a nil
@@ -115,6 +121,7 @@ func NewServer(sess *session.Session, opts Options) *Server {
 		upstream:   opts.Upstream,
 		direct:     opts.Direct,
 		tunnel:     opts.Tunnel,
+		deny:       opts.Deny,
 	}
 }
 
@@ -155,6 +162,11 @@ func (s *Server) handle(ctx context.Context, st *session.Stream) {
 
 	if s.upstream != nil && (s.direct == nil || !s.direct(st.Target())) {
 		s.viaUpstream(ctx, st, logger)
+		return
+	}
+
+	if rule, ok := s.deny.Match(st.Target()); ok {
+		logger.Info("stream denied by policy", "rule", rule)
 		return
 	}
 

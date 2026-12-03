@@ -30,6 +30,20 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   they return the networks to keep off the tunnel and the rest of the address
   space, merged into the fewest CIDRs, so the platform clients set OS routes
   without their own copy of the list. See `veil.h` for the format.
+- Servers can refuse destinations by domain: `deny_domains` (top level of
+  the server config, `preset:ru` supported) lists suffixes the server never
+  dials, so services that blacklist foreign IPs never see the exit's
+  address. Matching TCP and UDP streams, including those of sessions a
+  bridge tunnels in, are closed at once and logged at info level with the
+  user, the target and the matching rule. An unknown preset stops the
+  server at startup; the list is empty by default.
+- `client.yaml` takes a `routing` block with `direct_domains` and
+  `direct_cidrs` (presets such as `preset:ru` included). The SOCKS5
+  proxy dials matching CONNECT targets itself, from the user's own
+  address, instead of sending them through the tunnel; everything else
+  goes through the tunnel as before. `veil://` links never carry the
+  block, and a bad rule stops the client at startup. See
+  [docs/INSTALL.md](docs/INSTALL.md#3e-send-some-sites-around-the-tunnel-optional).
 
 ### Changed
 
