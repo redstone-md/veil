@@ -24,6 +24,12 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - Windows desktop builds no longer fail on pre-release tags: the MSI gets
   a numeric version (`0.1.0-alpha.6` → `0.1.0.6`). This is why v0.1.1
   had no Windows desktop assets.
+- Linux desktop builds ship `libveil.so`: the AppImage bundles it and the
+  deb/rpm install it to `/usr/lib`. Before, AppImage bundling failed (no
+  Linux desktop assets in v0.1.1) and the deb would not have started.
+- Each tag builds the desktop client once: the superseded
+  `desktop-client.yml` workflow, which uploaded stale-version bundles
+  next to the real ones, is gone.
 
 ## [0.1.1] – 2026-11-30
 
