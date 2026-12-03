@@ -159,24 +159,80 @@ func TestExitDeniesDomains(t *testing.T) {
 	}
 }
 
-// TestServeRejectsUnknownDenyPreset: a typo in the deny policy stops
-// the server at startup instead of silently allowing everything.
-func TestServeRejectsUnknownDenyPreset(t *testing.T) {
-	dir := t.TempDir()
-	keyPath, _ := writeKey(t, dir, "server.key")
-	auth := writeFile(t, filepath.Join(dir, "auth"), "")
-	cfg := writeFile(t, filepath.Join(dir, "server.yaml"), fmt.Sprintf(`transports:
+// TestServeRejectsBadDenyRules: a typo in the deny policy stops the
+// server at startup instead of silently allowing everything.
+func TestServeRejectsBadDenyRules(t *testing.T) {
+	for policy, culprit := range map[string]string{
+		`deny_domains: ["preset:nope"]`: "nope",
+		`deny_cidrs: ["preset:nope"]`:   "nope",
+		`deny_cidrs: ["10.0.0.0/33"]`:   "10.0.0.0/33",
+	} {
+		dir := t.TempDir()
+		keyPath, _ := writeKey(t, dir, "server.key")
+		auth := writeFile(t, filepath.Join(dir, "auth"), "")
+		cfg := writeFile(t, filepath.Join(dir, "server.yaml"), fmt.Sprintf(`transports:
   - type: quic
     listen: %q
 static_key_path: %q
 authorized_keys_path: %q
-deny_domains: ["preset:nope"]
-`, freePort(t), keyPath, auth))
+%s
+`, freePort(t), keyPath, auth, policy))
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := run(ctx, cfg)
+		cancel()
+		key, _, _ := strings.Cut(policy, ":")
+		if err == nil || !strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), culprit) {
+			t.Errorf("%s: run = %v, want an error naming %s and %s", policy, err, key, culprit)
+		}
+	}
+}
+
+// TestExitDeniesNetworks: an exit with deny_cidrs refuses targets in
+// those networks, given as an IP or as a name that resolves there,
+// even with allow_private_targets on, for its own clients and for
+// clients a bridge tunnels to it, and logs the matching network.
+func TestExitDeniesNetworks(t *testing.T) {
+	logs := captureLogs(t)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	err := run(ctx, cfg)
-	if err == nil || !strings.Contains(err.Error(), "deny_domains") || !strings.Contains(err.Error(), "nope") {
-		t.Fatalf("run = %v, want a deny_domains error naming the preset", err)
+	w := newWorld(t, ctx, "deny_cidrs: [\"127.0.0.1\", \"::1\"]\n", "")
+	allowed := echoServer(t, "127.0.0.2:0") // loopback alias outside deny_cidrs
+	user := crypto.EncodePublicKey(w.userKP.Public)[:12]
+	ruleAddr := map[string]string{"127.0.0.1/32": "127.0.0.1", "::1/128": "::1"}
+
+	direct, tunnelled := freePort(t), freePort(t)
+	startClient(t, ctx, clientCfg(w.exitAddr, w.exitKP.Public, w.userKP, direct))
+	startClient(t, ctx, clientCfg(w.bridgeAdr, w.exitKP.Public, w.userKP, tunnelled))
+
+	for _, tc := range []struct{ socks, via string }{{direct, ""}, {tunnelled, "tunnel-via-"}} {
+		waitUntil(t, "allowed address via "+tc.socks, 20*time.Second, func() error {
+			return echoThrough(tc.socks, allowed, []byte("allowed"))
+		})
+		// A live echo behind the denied address: a leak would answer.
+		_, tcpPort, _ := net.SplitHostPort(echoServer(t, "127.0.0.1:0"))
+		_, udpPort, _ := net.SplitHostPort(freePort(t))
+		var targets []string
+		for _, host := range []string{"127.0.0.1", "localhost"} {
+			tcp, udp := net.JoinHostPort(host, tcpPort), net.JoinHostPort(host, udpPort)
+			assertRefusedFast(t, tc.socks, tcp)
+			socksUDPSend(t, tc.socks, udp, []byte("query"))
+			targets = append(targets, tcp, udp)
+		}
+		for _, target := range targets {
+			var rec map[string]any
+			waitUntil(t, "denial log for "+target, 5*time.Second, func() (err error) {
+				rec, err = logs.denial(target)
+				return err
+			})
+			addr, known := ruleAddr[fmt.Sprint(rec["rule"])]
+			if !known || !strings.HasPrefix(fmt.Sprint(rec["user"]), user) ||
+				!strings.HasPrefix(fmt.Sprint(rec["peer"]), tc.via) {
+				t.Fatalf("denial record %v: want a loopback rule, user %s…, peer %s…", rec, user, tc.via)
+			}
+			if strings.HasPrefix(target, "localhost") && rec["addr"] != addr {
+				t.Fatalf("denial record %v: want the resolved address %s", rec, addr)
+			}
+		}
 	}
 }

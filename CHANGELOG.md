@@ -24,13 +24,19 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   sends Russian IPs direct. The list is generated from RIPE NCC
   delegated-extended stats by `core/internal/route/rugen` and refreshed
   before each release; address lookups binary-search it.
-- Servers can refuse destinations by domain: `deny_domains` (top level of
-  the server config, `preset:ru` supported) lists suffixes the server never
-  dials, so services that blacklist foreign IPs never see the exit's
-  address. Matching TCP and UDP streams, including those of sessions a
+- Servers can refuse destinations: `deny_domains` and `deny_cidrs` (top
+  level of the server config, `preset:ru` supported in both) list domain
+  suffixes and networks the server never dials, so services that
+  blacklist foreign IPs never see the exit's address. Networks are checked
+  on every address a target resolves to, even with `allow_private_targets`
+  on, so a raw IP or a name on any TLD that points into a denied network is
+  refused too. Matching TCP and UDP streams, including those of sessions a
   bridge tunnels in, are closed at once and logged at info level with the
-  user, the target and the matching rule. An unknown preset stops the
-  server at startup; the list is empty by default.
+  user, the target, the matching rule and, for a resolved name, the
+  address. Rule matching ignores any number of trailing dots and IPv6
+  zones, so `test.ru..` cannot slip past `ru`. An unknown preset or a
+  malformed network stops the server at startup; both lists are empty by
+  default.
 
 ### Changed
 
