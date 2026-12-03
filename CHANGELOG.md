@@ -41,6 +41,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   each `.sigstore` bundle and SBOM twice in parallel, and the replacing
   upload could delete the first: v0.1.2 at first lacked the bundles for
   `veil-linux-amd64` and `libveil-windows-amd64.dll` and every SBOM.
+- CI and release runs that GitHub cancels for lack of a hosted runner
+  ("The job was not acquired by Runner", mostly macOS arm64) are
+  rerun automatically, at most twice. Before, they stayed red, and a
+  release could ship without one platform's desktop assets.
 
 ## [0.1.2] – 2026-12-03
 

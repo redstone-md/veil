@@ -1,0 +1,47 @@
+name: Rerun unacquired jobs
+
+# GitHub sometimes cannot find a hosted runner for a queued job (most
+# often macOS arm64 under capacity pressure). After about 15 minutes it
+# cancels the job with the annotation "The job was not acquired by
+# Runner of type hosted even after multiple attempts", which turns CI
+# red, or leaves a release without one platform's assets.
+#
+# When every failed or cancelled job in a run carries that annotation,
+# this reruns the run's failed jobs. Runs with a real failure are left
+# alone. A run gets at most two automatic reruns.
+
+on:
+  workflow_run:
+    workflows: [CI, Desktop client, Installer, Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  rerun:
+    if: >-
+      contains(fromJSON('["failure","cancelled"]'), github.event.workflow_run.conclusion) &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rerun if no runner was acquired
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          failed=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .id')
+          [ -n "$failed" ] || { echo "no failed jobs"; exit 0; }
+          for id in $failed; do
+            if ! gh api "repos/$GH_REPO/check-runs/$id/annotations" --jq '.[].message' \
+                | grep -q "was not acquired by Runner"; then
+              echo "job $id failed for another reason; not rerunning"
+              exit 0
+            fi
+          done
+          echo "every failed job lacked a runner; rerunning"
+          gh run rerun "$RUN_ID" --failed
