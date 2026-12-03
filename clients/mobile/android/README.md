@@ -1,49 +1,45 @@
 # Android — Veil VpnService
 
-This directory holds the Android-specific glue between the React
-Native UI in `clients/mobile/` and `libveil`.
+This directory is the Gradle project of the Android app: the Expo
+template (`MainActivity`, `MainApplication`, Gradle files) plus the
+Veil glue between the React Native UI in `clients/mobile/` and
+`libveil`.
 
 ## Layout
 
 ```
 android/
 ├── app/
+│   ├── build.gradle                 ← debug builds embed the JS bundle
 │   └── src/main/
 │       ├── AndroidManifest.xml      ← VpnService + activity declarations
 │       ├── java/org/veil/mobile/
+│       │   ├── MainApplication.kt   ← registers VeilBridgePackage
 │       │   ├── VeilVpnService.kt    ← TUN owner + libveil session
 │       │   ├── VeilBridgeModule.kt  ← RN ↔ service bridge
 │       │   └── VeilBridgePackage.kt ← ReactPackage registration
-│       ├── jniLibs/<abi>/libveil.so ← built from core/pkg/cgo
-│       └── res/values/strings.xml
+│       ├── jniLibs/<abi>/libveil.so ← built from core/pkg/cgo, not committed
+│       └── res/
+└── gradle.properties                ← reactNativeArchitectures = libveil ABIs
 ```
 
-## Build prerequisites
+## Build
 
-1. **libveil for Android.** Cross-compile each ABI you ship:
+1. **libveil.** `../scripts/build-libveil-android.sh` cross-compiles
+   `core/pkg/cgo` with the NDK for arm64-v8a, armeabi-v7a and x86_64
+   (API 24, the app's `minSdkVersion`, with 16 KB page alignment) into
+   `app/src/main/jniLibs/`. Set `ANDROID_NDK_HOME` to any recent NDK.
+   The ABI list must match `reactNativeArchitectures` in
+   `gradle.properties`.
 
-   ```bash
-   cd <repo>/core
-   ANDROID_NDK=$HOME/Android/Sdk/ndk/26.1.10909125
-   for abi in arm64-v8a armeabi-v7a x86_64; do
-     case $abi in
-       arm64-v8a)   target=aarch64-linux-android   cc=$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang ;;
-       armeabi-v7a) target=armv7-linux-androideabi cc=$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang ;;
-       x86_64)      target=x86_64-linux-android    cc=$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android24-clang ;;
-     esac
-     CGO_ENABLED=1 GOOS=android GOARCH=${target%%-*} CC=$cc \
-       go build -buildmode=c-shared \
-         -o ../clients/mobile/android/app/src/main/jniLibs/$abi/libveil.so \
-         ./pkg/cgo
-   done
-   ```
+2. **APK.** `./gradlew assembleDebug` (JDK 17+). The package and
+   namespace stay `org.veil.mobile`: the JNI symbols in
+   `core/pkg/cgo/jni_android.go` are named after it.
 
-2. **React Native autolinking** picks up `VeilBridgePackage` if the
-   parent project's `react-native.config.js` includes
-   `clients/mobile/android` in its module search. Bare Expo
-   projects do this automatically.
+3. **Module registration.** `VeilBridgePackage` is app code, so
+   autolinking does not see it; `MainApplication` adds it by hand.
 
-3. **Permissions.** The user must grant the Android system VPN
+4. **Permissions.** The user must grant the Android system VPN
    consent dialog the first time `start()` runs. The bridge wires
    that into `VpnService.prepare()` + `startActivityForResult()`.
 

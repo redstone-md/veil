@@ -114,7 +114,7 @@ class VeilVpnService : VpnService() {
         // looping the new TUN through itself.
         try {
             builder.addDisallowedApplication(packageName)
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             // addDisallowedApplication is unavailable on some OEM forks
         }
         val tunPfd = builder.establish()
@@ -166,7 +166,7 @@ class VeilVpnService : VpnService() {
         }
         try {
             tun?.close()
-        } catch (_: Exception) {}
+        } catch (ignored: Exception) {}
         tun = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
