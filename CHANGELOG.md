@@ -73,6 +73,17 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   ignore the lists and are still refused by the exit. The lists must fit
   the handshake (about 2.9 KB), so a server with a longer one refuses to
   start and suggests presets.
+- Windows TUN mode honours the direct rules too, decided in the core
+  rather than by OS routes. Connections to direct networks open directly
+  at once. Other TCP connections wait up to 300 ms for their first bytes
+  and go direct when the TLS SNI or HTTP/1 `Host` matches a direct
+  domain, so a `.ru` site behind Cloudflare sees the user's own address.
+  Anything unparsed takes the tunnel. UDP is routed by address. Direct
+  sockets are bound (`IP_UNICAST_IF`) to the interface holding the best
+  default route outside the Wintun adapter. The standard ports of FTP,
+  SMTP, POP3 and IMAP skip the wait; other protocols where the server
+  speaks first (MySQL, for one) start up to 300 ms later while the switch
+  is on.
 
 ### Changed
 

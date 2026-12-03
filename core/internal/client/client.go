@@ -96,6 +96,11 @@ type Client struct {
 // Session returns the live session, or nil while (re)connecting.
 func (c *Client) Session() *session.Session { return c.sess.Load() }
 
+// Router returns the router of the client's direct rules, shared by
+// the SOCKS5 proxy and in-process TUN dialers. It is nil until Run
+// builds it; a nil Router sends every flow through the tunnel.
+func (c *Client) Router() *outbound.Router { return c.router.Load() }
+
 // WaitSession blocks until a session is up or ctx ends. In-process
 // dialers use it so flows opened during a reconnect wait briefly
 // instead of failing outright.

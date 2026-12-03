@@ -54,11 +54,15 @@ type WintunPipe struct {
 // AttachWintun opens (or creates) a Wintun adapter named adapterName
 // with the given MTU, and wires it through CallbackPipe → SOCKS5.
 //
+// Flows go through the client's router: those its direct rules match
+// leave through direct, which must be the client's direct dialer and
+// is told to skip this adapter. No OS route is installed for them.
+//
 // The caller MUST already have arranged the IP address and default
 // route on the adapter before any traffic flows; the wireguard-go
 // bindings do not assign addresses themselves. The desktop Tauri
 // host does that step via netsh / Win32 routing API.
-func AttachWintun(adapterName string, mtu int, cli *client.Client, logger *slog.Logger) (*WintunPipe, error) {
+func AttachWintun(adapterName string, mtu int, cli *client.Client, direct *PhysicalDialer, logger *slog.Logger) (*WintunPipe, error) {
 	if cli == nil {
 		return nil, errors.New("mobile: nil client")
 	}
@@ -76,24 +80,25 @@ func AttachWintun(adapterName string, mtu int, cli *client.Client, logger *slog.
 		pipeActive.Store(false)
 		return nil, fmt.Errorf("mobile: open wintun adapter %q: %w", adapterName, err)
 	}
+	direct.SkipInterface(dev.(*tun.NativeTun).LUID())
 
-	// Bypass the package-level pipeActive guard inside AttachCallback
+	// Bypass the package-level pipeActive guard inside attachCallback
 	// — we already grabbed it above. Build the CallbackPipe by hand
 	// so we can hold the slot for the WintunPipe instead.
 	pipeActive.Store(false)
-	cb, err := AttachCallback(func(packet []byte, family int) {
+	cb, err := attachCallback(func(packet []byte, family int) {
 		_ = family
 		// wireguard-go's NativeTun.Write expects a slice of buffer
 		// references with an offset; emit one packet at a time.
 		if _, werr := dev.Write([][]byte{packet}, 0); werr != nil {
 			logger.Debug("mobile: wintun write", "err", werr)
 		}
-	}, cli, logger)
+	}, &sessionDialer{cli: cli, router: cli.Router}, logger)
 	if err != nil {
 		_ = dev.Close()
 		return nil, fmt.Errorf("mobile: attach callback: %w", err)
 	}
-	// pipeActive was restored to true by AttachCallback. Good.
+	// pipeActive was restored to true by attachCallback. Good.
 
 	wp := &WintunPipe{dev: dev, pipe: cb, logger: logger}
 	wp.wg.Add(1)

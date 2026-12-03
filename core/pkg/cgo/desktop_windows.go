@@ -25,22 +25,28 @@ import (
 	"github.com/redstone-md/veil/core/internal/mobile"
 )
 
-// veil_desktop_start_with_wintun — Windows TUN entry point.
+// veil_desktop_start_with_wintun — Windows TUN entry point. Direct
+// flows (veil_add_direct_rules) leave through the physical interface,
+// chosen by the core; no OS route is installed for them.
 //
 //export veil_desktop_start_with_wintun
 func veil_desktop_start_with_wintun(handle C.uint64_t, adapterName *C.char, mtu C.int, cb C.VeilEventCallback, user unsafe.Pointer) C.int {
 	if adapterName == nil {
 		return -99
 	}
+	inst := lookup(uint64(handle))
+	if inst == nil {
+		return -6 // VEIL_ERR_BAD_HANDLE
+	}
+	direct := new(mobile.PhysicalDialer)
+	inst.mu.Lock()
+	inst.directDial = direct.DialContext
+	inst.mu.Unlock()
 	rc := veil_start(handle, cb, user)
 	if rc != 0 {
 		return rc
 	}
-	inst := lookup(uint64(handle))
-	if inst == nil {
-		return -6
-	}
-	wp, err := mobile.AttachWintun(C.GoString(adapterName), int(mtu), inst.cli, inst.logger)
+	wp, err := mobile.AttachWintun(C.GoString(adapterName), int(mtu), inst.cli, direct, inst.logger)
 	if err != nil {
 		_ = veil_stop(handle)
 		return -99
