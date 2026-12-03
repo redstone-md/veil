@@ -16,6 +16,10 @@ users do not need to read this document.
 - `main` is green (CI is passing).
 - `CHANGELOG.md` `[Unreleased]` section is up to date and
   describes everything since the previous release.
+- uTLS is current: compare `HelloChrome_Auto` / `HelloFirefox_Auto` /
+  `HelloSafari_Auto` on uTLS `master` with `core/go.mod` and bump if they
+  moved (`go get github.com/refraction-networking/utls@<commit>`). Stale
+  ClientHellos are what DPI blocks first (see [RUSSIA.md](RUSSIA.md)).
 - The next version number is decided. Veil follows
   [Semantic Versioning](https://semver.org/); pre-1.0 releases
   are tagged `v0.MINOR.PATCH` with the strong pre-release

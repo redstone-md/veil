@@ -16,6 +16,22 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Changed
+
+- uTLS moves to current `master`: the default ClientHello is now Chrome 155
+  (was 133), and `firefox` / `safari` are Firefox 148 / Safari 26.3 (were
+  120 / 16.0), all with the X25519MLKEM768 key share current browsers send.
+- `fingerprint: rotate` picks only from those three; it no longer draws
+  Edge 85 or iOS 14. `edge` is now an alias of `chrome` (Edge sends
+  Chrome's hello). `ios` is still iOS 14: uTLS has nothing newer.
+- HTTP requests sent over these connections (WSS upgrade, decoy traffic,
+  the browser-like fetch on a spoofed Reality handshake) carry the
+  User-Agent of the browser the ClientHello imitates, derived from the
+  uTLS preset, instead of hard-coded Chrome 126 / 133 strings.
+- The `core` module now requires Go 1.27 or newer (was 1.26), which
+  matters to anyone importing `core/pkg/vtransport`. The current uTLS
+  presets need it.
+
 ### Fixed
 
 - The release workflow no longer fails at signing when the Docker job
