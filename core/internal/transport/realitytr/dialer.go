@@ -17,6 +17,7 @@ import (
 
 	utls "github.com/refraction-networking/utls"
 
+	"github.com/redstone-md/veil/core/internal/dpi/utlsdial"
 	"github.com/redstone-md/veil/core/internal/transport"
 )
 
@@ -40,19 +41,13 @@ type DialConfig struct {
 	// ClientHello. An empty value defaults to HelloChrome_Auto.
 	Fingerprint utls.ClientHelloID
 
-	// Rotate, when set, picks a realistic browser preset at random
-	// for every dial (ignoring Fingerprint), so a single blocked
-	// fingerprint cannot take every connection down.
+	// Rotate, when set, picks a current browser preset from
+	// utlsdial.Rotation for every dial (ignoring Fingerprint), so a
+	// single blocked fingerprint cannot take every connection down.
+	// Fully randomised hellos are not in the pool: many offer no
+	// TLS 1.3, which the server requires (in TLS 1.2 the certificate
+	// would be visible on the wire).
 	Rotate bool
-}
-
-// rotatePresets are the ClientHellos Rotate chooses from. Fully
-// randomised hellos are deliberately absent: a large share of them
-// offer no TLS 1.3, which the Reality server requires (in TLS 1.2 the
-// certificate would be visible on the wire).
-var rotatePresets = []utls.ClientHelloID{
-	utls.HelloChrome_Auto, utls.HelloFirefox_Auto, utls.HelloSafari_Auto,
-	utls.HelloEdge_Auto, utls.HelloIOS_Auto,
 }
 
 // Dial opens a Reality session to addr (host:port) on the server.
@@ -81,7 +76,7 @@ func Dial(ctx context.Context, addr string, cfg DialConfig) (transport.Conn, err
 
 	hello := cfg.Fingerprint
 	if cfg.Rotate {
-		hello = rotatePresets[mrand.IntN(len(rotatePresets))]
+		hello = utlsdial.Rotation[mrand.IntN(len(utlsdial.Rotation))]
 	}
 	if hello == (utls.ClientHelloID{}) {
 		hello = utls.HelloChrome_Auto
@@ -128,7 +123,7 @@ func Dial(ctx context.Context, addr string, cfg DialConfig) (transport.Conn, err
 	if spoofed.Load() {
 		// Look like what the ClientHello claimed to be: a browser
 		// fetching the page. Then give up on this connection.
-		browseLikeAClient(alpnConn{uConn}, cfg.SNI)
+		browseLikeAClient(alpnConn{uConn}, cfg.SNI, utlsdial.UserAgent(hello))
 		_ = tcp.Close()
 		return nil, ErrSpoofed
 	}

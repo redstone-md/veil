@@ -21,6 +21,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/redstone-md/veil/core/internal/dpi/utlsdial"
 )
 
 var testSecret = []byte("0123456789abcdef0123456789abcdef")
@@ -84,8 +86,9 @@ func TestProbeTargetAndSpoofDetection(t *testing.T) {
 	}
 }
 
-// TestRealityEndToEnd: authenticated clients get the forged (bound)
-// certificate shaped like the target; probes get the real site.
+// TestRealityEndToEnd: authenticated clients, whichever current browser
+// they imitate, get the forged (bound) certificate shaped like the
+// target; probes get the real site.
 func TestRealityEndToEnd(t *testing.T) {
 	target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "real site")
@@ -115,20 +118,24 @@ func TestRealityEndToEnd(t *testing.T) {
 	}()
 
 	time.Sleep(300 * time.Millisecond) // let the target probe land
-	c, err := Dial(context.Background(), srvAddr, DialConfig{Secret: testSecret, SNI: "example.com"})
-	if err != nil {
-		t.Fatalf("authenticated dial: %v", err)
-	}
-	defer c.Close()
-	if alpn := c.(*realityClientConn).ConnectionState().NegotiatedProtocol; alpn != "h2" {
-		t.Errorf("ALPN %q, want h2 like the target", alpn)
-	}
-	if _, err := c.Write([]byte("ping")); err != nil {
-		t.Fatal(err)
-	}
-	buf := make([]byte, 4)
-	if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "ping" {
-		t.Fatalf("echo: %q %v", buf, err)
+	for _, hello := range utlsdial.Rotation {
+		t.Run(hello.Client, func(t *testing.T) {
+			c, err := Dial(context.Background(), srvAddr, DialConfig{Secret: testSecret, SNI: "example.com", Fingerprint: hello})
+			if err != nil {
+				t.Fatalf("authenticated dial: %v", err)
+			}
+			defer c.Close()
+			if alpn := c.(*realityClientConn).ConnectionState().NegotiatedProtocol; alpn != "h2" {
+				t.Errorf("ALPN %q, want h2 like the target", alpn)
+			}
+			if _, err := c.Write([]byte("ping")); err != nil {
+				t.Fatal(err)
+			}
+			buf := make([]byte, 4)
+			if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "ping" {
+				t.Fatalf("echo: %q %v", buf, err)
+			}
+		})
 	}
 
 	// An unauthenticated probe is spliced to the real site.

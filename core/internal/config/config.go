@@ -207,13 +207,15 @@ type ClientServer struct {
 
 	// Fingerprint selects a uTLS browser ClientHello preset for
 	// TCP-based transports (WSS, Reality). Recognised values:
-	//   "" or "chrome"   – HelloChrome_Auto (default)
-	//   "firefox"        – HelloFirefox_Auto
-	//   "safari"         – HelloSafari_Auto
-	//   "ios"            – HelloIOS_Auto
-	//   "android11"      – HelloAndroid_11_OkHttp
-	//   "edge"           – HelloEdge_Auto
-	//   "random"         – HelloRandomizedALPN
+	//   "" or "chrome"   – current Chrome (default)
+	//   "edge"           – alias of "chrome" (Edge sends Chrome's hello)
+	//   "firefox"        – current Firefox
+	//   "safari"         – current Safari
+	//   "ios"            – iOS 14 (stale; uTLS has no newer iOS preset)
+	//   "android11"      – OkHttp on Android 11
+	//   "rotate"         – Reality only: a random current Chrome /
+	//                      Firefox / Safari hello per connection
+	//   "random"         – HelloRandomizedALPN (not for Reality)
 	//   "off"            – disable uTLS, use stdlib crypto/tls
 	Fingerprint string `yaml:"fingerprint"`
 }

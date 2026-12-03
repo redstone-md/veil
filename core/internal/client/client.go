@@ -604,6 +604,11 @@ func buildDialer(s config.ClientServer, serverStaticPub []byte) (transport.Diale
 			if s.Fingerprint != "" {
 				fp = utlsdial.Fingerprint(s.Fingerprint)
 			}
+			hello, err := utlsdial.HelloID(fp)
+			if err != nil {
+				return nil, err
+			}
+			dc.UserAgent = utlsdial.UserAgent(hello)
 			insecure := s.InsecureSkipVerify()
 			dc.TLSDial = func(ctx context.Context, network, addr, sni string) (net.Conn, error) {
 				return utlsdial.Dial(ctx, network, addr, utlsdial.Options{

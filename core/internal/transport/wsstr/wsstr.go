@@ -31,7 +31,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	utls "github.com/refraction-networking/utls"
 
+	"github.com/redstone-md/veil/core/internal/dpi/utlsdial"
 	"github.com/redstone-md/veil/core/internal/transport"
 )
 
@@ -249,6 +251,10 @@ type DialConfig struct {
 	// configuration; TLS validation is therefore best-effort.
 	InsecureSkipVerify bool
 
+	// UserAgent is sent with the upgrade request. It should match the
+	// browser TLSDial imitates; empty means current Chrome's.
+	UserAgent string
+
 	// TLSDial is an optional dialer that supplies the underlying
 	// TLS connection. When set, the standard crypto/tls Dial is
 	// bypassed; this is the integration point for uTLS.
@@ -271,6 +277,10 @@ func Dial(ctx context.Context, addr string, cfg DialConfig) (transport.Conn, err
 	path := cfg.Path
 	if path == "" {
 		path = DefaultPath
+	}
+	userAgent := cfg.UserAgent
+	if userAgent == "" {
+		userAgent = utlsdial.UserAgent(utls.HelloChrome_Auto)
 	}
 
 	httpClient := &http.Client{
@@ -296,7 +306,7 @@ func Dial(ctx context.Context, addr string, cfg DialConfig) (transport.Conn, err
 		// Mimic a browser-ish Origin to look like a normal upgrade.
 		HTTPHeader: http.Header{
 			"Origin":     []string{"https://" + sni},
-			"User-Agent": []string{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"},
+			"User-Agent": []string{userAgent},
 		},
 	})
 	// coder/websocket guarantees resp.Body is http.NoBody after a
