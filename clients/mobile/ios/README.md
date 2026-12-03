@@ -67,6 +67,16 @@ wired:
     netstack → `channel.Endpoint.ReadContext` →
     `@_cdecl("veil_emit_trampoline")` → `packetFlow.writePackets`.
 
+  * Direct flows: the pipe routes every TCP / UDP flow through the
+    client's router, like the Windows Wintun pipe. Flows the direct
+    rules match by IP, TLS SNI or HTTP Host are dialed from a plain
+    socket of the extension process, which iOS keeps out of the
+    tunnel, so no `excludedRoutes` are installed. The app saves the
+    "Russian sites around the VPN" toggle (JS `start(configText,
+    { ruDirect })`) as `ru_direct` in the providerConfiguration next to
+    `veil_config`; the extension reads it, treats a missing key as on,
+    and passes `preset:ru` to `veil_add_direct_rules` before starting.
+
 The CallbackPipe builds its own gVisor stack via
 `xjasonlyu/tun2socks/v2/core.CreateStack` with our channel.Endpoint
 as the LinkEndpoint, then plumbs `tunnel.T()` and the SOCKS5 dialer

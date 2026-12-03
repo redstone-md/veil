@@ -164,13 +164,15 @@ type CallbackPipe struct {
 // still terminates inbound flows through SOCKS5 (handy for tests
 // that drive only the ingress side).
 //
-// Every flow takes the tunnel: direct routing waits for the iOS side
-// (VEIL-16).
+// Flows go through the client's router: those its direct rules match
+// leave through the client's direct dialer. On iOS that is a plain
+// socket, which never re-enters the tunnel: the system keeps traffic
+// of the packet tunnel provider's own process out of its tunnel.
 func AttachCallback(emit func([]byte, int), cli *client.Client, logger *slog.Logger) (*CallbackPipe, error) {
 	if cli == nil {
 		return nil, errors.New("mobile: nil client")
 	}
-	return attachCallback(emit, &sessionDialer{cli: cli}, logger)
+	return attachCallback(emit, &sessionDialer{cli: cli, router: cli.Router}, logger)
 }
 
 // attachCallback builds a callback-driven pipe whose flows dial

@@ -25,6 +25,12 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   VPN refuses to protect takes the tunnel. No OS routes are added, so it
   works the same below Android 13. The setting is locked on while the server
   requires Russian sites direct.
+- iOS: Russian sites bypass the VPN. The Packet Tunnel extension routes its
+  TUN flows through the client router, so flows to Russian networks, or whose
+  TLS SNI or HTTP Host is a Russian domain, leave from the extension's own
+  sockets, which iOS keeps out of the tunnel. The app's `start(configText,
+  { ruDirect })` stores the toggle in the tunnel's provider configuration
+  (on by default) and the extension adds `preset:ru` to the direct rules.
 - The mobile client builds: `clients/mobile` now carries the Android Gradle
   project and the iOS Xcode project (app plus Packet Tunnel extension), and
   the `Mobile` workflow compiles libveil from core for both platforms, builds
