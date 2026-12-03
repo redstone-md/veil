@@ -183,6 +183,28 @@ func veil_create(cfgPtr *C.char) C.uint64_t {
 	return C.uint64_t(newHandle(inst))
 }
 
+// veil_add_direct_rules — add the user's own direct-routing rules to a
+// handle that has not started yet. rules_json is
+// {"direct_domains":[...],"direct_cidrs":[...]}; the profile's own
+// rules stay.
+//
+//export veil_add_direct_rules
+func veil_add_direct_rules(handle C.uint64_t, rulesJSON *C.char) C.int {
+	inst := lookup(uint64(handle))
+	if inst == nil {
+		return C.VEIL_ERR_BAD_HANDLE
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if inst.running.Load() {
+		return C.VEIL_ERR_ALREADY_RUNNING
+	}
+	if err := addDirectRules(inst.cfg, C.GoString(rulesJSON)); err != nil {
+		return C.VEIL_ERR_INVALID_CONFIG
+	}
+	return C.VEIL_OK
+}
+
 // veil_start — bring the client up. The callback (may be NULL)
 // receives JSON-encoded VeilEvent payloads. user_data is passed back
 // unchanged.

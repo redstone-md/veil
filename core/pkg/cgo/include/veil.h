@@ -85,6 +85,16 @@ typedef void (*VeilEventCallback)(
  *               text; auto-detected by leading character) and return
  *               a non-zero handle on success, 0 on failure.
  *
+ * veil_add_direct_rules — add the user's own direct-routing rules to
+ *               a handle before veil_start. rules_json is
+ *               {"direct_domains":[...],"direct_cidrs":[...]} with the
+ *               entries client.yaml's routing block takes, presets
+ *               included ("preset:ru"). The profile's own rules stay;
+ *               share links never carry any. Returns VEIL_OK,
+ *               VEIL_ERR_INVALID_CONFIG for rules that don't parse,
+ *               VEIL_ERR_ALREADY_RUNNING once started, or
+ *               VEIL_ERR_BAD_HANDLE.
+ *
  * veil_start  — bring the client up. Spawns internal goroutines
  *               that handle the transport, session, SOCKS5 listener
  *               and decoy engine. cb may be NULL to opt out of
@@ -98,6 +108,7 @@ typedef void (*VeilEventCallback)(
  *                running. The handle MUST NOT be used after this.
  */
 VeilHandle veil_create(const char* config_text);
+int        veil_add_direct_rules(VeilHandle handle, const char* rules_json);
 int        veil_start(VeilHandle handle, VeilEventCallback cb, void* user_data);
 int        veil_stop(VeilHandle handle);
 void       veil_destroy(VeilHandle handle);

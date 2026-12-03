@@ -30,7 +30,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
-use veil::Veil;
+use veil::{DirectRules, Veil};
 
 // CREATE_NO_WINDOW — keep child processes (netsh, route, net) from
 // flashing a console window on the user's screen during TUN bring-up.
@@ -162,6 +162,10 @@ pub struct TunStartArgs {
     /// transport in the active config.
     #[serde(default)]
     pub server_ips: Vec<String>,
+    /// The user's own direct rules, handed to the core like in SOCKS5
+    /// mode. TUN flows don't consult them yet.
+    #[serde(default)]
+    pub direct_rules: Option<DirectRules>,
 }
 
 extern "C" {
@@ -225,9 +229,9 @@ pub fn tun_start(app: &AppHandle, args: TunStartArgs) -> Result<(TunStatus, TunS
         .clone()
         .ok_or_else(|| "Could not determine the existing default gateway. Are you online?".to_string())?;
 
-    // 1. Veil::create — same C ABI as SOCKS5 mode.
+    // 1. Create the Veil — same path as SOCKS5 mode.
     emit(app, 2, "Initializing tunnel core");
-    let v = Veil::create(&args.config_text).map_err(|e| format!("create: {e}"))?;
+    let v = crate::create_veil(&args.config_text, args.direct_rules.as_ref())?;
 
     // 2. Compute the bypass route set: server IPs (mandatory — without
     //    them libveil's outbound dial loops through its own TUN) plus

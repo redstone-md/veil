@@ -1,6 +1,7 @@
 LIBRARY veil.dll
 EXPORTS
     veil_create
+    veil_add_direct_rules
     veil_start
     veil_stop
     veil_destroy

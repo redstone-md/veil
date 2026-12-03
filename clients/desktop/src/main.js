@@ -30,6 +30,9 @@ import { state, set, subscribeAll, throughput, liveStats, queryClient, cachedInv
 const appWindow = getCurrentWindow();
 const STORE_FILE = "veil.store.json";
 
+// Direct rules the "Russian sites bypass the VPN" toggle hands the core.
+const RU_DIRECT_RULES = { direct_domains: ["preset:ru"], direct_cidrs: ["preset:ru"] };
+
 const root = document.getElementById("app");
 let store = null;
 
@@ -458,6 +461,8 @@ function renderSettings(host) {
 
   pad.append(el("div", { style: "height:18px" }));
   pad.append(sectionHeader("ROUTING"));
+  pad.append(settingsRow("Russian sites bypass the VPN", "Takes effect on the next connect.",
+    toggle(state.settings.ruDirect, (v) => patchSettings({ ruDirect: v }))));
   pad.append(el("div", { class: "modegrid" },
     modeCard("socks5", "SOCKS5 proxy",    "Per-app: 127.0.0.1:1080. No admin.",   state.settings.mode === "socks5"),
     modeCard("tun",    "System-wide TUN", "Wintun adapter. Needs Administrator.", state.settings.mode === "tun"),
@@ -664,14 +669,17 @@ async function connect() {
     }
   }
 
+  const directRules = state.settings.ruDirect ? RU_DIRECT_RULES : null;
   try {
     if (state.settings.mode === "tun") {
       const serverIPs = extractServerHosts(cfg);
       const bypassCidrs = (state.settings.bypassCidrs || "")
         .split(/\r?\n/).map((l) => l.replace(/#.*$/, "").trim()).filter(Boolean);
-      await invoke("tun_start", { args: { config_text: cfg, bypass_cidrs: bypassCidrs, server_ips: serverIPs } });
+      await invoke("tun_start", { args: {
+        config_text: cfg, bypass_cidrs: bypassCidrs, server_ips: serverIPs, direct_rules: directRules,
+      } });
     } else {
-      await invoke("veil_start", { configText: cfg });
+      await invoke("veil_start", { configText: cfg, directRules });
     }
   } catch (e) {
     liveStats.message = String(e);
