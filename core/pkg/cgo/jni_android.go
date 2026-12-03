@@ -85,8 +85,11 @@ func Java_org_veil_mobile_VeilVpnService_nativeStart(
 
 // Java_org_veil_mobile_VeilVpnService_nativeStop
 //
+// cgo copies parameter names into the exported C prototype, so at most
+// one of them may be `_`; env is named only to keep the C valid.
+//
 //export Java_org_veil_mobile_VeilVpnService_nativeStop
-func Java_org_veil_mobile_VeilVpnService_nativeStop(_ *C.JNIEnv, _ C.jobject, handle C.jlong) {
+func Java_org_veil_mobile_VeilVpnService_nativeStop(env *C.JNIEnv, _ C.jobject, handle C.jlong) {
 	if handle == 0 {
 		return
 	}
