@@ -74,6 +74,9 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   closes or the client stops, instead of up to 90 seconds later, and a
   flow to one destination closes after 90 seconds without traffic, as
   documented. Before, flows stayed open for the whole association.
+- Replies from an IP destination of a SOCKS5 UDP association keep
+  naming that destination after the association has sent elsewhere;
+  before, the next datagram to another destination could overwrite it.
 
 ## [0.1.2] – 2026-12-03
 

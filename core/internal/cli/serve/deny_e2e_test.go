@@ -125,12 +125,17 @@ func (a *socksUDP) send(target string, payload []byte) error {
 	return err
 }
 
-// echo sends payload to target and waits for the same payload to come
-// back, framed as coming from target.
+// echo sends payload to target and waits for it to come back.
 func (a *socksUDP) echo(target string, payload []byte) error {
 	if err := a.send(target, payload); err != nil {
 		return err
 	}
+	return a.expect(target, payload)
+}
+
+// expect waits for the next datagram and checks that it is payload,
+// framed as coming from target.
+func (a *socksUDP) expect(target string, payload []byte) error {
 	want := append(a.header(target), payload...)
 	buf := make([]byte, 64*1024)
 	_ = a.relay.SetReadDeadline(time.Now().Add(3 * time.Second))

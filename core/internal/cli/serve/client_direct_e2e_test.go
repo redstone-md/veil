@@ -42,7 +42,7 @@ func newDirectWorld(t *testing.T, ctx context.Context, routing string) *directWo
 	w := &directWorld{
 		socks:   freePort(t),
 		echo:    echoServer(t, "127.0.0.1:0"),
-		udpEcho: udpEchoServer(t),
+		udpEcho: udpEchoServer(t, 0),
 		link:    startCountingProxy(t, exitAddr),
 	}
 	cfgPath := writeFile(t, filepath.Join(dir, "client.yaml"), fmt.Sprintf(`servers:
@@ -124,8 +124,8 @@ func (w *directWorld) overLink(t *testing.T, what string, n int64, move func() e
 	return false
 }
 
-// udpEchoServer echoes every datagram back to its sender.
-func udpEchoServer(t *testing.T) string {
+// udpEchoServer echoes every datagram back to its sender, delay later.
+func udpEchoServer(t *testing.T, delay time.Duration) string {
 	t.Helper()
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -139,7 +139,8 @@ func udpEchoServer(t *testing.T) string {
 			if err != nil {
 				return
 			}
-			_, _ = pc.WriteTo(buf[:n], from)
+			reply := append([]byte(nil), buf[:n]...)
+			time.AfterFunc(delay, func() { _, _ = pc.WriteTo(reply, from) })
 		}
 	}()
 	return pc.LocalAddr().String()
@@ -222,6 +223,19 @@ func TestClientDirectUDP(t *testing.T) {
 	}
 	if !w.udpViaTunnel(t, a, w.udpEcho) {
 		t.Fatal("the tunnelled UDP flow left the tunnel once the association also went direct")
+	}
+
+	// A late reply still names its own destination after the
+	// association has sent elsewhere.
+	slow := udpEchoServer(t, 300*time.Millisecond)
+	if err := a.send(slow, []byte("late")); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.echo(direct, []byte("meanwhile")); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.expect(slow, []byte("late")); err != nil {
+		t.Fatalf("late reply from %s: %v", slow, err)
 	}
 	if got := w.directDials(); len(got) != 1 || got[0] != direct {
 		t.Fatalf("direct dials = %v, want [%s]", got, direct)

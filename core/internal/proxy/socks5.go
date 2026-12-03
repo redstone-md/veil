@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -287,7 +288,9 @@ func writeSocksReplyAddr(c net.Conn, rep byte, ip net.IP, port uint16) error {
 //	| 2  |   1  |   1  | Variable |     2    | Variable |
 //	+----+------+------+----------+----------+----------+
 //
-// We don't support fragmentation (FRAG must be 0).
+// We don't support fragmentation (FRAG must be 0). The returned
+// address owns its bytes, so a flow may keep it; the payload is a
+// slice of b.
 func decodeSocksUDPPacket(b []byte) (frame.Address, []byte, error) {
 	if len(b) < 4 {
 		return frame.Address{}, nil, errors.New("udp packet too short")
@@ -302,14 +305,14 @@ func decodeSocksUDPPacket(b []byte) (frame.Address, []byte, error) {
 		if len(b) < off+4+2 {
 			return frame.Address{}, nil, errors.New("ipv4 truncated")
 		}
-		addr.IP = net.IP(b[off : off+4])
+		addr.IP = net.IP(slices.Clone(b[off : off+4]))
 		addr.Port = binary.BigEndian.Uint16(b[off+4 : off+6])
 		off += 6
 	case socks5ATYPIPv6:
 		if len(b) < off+16+2 {
 			return frame.Address{}, nil, errors.New("ipv6 truncated")
 		}
-		addr.IP = net.IP(b[off : off+16])
+		addr.IP = net.IP(slices.Clone(b[off : off+16]))
 		addr.Port = binary.BigEndian.Uint16(b[off+16 : off+18])
 		off += 18
 	case socks5ATYPDomain:
