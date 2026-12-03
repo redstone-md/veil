@@ -1,0 +1,141 @@
+name: Mobile
+
+# Builds the React Native app in clients/mobile/ for both platforms on
+# every change to the app or to core (libveil is compiled from core in
+# the same job, never taken from the repo):
+#
+#   * Android: libveil.so for arm64-v8a, armeabi-v7a and x86_64 via the
+#     runner's NDK, then a debug APK with the JS bundle embedded, so it
+#     installs and runs on a phone without Metro. The APK is uploaded.
+#   * iOS: Libveil.xcframework (static) for the PacketTunnel extension,
+#     then the app with its extension, unsigned (CODE_SIGNING_ALLOWED=NO).
+
+on:
+  push:
+    paths:
+      - "clients/mobile/**"
+      - "core/**"
+      - ".github/workflows/mobile.yml"
+  pull_request:
+    paths:
+      - "clients/mobile/**"
+      - "core/**"
+      - ".github/workflows/mobile.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: mobile / android
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: core/go.mod
+          check-latest: true
+          cache: true
+          cache-dependency-path: core/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: clients/mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: npm ci
+        working-directory: clients/mobile
+        run: npm ci
+
+      - name: build libveil (Android ABIs)
+        run: bash clients/mobile/scripts/build-libveil-android.sh
+
+      - name: assemble debug APK
+        working-directory: clients/mobile/android
+        run: ./gradlew assembleDebug --no-daemon
+
+      # A green Gradle run does not prove the APK is usable: check that
+      # libveil made it in for every ABI and that the JS bundle is embedded.
+      - name: check APK contents
+        working-directory: clients/mobile/android/app/build/outputs/apk/debug
+        run: |
+          set -euo pipefail
+          listing=$(unzip -l app-debug.apk)
+          for entry in \
+            lib/arm64-v8a/libveil.so \
+            lib/armeabi-v7a/libveil.so \
+            lib/x86_64/libveil.so \
+            assets/index.android.bundle; do
+            grep -q " $entry\$" <<<"$listing" || { echo "missing from APK: $entry"; exit 1; }
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veil-android-debug-apk
+          path: clients/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+
+  ios:
+    name: mobile / ios
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: core/go.mod
+          check-latest: true
+          cache: true
+          cache-dependency-path: core/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: clients/mobile/package-lock.json
+
+      - name: npm ci
+        working-directory: clients/mobile
+        run: npm ci
+
+      - name: build libveil (iOS xcframework)
+        run: bash clients/mobile/scripts/build-libveil-ios.sh
+
+      - name: pod install
+        working-directory: clients/mobile/ios
+        run: pod install
+
+      - name: build app + PacketTunnel extension (unsigned)
+        working-directory: clients/mobile/ios
+        run: |
+          xcodebuild build -quiet \
+            -workspace Veil.xcworkspace \
+            -scheme Veil \
+            -configuration Debug \
+            -destination "generic/platform=iOS" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-pod-install-output
+          path: |
+            clients/mobile/ios/Podfile.lock
+            clients/mobile/ios/Veil.xcodeproj/project.pbxproj
+          retention-days: 3
