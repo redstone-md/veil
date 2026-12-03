@@ -5,7 +5,9 @@
 // NETunnelProviderManager. The JS API exposed to React Native
 // matches src/veil.js exactly:
 //
-//   start(configText) → install (if first run) and start the tunnel
+//   start(configText, options) → install (if first run) and start the
+//                       tunnel; options.ruDirect (default true) sends
+//                       Russian sites around it
 //   stop()            → stop the tunnel
 //   metricsJson()     → ask the extension for metrics via
 //                        sendProviderMessage
@@ -27,7 +29,9 @@ final class VeilBridge: RCTEventEmitter {
     private static let tunnelDescription = "Veil"
     private static let providerBundleID = "org.veil.mobile.PacketTunnel"
     private static let appGroup = "group.org.veil.mobile"
+    // providerConfiguration keys PacketTunnelProvider reads.
     private static let configKey = "veil_config"
+    private static let ruDirectKey = "ru_direct"
 
     private var hasObservers = false
 
@@ -36,9 +40,15 @@ final class VeilBridge: RCTEventEmitter {
     override func startObserving() { hasObservers = true; subscribeStatus() }
     override func stopObserving()  { hasObservers = false; unsubscribeStatus() }
 
-    @objc(start:resolver:rejecter:)
+    /// Saves the config and the "Russian sites around the VPN" toggle
+    /// into the tunnel's providerConfiguration, then starts it. The
+    /// toggle lives there, not in startVPNTunnel's options, because
+    /// the system starts the tunnel without options too (from
+    /// Settings, on demand, after a restart).
+    @objc(start:options:resolver:rejecter:)
     func start(
         configText: String,
+        options: NSDictionary?,
         resolver resolve: @escaping RCTPromiseResolveBlock,
         rejecter reject: @escaping RCTPromiseRejectBlock
     ) {
@@ -53,6 +63,7 @@ final class VeilBridge: RCTEventEmitter {
                 }
                 var providerCfg = proto.providerConfiguration ?? [:]
                 providerCfg[Self.configKey] = configText
+                providerCfg[Self.ruDirectKey] = options?["ruDirect"] as? Bool ?? true
                 proto.providerConfiguration = providerCfg
                 manager.protocolConfiguration = proto
                 manager.isEnabled = true

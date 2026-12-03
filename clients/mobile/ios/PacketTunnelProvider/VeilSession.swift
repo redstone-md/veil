@@ -32,8 +32,27 @@ final class VeilSession {
     // keep a global registry.
     private var userDataBox: VeilUserData?
 
+    /// The user's own direct-routing rules, in the veil_add_direct_rules
+    /// payload shape. libveil routes the TUN flows they match by IP,
+    /// TLS SNI or HTTP Host and dials them from this process, whose
+    /// sockets iOS keeps out of the tunnel.
+    struct DirectRules: Encodable {
+        let directDomains: [String]
+        let directCIDRs: [String]
+
+        /// Russian domains and networks: the "Russian sites around the
+        /// VPN" toggle.
+        static let russia = DirectRules(directDomains: ["preset:ru"], directCIDRs: ["preset:ru"])
+
+        enum CodingKeys: String, CodingKey {
+            case directDomains = "direct_domains"
+            case directCIDRs = "direct_cidrs"
+        }
+    }
+
     static func start(
         configText: String,
+        directRules: DirectRules?,
         onEvent: @escaping EventHandler,
         onEmit: @escaping PacketEmitter
     ) throws -> VeilSession {
@@ -46,6 +65,16 @@ final class VeilSession {
         }
         guard h != 0 else { throw VeilError.createFailed }
         s.handle = h
+
+        if let directRules = directRules {
+            let json = String(decoding: try JSONEncoder().encode(directRules), as: UTF8.self)
+            let rc = json.withCString { veil_add_direct_rules(h, $0) }
+            if rc != 0 {
+                veil_destroy(h)
+                s.handle = 0
+                throw VeilError.directRulesRejected(rc)
+            }
+        }
 
         let box = VeilUserData(owner: s)
         s.userDataBox = box
@@ -153,12 +182,14 @@ private func veil_emit_trampoline(
 enum VeilError: LocalizedError {
     case missingConfig
     case createFailed
+    case directRulesRejected(Int32)
     case startFailed(Int32)
 
     var errorDescription: String? {
         switch self {
         case .missingConfig:        return "missing veil_config in providerConfiguration"
         case .createFailed:         return "veil_create returned 0; configuration rejected"
+        case .directRulesRejected(let rc): return "veil_add_direct_rules returned \(rc)"
         case .startFailed(let rc):  return "veil_start returned \(rc)"
         }
     }
