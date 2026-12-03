@@ -38,6 +38,13 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   goes through the tunnel as before. `veil://` links never carry the
   block, and a bad rule stops the client at startup. See
   [docs/INSTALL.md](docs/INSTALL.md#3e-send-some-sites-around-the-tunnel-optional).
+- The desktop client has a "Russian sites bypass the VPN" switch under
+  Settings → Routing, on by default. While it is on, a connection hands
+  the core `preset:ru` for both direct lists, so in SOCKS5 mode Russian
+  sites open from the user's own address. A change takes effect on the
+  next connect. Embedders get the same through the new libveil call
+  `veil_add_direct_rules` (Rust SDK: `Veil::add_direct_rules`), which adds
+  rules to a profile, `veil://` link or YAML, before `veil_start`.
 
 ### Changed
 
