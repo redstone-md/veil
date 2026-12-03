@@ -399,7 +399,10 @@ func showConfigCmd() *cli.Command {
 				fmt.Printf("# inline key: client provisioned in one shot — no key file needed.\n\n")
 			}
 			os.Stdout.Write(out)
-			fmt.Printf("\n# share-link (paste into a client with `veil connect --link` or the desktop's Paste box):\n%s\n", link)
+			// The link goes to stderr so stdout stays a valid YAML file
+			// (`show-config ... > client.yaml`) while the link still shows
+			// in the terminal, ready to copy.
+			fmt.Fprintf(os.Stderr, "\nshare-link (paste into a client with `veil connect --link` or the desktop's Paste box):\n%s\n", link)
 			return nil
 		},
 	}
