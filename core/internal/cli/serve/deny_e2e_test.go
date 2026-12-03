@@ -20,7 +20,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redstone-md/veil/core/internal/client"
+	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/crypto"
+	"github.com/redstone-md/veil/core/internal/proxy"
+	"github.com/redstone-md/veil/core/internal/session"
 )
 
 // logSink collects the default slog logger's records as JSON lines.
@@ -149,6 +153,40 @@ func (a *socksUDP) expect(target string, payload []byte) error {
 	return nil
 }
 
+// startLegacyClient serves SOCKS5 on cfg.SOCKS5Listen like a release
+// that predates server deny policies: every target rides the tunnel,
+// whatever the server advertised. It reconnects until ctx ends.
+func startLegacyClient(t *testing.T, ctx context.Context, cfg *config.ClientConfig) {
+	t.Helper()
+	serverPub, err := crypto.DecodePublicKey(cfg.ServerStaticKeyB64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kp, err := client.LoadStaticKey(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fb, err := client.BuildFallback(cfg, serverPub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socks := proxy.NewSOCKS5(nil, nil)
+	go func() { _ = socks.ListenAndServe(ctx, cfg.SOCKS5Listen) }()
+	go func() {
+		for ctx.Err() == nil {
+			if conn, _, err := fb.Dial(ctx); err == nil {
+				if est, err := session.HandshakeAsInitiator(conn, *kp, serverPub); err == nil {
+					sess := session.New(session.NewSecureChannel(conn, est), session.Options{Role: session.RoleClient})
+					socks.SetSession(sess)
+					_ = sess.Run()
+				}
+				_ = conn.Close()
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}()
+}
+
 // socksUDPSend sends one datagram to target through a SOCKS5 UDP
 // ASSOCIATE that stays open until the test ends.
 func socksUDPSend(t *testing.T, socks, target string, payload []byte) {
@@ -159,8 +197,8 @@ func socksUDPSend(t *testing.T, socks, target string, payload []byte) {
 }
 
 // TestExitDeniesDomains: an exit with deny_domains refuses matching
-// targets for its own clients and for clients a bridge tunnels to it,
-// logs who, where and why, and still serves every other target.
+// targets for its own legacy clients and for those a bridge tunnels to
+// it, logs who, where and why, and still serves every other target.
 func TestExitDeniesDomains(t *testing.T) {
 	logs := captureLogs(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -171,8 +209,8 @@ func TestExitDeniesDomains(t *testing.T) {
 	user := crypto.EncodePublicKey(w.userKP.Public)[:12]
 
 	direct, tunnelled := freePort(t), freePort(t)
-	startClient(t, ctx, clientCfg(w.exitAddr, w.exitKP.Public, w.userKP, direct))
-	startClient(t, ctx, clientCfg(w.bridgeAdr, w.exitKP.Public, w.userKP, tunnelled))
+	startLegacyClient(t, ctx, clientCfg(w.exitAddr, w.exitKP.Public, w.userKP, direct))
+	startLegacyClient(t, ctx, clientCfg(w.bridgeAdr, w.exitKP.Public, w.userKP, tunnelled))
 
 	for _, tc := range []struct {
 		socks, via    string
@@ -208,12 +246,18 @@ func TestExitDeniesDomains(t *testing.T) {
 }
 
 // TestServeRejectsBadDenyRules: a typo in the deny policy stops the
-// server at startup instead of silently allowing everything.
+// server at startup instead of silently allowing everything, and so
+// does a policy too long to advertise to clients.
 func TestServeRejectsBadDenyRules(t *testing.T) {
+	var networks []string
+	for i := range 400 {
+		networks = append(networks, fmt.Sprintf("%q", fmt.Sprintf("10.%d.%d.0/24", i/256, i%256)))
+	}
 	for policy, culprit := range map[string]string{
-		`deny_domains: ["preset:nope"]`: "nope",
-		`deny_cidrs: ["preset:nope"]`:   "nope",
-		`deny_cidrs: ["10.0.0.0/33"]`:   "10.0.0.0/33",
+		`deny_domains: ["preset:nope"]`:                      "nope",
+		`deny_cidrs: ["preset:nope"]`:                        "nope",
+		`deny_cidrs: ["10.0.0.0/33"]`:                        "10.0.0.0/33",
+		"deny_cidrs: [" + strings.Join(networks, ", ") + "]": "preset:",
 	} {
 		dir := t.TempDir()
 		keyPath, _ := writeKey(t, dir, "server.key")
@@ -238,8 +282,8 @@ authorized_keys_path: %q
 
 // TestExitDeniesNetworks: an exit with deny_cidrs refuses targets in
 // those networks, given as an IP or as a name that resolves there,
-// even with allow_private_targets on, for its own clients and for
-// clients a bridge tunnels to it, and logs the matching network.
+// even with allow_private_targets on, for its own legacy clients and
+// for those a bridge tunnels to it, and logs the matching network.
 func TestExitDeniesNetworks(t *testing.T) {
 	logs := captureLogs(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -250,8 +294,8 @@ func TestExitDeniesNetworks(t *testing.T) {
 	ruleAddr := map[string]string{"127.0.0.1/32": "127.0.0.1", "::1/128": "::1"}
 
 	direct, tunnelled := freePort(t), freePort(t)
-	startClient(t, ctx, clientCfg(w.exitAddr, w.exitKP.Public, w.userKP, direct))
-	startClient(t, ctx, clientCfg(w.bridgeAdr, w.exitKP.Public, w.userKP, tunnelled))
+	startLegacyClient(t, ctx, clientCfg(w.exitAddr, w.exitKP.Public, w.userKP, direct))
+	startLegacyClient(t, ctx, clientCfg(w.bridgeAdr, w.exitKP.Public, w.userKP, tunnelled))
 
 	for _, tc := range []struct{ socks, via string }{{direct, ""}, {tunnelled, "tunnel-via-"}} {
 		waitUntil(t, "allowed address via "+tc.socks, 20*time.Second, func() error {

@@ -63,7 +63,7 @@ func run(ctx context.Context, cfgPath string) error {
 	if err != nil {
 		return err
 	}
-	deny, err := route.New(cfg.DenyDomains, cfg.DenyCIDRs)
+	deny, denyPolicy, err := buildDeny(cfg)
 	if err != nil {
 		return fmt.Errorf("deny_domains/deny_cidrs: %w", err)
 	}
@@ -97,6 +97,7 @@ func run(ctx context.Context, cfgPath string) error {
 		acceptTunnels: cfg.TunnelsAccepted(),
 		allowPrivate:  cfg.AllowPrivateTargets,
 		deny:          deny,
+		denyPolicy:    denyPolicy,
 	}
 	var br *bridge
 	if len(cfg.Upstreams) > 0 {
@@ -152,6 +153,18 @@ func run(ctx context.Context, cfgPath string) error {
 		}
 		go srv.serveConn(ctx, conn)
 	}
+}
+
+// buildDeny compiles the deny policy, and checks that it fits the
+// handshake that advertises it to clients, who then send these
+// targets direct.
+func buildDeny(cfg *config.ServerConfig) (*route.Rules, session.DenyPolicy, error) {
+	rules, err := route.New(cfg.DenyDomains, cfg.DenyCIDRs)
+	if err != nil {
+		return nil, session.DenyPolicy{}, err
+	}
+	policy := session.DenyPolicy{Domains: cfg.DenyDomains, CIDRs: cfg.DenyCIDRs}
+	return rules, policy, policy.Check()
 }
 
 func buildAuthenticator(cfg *config.ServerConfig) (auth.Authenticator, *users.Store, error) {
@@ -280,7 +293,8 @@ type server struct {
 	direct        *route.Rules
 	acceptTunnels bool
 	allowPrivate  bool
-	deny          *route.Rules // targets this server refuses to dial
+	deny          *route.Rules       // targets this server refuses to dial
+	denyPolicy    session.DenyPolicy // deny as configured, advertised to clients
 }
 
 // serveConn dispatches an accepted connection: tunnel-routed ones go
@@ -304,7 +318,7 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 	// Bound the handshake so a client that connects and stalls can't
 	// pin a goroutine (slowloris). Closing the conn unblocks the read.
 	hsTimer := time.AfterFunc(handshakeTimeout, func() { _ = conn.Close() })
-	established, err := session.HandshakeAsResponder(conn, staticKP)
+	established, err := session.HandshakeAsResponderWith(conn, staticKP, session.ResponderOptions{Deny: s.denyPolicy})
 	hsTimer.Stop()
 	if err != nil {
 		logger.Warn("handshake failed", "err", err)

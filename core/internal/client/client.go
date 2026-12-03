@@ -72,6 +72,7 @@ type Client struct {
 	logger     *slog.Logger
 	listener   Listener
 	directDial outbound.DialFunc
+	router     atomic.Pointer[outbound.Router] // set by Run
 
 	mu      sync.Mutex
 	cancel  context.CancelFunc
@@ -219,7 +220,9 @@ func (c *Client) Run(ctx context.Context) error {
 	// session reestablishments. The proxy holds an atomic.Pointer to
 	// the active session — we hot-swap it on each successful reconnect.
 	socksProxy := proxy.NewSOCKS5(nil, c.logger)
-	socksProxy.SetRouter(outbound.New(directRules, c.directDial))
+	router := outbound.New(directRules, c.directDial)
+	c.router.Store(router)
+	socksProxy.SetRouter(router)
 	socksProxy.SetByteCounter(func(tx, rx int64) {
 		if tx > 0 {
 			c.bytesTx.Add(tx)
@@ -310,6 +313,9 @@ func (c *Client) reconnectLoop(
 		// once a session has proven healthy (see stableSession below).
 		sessStart := time.Now()
 		c.logger.Info("session established")
+		// What the server denies goes direct from the session's first
+		// flow on.
+		c.router.Load().SetRequired(requiredRules(established.DenyPolicy, c.logger))
 		c.emit(Event{
 			Type: EventConnected, Transport: label,
 			Remote: conn.RemoteAddr().String(),
@@ -475,6 +481,9 @@ type Metrics struct {
 	BytesRx    int64   `json:"bytes_rx"`
 	RateTx     int64   `json:"rate_tx_bps"`
 	RateRx     int64   `json:"rate_rx_bps"`
+	// DirectRequired: the connected server denies some targets, so they
+	// go direct whatever the local routing rules say.
+	DirectRequired bool `json:"direct_required,omitempty"`
 }
 
 // Snapshot returns the current metrics.
@@ -491,6 +500,7 @@ func (c *Client) Snapshot() Metrics {
 		m.Connected = true
 		m.Cipher = s.Cipher().String()
 		m.Streams = s.NumStreams()
+		m.DirectRequired = c.router.Load().HasRequired()
 		m.RTTMillis = float64(s.RTT().Microseconds()) / 1000
 		if t := c.transport.Load(); t != nil {
 			m.Transport = *t

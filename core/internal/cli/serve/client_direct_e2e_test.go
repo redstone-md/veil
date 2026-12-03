@@ -34,11 +34,13 @@ type directWorld struct {
 	dialed []string
 }
 
-func newDirectWorld(t *testing.T, ctx context.Context, routing string) *directWorld {
+// newDirectWorld starts the exit with exitExtra appended to its YAML
+// and the client with routing appended to its own.
+func newDirectWorld(t *testing.T, ctx context.Context, exitExtra, routing string) *directWorld {
 	t.Helper()
 	dir := t.TempDir()
 	userKeyPath, user := writeKey(t, dir, "user.key")
-	exitAddr, exitKP := startExit(t, ctx, dir, "exit", realityTarget(t), user.Public)
+	exitAddr, exitKP := startExit(t, ctx, dir, "exit", realityTarget(t), exitExtra, user.Public)
 	w := &directWorld{
 		socks:   freePort(t),
 		echo:    echoServer(t, "127.0.0.1:0"),
@@ -57,20 +59,28 @@ socks5_listen: %q
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := client.New(cfg, nil, nil)
-	c.SetDirectDialer(func(ctx context.Context, network, addr string) (net.Conn, error) {
-		w.mu.Lock()
-		w.dialed = append(w.dialed, addr)
-		w.mu.Unlock()
-		to := w.echo
-		if network == "udp" {
-			to = w.udpEcho
-		}
-		var d net.Dialer
-		return d.DialContext(ctx, network, to)
-	})
-	go func() { _ = c.Run(ctx) }()
+	w.start(ctx, cfg)
 	return w
+}
+
+// start runs a client of cfg whose direct dials go through w.dial.
+func (w *directWorld) start(ctx context.Context, cfg *config.ClientConfig) {
+	c := client.New(cfg, nil, nil)
+	c.SetDirectDialer(w.dial)
+	go func() { _ = c.Run(ctx) }()
+}
+
+// dial records addr and connects to the echo server of network instead.
+func (w *directWorld) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	w.mu.Lock()
+	w.dialed = append(w.dialed, addr)
+	w.mu.Unlock()
+	to := w.echo
+	if network == "udp" {
+		to = w.udpEcho
+	}
+	var d net.Dialer
+	return d.DialContext(ctx, network, to)
 }
 
 func (w *directWorld) directDials() []string {
@@ -152,7 +162,7 @@ func udpEchoServer(t *testing.T, delay time.Duration) string {
 func TestClientDirectByDomain(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	w := newDirectWorld(t, ctx, `routing:
+	w := newDirectWorld(t, ctx, "", `routing:
   direct_domains: ["test.ru"]
 `)
 	waitUntil(t, "tunnel echo", 20*time.Second, func() error {
@@ -179,7 +189,7 @@ func TestClientDirectByDomain(t *testing.T) {
 func TestClientDirectByNetwork(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	w := newDirectWorld(t, ctx, `routing:
+	w := newDirectWorld(t, ctx, "", `routing:
   direct_cidrs: ["127.0.0.0/8"]
 `)
 	_, port, _ := net.SplitHostPort(w.echo)
@@ -205,7 +215,7 @@ func TestClientDirectByNetwork(t *testing.T) {
 func TestClientDirectUDP(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	w := newDirectWorld(t, ctx, `routing:
+	w := newDirectWorld(t, ctx, "", `routing:
   direct_domains: ["test.ru"]
 `)
 	_, port, _ := net.SplitHostPort(w.udpEcho)

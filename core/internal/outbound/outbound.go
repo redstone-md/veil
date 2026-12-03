@@ -18,6 +18,7 @@ package outbound
 import (
 	"context"
 	"net"
+	"sync/atomic"
 
 	"github.com/redstone-md/veil/core/internal/frame"
 	"github.com/redstone-md/veil/core/internal/route"
@@ -42,6 +43,10 @@ type Decision struct {
 type Router struct {
 	rules *route.Rules
 	dial  DialFunc
+	// required are the rules the connected server requires direct: its
+	// deny policy. They apply on top of rules and no setting turns them
+	// off; each session's handshake replaces them.
+	required atomic.Pointer[route.Rules]
 }
 
 // New returns a Router sending targets that match rules direct,
@@ -62,7 +67,22 @@ func (r *Router) Route(target frame.Address) Decision {
 		return Decision{}
 	}
 	rule, ok := r.rules.Match(target)
+	if !ok {
+		rule, ok = r.required.Load().Match(target)
+	}
 	return Decision{Direct: ok, Rule: rule}
+}
+
+// SetRequired installs the rules the connected server requires direct,
+// replacing the previous server's; nil clears them.
+func (r *Router) SetRequired(rules *route.Rules) {
+	r.required.Store(rules)
+}
+
+// HasRequired reports whether the connected server requires any target
+// direct.
+func (r *Router) HasRequired() bool {
+	return r != nil && !r.required.Load().Empty()
 }
 
 // Dial opens a direct connection to target over network ("tcp",

@@ -458,8 +458,9 @@ func TestBridgeSurvivesLinkLoss(t *testing.T) {
 	}
 }
 
-// startExit brings up a standalone exit (reality) authorising pubs.
-func startExit(t *testing.T, ctx context.Context, dir, name, cover string, pubs ...[]byte) (addr string, kp *crypto.Keypair) {
+// startExit brings up a standalone exit (reality) authorising pubs;
+// extra is appended to its YAML.
+func startExit(t *testing.T, ctx context.Context, dir, name, cover, extra string, pubs ...[]byte) (addr string, kp *crypto.Keypair) {
 	t.Helper()
 	keyPath, kp := writeKey(t, dir, name+".key")
 	var auth string
@@ -476,7 +477,7 @@ func startExit(t *testing.T, ctx context.Context, dir, name, cover string, pubs 
 static_key_path: %q
 authorized_keys_path: %q
 allow_private_targets: true
-`, addr, cover, keyPath, authPath))
+%s`, addr, cover, keyPath, authPath, extra))
 	go func() { _ = run(ctx, cfg) }()
 	return addr, kp
 }
@@ -491,8 +492,8 @@ func TestBridgeTunnelRoutesByExitKey(t *testing.T) {
 	cover := realityTarget(t)
 	_, bridgeAsClient := writeKey(t, dir, "bridge-client.key")
 	_, user := writeKey(t, dir, "user.key")
-	exitA, kpA := startExit(t, ctx, dir, "exitA", cover, bridgeAsClient.Public, user.Public)
-	exitB, kpB := startExit(t, ctx, dir, "exitB", cover, bridgeAsClient.Public, user.Public)
+	exitA, kpA := startExit(t, ctx, dir, "exitA", cover, "", bridgeAsClient.Public, user.Public)
+	exitB, kpB := startExit(t, ctx, dir, "exitB", cover, "", bridgeAsClient.Public, user.Public)
 	linkA, linkB := startCountingProxy(t, exitA), startCountingProxy(t, exitB)
 
 	mkLink := func(addr string, exit *crypto.Keypair) string {
