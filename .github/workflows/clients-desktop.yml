@@ -224,6 +224,10 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # The app links libveil.so dynamically; linuxdeploy resolves
+          # it through LD_LIBRARY_PATH to copy it into the AppImage.
+          # deb/rpm ship it via tauri.linux.conf.json.
+          LD_LIBRARY_PATH: ${{ github.workspace }}/sdks/veil-rs
         shell: bash
         run: npm run tauri:build -- --ci --config src-tauri/tauri.release.conf.json
 
