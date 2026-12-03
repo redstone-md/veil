@@ -89,7 +89,7 @@ func Java_org_veil_mobile_VeilVpnService_nativeStart(
 // Java_org_veil_mobile_VeilVpnService_nativeStop
 //
 //export Java_org_veil_mobile_VeilVpnService_nativeStop
-func Java_org_veil_mobile_VeilVpnService_nativeStop(_ *C.JNIEnv, _ C.jobject, handle C.jlong) {
+func Java_org_veil_mobile_VeilVpnService_nativeStop(env *C.JNIEnv, _ C.jobject, handle C.jlong) {
 	if handle == 0 {
 		return
 	}
