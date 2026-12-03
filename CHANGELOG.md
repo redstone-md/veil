@@ -16,6 +16,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+## [0.1.2] – 2026-12-03
+
 ### Fixed
 
 - Desktop bundles now carry the release tag's version. v0.1.1 shipped
@@ -463,7 +465,8 @@ Release-pipeline iterations on top of alpha.1.
 
 ---
 
-[Unreleased]: https://github.com/redstone-md/veil/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/redstone-md/veil/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/redstone-md/veil/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/redstone-md/veil/compare/core/v0.1.0...v0.1.1
 [core/v0.1.0]: https://github.com/redstone-md/veil/compare/v0.1.0-alpha.6...core/v0.1.0
 [0.1.0-alpha.2 – 0.1.0-alpha.6]: https://github.com/redstone-md/veil/compare/v0.1.0-alpha.1...v0.1.0-alpha.6
