@@ -15,6 +15,7 @@ require (
 	github.com/urfave/cli/v3 v3.8.0
 	github.com/xjasonlyu/tun2socks/v2 v2.6.0
 	github.com/yosida95/uritemplate/v3 v3.0.2
+	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb
 	golang.org/x/crypto v0.57.0
 	golang.org/x/net v0.60.0
 	golang.org/x/sys v0.50.0
