@@ -230,9 +230,10 @@ a name outside `direct_domains` always goes through the tunnel. An
 unknown preset or a malformed network stops the client at startup.
 
 The block is local to your machine: `veil://` links never carry it, and
-connecting with `--link` runs without one. Today it applies to the SOCKS5
-proxy's TCP connections; UDP and the TUN modes of the apps still send
-everything through the tunnel.
+connecting with `--link` runs without one. It applies to the SOCKS5
+proxy's TCP connections and UDP datagrams alike: one UDP association can
+reach some destinations directly and the rest through the tunnel. The TUN
+modes of the apps still send everything through the tunnel.
 
 ---
 

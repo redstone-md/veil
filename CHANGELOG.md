@@ -33,9 +33,11 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   server at startup; the list is empty by default.
 - `client.yaml` takes a `routing` block with `direct_domains` and
   `direct_cidrs` (presets such as `preset:ru` included). The SOCKS5
-  proxy dials matching CONNECT targets itself, from the user's own
-  address, instead of sending them through the tunnel; everything else
-  goes through the tunnel as before. `veil://` links never carry the
+  proxy dials matching CONNECT targets and UDP ASSOCIATE destinations
+  itself, from the user's own address, instead of sending them through
+  the tunnel; everything else goes through the tunnel as before. Each
+  UDP destination is routed on its own, so one association can mix
+  direct and tunnelled traffic. `veil://` links never carry the
   block, and a bad rule stops the client at startup. See
   [docs/INSTALL.md](docs/INSTALL.md#3e-send-some-sites-around-the-tunnel-optional).
 
@@ -68,6 +70,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   ("The job was not acquired by Runner", mostly macOS arm64) are
   rerun automatically, at most twice. Before, they stayed red, and a
   release could ship without one platform's desktop assets.
+- A SOCKS5 UDP association now ends as soon as its control connection
+  closes or the client stops, instead of up to 90 seconds later, and a
+  flow to one destination closes after 90 seconds without traffic, as
+  documented. Before, flows stayed open for the whole association.
 
 ## [0.1.2] – 2026-12-03
 

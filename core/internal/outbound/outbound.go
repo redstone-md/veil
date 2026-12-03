@@ -24,7 +24,8 @@ import (
 )
 
 // DialFunc opens a connection outside the tunnel. It has the shape of
-// net.Dialer.DialContext.
+// net.Dialer.DialContext; for "udp" it returns a connected socket on
+// which each Read and Write is one datagram.
 type DialFunc func(ctx context.Context, network, address string) (net.Conn, error)
 
 // Decision is where one flow goes.

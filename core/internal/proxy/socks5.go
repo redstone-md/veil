@@ -43,8 +43,8 @@ const (
 	socks5RepCmdNotSupp     = 0x07
 )
 
-// udpFlowIdleTimeout closes a per-(client,dst) Datagram stream after
-// this long without traffic. Discord voice keeps RTP flowing every
+// udpFlowIdleTimeout closes a per-(client,dst) UDP flow after this
+// long without traffic. Discord voice keeps RTP flowing every
 // ~20 ms, so an idle flow really is dead.
 const udpFlowIdleTimeout = 90 * time.Second
 
@@ -96,9 +96,9 @@ func (s *SOCKS5Server) SetByteCounter(c ByteCounter) {
 	s.counter = c
 }
 
-// SetRouter installs the router that sends some CONNECT targets
-// around the tunnel. Without one every target rides the session.
-// Call before ListenAndServe.
+// SetRouter installs the router that sends some CONNECT targets and
+// UDP destinations around the tunnel. Without one every target rides
+// the session. Call before ListenAndServe.
 func (s *SOCKS5Server) SetRouter(r *outbound.Router) {
 	s.router = r
 }
@@ -203,10 +203,10 @@ func (s *SOCKS5Server) connectDirect(ctx context.Context, c net.Conn, target fra
 
 // handleUDPAssociate services a SOCKS5 UDP ASSOCIATE (cmd 0x03)
 // request. Binds an ephemeral UDP relay socket on 127.0.0.1, replies
-// with its address, and tunnels every received datagram through the
-// Veil session as a Datagram stream (one stream per unique target
-// addr). The TCP control connection MUST stay open; when it closes
-// we tear the UDP relay and all flow streams down.
+// with its address, and forwards every received datagram on a flow per
+// destination: a Datagram stream of the Veil session, or a UDP socket
+// dialed direct when the router says so. The association lasts as long
+// as the TCP control connection (RFC 1928 §6) or the proxy.
 func (s *SOCKS5Server) handleUDPAssociate(ctx context.Context, c net.Conn) {
 	relay, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
 	if err != nil {
@@ -222,17 +222,15 @@ func (s *SOCKS5Server) handleUDPAssociate(ctx context.Context, c net.Conn) {
 	}
 	s.logger.Info("socks5 udp relay", "bound", bound.String())
 
-	sess := s.sess.Load()
-	if sess == nil {
-		return
-	}
-	flows := newUDPFlowMux(ctx, sess, relay, s.counter, s.logger)
+	flows := newUDPFlowMux(ctx, s.sess.Load, s.router, relay, s.counter, s.logger)
 	defer flows.close()
 
-	// Tear UDP down when TCP control conn closes. RFC 1928 §6.
-	tcpDone := make(chan struct{})
+	// The control connection ending, or the proxy stopping, closes the
+	// relay; that ends the read loop below and every flow with it.
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
 	go func() {
-		defer close(tcpDone)
+		defer relay.Close()
 		buf := make([]byte, 1)
 		for {
 			if _, err := c.Read(buf); err != nil {
@@ -245,19 +243,8 @@ func (s *SOCKS5Server) handleUDPAssociate(ctx context.Context, c net.Conn) {
 	// the actual destination addr+port + payload.
 	buf := make([]byte, 64*1024)
 	for {
-		_ = relay.SetReadDeadline(time.Now().Add(udpFlowIdleTimeout))
 		n, src, err := relay.ReadFromUDP(buf)
 		if err != nil {
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
-				select {
-				case <-tcpDone:
-					return
-				case <-ctx.Done():
-					return
-				default:
-					continue
-				}
-			}
 			return
 		}
 		dst, payload, perr := decodeSocksUDPPacket(buf[:n])
@@ -266,13 +253,6 @@ func (s *SOCKS5Server) handleUDPAssociate(ctx context.Context, c net.Conn) {
 			continue
 		}
 		flows.send(src, dst, payload)
-		select {
-		case <-tcpDone:
-			return
-		case <-ctx.Done():
-			return
-		default:
-		}
 	}
 }
 

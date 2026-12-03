@@ -80,9 +80,14 @@ func assertRefusedFast(t *testing.T, socks, target string) {
 	}
 }
 
-// socksUDPSend sends one datagram to target through a SOCKS5 UDP
-// ASSOCIATE that stays open until the test ends.
-func socksUDPSend(t *testing.T, socks, target string, payload []byte) {
+// socksUDP is one SOCKS5 UDP ASSOCIATE: a socket wired to the relay
+// the proxy bound for it. The association lives until the test ends.
+type socksUDP struct {
+	relay *net.UDPConn
+}
+
+// associateUDP opens a SOCKS5 UDP ASSOCIATE on socks.
+func associateUDP(t *testing.T, socks string) *socksUDP {
 	t.Helper()
 	ctrl, err := net.DialTimeout("tcp", socks, 3*time.Second)
 	if err != nil {
@@ -97,15 +102,53 @@ func socksUDPSend(t *testing.T, socks, target string, payload []byte) {
 	if _, err := io.ReadFull(ctrl, resp[:]); err != nil || resp[3] != 0 || resp[5] != 1 {
 		t.Fatalf("udp associate failed: %v %v", err, resp)
 	}
+	_ = ctrl.SetDeadline(time.Time{})
 	relay := &net.UDPAddr{IP: net.IP(resp[6:10]), Port: int(resp[10])<<8 | int(resp[11])}
-	host, ps, _ := net.SplitHostPort(target)
-	port, _ := strconv.Atoi(ps)
 	u, err := net.DialUDP("udp", nil, relay)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer u.Close()
-	if _, err := u.Write(append(appendSocksAddr([]byte{0, 0, 0}, host, port), payload...)); err != nil {
+	t.Cleanup(func() { _ = u.Close() })
+	return &socksUDP{relay: u}
+}
+
+// header is the SOCKS5 UDP request header addressing target.
+func (a *socksUDP) header(target string) []byte {
+	host, ps, _ := net.SplitHostPort(target)
+	port, _ := strconv.Atoi(ps)
+	return appendSocksAddr([]byte{0, 0, 0}, host, port)
+}
+
+// send sends one datagram to target.
+func (a *socksUDP) send(target string, payload []byte) error {
+	_, err := a.relay.Write(append(a.header(target), payload...))
+	return err
+}
+
+// echo sends payload to target and waits for the same payload to come
+// back, framed as coming from target.
+func (a *socksUDP) echo(target string, payload []byte) error {
+	if err := a.send(target, payload); err != nil {
+		return err
+	}
+	want := append(a.header(target), payload...)
+	buf := make([]byte, 64*1024)
+	_ = a.relay.SetReadDeadline(time.Now().Add(3 * time.Second))
+	n, err := a.relay.Read(buf)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(buf[:n], want) {
+		return fmt.Errorf("got %d bytes back, want %d", n, len(want))
+	}
+	return nil
+}
+
+// socksUDPSend sends one datagram to target through a SOCKS5 UDP
+// ASSOCIATE that stays open until the test ends.
+func socksUDPSend(t *testing.T, socks, target string, payload []byte) {
+	t.Helper()
+	if err := associateUDP(t, socks).send(target, payload); err != nil {
 		t.Fatal(err)
 	}
 }
