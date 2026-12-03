@@ -130,8 +130,15 @@ jobs:
           CGO_ENABLED: 1
         run: |
           mkdir -p ../sdks/veil-rs
+          # macOS: the app loads libveil from Contents/Frameworks through
+          # the @rpath Tauri adds (see tauri.macos.conf.json); without
+          # this install name dyld looks for a bare "libveil.dylib".
+          extld=""
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            extld="-extldflags=-Wl,-install_name,@rpath/libveil.dylib"
+          fi
           go build -trimpath -buildvcs=false -buildmode=c-shared \
-            -ldflags "-s -w \
+            -ldflags "-s -w $extld \
               -X github.com/redstone-md/veil/core/internal/buildinfo.Version=${{ steps.meta.outputs.version }} \
               -X github.com/redstone-md/veil/core/internal/buildinfo.Commit=${{ steps.meta.outputs.commit }} \
               -X github.com/redstone-md/veil/core/internal/buildinfo.Date=${{ steps.meta.outputs.date }}" \

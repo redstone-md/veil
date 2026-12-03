@@ -31,6 +31,9 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   round trip fit inside one tick of Go's coarse Windows monotonic clock,
   read as 0 and was discarded. The client showed no latency, and bridges
   could not rank such upstreams by RTT.
+- macOS desktop builds ship `libveil.dylib` in `Contents/Frameworks`. The
+  v0.1.1 app referenced a bare `libveil.dylib` that was not in the bundle,
+  so it could not start on a machine without that library installed.
 - Each tag builds the desktop client once: the superseded
   `desktop-client.yml` workflow, which uploaded stale-version bundles
   next to the real ones, is gone.
