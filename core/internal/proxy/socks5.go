@@ -187,6 +187,13 @@ func (s *SOCKS5Server) connectDirect(ctx context.Context, c net.Conn, target fra
 		return
 	}
 	defer up.Close()
+	// Tunnel flows die with the session; a direct flow has no session,
+	// so end it when the proxy stops.
+	stop := context.AfterFunc(ctx, func() {
+		_ = c.Close()
+		_ = up.Close()
+	})
+	defer stop()
 	s.logger.Debug("socks5 direct", "target", target.String(), "rule", rule)
 	if err := writeSocksReply(c, socks5RepSuccess); err != nil {
 		return
