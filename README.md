@@ -6,7 +6,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-5b4bdb.svg" alt="License: Apache 2.0"></a>
   <a href="docs/ROADMAP.md"><img src="https://img.shields.io/badge/status-alpha-orange.svg" alt="Status: alpha"></a>
   <a href="docs/AUDIT_PREP.md"><img src="https://img.shields.io/badge/external_audit-pending-yellow.svg" alt="External audit: pending"></a>
-  <img src="https://img.shields.io/badge/Go-1.25-00ADD8.svg?logo=go&logoColor=white" alt="Go 1.25">
+  <img src="https://img.shields.io/badge/Go-1.26-00ADD8.svg?logo=go&logoColor=white" alt="Go 1.26">
   <img src="https://img.shields.io/badge/clients-Windows_·_macOS_·_Linux_·_Android_·_iOS-30363d.svg" alt="Platforms">
 </p>
 
@@ -164,7 +164,7 @@ directly via the Rust / Python / Swift SDK bindings.
 
 ### Prerequisites
 
-- Go 1.25 or newer (with the default `GOTOOLCHAIN=auto`, an older Go
+- Go 1.26 or newer (with the default `GOTOOLCHAIN=auto`, an older Go
   fetches the right toolchain automatically)
 - Git
 
