@@ -11,3 +11,5 @@ EXPORTS
     veil_ne_start
     veil_ne_ingest_packet
     veil_desktop_start_with_wintun
+    veil_route_networks
+    veil_route_complement
