@@ -31,11 +31,12 @@ users do not need to read this document.
 ## Cut a release
 
 1. **Move `[Unreleased]` to the new version**:
-   - Edit `CHANGELOG.md`, rename `## [Unreleased]` to
-     `## [vX.Y.Z] – YYYY-MM-DD`, and start a fresh empty
-     `[Unreleased]` section above it.
-   - Add a comparison link at the bottom of the file:
-     `[vX.Y.Z]: https://github.com/redstone-md/veil/releases/tag/vX.Y.Z`.
+   - Edit `CHANGELOG.md`: add `## [X.Y.Z] – YYYY-MM-DD` right under
+     `## [Unreleased]`, so the unreleased entries now sit under the
+     new version and `[Unreleased]` is empty.
+   - At the bottom of the file, point `[Unreleased]` at
+     `compare/vX.Y.Z...HEAD` and add
+     `[X.Y.Z]: https://github.com/redstone-md/veil/compare/vPREV...vX.Y.Z`.
    - Commit on `main`:
 
      ```bash
@@ -53,8 +54,8 @@ users do not need to read this document.
    git push origin vX.Y.Z
    ```
 
-3. **Watch the run**: open the Actions tab and follow the
-   `Release` workflow. It will:
+3. **Watch the runs**: the tag starts three workflows, `Release`,
+   `Desktop client` and `Installer`. `Release` will:
    - Build `veil` for `linux/amd64`, `linux/arm64`,
      `darwin/amd64`, `darwin/arm64`, `windows/amd64`.
    - Build `libveil.{so,dylib,dll}` on the matching native runners.
@@ -62,12 +63,27 @@ users do not need to read this document.
    - Sign every artefact with cosign keyless (the workflow's
      GitHub OIDC identity is the signer).
    - Generate per-binary SBOM via syft.
-   - Upload everything to a draft GitHub Release.
+   - Create the GitHub Release and upload everything to it. The
+     release is published straight away, not as a draft.
+
+   `Desktop client` and `Installer` add the desktop and installer
+   bundles (`Veil_X.Y.Z_*`, `Veil.Installer_X.Y.Z_*`), the updater
+   `.sig` files and `latest.json` to the same release.
+
+   If GitHub has no runner for a job (macOS arm64 is the usual
+   one), it cancels the job after about 15 minutes with "The job
+   was not acquired by Runner". `rerun-unacquired.yml` reruns such
+   runs automatically, at most twice. Rerun by hand if it is
+   still red after that.
 
 4. **Verify the artefacts**: the Release page should now contain
    five `veil-*` binaries, three `libveil-*` shared libraries,
    one `veil.h`, one `checksums.txt`, the matching `*.sigstore`
-   bundles, and the `*.sbom.json` SBOMs.
+   bundles, and the `*.sbom.json` SBOMs. It should also hold the
+   desktop client for Windows (msi, setup.exe), Linux (AppImage,
+   deb) and macOS (dmg, `Veil.app.tar.gz`), the installer bundles,
+   and a `latest.json` that lists `windows-x86_64`, `linux-x86_64`
+   and `darwin-aarch64` at version X.Y.Z.
 
 5. **Spot-check the signature** locally:
 
@@ -96,8 +112,6 @@ users do not need to read this document.
    "Operator-facing changes" sections so non-developers can read
    them.
 
-8. **Publish**: flip the GitHub Release from "Draft" to
-   "Published".
 
 ## Rollback
 
