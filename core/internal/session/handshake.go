@@ -37,6 +37,9 @@ type Established struct {
 	// it provided. For a responder this is the freshly-learned
 	// initiator key.
 	PeerStatic []byte
+	// DenyPolicy is, for an initiator, the targets the responder
+	// advertised it refuses to dial. Empty for a responder.
+	DenyPolicy DenyPolicy
 }
 
 // HandshakeAsInitiator performs the Noise XK initiator role over
@@ -57,6 +60,21 @@ func HandshakeAsInitiator(conn transport.Conn, local crypto.Keypair, remoteStati
 // conn and returns the established CipherStates plus the learned
 // peer static key.
 func HandshakeAsResponder(conn transport.Conn, local crypto.Keypair) (*Established, error) {
+	return HandshakeAsResponderWith(conn, local, ResponderOptions{})
+}
+
+// ResponderOptions is what a responder advertises beyond its ciphers.
+type ResponderOptions struct {
+	// Deny is the policy sent to the initiator in msg2. It must pass
+	// DenyPolicy.Check.
+	Deny DenyPolicy
+}
+
+// HandshakeAsResponderWith is HandshakeAsResponder advertising opts.
+func HandshakeAsResponderWith(conn transport.Conn, local crypto.Keypair, opts ResponderOptions) (*Established, error) {
+	if err := opts.Deny.Check(); err != nil {
+		return nil, err
+	}
 	hs, err := crypto.NewHandshake(crypto.HandshakeConfig{
 		Role:        crypto.RoleResponder,
 		LocalStatic: local,
@@ -64,7 +82,7 @@ func HandshakeAsResponder(conn transport.Conn, local crypto.Keypair) (*Establish
 	if err != nil {
 		return nil, err
 	}
-	return runResponder(conn, hs)
+	return runResponder(conn, hs, opts)
 }
 
 func runInitiator(conn transport.Conn, hs *noise.HandshakeState, remoteStatic []byte) (*Established, error) {
@@ -92,9 +110,14 @@ func runInitiator(conn transport.Conn, hs *noise.HandshakeState, remoteStatic []
 	// Pick the transport cipher from the responder's (authenticated,
 	// encrypted) offer. A responder that predates negotiation sends
 	// an empty payload, which parses as "no capabilities".
+	flags := parseCaps(offer)
+	var deny DenyPolicy
+	if flags&capDenyPolicy != 0 {
+		deny = parseDenyPolicy(offer[2:])
+	}
 	cipher := crypto.CipherChaChaPoly
 	var selection []byte
-	if parseCaps(offer)&capAESGCM != 0 && crypto.HasAESGCMHardware() {
+	if flags&capAESGCM != 0 && crypto.HasAESGCMHardware() {
 		cipher = crypto.CipherAES256GCM
 		selection = encodeCaps(capAESGCM)
 	}
@@ -116,10 +139,11 @@ func runInitiator(conn transport.Conn, hs *noise.HandshakeState, remoteStatic []
 		Recv:       recvCS,
 		Cipher:     cipher,
 		PeerStatic: remoteStatic,
+		DenyPolicy: deny,
 	}, nil
 }
 
-func runResponder(conn transport.Conn, hs *noise.HandshakeState) (*Established, error) {
+func runResponder(conn transport.Conn, hs *noise.HandshakeState, opts ResponderOptions) (*Established, error) {
 	// -> e
 	in, err := readFramed(conn)
 	if err != nil {
@@ -136,7 +160,7 @@ func runResponder(conn transport.Conn, hs *noise.HandshakeState) (*Established, 
 	if crypto.HasAESGCMHardware() {
 		offer |= capAESGCM
 	}
-	msg, _, _, err := hs.WriteMessage(nil, withPadding(encodeCaps(offer), padMsg2Min, padMsg2Max))
+	msg, _, _, err := hs.WriteMessage(nil, withPadding(encodeOffer(offer, opts.Deny), padMsg2Min, padMsg2Max))
 	if err != nil {
 		return nil, fmt.Errorf("xk msg2 write: %w", err)
 	}
@@ -187,6 +211,9 @@ const (
 	// AES-GCM"; in msg3 (initiator → responder) "switch the transport
 	// phase to AES-256-GCM".
 	capAESGCM uint8 = 1 << 0
+	// capDenyPolicy, msg2 only: a deny-policy section (see
+	// appendDenyPolicy) follows the flags, before the padding.
+	capDenyPolicy uint8 = 1 << 1
 )
 
 // Handshake padding (docs/PROTOCOL.md §3.7). Without it the three
@@ -223,6 +250,15 @@ func encodeCaps(flags uint8) []byte {
 		return nil
 	}
 	return []byte{capsVersion, flags}
+}
+
+// encodeOffer is the msg2 caps payload: the flags, then the deny
+// policy section when there is a policy.
+func encodeOffer(flags uint8, deny DenyPolicy) []byte {
+	if deny.Empty() {
+		return encodeCaps(flags)
+	}
+	return appendDenyPolicy([]byte{capsVersion, flags | capDenyPolicy}, deny)
 }
 
 func parseCaps(b []byte) uint8 {
