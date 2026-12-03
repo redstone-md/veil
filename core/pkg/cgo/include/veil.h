@@ -203,7 +203,12 @@ char*       veil_route_complement(const char* entries, int family);
  *
  *   veil_ne_start         — start the session and register a callback
  *                           libveil calls when it has a packet to
- *                           deliver to the OS.
+ *                           deliver to the OS. Flows the direct
+ *                           rules match (veil_add_direct_rules, or
+ *                           required by the server) are routed by IP,
+ *                           TLS SNI or HTTP Host and dialed from a
+ *                           plain socket of the provider process,
+ *                           which iOS keeps out of the tunnel.
  *   veil_ne_ingest_packet — push one IP packet from the OS into the
  *                           libveil tun2socks pipe.
  *   veil_ne_emit_callback — function-pointer signature libveil invokes
