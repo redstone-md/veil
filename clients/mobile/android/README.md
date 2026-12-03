@@ -52,13 +52,30 @@ place. The Kotlin `nativeStart` calls into
 forwards to `veil_create` + `veil_mobile_start_with_tun` — taking
 ownership of the TUN fd handed in by `VpnService.Builder.establish()`.
 
-The TUN ↔ SOCKS5 forwarder runs through
+The TUN forwarder runs through
 [`xjasonlyu/tun2socks/v2/engine`](https://github.com/xjasonlyu/tun2socks)
 inside `core/internal/mobile/tun_pipe.go`. The engine takes the TUN
-fd `VpnService.Builder.establish()` returns and dials TCP / UDP
-flows through the per-session SOCKS5 listener (`127.0.0.1:1080` by
-default). UDP timeout, MTU and the engine log level are at their
-sensible defaults; see `tun_pipe.go` for the knobs.
+fd `VpnService.Builder.establish()` returns and opens each TCP / UDP
+flow on the live session. UDP timeout, MTU and the engine log level
+are at their sensible defaults; see `tun_pipe.go` for the knobs.
+
+## Russian sites bypass the VPN
+
+The setting of that name (on by default) reaches `nativeStart` as
+`ruDirect`, which adds `preset:ru` to the core's direct rules. The
+core's router then decides each TUN flow: Russian networks go direct
+at once, and other TCP flows go direct when their TLS SNI or HTTP Host
+names a Russian domain. No OS routes are installed, so the TUN keeps
+`0.0.0.0/0` and `::/0` on every Android version and the VPN's DNS
+servers stay inside the tunnel.
+
+A direct flow dials a socket Go creates and hands to
+`VpnService.protect(fd)` on the service through JNI before it
+connects, so it leaves through the physical network. If protect
+refuses, the flow takes the tunnel, where a server deny policy still
+applies. A server that requires Russian sites direct (`direct_required`
+in the metrics) gets them direct whatever the setting says, and the
+app shows the setting on and locked.
 
 Constraints: tun2socks's engine package keeps process-wide
 singleton state, so only one Veil tunnel runs in an Android

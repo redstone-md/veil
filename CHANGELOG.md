@@ -18,6 +18,13 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ### Added
 
+- Android: a "Russian sites bypass the VPN" setting, on by default, sends
+  `preset:ru` to the core, which routes the TUN flows of Russian networks,
+  and of Russian names in TLS SNI or HTTP Host, around the tunnel. Direct
+  sockets are handed to `VpnService.protect` before they connect; one the
+  VPN refuses to protect takes the tunnel. No OS routes are added, so it
+  works the same below Android 13. The setting is locked on while the server
+  requires Russian sites direct.
 - The mobile client builds: `clients/mobile` now carries the Android Gradle
   project and the iOS Xcode project (app plus Packet Tunnel extension), and
   the `Mobile` workflow compiles libveil from core for both platforms, builds

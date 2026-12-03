@@ -82,7 +82,7 @@ shape of `@veil/node`:
 ```js
 import * as veil from "./src/veil";
 
-await veil.start(configText);
+await veil.start(configText, { ruDirect: true }); // Russian sites bypass the VPN
 const off = veil.onEvent((e) => { ... });
 const m = JSON.parse(await veil.metricsJson());
 await veil.stop();
@@ -120,8 +120,9 @@ platform-side tunnel paths are wired end-to-end:
 
   * Android (FDPipe) wires `xjasonlyu/tun2socks/v2/engine` against
     the TUN fd `VpnService.Builder.establish()` returns. The engine
-    builds an internal gVisor netstack pinned to that fd and dials
-    each TCP / UDP flow through the per-session SOCKS5 listener.
+    builds an internal gVisor netstack pinned to that fd and opens
+    each TCP / UDP flow on the live session, or direct when the core's
+    router matches it (see [`android/README.md`](android/README.md)).
 
   * iOS (CallbackPipe) builds its own gVisor netstack via
     `xjasonlyu/tun2socks/v2/core.CreateStack` with a

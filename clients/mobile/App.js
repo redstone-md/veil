@@ -113,6 +113,7 @@ function Root() {
             rtt_ms: m.rtt_ms || 0,
             streams: typeof m.streams === "number" ? m.streams : null,
             reconnects: m.reconnects || 0,
+            directRequired: !!m.direct_required,
           });
         })
         .catch(() => {});
@@ -173,7 +174,7 @@ function ConnectScreen() {
     if (!cfg) return;
     st.setStatus("connecting");
     st.resetCounters();
-    try { await veil.start(cfg); }
+    try { await veil.start(cfg, { ruDirect: !!settings.ruDirect }); }
     catch (e) { st.setStatus("error"); st.applyEvent({ message: String(e) }); }
   };
 
@@ -307,6 +308,7 @@ function SettingsScreen() {
       <Text style={styles.sub}>Preferences sync to local storage only — Veil never phones home.</Text>
 
       <View style={styles.settingsGroup}>
+        <RuDirectRow />
         <SettingRow
           label="Auto-connect" sub="On launch and untrusted Wi-Fi"
           right={<Switch value={!!settings.autoConnect} onValueChange={(v) => patchSettings({ autoConnect: v })}
@@ -345,6 +347,23 @@ function SettingsScreen() {
 
       <Text style={styles.foot}>Veil · Alpha · No external audit yet</Text>
     </ScrollView>
+  );
+}
+
+// The "Russian sites bypass the VPN" toggle, read at connect. A server
+// that denies Russian sites gets them sent direct whatever it says, so
+// while connected to one it shows on and locked.
+function RuDirectRow() {
+  const ruDirect = useStore((s) => !!s.settings.ruDirect);
+  const directRequired = useStore((s) => s.status === "connected" && !!s.session?.directRequired);
+  return (
+    <SettingRow
+      label="Russian sites bypass the VPN"
+      sub={directRequired ? "Required by this server" : "Takes effect on the next connect"}
+      right={<Switch value={ruDirect || directRequired} disabled={directRequired}
+                     onValueChange={(v) => patchSettings({ ruDirect: v })}
+                     trackColor={{ false: T.border, true: T.accent }} thumbColor="#fff" />}
+    />
   );
 }
 

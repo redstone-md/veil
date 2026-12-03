@@ -34,12 +34,14 @@ export const EVENT_TYPES = {
 
 /**
  * Start a Veil session with the supplied JSON or YAML config text.
- * Returns a Promise that resolves once the native side has accepted
- * the request; runtime state surfaces through onEvent().
+ * With ruDirect, the core sends Russian sites (preset:ru, by domain and
+ * network) around the tunnel. Returns a Promise that resolves once the
+ * native side has accepted the request; runtime state surfaces through
+ * onEvent().
  */
-export async function start(configText) {
+export async function start(configText, { ruDirect = false } = {}) {
   if (!VeilBridge) throw new Error("Veil native bridge not available");
-  return VeilBridge.start(configText);
+  return VeilBridge.start(configText, { ruDirect });
 }
 
 export async function stop() {

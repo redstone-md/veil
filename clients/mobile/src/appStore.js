@@ -41,7 +41,7 @@ export const useStore = create((set, get) => ({
   setPasteLink: (v) => set({ pasteLink: v }),
 
   // settings (mirrors AsyncStorage)
-  settings: { mimicry: "browse", decoy: false, notifications: true, autoConnect: false },
+  settings: nativeStore.DEFAULT_SETTINGS,
 
   // event handler — called by native bridge listener
   applyEvent(e) {
@@ -62,8 +62,10 @@ export const useStore = create((set, get) => ({
   setUptime: (uptime) => set({ uptime }),
 
   // Live session detail polled from libveil's metrics JSON:
-  // { cipher, rtt_ms, streams, reconnects }. null until the first poll
-  // (and with libveil builds that predate these fields).
+  // { cipher, rtt_ms, streams, reconnects, directRequired }. null until
+  // the first poll (and with libveil builds that predate these fields).
+  // directRequired: the server denies Russian sites, so the core sends
+  // them direct whatever settings.ruDirect says.
   session: null,
   setSession: (session) => set({ session }),
 }));
@@ -93,7 +95,7 @@ export async function bootPersistedState() {
   useStore.setState({
     profiles,
     activeId,
-    settings: settings || useStore.getState().settings,
+    settings,
     editor: profiles.find((p) => p.id === activeId)?.config || "",
   });
 }
