@@ -5,9 +5,6 @@
     "version": "0.0.1",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "splash": {
-      "backgroundColor": "#0d1117"
-    },
     "ios": {
       "bundleIdentifier": "org.veil.mobile",
       "supportsTablet": true,
@@ -25,6 +22,9 @@
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.POST_NOTIFICATIONS"
       ]
-    }
+    },
+    "plugins": [
+      "expo-status-bar"
+    ]
   }
 }
