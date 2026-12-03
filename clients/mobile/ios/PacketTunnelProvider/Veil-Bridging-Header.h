@@ -4,16 +4,11 @@
 // PacketTunnelProvider extension can call into it without an
 // extra clang module map.
 //
-// libveil ships as `libveil.dylib` inside the extension bundle.
-// The Xcode target needs:
-//
-//   * SWIFT_OBJC_BRIDGING_HEADER set to this file
-//   * libveil.dylib added to "Link Binary With Libraries"
-//   * libveil.dylib copied into Frameworks/ via a "Copy Files"
-//     build phase with destination = Frameworks
-//   * a Run Script phase that strips arch slices not in
-//     `<active arch>` from the dylib so App Store validation does
-//     not trip on the simulator slice.
+// libveil is linked statically into the extension from
+// ios/libveil/Libveil.xcframework (built by
+// scripts/build-libveil-ios.sh). The PacketTunnel target sets
+// SWIFT_OBJC_BRIDGING_HEADER to this file and adds
+// core/pkg/cgo/include to HEADER_SEARCH_PATHS so "veil.h" resolves.
 
 #ifndef Veil_Bridging_Header_h
 #define Veil_Bridging_Header_h

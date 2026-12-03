@@ -43,7 +43,7 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
             promise.resolve(null)
             return
         }
-        val activity = currentActivity
+        val activity = ctx.currentActivity
         if (activity == null) {
             promise.reject("no_activity", "VeilBridge.start needs a foreground activity")
             return
@@ -104,7 +104,7 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
 
     // --- ActivityEventListener ---
 
-    override fun onActivityResult(activity: Activity?, requestCode: Int, resultCode: Int, data: Intent?) {
+    override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode != REQ_VPN_PREPARE) return
         val pending = pendingStart ?: return
         pendingStart = null
@@ -117,7 +117,7 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
         }
     }
 
-    override fun onNewIntent(intent: Intent?) { /* unused */ }
+    override fun onNewIntent(intent: Intent) { /* unused */ }
 
     private data class PendingStart(val configText: String, val promise: Promise)
 }

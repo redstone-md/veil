@@ -18,6 +18,11 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ### Added
 
+- The mobile client builds: `clients/mobile` now carries the Android Gradle
+  project and the iOS Xcode project (app plus Packet Tunnel extension), and
+  the `Mobile` workflow compiles libveil from core for both platforms, builds
+  a debug APK (uploaded as an artifact) and an unsigned iOS app on every
+  change to the app or core. The app moves to Expo SDK 58.
 - `preset:ru` now also works in network lists: it expands to the IPv4 and
   IPv6 networks RIPE NCC has allocated or assigned to Russia (about 8,700
   and 2,200 aggregated CIDRs). A bridge with `direct_cidrs: [preset:ru]`

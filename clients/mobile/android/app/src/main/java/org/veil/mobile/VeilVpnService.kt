@@ -69,9 +69,9 @@ class VeilVpnService : VpnService() {
 
         init {
             // libveil ships next to the APK as `libveil.so` per ABI
-            // (arm64-v8a, armeabi-v7a, x86_64). gradle config in
-            // android/app/build.gradle copies the produced binaries
-            // into src/main/jniLibs/<abi>/ at assemble time.
+            // (arm64-v8a, armeabi-v7a, x86_64).
+            // scripts/build-libveil-android.sh writes them into
+            // src/main/jniLibs/<abi>/, which Gradle packages.
             try {
                 System.loadLibrary("veil")
             } catch (e: UnsatisfiedLinkError) {
@@ -114,7 +114,7 @@ class VeilVpnService : VpnService() {
         // looping the new TUN through itself.
         try {
             builder.addDisallowedApplication(packageName)
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             // addDisallowedApplication is unavailable on some OEM forks
         }
         val tunPfd = builder.establish()
@@ -166,7 +166,7 @@ class VeilVpnService : VpnService() {
         }
         try {
             tun?.close()
-        } catch (_: Exception) {}
+        } catch (ignored: Exception) {}
         tun = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
