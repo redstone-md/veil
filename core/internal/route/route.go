@@ -85,17 +85,29 @@ func New(domains, cidrs []string) (*Rules, error) {
 	if err != nil {
 		return nil, err
 	}
-	cidrs, err = expand(cidrs, func(p Preset) []string { return p.CIDRs })
-	if err != nil {
-		return nil, err
-	}
 	for _, d := range domains {
 		d = strings.Trim(strings.ToLower(strings.TrimSpace(d)), ".")
 		if d != "" {
 			r.suffixes[d] = struct{}{}
 		}
 	}
-	for _, c := range cidrs {
+	prefixes, err := parseNetworks(cidrs)
+	if err != nil {
+		return nil, err
+	}
+	r.prefixes = disjoint(prefixes)
+	return r, nil
+}
+
+// parseNetworks turns network entries ("10.0.0.0/8", a bare IP, or
+// "preset:ru") into masked prefixes, skipping blank entries.
+func parseNetworks(entries []string) ([]netip.Prefix, error) {
+	entries, err := expand(entries, func(p Preset) []string { return p.CIDRs })
+	if err != nil {
+		return nil, err
+	}
+	var out []netip.Prefix
+	for _, c := range entries {
 		c = strings.TrimSpace(c)
 		if c == "" {
 			continue
@@ -105,17 +117,16 @@ func New(domains, cidrs []string) (*Rules, error) {
 			if err != nil {
 				return nil, fmt.Errorf("route: bad address %q: %w", c, err)
 			}
-			r.prefixes = append(r.prefixes, netip.PrefixFrom(a, a.BitLen()))
+			out = append(out, netip.PrefixFrom(a, a.BitLen()))
 			continue
 		}
 		p, err := netip.ParsePrefix(c)
 		if err != nil {
 			return nil, fmt.Errorf("route: bad CIDR %q: %w", c, err)
 		}
-		r.prefixes = append(r.prefixes, p.Masked())
+		out = append(out, p.Masked())
 	}
-	r.prefixes = disjoint(r.prefixes)
-	return r, nil
+	return out, nil
 }
 
 // disjoint sorts prefixes by address and drops those nested in a wider
