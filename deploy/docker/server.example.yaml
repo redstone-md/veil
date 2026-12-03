@@ -29,6 +29,7 @@ authorized_keys_path: "/etc/veil/authorized_keys"
 
 # Domain suffixes and networks this server refuses to dial, so
 # services that blacklist foreign IPs never see the exit's address.
-# Networks are checked on every resolved address. Empty = off.
+# Networks are checked on every resolved address. Clients learn the
+# lists in the handshake and dial these targets direct. Empty = off.
 # deny_domains: ["preset:ru"]
 # deny_cidrs: ["preset:ru"]

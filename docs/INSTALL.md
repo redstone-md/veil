@@ -279,6 +279,15 @@ rule, plus the resolved `addr` when a name was refused for where it
 points. The policy also applies to sessions a bridge tunnels to this
 server ([BRIDGES.md](BRIDGES.md)).
 
+The lists also steer clients. The server sends them, as written, in
+every handshake, and a current client dials those targets itself from
+the user's own address, whatever its own `routing` block or the
+desktop's "Russian sites bypass the VPN" switch says; the switch shows
+as on and locked while connected to such a server. The refusal above
+still covers older clients. Because the lists travel in the handshake
+they must stay under about 2.9 KB: name presets (`preset:ru`) rather
+than pasting their entries, or the server refuses to start.
+
 ### Backups
 
 Back up the entire `/var/lib/veil/` directory. It contains:

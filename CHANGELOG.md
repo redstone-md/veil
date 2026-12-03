@@ -59,6 +59,17 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   next connect. Embedders get the same through the new libveil call
   `veil_add_direct_rules` (Rust SDK: `Veil::add_direct_rules`), which adds
   rules to a profile, `veil://` link or YAML, before `veil_start`.
+- A server now tells clients its `deny_domains` and `deny_cidrs` in the
+  handshake (a new message 2 capability, PROTOCOL.md §3.7), and the client
+  always dials those targets itself, on top of its own `routing` rules, so
+  they work instead of being refused. No setting turns this off: in the
+  desktop client the "Russian sites bypass the VPN" switch shows as on and
+  locked while connected to such a server, and `veil_get_metrics` reports
+  `direct_required`. A relay bridge advertises its own lists; a tunnel
+  bridge passes the exit's through. Older clients ignore the lists and are
+  still refused by the exit. The lists must fit the handshake (about
+  2.9 KB), so a server with a longer one refuses to start and suggests
+  presets.
 
 ### Changed
 
