@@ -66,9 +66,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   domain, so a `.ru` site behind Cloudflare sees the user's own address.
   Anything unparsed takes the tunnel. UDP is routed by address. Direct
   sockets are bound (`IP_UNICAST_IF`) to the interface holding the best
-  default route outside the Wintun adapter. Tunnelled flows of protocols
-  where the server speaks first (SMTP, FTP, IMAP) start up to 300 ms
-  later while the switch is on.
+  default route outside the Wintun adapter. The standard ports of FTP,
+  SMTP, POP3 and IMAP skip the wait; other protocols where the server
+  speaks first (MySQL, for one) start up to 300 ms later while the switch
+  is on.
 
 ### Changed
 

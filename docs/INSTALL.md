@@ -240,9 +240,9 @@ a direct network opens directly at once. Any other TCP connection waits
 up to 300 ms for its first bytes, and goes direct when the TLS server
 name or HTTP `Host` they carry matches `direct_domains`; anything
 unrecognised goes through the tunnel. UDP is routed by address only. The
-core sends direct connections out through the network interface that
-held the default route before the tunnel came up, so no OS route is
-installed for them. The Android and iOS TUN modes still send everything
+core binds each direct connection to the network interface with the best
+default route outside the tunnel adapter, so no OS route is installed
+for them. The Android and iOS TUN modes still send everything
 through the tunnel.
 
 ---

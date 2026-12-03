@@ -20,21 +20,36 @@ import (
 // bytes before it is routed by address. A client that speaks first
 // sends them right after the TCP handshake, which the in-process
 // netstack completes locally, so they arrive in well under a
-// millisecond; only server-speaks-first protocols (SMTP, FTP, IMAP,
-// MySQL) wait the full timeout, once per connection. 300 ms is the
-// sniff_timeout default of sing-box, which makes the same trade.
+// millisecond; only server-speaks-first protocols off the ports
+// serverFirst knows (MySQL, SSH servers that wait) pay the full
+// timeout, once per connection. 300 ms is sing-box's default sniff
+// timeout, which makes the same trade.
 const sniffTimeout = 300 * time.Millisecond
+
+// serverFirst reports whether port is the well-known port of a
+// plaintext protocol whose client waits for the server's greeting
+// (FTP, SMTP, submission, POP3, IMAP): its first bytes will not come,
+// so waiting for them would only delay the flow. sing-box skips the
+// same ports.
+func serverFirst(port uint16) bool {
+	switch port {
+	case 21, 25, 587, 110, 143:
+		return true
+	}
+	return false
+}
 
 // TunnelFunc opens the tunnel side of a flow.
 type TunnelFunc func(ctx context.Context) (net.Conn, error)
 
 // DialTUN opens a TCP flow lifted off a TUN device, where only the
 // destination address is known. A destination in a direct network is
-// dialed direct at once. Otherwise, when the rules name domains, the
-// flow waits for the client's first bytes and goes direct when the TLS
-// SNI or HTTP Host they carry matches; anything else, including bytes
-// that never come, takes the tunnel. The direct dial always targets
-// dst: the name only decides the route.
+// dialed direct at once. Otherwise, when the rules name domains and the
+// port is not a server-speaks-first one, the flow waits for the
+// client's first bytes and goes direct when the TLS SNI or HTTP Host
+// they carry matches; anything else, including bytes that never come,
+// takes the tunnel. The direct dial always targets dst: the name only
+// decides the route.
 //
 // The returned conn holds the first bytes until the route is chosen and
 // passes them on intact; a dial that fails by then surfaces as the
@@ -44,7 +59,7 @@ func (r *Router) DialTUN(ctx context.Context, dst netip.AddrPort, tunnel TunnelF
 	if r.Route(target).Direct {
 		return r.Dial(ctx, "tcp", target)
 	}
-	if r == nil || !r.rules.HasDomains() {
+	if r == nil || !r.rules.HasDomains() || serverFirst(dst.Port()) {
 		return tunnel(ctx)
 	}
 	f := &firstBytesConn{

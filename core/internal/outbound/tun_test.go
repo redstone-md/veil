@@ -196,7 +196,7 @@ func TestTUNFlowRoutesByFirstBytes(t *testing.T) {
 func TestTUNFlowWithSilentClientTakesTheTunnelAfterTimeout(t *testing.T) {
 	r, direct := testRouter(t)
 	tunnel := newEndpoint()
-	dst := netip.MustParseAddrPort("203.0.113.5:25")
+	dst := netip.MustParseAddrPort("203.0.113.5:3306")
 	flow, err := r.DialTUN(t.Context(), dst, tunnel.tunnel(dst))
 	if err != nil {
 		t.Fatal(err)
@@ -210,6 +210,31 @@ func TestTUNFlowWithSilentClientTakesTheTunnelAfterTimeout(t *testing.T) {
 	if waited := time.Since(start); waited < sniffTimeout*9/10 {
 		t.Fatalf("routed after %v, before the sniff timeout", waited)
 	}
+	const greeting = "J\x00\x00\x00\x0a8.4.0\x00"
+	go func() { _, _ = server.Write([]byte(greeting)) }()
+	got := make([]byte, len(greeting))
+	if _, err := io.ReadFull(flow, got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != greeting {
+		t.Fatalf("greeting = %q", got)
+	}
+	direct.expectNoDial(t)
+}
+
+func TestTUNFlowToServerFirstPortSkipsTheWait(t *testing.T) {
+	r, direct := testRouter(t)
+	tunnel := newEndpoint()
+	dst := netip.MustParseAddrPort("203.0.113.5:25")
+	flow, err := r.DialTUN(t.Context(), dst, tunnel.tunnel(dst))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer flow.Close()
+
+	// SMTP clients wait for the greeting: no first bytes will come, so
+	// the address decides at once.
+	_, server := tunnel.expectDial(t, 0)
 	const greeting = "220 mail ESMTP\r\n"
 	go func() { _, _ = server.Write([]byte(greeting)) }()
 	got := make([]byte, len(greeting))
