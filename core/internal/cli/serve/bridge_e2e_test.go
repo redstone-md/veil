@@ -171,8 +171,12 @@ func socksConnect(proxy, target string) (net.Conn, error) {
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 	host, ps, _ := net.SplitHostPort(target)
 	port, _ := strconv.Atoi(ps)
-	req := []byte{5, 1, 0, 5, 1, 0, 1}
-	req = append(req, net.ParseIP(host).To4()...)
+	req := []byte{5, 1, 0, 5, 1, 0}
+	if ip := net.ParseIP(host).To4(); ip != nil {
+		req = append(append(req, 1), ip...)
+	} else {
+		req = append(append(req, 3, byte(len(host))), host...)
+	}
 	req = append(req, byte(port>>8), byte(port))
 	if _, err := c.Write(req); err != nil {
 		c.Close()

@@ -25,6 +25,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/dpi/mimicry"
 	"github.com/redstone-md/veil/core/internal/dpi/snipool"
 	"github.com/redstone-md/veil/core/internal/dpi/utlsdial"
+	"github.com/redstone-md/veil/core/internal/outbound"
 	"github.com/redstone-md/veil/core/internal/proxy"
 	"github.com/redstone-md/veil/core/internal/session"
 	"github.com/redstone-md/veil/core/internal/transport"
@@ -73,9 +74,10 @@ func (f ListenerFunc) OnEvent(e Event) { f(e) }
 
 // Client is the runnable end of the embeddable client.
 type Client struct {
-	cfg      *config.ClientConfig
-	logger   *slog.Logger
-	listener Listener
+	cfg        *config.ClientConfig
+	logger     *slog.Logger
+	listener   Listener
+	directDial outbound.DialFunc
 
 	mu      sync.Mutex
 	cancel  context.CancelFunc
@@ -169,6 +171,13 @@ func New(cfg *config.ClientConfig, logger *slog.Logger, listener Listener) *Clie
 	return &Client{cfg: cfg, logger: logger, listener: listener}
 }
 
+// SetDirectDialer replaces how flows routed around the tunnel are
+// dialed, e.g. with a socket the platform keeps out of its VPN. Call
+// before Run; nil restores a plain net.Dialer.
+func (c *Client) SetDirectDialer(dial outbound.DialFunc) {
+	c.directDial = dial
+}
+
 // Run brings the client up and blocks until ctx is cancelled or any
 // subsystem terminates.
 func (c *Client) Run(ctx context.Context) error {
@@ -206,11 +215,17 @@ func (c *Client) Run(ctx context.Context) error {
 		return c.fail("transports", err)
 	}
 
+	directRules, err := c.cfg.Routing.Rules()
+	if err != nil {
+		return c.fail("routing", err)
+	}
+
 	// Bind the SOCKS5 listener ONCE, outside the reconnect loop, so
 	// applications pointing at it never see a closed port across
 	// session reestablishments. The proxy holds an atomic.Pointer to
 	// the active session — we hot-swap it on each successful reconnect.
 	socksProxy := proxy.NewSOCKS5(nil, c.logger)
+	socksProxy.SetRouter(outbound.New(directRules, c.directDial))
 	socksProxy.SetByteCounter(func(tx, rx int64) {
 		if tx > 0 {
 			c.bytesTx.Add(tx)

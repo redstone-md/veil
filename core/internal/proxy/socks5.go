@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/frame"
+	"github.com/redstone-md/veil/core/internal/outbound"
 	"github.com/redstone-md/veil/core/internal/relay"
 	"github.com/redstone-md/veil/core/internal/session"
 )
@@ -65,6 +66,7 @@ type SOCKS5Server struct {
 	sess    atomic.Pointer[session.Session]
 	logger  *slog.Logger
 	counter ByteCounter
+	router  *outbound.Router
 }
 
 // NewSOCKS5 returns a server that maps incoming SOCKS5 CONNECTs onto
@@ -92,6 +94,13 @@ func (s *SOCKS5Server) SetSession(sess *session.Session) {
 // natural shape.
 func (s *SOCKS5Server) SetByteCounter(c ByteCounter) {
 	s.counter = c
+}
+
+// SetRouter installs the router that sends some CONNECT targets
+// around the tunnel. Without one every target rides the session.
+// Call before ListenAndServe.
+func (s *SOCKS5Server) SetRouter(r *outbound.Router) {
+	s.router = r
 }
 
 // ListenAndServe binds addr (e.g. "127.0.0.1:1080") and serves until
@@ -144,6 +153,10 @@ func (s *SOCKS5Server) handle(ctx context.Context, c net.Conn) {
 }
 
 func (s *SOCKS5Server) handleConnect(ctx context.Context, c net.Conn, target frame.Address) {
+	if d := s.router.Route(target); d.Direct {
+		s.connectDirect(ctx, c, target, d.Rule)
+		return
+	}
 	sess := s.sess.Load()
 	if sess == nil {
 		_ = writeSocksReply(c, socks5RepGeneralFailure)
@@ -160,6 +173,25 @@ func (s *SOCKS5Server) handleConnect(ctx context.Context, c net.Conn, target fra
 		return
 	}
 	pipe(st, c, s.counter)
+}
+
+// connectDirect serves a CONNECT whose target bypasses the tunnel. A
+// failed dial is reported to the SOCKS client and never retried
+// through the tunnel: that would hand the exit a flow the user wanted
+// kept off it.
+func (s *SOCKS5Server) connectDirect(ctx context.Context, c net.Conn, target frame.Address, rule string) {
+	up, err := s.router.Dial(ctx, "tcp", target)
+	if err != nil {
+		s.logger.Warn("direct dial", "err", err, "target", target.String(), "rule", rule)
+		_ = writeSocksReply(c, socks5RepConnRefused)
+		return
+	}
+	defer up.Close()
+	s.logger.Debug("socks5 direct", "target", target.String(), "rule", rule)
+	if err := writeSocksReply(c, socks5RepSuccess); err != nil {
+		return
+	}
+	spliceConns(c, up)
 }
 
 // handleUDPAssociate services a SOCKS5 UDP ASSOCIATE (cmd 0x03)
@@ -437,6 +469,33 @@ func writeSocksReply(c net.Conn, rep byte) error {
 	}
 	_, err := c.Write(reply)
 	return err
+}
+
+// spliceConns copies between two plain connections until both
+// directions finish, passing a clean EOF on as a half-close.
+func spliceConns(a, b net.Conn) {
+	done := make(chan struct{})
+	go func() {
+		copyHalf(b, a)
+		close(done)
+	}()
+	copyHalf(a, b)
+	<-done
+}
+
+// copyHalf copies src to dst, then half-closes dst when it can, or
+// closes both on an error so the opposite direction ends too.
+func copyHalf(dst, src net.Conn) {
+	if _, err := io.Copy(dst, src); err != nil {
+		_ = dst.Close()
+		_ = src.Close()
+		return
+	}
+	if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+		_ = cw.CloseWrite()
+		return
+	}
+	_ = dst.Close()
 }
 
 // pipe splices a Veil stream to the local client connection,
