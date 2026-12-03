@@ -160,6 +160,17 @@ pub struct Metrics {
     pub rate_rx_bps: i64,
 }
 
+/// Targets dialed from the user's own address instead of through the
+/// tunnel; the same entries as client.yaml's `routing` block, presets
+/// included (`"preset:ru"`).
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct DirectRules {
+    #[serde(default)]
+    pub direct_domains: Vec<String>,
+    #[serde(default)]
+    pub direct_cidrs: Vec<String>,
+}
+
 /// libveil version metadata.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Version {
@@ -199,6 +210,20 @@ impl Veil {
             handle,
             callback: Mutex::new(None),
         })
+    }
+
+    /// Add the user's own direct-routing rules before `start`. The
+    /// profile's own rules stay; share links never carry any.
+    pub fn add_direct_rules(&self, rules: &DirectRules) -> Result<(), Error> {
+        let json = serde_json::to_string(rules)?;
+        let cstr = CString::new(json).map_err(|_| Error::InvalidConfig)?;
+        // SAFETY: cstr stays alive for the duration of the call.
+        let rc = unsafe { ffi::veil_add_direct_rules(self.handle, cstr.as_ptr()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(Error::Lib(LibCode::from_raw(rc)))
+        }
     }
 
     /// Start the client. The supplied callback (if any) receives
