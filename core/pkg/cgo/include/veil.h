@@ -9,8 +9,9 @@
  * pkg/cgo/ in this repository.
  *
  * Memory ownership rules:
- *   - Strings returned by veil_get_metrics() and veil_version_string()
- *     are heap-allocated by Veil; the caller MUST free them via
+ *   - Strings returned by veil_get_metrics(), veil_version_string(),
+ *     veil_route_networks() and veil_route_complement() are
+ *     heap-allocated by Veil; the caller MUST free them via
  *     veil_free_string.
  *   - Configuration strings handed to veil_create() are copied
  *     internally; the caller may free them immediately after the
@@ -123,6 +124,44 @@ char*       veil_version_string(void);
  * Memory.
  */
 void        veil_free_string(char* s);
+
+/*
+ * Route sets.
+ *
+ * Platforms that keep direct traffic off the tunnel with OS routes ask
+ * the core which networks those are, so the network list and the
+ * arithmetic live in one place. Neither call needs a handle; both are
+ * pure and may be called before veil_create.
+ *
+ * entries — the network rules a client uses, one per line ("\n" or
+ *           "\r\n"): "preset:ru", a CIDR such as "10.0.0.0/8", or a bare
+ *           IP. Blank lines are ignored. NULL is the same as "".
+ * family  — 4 for IPv4, 6 for IPv6 (as in veil_ne_ingest_packet).
+ *
+ * veil_route_networks   — the networks of family that entries cover:
+ *                         the routes to exclude from the tunnel (iOS
+ *                         excludedRoutes, Android 13+ excludeRoute).
+ * veil_route_complement — every network of family that entries do NOT
+ *                         cover: the routes to add to a tunnel that
+ *                         cannot exclude routes (Android before 13). To
+ *                         keep more off the tunnel, such as LAN ranges,
+ *                         add their CIDRs to entries.
+ *
+ * Result: masked CIDRs with an explicit prefix length ("10.0.0.0/8",
+ * "192.0.2.7/32"), one per line separated by "\n", no trailing newline,
+ * sorted by address and merged into the fewest CIDRs. An empty set is
+ * "" (not NULL). The two results for the same entries and family tile
+ * the whole address space without overlap. For preset:ru the lists run
+ * to thousands of lines.
+ *
+ * NULL is returned on bad input (unknown preset, malformed CIDR, family
+ * other than 4 or 6). A caller that gets NULL should fail closed: send
+ * everything into the tunnel.
+ *
+ * The caller MUST free a non-NULL result with veil_free_string.
+ */
+char*       veil_route_networks(const char* entries, int family);
+char*       veil_route_complement(const char* entries, int family);
 
 /*
  * Mobile / TUN integration.

@@ -15,8 +15,9 @@
 // ABI does not drift with cgo's auto-generated declarations).
 //
 // Memory rules:
-//   - Strings returned by veil_get_metrics / veil_version_string MUST
-//     be released by the caller via veil_free_string.
+//   - Strings returned by veil_get_metrics / veil_version_string /
+//     veil_route_networks / veil_route_complement MUST be released by
+//     the caller via veil_free_string.
 //   - The opaque VeilHandle is an integer; it is safe to copy.
 //   - Event-callback pointers must remain valid for the lifetime of
 //     the started handle.
