@@ -210,6 +210,30 @@ curl --proxy socks5h://127.0.0.1:1080 https://example.com
 Configure your browser to use `socks5h://127.0.0.1:1080` as a SOCKS
 proxy and you are done.
 
+### 3e. Send some sites around the tunnel (optional)
+
+Sites that block foreign visitors, such as Russian banks and
+marketplaces, should see your own address rather than the server's. List
+them in a `routing` block of `client.yaml`, and the SOCKS5 proxy opens
+connections to them itself instead of sending them through the tunnel:
+
+```yaml
+routing:
+  direct_domains: ["preset:ru", "example.org"]   # suffixes: example.org also covers www.example.org
+  direct_cidrs: ["preset:ru", "203.0.113.0/24"]  # networks or single addresses
+```
+
+`preset:ru` stands for Russian domains and services in `direct_domains`
+and for Russian IP networks in `direct_cidrs`. A domain target is matched
+by its name only and is never resolved locally to check its address, so
+a name outside `direct_domains` always goes through the tunnel. An
+unknown preset or a malformed network stops the client at startup.
+
+The block is local to your machine: `veil://` links never carry it, and
+connecting with `--link` runs without one. Today it applies to the SOCKS5
+proxy's TCP connections; UDP and the TUN modes of the apps still send
+everything through the tunnel.
+
 ---
 
 ## 4. Operating the server

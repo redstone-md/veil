@@ -37,6 +37,13 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   zones, so `test.ru..` cannot slip past `ru`. An unknown preset or a
   malformed network stops the server at startup; both lists are empty by
   default.
+- `client.yaml` takes a `routing` block with `direct_domains` and
+  `direct_cidrs` (presets such as `preset:ru` included). The SOCKS5
+  proxy dials matching CONNECT targets itself, from the user's own
+  address, instead of sending them through the tunnel; everything else
+  goes through the tunnel as before. `veil://` links never carry the
+  block, and a bad rule stops the client at startup. See
+  [docs/INSTALL.md](docs/INSTALL.md#3e-send-some-sites-around-the-tunnel-optional).
 
 ### Changed
 
