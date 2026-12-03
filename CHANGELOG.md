@@ -24,6 +24,13 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   sends Russian IPs direct. The list is generated from RIPE NCC
   delegated-extended stats by `core/internal/route/rugen` and refreshed
   before each release; address lookups binary-search it.
+- Servers can refuse destinations by domain: `deny_domains` (top level of
+  the server config, `preset:ru` supported) lists suffixes the server never
+  dials, so services that blacklist foreign IPs never see the exit's
+  address. Matching TCP and UDP streams, including those of sessions a
+  bridge tunnels in, are closed at once and logged at info level with the
+  user, the target and the matching rule. An unknown preset stops the
+  server at startup; the list is empty by default.
 
 ### Changed
 

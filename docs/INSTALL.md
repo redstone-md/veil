@@ -222,6 +222,26 @@ Per-user monthly byte quotas reset 30 days after each user's
 a user whose period has expired. (A scheduled flush is on the
 Phase 4 roadmap.)
 
+### Refusing destinations
+
+Services that blacklist foreign IPs, such as Russian banks,
+marketplaces and Gosuslugi, can flag the exit's address the first
+time a user reaches them through it. `deny_domains`, at the top
+level of `server.yaml`, lists domain suffixes the server never dials:
+
+```yaml
+deny_domains: ["preset:ru"]   # .ru, .su, .рф and big Russian services on other TLDs
+```
+
+Entries are suffixes, so `ru` covers `sub.example.ru`, and you can
+mix your own (`"example.com"`) with presets. An unknown preset stops
+the server at startup. The list is empty by default, which leaves
+every destination allowed. A refused stream is closed straight
+away, so the user's app fails fast instead of timing out, and the
+server logs `stream denied by policy` at info level with the user,
+the target and the matching rule. The policy also applies to
+sessions a bridge tunnels to this server ([BRIDGES.md](BRIDGES.md)).
+
 ### Backups
 
 Back up the entire `/var/lib/veil/` directory. It contains:
