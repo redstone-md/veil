@@ -21,6 +21,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - The release workflow no longer fails at signing when the Docker job
   finishes first: it downloads only the `veil-*` and `libveil-*`
   artefacts, not the Docker build record it cannot extract.
+- Every signed file reaches the release. Overlapping upload globs sent
+  each `.sigstore` bundle and SBOM twice in parallel, and the replacing
+  upload could delete the first: v0.1.2 at first lacked the bundles for
+  `veil-linux-amd64` and `libveil-windows-amd64.dll` and every SBOM.
 
 ## [0.1.2] – 2026-12-03
 

@@ -209,28 +209,18 @@ jobs:
             esac
             syft "$f" -o spdx-json > "${f}.sbom.json"
           done
-      # softprops/action-gh-release v2 races itself on the
-      # update-asset-metadata REST endpoint when overwriting many
-      # files in quick succession (GH API is eventually-consistent,
-      # the action's PUT-then-PATCH sequence sees stale 404s). The
-      # files DO upload — verified via `gh release view` — but the
-      # last 404 sets a non-zero exit. Mark the step
-      # continue-on-error so a transient asset-metadata flake
-      # doesn't fail the whole release.
+      # dist/ holds exactly the release files: binaries, libraries,
+      # header, checksums, .sigstore bundles and SBOMs. One glob lists
+      # each file once. Overlapping globs (dist/veil-* also matches
+      # veil-*.sigstore) uploaded some files twice in parallel, and the
+      # replacing upload deleted the first, so assets went missing.
       - uses: softprops/action-gh-release@v2
-        continue-on-error: true
         with:
           tag_name: ${{ needs.meta.outputs.version }}
           name: ${{ needs.meta.outputs.version }}
           generate_release_notes: true
           fail_on_unmatched_files: true
-          files: |
-            dist/veil-*
-            dist/libveil-*
-            dist/veil.h
-            dist/checksums.txt
-            dist/*.sigstore
-            dist/*.sbom.json
+          files: dist/*
 
   docker:
     name: Push Docker image to ghcr.io
