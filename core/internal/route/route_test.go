@@ -7,6 +7,7 @@ package route
 
 import (
 	"net"
+	"net/netip"
 	"testing"
 
 	"github.com/redstone-md/veil/core/internal/frame"
@@ -58,6 +59,26 @@ func TestMatchNamesTheRule(t *testing.T) {
 	}
 	if rule, _ := r.Match(frame.Address{Host: "10.1.2.3"}); rule != "10.0.0.0/8" {
 		t.Errorf("network rule = %q", rule)
+	}
+}
+
+func TestRuPresetNetworks(t *testing.T) {
+	r, err := New(nil, []string{"preset:ru"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]bool{
+		"77.88.0.0": true, "77.88.63.255": true, // Yandex 77.88.0.0/18
+		"87.240.128.0": true, "87.240.191.255": true, // VK 87.240.128.0/18
+		"2a02:6b8::1": true, // Yandex 2a02:6b8::/29
+		"8.8.8.8":     false, "1.1.1.1": false,
+		"94.130.74.148":        false, // Hetzner
+		"2001:4860:4860::8888": false,
+	}
+	for addr, want := range cases {
+		if _, got := r.MatchAddr(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("%s: got %v want %v", addr, got, want)
+		}
 	}
 }
 
