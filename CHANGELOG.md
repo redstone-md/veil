@@ -31,6 +31,20 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   `desktop-client.yml` workflow, which uploaded stale-version bundles
   next to the real ones, is gone.
 
+### Security
+
+- Builds use Go 1.27.4 (`toolchain` in `core/go.mod`; CI and the Docker
+  image follow it). Go 1.25.0, which CI used before, carried reachable
+  vulnerabilities in `net/http` and `crypto/x509`, among others.
+- Upgraded modules with reachable vulnerabilities: `x/net`, `x/text`,
+  `quic-go`, `grpc`, `brotli`, `klauspost/compress`, the sigstore/TUF
+  update-verification chain and `gorilla/websocket` (via tun2socks).
+
+### Changed
+
+- The `core` module now requires Go 1.26 or newer (was 1.25), which
+  matters to anyone importing `core/pkg/vtransport`.
+
 ## [0.1.1] – 2026-11-30
 
 ### README, screenshots, infographics
