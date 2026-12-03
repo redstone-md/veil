@@ -84,18 +84,21 @@ func (d *sessionDialer) dialStream(ctx context.Context, m *M.Metadata) (net.Conn
 
 // DialUDP implements proxy.Dialer for UDP flows: a direct socket when
 // the destination address matches the direct rules (UDP is routed by
-// address only), else one Datagram stream per flow. tun2socks wraps the
-// result in a symmetric-NAT filter, so a flow only ever talks to its
-// original destination.
+// address only), else one Datagram stream per flow. A direct socket
+// that cannot bypass the VPN sends the flow through the tunnel too.
+// tun2socks wraps the result in a symmetric-NAT filter, so a flow only
+// ever talks to its original destination.
 func (d *sessionDialer) DialUDP(m *M.Metadata) (net.PacketConn, error) {
 	if r := d.routes(); r.Route(target(m)).Direct {
 		ctx, cancel := context.WithTimeout(context.Background(), udpDirectDialTimeout)
 		defer cancel()
 		c, err := r.Dial(ctx, "udp", target(m))
-		if err != nil {
+		if err == nil {
+			return &connectedPacketConn{Conn: c, remote: m.UDPAddr()}, nil
+		}
+		if !errors.Is(err, outbound.ErrNoBypass) {
 			return nil, err
 		}
-		return &connectedPacketConn{Conn: c, remote: m.UDPAddr()}, nil
 	}
 	sess, err := d.session(context.Background())
 	if err != nil {

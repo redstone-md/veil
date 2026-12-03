@@ -50,7 +50,8 @@ type TunnelFunc func(ctx context.Context) (net.Conn, error)
 // client's first bytes and goes direct when the TLS SNI or HTTP Host
 // they carry matches; anything else, including bytes that never come,
 // takes the tunnel. The direct dial always targets dst: the name only
-// decides the route.
+// decides the route. A direct dial the platform cannot keep out of its
+// VPN (ErrNoBypass) takes the tunnel instead.
 //
 // The returned conn holds the first bytes until the route is chosen and
 // passes them on intact; a dial that fails by then surfaces as the
@@ -58,7 +59,7 @@ type TunnelFunc func(ctx context.Context) (net.Conn, error)
 func (r *Router) DialTUN(ctx context.Context, dst netip.AddrPort, tunnel TunnelFunc) (net.Conn, error) {
 	target := frame.Address{IP: dst.Addr().AsSlice(), Port: dst.Port()}
 	if r.Route(target).Direct {
-		return r.Dial(ctx, "tcp", target)
+		return r.dialDirectOr(ctx, target, tunnel)
 	}
 	if r == nil || !(r.rules.HasDomains() || r.required.Load().HasDomains()) || serverFirst(dst.Port()) {
 		return tunnel(ctx)
@@ -68,7 +69,7 @@ func (r *Router) DialTUN(ctx context.Context, dst netip.AddrPort, tunnel TunnelF
 		ready:  make(chan struct{}),
 		open: func(name string) (net.Conn, error) {
 			if name != "" && r.Route(frame.Address{Host: name}).Direct {
-				return r.Dial(ctx, "tcp", target)
+				return r.dialDirectOr(ctx, target, tunnel)
 			}
 			return tunnel(ctx)
 		},
@@ -78,6 +79,16 @@ func (r *Router) DialTUN(ctx context.Context, dst netip.AddrPort, tunnel TunnelF
 	f.timer = time.AfterFunc(sniffTimeout, f.decide)
 	f.mu.Unlock()
 	return f, nil
+}
+
+// dialDirectOr dials target direct over TCP, or through tunnel when the
+// direct socket cannot bypass the VPN.
+func (r *Router) dialDirectOr(ctx context.Context, target frame.Address, tunnel TunnelFunc) (net.Conn, error) {
+	c, err := r.Dial(ctx, "tcp", target)
+	if errors.Is(err, ErrNoBypass) {
+		return tunnel(ctx)
+	}
+	return c, err
 }
 
 // firstBytesConn is a flow whose route waits on its first bytes. Writes

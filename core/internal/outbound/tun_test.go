@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -101,6 +102,28 @@ func TestTUNFlowToDirectNetworkDialsDirectAtOnce(t *testing.T) {
 		t.Fatalf("direct dial = %q", d)
 	}
 	tunnel.expectNoDial(t)
+}
+
+func TestTUNFlowTakesTheTunnelWhenTheDirectSocketCannotBypassTheVPN(t *testing.T) {
+	rules, err := route.New(nil, []string{"192.0.2.0/24"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(rules, func(context.Context, string, string) (net.Conn, error) {
+		return nil, fmt.Errorf("protect refused: %w", ErrNoBypass)
+	})
+	tunnel := newEndpoint()
+	dst := netip.MustParseAddrPort("192.0.2.7:443")
+
+	c, err := r.DialTUN(t.Context(), dst, tunnel.tunnel(dst))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	if d, _ := tunnel.expectDial(t, 0); d != "tcp 192.0.2.7:443" {
+		t.Fatalf("tunnel dial = %q", d)
+	}
 }
 
 // clientHello returns the first TLS record crypto/tls sends to name:

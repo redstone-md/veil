@@ -17,6 +17,7 @@ package outbound
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync/atomic"
 
@@ -26,8 +27,15 @@ import (
 
 // DialFunc opens a connection outside the tunnel. It has the shape of
 // net.Dialer.DialContext; for "udp" it returns a connected socket on
-// which each Read and Write is one datagram.
+// which each Read and Write is one datagram. An error wrapping
+// ErrNoBypass means the socket could not be kept out of the VPN and
+// was never connected.
 type DialFunc func(ctx context.Context, network, address string) (net.Conn, error)
+
+// ErrNoBypass marks a direct dial the platform refused to keep out of
+// its VPN. A TUN front end sends such a flow through the tunnel
+// instead, where the exit's deny policy still applies.
+var ErrNoBypass = errors.New("outbound: socket cannot bypass the VPN")
 
 // Decision is where one flow goes.
 type Decision struct {
