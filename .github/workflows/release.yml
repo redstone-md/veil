@@ -81,7 +81,7 @@ jobs:
             ext: .exe
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: core/go.mod
           check-latest: true
@@ -128,7 +128,7 @@ jobs:
             target: windows-amd64
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: core/go.mod
           check-latest: true

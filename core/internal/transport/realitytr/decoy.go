@@ -45,7 +45,9 @@ func browseLikeAClient(c interface {
 
 	var resp *http.Response
 	if c.ConnectionStateALPN() == "h2" {
-		cc, err := (&http2.Transport{}).NewClientConn(c)
+		// The net/http replacement dials its own connection; this page
+		// view must ride the uTLS connection we already hold.
+		cc, err := (&http2.Transport{}).NewClientConn(c) //nolint:staticcheck // SA1019, see above
 		if err != nil {
 			return
 		}

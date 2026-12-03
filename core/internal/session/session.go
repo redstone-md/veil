@@ -342,9 +342,14 @@ func (s *Session) handlePong(f *frame.Frame) {
 	}
 	sent := time.Duration(binary.BigEndian.Uint64(f.Payload))
 	sample := time.Since(s.start) - sent
-	if sample <= 0 || sample > time.Minute {
+	if sample < 0 || sample > time.Minute {
 		return // not one of ours, or garbage
 	}
+	// Zero is a real sample below the clock's resolution (Go's monotonic
+	// clock ticks every 0.5–15.6 ms on Windows, so a LAN or loopback
+	// round trip often reads 0). Keep it non-zero: srtt 0 means "no
+	// sample yet" to every reader.
+	sample = max(sample, 1)
 	old := s.srtt.Load()
 	if old == 0 {
 		s.srtt.Store(int64(sample))
