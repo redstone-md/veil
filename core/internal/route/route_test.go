@@ -62,6 +62,38 @@ func TestMatchNamesTheRule(t *testing.T) {
 	}
 }
 
+func TestNestedNetworksMatchTheWidest(t *testing.T) {
+	r, err := New(nil, []string{"10.1.0.0/16", "192.0.2.0/24", "10.0.0.0/8", "10.200.0.0/16", "2a02:6b8::/32", "2a02::/16"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{
+		"10.1.2.3": "10.0.0.0/8", "10.255.255.255": "10.0.0.0/8", "10.200.0.1": "10.0.0.0/8",
+		"192.0.2.9": "192.0.2.0/24", "2a02:6b8::1": "2a02::/16",
+		"9.255.255.255": "", "11.0.0.0": "", "192.0.3.0": "", "2a03::1": "", "::ffff:10.0.0.1": "10.0.0.0/8",
+	}
+	for addr, want := range cases {
+		if got, _ := r.MatchAddr(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("%s: rule %q want %q", addr, got, want)
+		}
+	}
+}
+
+func BenchmarkMatchAddrRuPreset(b *testing.B) {
+	r, err := New(nil, []string{"preset:ru"})
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, addr := range []string{"87.240.128.1", "94.130.74.148", "2a02:6b8::1", "2001:4860:4860::8888"} {
+		a := netip.MustParseAddr(addr)
+		b.Run(addr, func(b *testing.B) {
+			for b.Loop() {
+				r.MatchAddr(a)
+			}
+		})
+	}
+}
+
 func TestRuPresetNetworks(t *testing.T) {
 	r, err := New(nil, []string{"preset:ru"})
 	if err != nil {
