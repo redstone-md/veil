@@ -73,7 +73,7 @@ class Metrics:
     reconnects: int = 0
     rate_tx_bps: int = 0
     rate_rx_bps: int = 0
-    # The connected server denies some targets, so they go direct
+    # The connected server denies a known preset (preset:ru), so its targets go direct
     # whatever the local rules say.
     direct_required: bool = False
 

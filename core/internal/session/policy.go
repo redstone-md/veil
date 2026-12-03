@@ -15,8 +15,8 @@ import (
 // DenyPolicy lists the targets a server refuses to dial, as its
 // configuration lists them: deny_domains and deny_cidrs entries,
 // presets by name ("preset:ru"). A server advertises it in msg2 so a
-// client sends those targets direct instead of into a refusal
-// (docs/PROTOCOL.md §3.7).
+// client sends the targets of the presets it knows direct instead of
+// into a refusal (docs/PROTOCOL.md §3.7).
 type DenyPolicy struct {
 	Domains []string
 	CIDRs   []string

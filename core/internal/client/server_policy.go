@@ -7,19 +7,19 @@ package client
 
 import (
 	"log/slog"
+	"strings"
 
 	"github.com/redstone-md/veil/core/internal/route"
 	"github.com/redstone-md/veil/core/internal/session"
 )
 
 // requiredRules compiles the deny policy a server advertised into the
-// rules this client must send direct. An entry this build can't
-// compile (a preset only a newer server knows) is skipped with a
-// warning: its targets take the tunnel, and the exit refuses them.
+// rules this client must send direct. Only presets this client ships
+// ("preset:ru") count: a server's own entries could name anything, up
+// to 0.0.0.0/0, and so take the user's traffic out of the tunnel. What
+// is left out takes the tunnel, where the exit still refuses it.
 func requiredRules(p session.DenyPolicy, logger *slog.Logger) *route.Rules {
-	domains := compilable(p.Domains, logger, func(e string) error { _, err := route.New([]string{e}, nil); return err })
-	cidrs := compilable(p.CIDRs, logger, func(e string) error { _, err := route.New(nil, []string{e}); return err })
-	rules, err := route.New(domains, cidrs)
+	rules, err := route.New(knownPresets(p.Domains, logger), knownPresets(p.CIDRs, logger))
 	if err != nil {
 		logger.Warn("server deny policy ignored", "err", err)
 		return nil
@@ -27,15 +27,16 @@ func requiredRules(p session.DenyPolicy, logger *slog.Logger) *route.Rules {
 	return rules
 }
 
-// compilable returns the entries compile accepts.
-func compilable(entries []string, logger *slog.Logger, compile func(string) error) []string {
+// knownPresets returns the entries that name a preset of this build.
+func knownPresets(entries []string, logger *slog.Logger) []string {
 	var out []string
 	for _, e := range entries {
-		if err := compile(e); err != nil {
-			logger.Warn("server deny entry skipped", "entry", e, "err", err)
+		name, isPreset := strings.CutPrefix(strings.ToLower(strings.TrimSpace(e)), "preset:")
+		if _, known := route.Presets[name]; isPreset && known {
+			out = append(out, e)
 			continue
 		}
-		out = append(out, e)
+		logger.Debug("server deny entry not honoured: not a known preset", "entry", e)
 	}
 	return out
 }

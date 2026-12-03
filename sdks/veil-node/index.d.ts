@@ -52,7 +52,7 @@ export interface VeilMetrics {
   /** Bytes/second over the last second. */
   rate_tx_bps?: number;
   rate_rx_bps?: number;
-  /** The connected server denies some targets, so they go direct whatever the local rules say. */
+  /** The connected server denies a known preset (preset:ru), so its targets go direct whatever the local rules say. */
   direct_required?: boolean;
 }
 

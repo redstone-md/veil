@@ -158,7 +158,7 @@ pub struct Metrics {
     /// Bytes per second over the last second, server → client.
     #[serde(default)]
     pub rate_rx_bps: i64,
-    /// The connected server denies some targets, so they go direct
+    /// The connected server denies a known preset (`preset:ru`), so its targets go direct
     /// whatever the local direct rules say.
     #[serde(default)]
     pub direct_required: bool,

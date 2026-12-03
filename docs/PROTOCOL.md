@@ -168,12 +168,15 @@ instead of sending them into a refusal. The body holds the entries as
 the responder's configuration has them, presets by name
 (`preset:ru`), domain suffixes first, then a blank line, then networks;
 either list may be empty. A responder with no deny entries leaves the
-bit clear and sends no section. The initiator adds the entries to its
-own direct rules for the whole session, and its user cannot turn them
-off. It skips entries it cannot compile, such as an unknown preset,
-and treats a section that overruns the payload or lacks the blank line
-as no policy; those targets then take the tunnel, where the responder
-refuses them. A bridge in relay mode advertises its own policy; in
+bit clear and sends no section. The initiator honours only entries that
+name a preset it ships itself (`preset:ru`): it adds those presets to
+its own direct rules for the whole session, and its user cannot turn
+them off. It MUST ignore every other entry, whether a domain suffix, a
+network or an unknown preset, because honouring them would let a
+server take arbitrary traffic (up to `0.0.0.0/0`) out of the tunnel.
+A section that overruns the payload or lacks the blank line counts as
+no policy. Ignored targets take the tunnel, where the responder refuses
+them. A bridge in relay mode advertises its own policy; in
 tunnel mode it forwards the exit's message 2 unchanged. The section
 plus the widest message 2 padding must fit the 4096-octet handshake
 message, so a body is at most 2944 octets and a server refuses to

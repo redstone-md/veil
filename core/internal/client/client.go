@@ -481,8 +481,9 @@ type Metrics struct {
 	BytesRx    int64   `json:"bytes_rx"`
 	RateTx     int64   `json:"rate_tx_bps"`
 	RateRx     int64   `json:"rate_rx_bps"`
-	// DirectRequired: the connected server denies some targets, so they
-	// go direct whatever the local routing rules say.
+	// DirectRequired: the connected server denies a preset this client
+	// knows (preset:ru), so its targets go direct whatever the local
+	// routing rules say.
 	DirectRequired bool `json:"direct_required,omitempty"`
 }
 

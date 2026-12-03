@@ -120,7 +120,7 @@ void       veil_destroy(VeilHandle handle);
  *                    connected, transport, remote, cipher, rtt_ms,
  *                    uptime_s, streams, reconnects, rate_tx_bps,
  *                    rate_rx_bps, direct_required }. direct_required:
- *                    the connected server denies some targets, which
+ *                    the connected server denies a known preset (preset:ru), whose targets
  *                    therefore go direct regardless of the rules from
  *                    veil_add_direct_rules. Keys are additive across releases;
  *                    ignore the ones you don't know.
