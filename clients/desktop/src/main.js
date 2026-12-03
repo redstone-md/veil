@@ -462,7 +462,7 @@ function renderSettings(host) {
   pad.append(el("div", { style: "height:18px" }));
   pad.append(sectionHeader("ROUTING"));
   pad.append(settingsRow("Russian sites bypass the VPN", "Takes effect on the next connect.",
-    toggle(state.settings.ruDirect, (v) => patchSettings({ ruDirect: v }))));
+    toggle(state.settings.ruDirect || state.directRequired, (v) => patchSettings({ ruDirect: v }), state.directRequired)));
   pad.append(el("div", { class: "modegrid" },
     modeCard("socks5", "SOCKS5 proxy",    "Per-app: 127.0.0.1:1080. No admin.",   state.settings.mode === "socks5"),
     modeCard("tun",    "System-wide TUN", "Wintun adapter. Needs Administrator.", state.settings.mode === "tun"),
@@ -732,7 +732,7 @@ async function disconnect() {
     liveStats.transport = "";
     liveStats.remote = "";
     liveStats.message = "";
-    set({ status: "stopped", startedAt: 0 });
+    set({ status: "stopped", startedAt: 0, directRequired: false });
     pushLog("stopped");
   } catch (e) {
     toast("Disconnect failed: " + e, "error");
@@ -927,11 +927,11 @@ listen("veil-event", (msg) => {
       pushLog(`connected via ${e.transport} → ${e.remote}`);
       break;
     case 2:
-      set((s) => ({ status: s.status === "connecting" ? "error" : "stopped", startedAt: 0 }));
+      set((s) => ({ status: s.status === "connecting" ? "error" : "stopped", startedAt: 0, directRequired: false }));
       pushLog("disconnected");
       break;
     case 3:
-      set({ status: "error", startedAt: 0 });
+      set({ status: "error", startedAt: 0, directRequired: false });
       pushLog("error: " + (e.message || "?"));
       // Auto-disconnect on fatal errors. In TUN mode the Rust side
       // already tears routes down, but call disconnect() anyway so
@@ -979,6 +979,7 @@ listen("veil-event", (msg) => {
       if (e.session) {
         const prev = liveStats.session;
         liveStats.session = e.session;
+        set({ directRequired: e.session.direct_required });
         // First detail after connect: re-render once so the cipher
         // pill appears (cells below are patched in place every tick).
         if (!prev?.cipher && e.session.cipher && state.view === "home") scheduleRender();
@@ -1328,8 +1329,8 @@ function glyph(kind, size = 16) {
   return wrap;
 }
 
-function toggle(on, onchange) {
-  return el("button", { class: "toggle" + (on ? " on" : ""), onclick: () => onchange(!on) });
+function toggle(on, onchange, disabled = false) {
+  return el("button", { class: "toggle" + (on ? " on" : ""), disabled, onclick: () => onchange(!on) });
 }
 function segmented(options, value, onchange) {
   const wrap = el("div", { class: "seg" });

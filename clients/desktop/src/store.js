@@ -23,6 +23,9 @@ import { QueryClient } from "@tanstack/query-core";
 const initial = {
   status: "idle",
   startedAt: 0,
+  // The connected server denies some targets, so the core sends them
+  // direct whatever settings.ruDirect says.
+  directRequired: false,
 
   profiles: [],
   activeId: null,

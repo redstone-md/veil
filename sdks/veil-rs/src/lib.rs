@@ -158,6 +158,10 @@ pub struct Metrics {
     /// Bytes per second over the last second, server → client.
     #[serde(default)]
     pub rate_rx_bps: i64,
+    /// The connected server denies some targets, so they go direct
+    /// whatever the local direct rules say.
+    #[serde(default)]
+    pub direct_required: bool,
 }
 
 /// Targets dialed from the user's own address instead of through the

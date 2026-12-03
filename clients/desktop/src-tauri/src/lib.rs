@@ -63,6 +63,7 @@ struct SessionInfo {
     streams: i64,
     reconnects: i64,
     uptime_s: i64,
+    direct_required: bool,
 }
 
 impl From<&veil::Metrics> for SessionInfo {
@@ -74,6 +75,7 @@ impl From<&veil::Metrics> for SessionInfo {
             streams: m.streams,
             reconnects: m.reconnects,
             uptime_s: m.uptime_s,
+            direct_required: m.direct_required,
         }
     }
 }
