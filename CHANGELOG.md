@@ -59,6 +59,16 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   next connect. Embedders get the same through the new libveil call
   `veil_add_direct_rules` (Rust SDK: `Veil::add_direct_rules`), which adds
   rules to a profile, `veil://` link or YAML, before `veil_start`.
+- Windows TUN mode honours the direct rules too, decided in the core
+  rather than by OS routes. Connections to direct networks open directly
+  at once. Other TCP connections wait up to 300 ms for their first bytes
+  and go direct when the TLS SNI or HTTP/1 `Host` matches a direct
+  domain, so a `.ru` site behind Cloudflare sees the user's own address.
+  Anything unparsed takes the tunnel. UDP is routed by address. Direct
+  sockets are bound (`IP_UNICAST_IF`) to the interface holding the best
+  default route outside the Wintun adapter. Tunnelled flows of protocols
+  where the server speaks first (SMTP, FTP, IMAP) start up to 300 ms
+  later while the switch is on.
 
 ### Changed
 

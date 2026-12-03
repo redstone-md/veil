@@ -72,6 +72,7 @@ type Client struct {
 	logger     *slog.Logger
 	listener   Listener
 	directDial outbound.DialFunc
+	router     atomic.Pointer[outbound.Router] // set by Run
 
 	mu      sync.Mutex
 	cancel  context.CancelFunc
@@ -94,6 +95,11 @@ type Client struct {
 
 // Session returns the live session, or nil while (re)connecting.
 func (c *Client) Session() *session.Session { return c.sess.Load() }
+
+// Router returns the router of the client's direct rules, shared by
+// the SOCKS5 proxy and in-process TUN dialers. It is nil until Run
+// builds it; a nil Router sends every flow through the tunnel.
+func (c *Client) Router() *outbound.Router { return c.router.Load() }
 
 // WaitSession blocks until a session is up or ctx ends. In-process
 // dialers use it so flows opened during a reconnect wait briefly
@@ -219,7 +225,9 @@ func (c *Client) Run(ctx context.Context) error {
 	// session reestablishments. The proxy holds an atomic.Pointer to
 	// the active session — we hot-swap it on each successful reconnect.
 	socksProxy := proxy.NewSOCKS5(nil, c.logger)
-	socksProxy.SetRouter(outbound.New(directRules, c.directDial))
+	router := outbound.New(directRules, c.directDial)
+	c.router.Store(router)
+	socksProxy.SetRouter(router)
 	socksProxy.SetByteCounter(func(tx, rx int64) {
 		if tx > 0 {
 			c.bytesTx.Add(tx)

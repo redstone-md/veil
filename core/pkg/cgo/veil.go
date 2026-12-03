@@ -75,6 +75,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/client"
 	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/mobile"
+	"github.com/redstone-md/veil/core/internal/outbound"
 	"github.com/redstone-md/veil/core/internal/sharelink"
 )
 
@@ -91,6 +92,10 @@ type instance struct {
 	cli     *client.Client
 	cancel  context.CancelFunc
 	running atomic.Bool
+
+	// directDial, when set before veil_start, opens the client's
+	// direct flows (a TUN session's socket kept out of its own TUN).
+	directDial outbound.DialFunc
 
 	// Mobile-only: TUN pipes attached via veil_mobile_start_with_tun
 	// (Android, fdPipe) or veil_ne_start (iOS, cbPipe). Both are nil
@@ -224,6 +229,7 @@ func veil_start(handle C.uint64_t, cb C.VeilEventCallback, user unsafe.Pointer) 
 	inst.user = user
 	inst.cli = client.New(inst.cfg, inst.logger,
 		client.ListenerFunc(inst.onEvent))
+	inst.cli.SetDirectDialer(inst.directDial)
 	ctx, cancel := context.WithCancel(context.Background())
 	inst.cancel = cancel
 	inst.running.Store(true)
