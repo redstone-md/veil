@@ -191,6 +191,11 @@ type ServerConfig struct {
 	// AllowPrivateTargets lets clients reach loopback / private /
 	// link-local addresses from this server. Default false.
 	AllowPrivateTargets bool `yaml:"allow_private_targets"`
+
+	// DenyDomains are domain suffixes this server refuses to dial
+	// (e.g. "preset:ru", "ru", "yandex.net"), so the exit's IP never
+	// reaches them. Empty = off.
+	DenyDomains []string `yaml:"deny_domains"`
 }
 
 // TunnelsAccepted reports the effective accept_tunnels value.

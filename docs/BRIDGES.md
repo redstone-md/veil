@@ -113,7 +113,7 @@ upstreams:
 routing:
   strategy: least-rtt                        # least-rtt | failover | round-robin
   direct_domains: ["preset:ru"]              # relay: российские домены напрямую
-  direct_cidrs: []                           # и сети (для TUN-клиентов, которые шлют IP)
+  direct_cidrs: ["preset:ru"]                # и российские IP-сети (для TUN-клиентов, которые шлют IP)
 ```
 
 Полный пример — [`deploy/docker/bridge.example.yaml`](../deploy/docker/bridge.example.yaml).
@@ -143,6 +143,12 @@ tunnel-цепочки — всегда выход.
   `169.254.169.254` облачных метаданных) и CGNAT. Проверка идёт после
   DNS, так что DNS-rebinding тоже не проходит. Если доступ к локальной
   сети нужен, включите `allow_private_targets: true`.
+- **Запрет доменов на выходе.** `deny_domains: ["preset:ru"]` в
+  конфиге выхода закрывает потоки к этим доменам, и IP выхода к ним
+  не попадает. Запрет действует и для сессий, которые мост пересылает
+  в tunnel-режиме. В relay-режиме мост сначала применяет свои
+  `direct_domains`, остальное уходит на выход, где действует его
+  запрет. Подробнее в [INSTALL.md](INSTALL.md#refusing-destinations).
 - **Изъятие tunnel-моста** не раскрывает ни ключей пользователей, ни
   истории посещений: у моста их нет. Ключ моста как клиента выхода
   отзывается удалением из `authorized_keys` выхода (файл

@@ -1,0 +1,182 @@
+// Veil VPN
+// Copyright 2026 Veil VPN Project Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+
+package serve
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/redstone-md/veil/core/internal/crypto"
+)
+
+// logSink collects the default slog logger's records as JSON lines.
+type logSink struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (s *logSink) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.Write(p)
+}
+
+// captureLogs routes slog.Default into a sink for the rest of the
+// test. Servers started afterwards log there.
+func captureLogs(t *testing.T) *logSink {
+	t.Helper()
+	s := &logSink{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(s, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return s
+}
+
+// denial returns the policy-denial record logged for target.
+func (s *logSink) denial(target string) (map[string]any, error) {
+	s.mu.Lock()
+	lines := strings.Split(s.buf.String(), "\n")
+	s.mu.Unlock()
+	for _, l := range lines {
+		var rec map[string]any
+		if json.Unmarshal([]byte(l), &rec) == nil && rec["msg"] == "stream denied by policy" && rec["target"] == target {
+			return rec, nil
+		}
+	}
+	return nil, fmt.Errorf("no denial logged for %s", target)
+}
+
+// assertRefusedFast opens a SOCKS5 CONNECT to target and expects the
+// stream to end at once, without any data.
+func assertRefusedFast(t *testing.T, socks, target string) {
+	t.Helper()
+	start := time.Now()
+	c, err := socksConnect(socks, target)
+	if err == nil {
+		_, _ = c.Write([]byte("x"))
+		var b [1]byte
+		n, rerr := c.Read(b[:])
+		c.Close()
+		if rerr == nil || n > 0 {
+			t.Fatalf("%s: stream stayed open (read %d bytes)", target, n)
+		}
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("%s: refusal took %v, want an immediate close", target, d)
+	}
+}
+
+// socksUDPSend sends one datagram to target through a SOCKS5 UDP
+// ASSOCIATE that stays open until the test ends.
+func socksUDPSend(t *testing.T, socks, target string, payload []byte) {
+	t.Helper()
+	ctrl, err := net.DialTimeout("tcp", socks, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ctrl.Close() })
+	_ = ctrl.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := ctrl.Write([]byte{5, 1, 0, 5, 3, 0, 1, 0, 0, 0, 0, 0, 0}); err != nil {
+		t.Fatal(err)
+	}
+	var resp [12]byte // method choice + IPv4 reply
+	if _, err := io.ReadFull(ctrl, resp[:]); err != nil || resp[3] != 0 || resp[5] != 1 {
+		t.Fatalf("udp associate failed: %v %v", err, resp)
+	}
+	relay := &net.UDPAddr{IP: net.IP(resp[6:10]), Port: int(resp[10])<<8 | int(resp[11])}
+	host, ps, _ := net.SplitHostPort(target)
+	port, _ := strconv.Atoi(ps)
+	u, err := net.DialUDP("udp", nil, relay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Close()
+	if _, err := u.Write(append(appendSocksAddr([]byte{0, 0, 0}, host, port), payload...)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestExitDeniesDomains: an exit with deny_domains refuses matching
+// targets for its own clients and for clients a bridge tunnels to it,
+// logs who, where and why, and still serves every other target.
+func TestExitDeniesDomains(t *testing.T) {
+	logs := captureLogs(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w := newWorld(t, ctx, "deny_domains: [\"preset:ru\"]\n", "")
+	echo := echoServer(t, "127.0.0.1:0")
+	_, port, _ := net.SplitHostPort(echo)
+	user := crypto.EncodePublicKey(w.userKP.Public)[:12]
+
+	direct, tunnelled := freePort(t), freePort(t)
+	startClient(t, ctx, clientCfg(w.exitAddr, w.exitKP.Public, w.userKP, direct))
+	startClient(t, ctx, clientCfg(w.bridgeAdr, w.exitKP.Public, w.userKP, tunnelled))
+
+	for _, tc := range []struct {
+		socks, via    string
+		tcp, datagram []string // denied hosts
+	}{
+		{direct, "", []string{"test.ru", "sub.test.ru"}, []string{"udp.test.ru"}},
+		{tunnelled, "tunnel-via-", []string{"bridged.test.ru"}, []string{"udp.bridged.test.ru"}},
+	} {
+		waitUntil(t, "allowed domain via "+tc.socks, 20*time.Second, func() error {
+			return echoThrough(tc.socks, net.JoinHostPort("localhost", port), []byte("allowed"))
+		})
+		var targets []string
+		for _, host := range tc.tcp {
+			targets = append(targets, net.JoinHostPort(host, port))
+			assertRefusedFast(t, tc.socks, targets[len(targets)-1])
+		}
+		for _, host := range tc.datagram {
+			targets = append(targets, net.JoinHostPort(host, port))
+			socksUDPSend(t, tc.socks, targets[len(targets)-1], []byte("query"))
+		}
+		for _, target := range targets {
+			var rec map[string]any
+			waitUntil(t, "denial log for "+target, 5*time.Second, func() (err error) {
+				rec, err = logs.denial(target)
+				return err
+			})
+			if rec["rule"] != "ru" || !strings.HasPrefix(fmt.Sprint(rec["user"]), user) ||
+				!strings.HasPrefix(fmt.Sprint(rec["peer"]), tc.via) {
+				t.Fatalf("denial record %v: want rule ru, user %s…, peer %s…", rec, user, tc.via)
+			}
+		}
+	}
+}
+
+// TestServeRejectsUnknownDenyPreset: a typo in the deny policy stops
+// the server at startup instead of silently allowing everything.
+func TestServeRejectsUnknownDenyPreset(t *testing.T) {
+	dir := t.TempDir()
+	keyPath, _ := writeKey(t, dir, "server.key")
+	auth := writeFile(t, filepath.Join(dir, "auth"), "")
+	cfg := writeFile(t, filepath.Join(dir, "server.yaml"), fmt.Sprintf(`transports:
+  - type: quic
+    listen: %q
+static_key_path: %q
+authorized_keys_path: %q
+deny_domains: ["preset:nope"]
+`, freePort(t), keyPath, auth))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := run(ctx, cfg)
+	if err == nil || !strings.Contains(err.Error(), "deny_domains") || !strings.Contains(err.Error(), "nope") {
+		t.Fatalf("run = %v, want a deny_domains error naming the preset", err)
+	}
+}
