@@ -16,6 +16,7 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.WritableNativeMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
 
@@ -34,12 +35,14 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
 
     override fun getName(): String = "VeilBridge"
 
+    /** options: { ruDirect: boolean } — see src/veil.js. */
     @ReactMethod
-    fun start(configText: String, promise: Promise) {
+    fun start(configText: String, options: ReadableMap, promise: Promise) {
+        val ruDirect = options.hasKey("ruDirect") && options.getBoolean("ruDirect")
         val intent = VpnService.prepare(ctx)
         if (intent == null) {
             // Already prepared.
-            launchService(configText)
+            launchService(configText, ruDirect)
             promise.resolve(null)
             return
         }
@@ -48,7 +51,7 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
             promise.reject("no_activity", "VeilBridge.start needs a foreground activity")
             return
         }
-        pendingStart = PendingStart(configText, promise)
+        pendingStart = PendingStart(configText, ruDirect, promise)
         activity.startActivityForResult(intent, REQ_VPN_PREPARE)
     }
 
@@ -79,10 +82,11 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
     @ReactMethod
     fun removeListeners(count: Int)    { /* required for NativeEventEmitter */ }
 
-    private fun launchService(configText: String) {
+    private fun launchService(configText: String, ruDirect: Boolean) {
         val intent = Intent(ctx, VeilVpnService::class.java).apply {
             action = VeilVpnService.ACTION_START
             putExtra(VeilVpnService.EXTRA_CONFIG, configText)
+            putExtra(VeilVpnService.EXTRA_RU_DIRECT, ruDirect)
         }
         ctx.startForegroundService(intent)
     }
@@ -109,7 +113,7 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
         val pending = pendingStart ?: return
         pendingStart = null
         if (resultCode == Activity.RESULT_OK) {
-            launchService(pending.configText)
+            launchService(pending.configText, pending.ruDirect)
             pending.promise.resolve(null)
         } else {
             pending.promise.reject("vpn_consent_denied", "user denied VPN consent dialog")
@@ -119,5 +123,5 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
 
     override fun onNewIntent(intent: Intent) { /* unused */ }
 
-    private data class PendingStart(val configText: String, val promise: Promise)
+    private data class PendingStart(val configText: String, val ruDirect: Boolean, val promise: Promise)
 }

@@ -66,6 +66,8 @@ class VeilVpnService : VpnService() {
         const val ACTION_START = "org.veil.mobile.START"
         const val ACTION_STOP  = "org.veil.mobile.STOP"
         const val EXTRA_CONFIG = "config_text"
+        /** Boolean: Russian sites bypass the VPN (preset:ru direct). */
+        const val EXTRA_RU_DIRECT = "ru_direct"
 
         init {
             // libveil ships next to the APK as `libveil.so` per ABI
@@ -82,14 +84,17 @@ class VeilVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> startSession(intent.getStringExtra(EXTRA_CONFIG))
+            ACTION_START -> startSession(
+                intent.getStringExtra(EXTRA_CONFIG),
+                intent.getBooleanExtra(EXTRA_RU_DIRECT, false),
+            )
             ACTION_STOP  -> stopSession()
             else -> Log.w(TAG, "ignoring unknown action: ${intent?.action}")
         }
         return START_STICKY
     }
 
-    private fun startSession(configText: String?) {
+    private fun startSession(configText: String?, ruDirect: Boolean) {
         if (configText.isNullOrBlank()) {
             Log.e(TAG, "start without config")
             stopSelf()
@@ -131,9 +136,10 @@ class VeilVpnService : VpnService() {
         startForeground(NOTIF_ID, buildNotification())
 
         // 3. start libveil with the TUN fd. The JNI side calls
-        //    veil_create + veil_start, then sets up tun2socks.
+        //    veil_create + veil_start, then sets up tun2socks. Flows
+        //    the core routes direct dial sockets it hands to protect().
         try {
-            sessionHandle = nativeStart(configText, tunPfd.fd)
+            sessionHandle = nativeStart(configText, tunPfd.fd, ruDirect)
             Log.i(TAG, "libveil session started: handle=$sessionHandle")
             running = this
         } catch (e: Throwable) {
@@ -204,13 +210,13 @@ class VeilVpnService : VpnService() {
     // --- JNI surface --------------------------------------------------
 
     /**
-     * Returns a non-zero opaque handle on success. The implementation
-     * (in core/pkg/cgo/jni_android.go, to be added) calls
-     * veil_create + veil_start and additionally hooks tun2socks onto
-     * tunFd so packets the OS writes flow through the libveil-spawned
-     * SOCKS5 listener.
+     * Returns a non-zero opaque handle on success, 0 on failure. The
+     * implementation in core/pkg/cgo/jni_android.go calls veil_create
+     * (plus veil_add_direct_rules with preset:ru when ruDirect is set)
+     * and veil_mobile_start_with_tun on tunFd. It calls this service's
+     * protect(fd) from Go for every direct socket.
      */
-    private external fun nativeStart(configText: String, tunFd: Int): Long
+    private external fun nativeStart(configText: String, tunFd: Int, ruDirect: Boolean): Long
 
     private external fun nativeStop(handle: Long)
 
