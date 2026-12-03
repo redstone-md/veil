@@ -28,9 +28,9 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   level of the server config, `preset:ru` supported in both) list domain
   suffixes and networks the server never dials, so services that
   blacklist foreign IPs never see the exit's address. Networks are checked
-  on every address a target resolves to, even with `allow_private_targets`
-  on, so a raw IP or a name on any TLD that points into a denied network is
-  refused too. Matching TCP and UDP streams, including those of sessions a
+  on every address the server is about to connect to, after the lookup and
+  even with `allow_private_targets` on, so neither a raw IP nor a name on
+  any TLD leads it into a denied network. Matching TCP and UDP streams, including those of sessions a
   bridge tunnels in, are closed at once and logged at info level with the
   user, the target, the matching rule and, for a resolved name, the
   address. Rule matching ignores any number of trailing dots and IPv6

@@ -196,7 +196,7 @@ func TestExitDeniesNetworks(t *testing.T) {
 	logs := captureLogs(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	w := newWorld(t, ctx, "deny_cidrs: [\"127.0.0.1\", \"::1\"]\n", "")
+	w := newWorld(t, ctx, "deny_cidrs: [\"preset:ru\", \"127.0.0.1\", \"::1\"]\n", "")
 	allowed := echoServer(t, "127.0.0.2:0") // loopback alias outside deny_cidrs
 	user := crypto.EncodePublicKey(w.userKP.Public)[:12]
 	ruleAddr := map[string]string{"127.0.0.1/32": "127.0.0.1", "::1/128": "::1"}
