@@ -16,6 +16,12 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Fixed
+
+- The release workflow no longer fails at signing when the Docker job
+  finishes first: it downloads only the `veil-*` and `libveil-*`
+  artefacts, not the Docker build record it cannot extract.
+
 ## [0.1.2] – 2026-12-03
 
 ### Fixed

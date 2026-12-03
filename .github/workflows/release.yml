@@ -168,9 +168,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Only the build and libveil artefacts. The docker job runs in
+      # parallel, and build-push-action uploads a `*.dockerbuild` build
+      # record that download-artifact cannot extract.
       - uses: actions/download-artifact@v4
         with:
           path: dist-staging
+          pattern: "*veil-*"
       - name: flatten artefacts
         run: |
           mkdir -p dist
