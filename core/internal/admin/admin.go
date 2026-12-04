@@ -13,7 +13,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
-	_ "embed"
+	"embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -40,6 +40,12 @@ import (
 
 //go:embed assets/index.html
 var indexHTML []byte
+
+// staticFS holds what the page loads besides itself: fonts and ES
+// modules, vendored so the page makes no request to another host.
+//
+//go:embed assets/fonts assets/vendor
+var staticFS embed.FS
 
 // Server is the embedded admin HTTP service.
 type Server struct {
@@ -110,6 +116,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleIndex)
+	mux.Handle("/assets/", http.FileServerFS(staticFS))
 	mux.HandleFunc("/api/dashboard", s.requireAuth(s.handleDashboard))
 	mux.HandleFunc("/api/users", s.requireAuth(s.handleUsers))
 	mux.HandleFunc("/api/users/", s.requireAuth(s.handleUserOne))
