@@ -210,6 +210,44 @@ curl --proxy socks5h://127.0.0.1:1080 https://example.com
 Configure your browser to use `socks5h://127.0.0.1:1080` as a SOCKS
 proxy and you are done.
 
+### 3e. Send some sites around the tunnel (optional)
+
+Sites that block foreign visitors, such as Russian banks and
+marketplaces, should see your own address rather than the server's. List
+them in a `routing` block of `client.yaml`, and the SOCKS5 proxy opens
+connections to them itself instead of sending them through the tunnel:
+
+```yaml
+routing:
+  direct_domains: ["preset:ru", "example.org"]   # suffixes: example.org also covers www.example.org
+  direct_cidrs: ["preset:ru", "203.0.113.0/24"]  # networks or single addresses
+```
+
+`preset:ru` stands for Russian domains and services in `direct_domains`
+and for Russian IP networks in `direct_cidrs`. A domain target is matched
+by its name only and is never resolved locally to check its address, so
+a name outside `direct_domains` always goes through the tunnel. An
+unknown preset or a malformed network stops the client at startup.
+
+The block is local to your machine: `veil://` links never carry it, and
+connecting with `--link` runs without one. It applies to the SOCKS5
+proxy's TCP connections and UDP datagrams alike: one UDP association can
+reach some destinations directly and the rest through the tunnel.
+
+The Windows desktop app applies the same rules in TUN mode, where the
+core sees only the address an application connects to. A connection to
+a direct network opens directly at once. A TCP connection to a web port
+(80, 443, 8080, 8443) waits up to 300 ms for its first bytes, and goes
+direct when the TLS server name or HTTP `Host` they carry matches
+`direct_domains`; anything unrecognised goes through the tunnel. Other
+ports, and UDP, are routed by address only, without waiting. The
+core binds each direct connection to the network interface with the best
+default route outside the tunnel adapter, so no OS route is installed
+for them. The Android and iOS apps route their TUN flows the same way,
+in the core: Android protects each direct socket with
+`VpnService.protect`, and iOS keeps the packet tunnel's own sockets out
+of the tunnel.
+
 ---
 
 ## 4. Operating the server
@@ -221,6 +259,51 @@ Per-user monthly byte quotas reset 30 days after each user's
 `veil user list` (or any other store-touching command) runs against
 a user whose period has expired. (A scheduled flush is on the
 Phase 4 roadmap.)
+
+### Refusing destinations
+
+Services that blacklist foreign IPs, such as Russian banks,
+marketplaces and Gosuslugi, can flag the exit's address the first
+time a user reaches them through it. Two lists at the top level of
+`server.yaml` name what the server never dials: `deny_domains` holds
+domain suffixes and `deny_cidrs` holds IP networks.
+
+```yaml
+deny_domains: ["preset:ru"]   # .ru, .su, .рф and big Russian services on other TLDs
+deny_cidrs: ["preset:ru"]     # networks RIPE NCC has allocated to Russia
+```
+
+Domain entries are suffixes, so `ru` covers `sub.example.ru`, and
+network entries are CIDRs or single addresses. You can mix your own
+(`"example.com"`, `"203.0.113.0/24"`) with presets. A domain is
+checked by name before the server looks it up. Networks are checked
+on every address a name resolves to, and on every address the server
+is about to connect to, so it never connects into a denied network,
+whether the target is a raw IP or a name on any TLD. A name with even
+one address in a denied network is refused, whatever its other
+addresses. This check runs whether or not `allow_private_targets` is
+on. An unknown preset or a malformed
+network stops the server at startup. Both lists are empty by
+default, which leaves every destination allowed.
+
+A refused stream is closed straight away, so the user's app fails
+fast instead of timing out, and the server logs `stream denied by
+policy` at info level with the user and the matching rule, plus the
+target when it is a name. Addresses, whether given as the target or
+resolved from a name, are logged only at debug level (`denied stream
+destination`). The policy also applies to sessions a bridge tunnels to this
+server ([BRIDGES.md](BRIDGES.md)).
+
+Presets in the lists also steer clients. The server sends the lists,
+as written, in every handshake, and a current client dials the targets
+of every preset it knows (`preset:ru`) itself from the user's own
+address, whatever its own `routing` block or the desktop's "Russian
+sites bypass the VPN" switch says; the switch shows as on and locked
+while connected to such a server. Your own domains and networks are
+only refused: a client never lets a server move other traffic out of
+the tunnel. The refusal above still covers older clients. Because the lists travel in the handshake
+they must stay under about 2.9 KB: name presets (`preset:ru`) rather
+than pasting their entries, or the server refuses to start.
 
 ### Backups
 

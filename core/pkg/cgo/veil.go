@@ -74,6 +74,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/client"
 	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/mobile"
+	"github.com/redstone-md/veil/core/internal/outbound"
 	"github.com/redstone-md/veil/core/internal/sharelink"
 )
 
@@ -90,6 +91,10 @@ type instance struct {
 	cli     *client.Client
 	cancel  context.CancelFunc
 	running atomic.Bool
+
+	// directDial, when set before veil_start, opens the client's
+	// direct flows (a TUN session's socket kept out of its own TUN).
+	directDial outbound.DialFunc
 
 	// Mobile-only: TUN pipes attached via veil_mobile_start_with_tun
 	// (Android, fdPipe) or veil_ne_start (iOS, cbPipe). Both are nil
@@ -182,6 +187,28 @@ func veil_create(cfgPtr *C.char) C.uint64_t {
 	return C.uint64_t(newHandle(inst))
 }
 
+// veil_add_direct_rules — add the user's own direct-routing rules to a
+// handle that has not started yet. rules_json is
+// {"direct_domains":[...],"direct_cidrs":[...]}; the profile's own
+// rules stay.
+//
+//export veil_add_direct_rules
+func veil_add_direct_rules(handle C.uint64_t, rulesJSON *C.char) C.int {
+	inst := lookup(uint64(handle))
+	if inst == nil {
+		return C.VEIL_ERR_BAD_HANDLE
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if inst.running.Load() {
+		return C.VEIL_ERR_ALREADY_RUNNING
+	}
+	if err := addDirectRules(inst.cfg, C.GoString(rulesJSON)); err != nil {
+		return C.VEIL_ERR_INVALID_CONFIG
+	}
+	return C.VEIL_OK
+}
+
 // veil_start — bring the client up. The callback (may be NULL)
 // receives JSON-encoded VeilEvent payloads. user_data is passed back
 // unchanged.
@@ -201,6 +228,7 @@ func veil_start(handle C.uint64_t, cb C.VeilEventCallback, user unsafe.Pointer) 
 	inst.user = user
 	inst.cli = client.New(inst.cfg, inst.logger,
 		client.ListenerFunc(inst.onEvent))
+	inst.cli.SetDirectDialer(inst.directDial)
 	ctx, cancel := context.WithCancel(context.Background())
 	inst.cancel = cancel
 	inst.running.Store(true)

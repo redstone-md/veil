@@ -66,7 +66,7 @@ func buildBridge(cfg *config.ServerConfig) (*bridge, error) {
 	if err != nil {
 		return nil, err
 	}
-	rules, err := route.New(cfg.Routing.DirectDomains, cfg.Routing.DirectCIDRs)
+	rules, err := cfg.Routing.Rules()
 	if err != nil {
 		return nil, err
 	}

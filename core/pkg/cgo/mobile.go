@@ -57,7 +57,8 @@ import (
 // Brings the client up exactly like veil_start and additionally
 // installs an internal tun2socks pipe owning the supplied TUN file
 // descriptor. The fd MUST remain valid for the lifetime of the
-// session; libveil closes it on veil_destroy. Negative tun_fd or a
+// session; libveil closes it on veil_destroy. When the start fails the
+// fd stays the caller's to close. Negative tun_fd or a
 // bad handle returns the same error codes as veil_start.
 //
 //export veil_mobile_start_with_tun
@@ -65,13 +66,21 @@ func veil_mobile_start_with_tun(handle C.uint64_t, tunFd C.int, cb C.VeilEventCa
 	if tunFd < 0 {
 		return C.int(C.VEIL_MOBILE_ERR_INTERNAL)
 	}
-	rc := veil_start(handle, cb, user)
-	if rc != 0 {
-		return rc
-	}
 	inst := lookup(uint64(handle))
 	if inst == nil {
 		return C.int(C.VEIL_MOBILE_ERR_BAD_HANDLE)
+	}
+	// Direct flows need the host's protected dial (see the JNI
+	// nativeStart); without one they take the tunnel, which veil_start
+	// must know before it builds the client.
+	inst.mu.Lock()
+	if inst.directDial == nil {
+		inst.directDial = mobile.Unprotected
+	}
+	inst.mu.Unlock()
+	rc := veil_start(handle, cb, user)
+	if rc != 0 {
+		return rc
 	}
 	pipe, err := mobile.AttachFD(int(tunFd), inst.cli, inst.logger)
 	if err != nil {

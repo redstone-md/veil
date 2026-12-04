@@ -23,6 +23,9 @@ import { QueryClient } from "@tanstack/query-core";
 const initial = {
   status: "idle",
   startedAt: 0,
+  // The connected server denies some targets, so the core sends them
+  // direct whatever settings.ruDirect says.
+  directRequired: false,
 
   profiles: [],
   activeId: null,
@@ -43,6 +46,9 @@ const initial = {
     mode: "tun",
     transport: "auto",
     bypassCidrs: "",
+    // Russian sites dial from the user's own address (preset:ru), so
+    // their IP blocklists never see the exit node's.
+    ruDirect: true,
   },
 
   log: [],

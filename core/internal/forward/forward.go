@@ -11,10 +11,12 @@ package forward
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -22,6 +24,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/bufpool"
 	"github.com/redstone-md/veil/core/internal/frame"
 	"github.com/redstone-md/veil/core/internal/relay"
+	"github.com/redstone-md/veil/core/internal/route"
 	"github.com/redstone-md/veil/core/internal/session"
 )
 
@@ -32,6 +35,10 @@ const UDPIdleTimeout = 90 * time.Second
 
 // DialTimeout caps the time spent connecting to an upstream target.
 const DialTimeout = 15 * time.Second
+
+// minDialAttempt is the least time one address of a resolved target
+// gets when DialTimeout is split between them (net.Dialer's floor).
+const minDialAttempt = 2 * time.Second
 
 // Accountant receives per-direction byte counts for every accepted
 // stream. Implementations MUST be cheap (the Add call lands on the
@@ -56,6 +63,10 @@ type Server struct {
 	upstream   StreamOpener
 	direct     func(frame.Address) bool
 	tunnel     func(context.Context, *session.Stream)
+	deny       *route.Rules
+	// lookup resolves a target name to its addresses (the dialer's
+	// resolver).
+	lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
 // StreamOpener opens a stream on another Veil session — a bridge's
@@ -87,6 +98,13 @@ type Options struct {
 	// the server's localhost or LAN (admin API, cloud metadata at
 	// 169.254.169.254, a bridge's internal endpoints).
 	AllowPrivateTargets bool
+	// Deny lists targets this host refuses to dial (an exit's deny
+	// policy): matching TCP and datagram streams are closed at once.
+	// Domain rules are checked on the target name, network rules on
+	// every address it resolves to: one denied address refuses the
+	// name. Streams relayed to an upstream are left to that exit's
+	// policy.
+	Deny *route.Rules
 }
 
 // NewServer constructs a forwarding server bound to sess. Pass a nil
@@ -99,15 +117,19 @@ func NewServer(sess *session.Session, opts Options) *Server {
 		opts.Dialer = &net.Dialer{Timeout: DialTimeout}
 	}
 	d := opts.Dialer
-	if !opts.AllowPrivateTargets {
+	if control := dialGuard(opts.AllowPrivateTargets, opts.Deny); control != nil {
 		guarded := *d
-		// Checked on the resolved address of every connection attempt,
-		// so DNS names pointing at private space (rebinding) are
-		// caught too.
-		guarded.Control = denyNonPublic
+		guarded.Control = control
 		d = &guarded
 	}
+	resolver := d.Resolver
+	if resolver == nil {
+		resolver = net.DefaultResolver
+	}
 	return &Server{
+		lookup: func(ctx context.Context, host string) ([]netip.Addr, error) {
+			return resolver.LookupNetIP(ctx, "ip", host)
+		},
 		sess:       sess,
 		logger:     opts.Logger,
 		dialer:     d,
@@ -115,6 +137,7 @@ func NewServer(sess *session.Session, opts Options) *Server {
 		upstream:   opts.Upstream,
 		direct:     opts.Direct,
 		tunnel:     opts.Tunnel,
+		deny:       opts.Deny,
 	}
 }
 
@@ -158,15 +181,19 @@ func (s *Server) handle(ctx context.Context, st *session.Stream) {
 		return
 	}
 
+	if rule, ok := s.deny.Match(st.Target()); ok {
+		s.logDenied(st, rule, netip.Addr{})
+		return
+	}
+
 	if st.Type() == frame.StreamTypeDatagram {
 		s.handleDatagram(ctx, st, logger)
 		return
 	}
 
-	upstream, err := s.dialer.DialContext(ctx, "tcp", target)
+	upstream, err := s.dial(ctx, "tcp", st.Target())
 	if err != nil {
-		// Debug, not Warn: destinations are user browsing data.
-		logger.Debug("dial upstream failed", "err", err)
+		s.logDialError(st, logger, "dial upstream failed", err)
 		return
 	}
 	defer upstream.Close()
@@ -195,10 +222,9 @@ func (s *Server) viaUpstream(ctx context.Context, st *session.Stream, logger *sl
 // them back len-prefixed. The relay socket is closed when the stream
 // closes or after UDPIdleTimeout of inactivity.
 func (s *Server) handleDatagram(ctx context.Context, st *session.Stream, logger *slog.Logger) {
-	target := st.Target().String()
-	nc, err := s.dialer.DialContext(ctx, "udp", target)
+	nc, err := s.dial(ctx, "udp", st.Target())
 	if err != nil {
-		logger.Debug("udp dial failed", "err", err)
+		s.logDialError(st, logger, "udp dial failed", err)
 		return
 	}
 	conn, ok := nc.(*net.UDPConn)
@@ -280,6 +306,51 @@ func (s *Server) handleDatagram(ctx context.Context, st *session.Stream, logger 
 	_ = conn.Close()
 }
 
+// dial connects to target over network ("tcp", "udp"). When the deny
+// policy lists networks, a name is resolved here and refused whole if
+// any of its addresses is denied: left to the dialer, the denied ones
+// would only be skipped and the name reached through the rest. The
+// vetted addresses are then dialed in turn, all within DialTimeout,
+// each given a share of what is left (at least minDialAttempt).
+// The dialer's Control hook checks every address again regardless.
+func (s *Server) dial(ctx context.Context, network string, target frame.Address) (net.Conn, error) {
+	if target.IP != nil || !s.deny.HasNetworks() {
+		return s.dialer.DialContext(ctx, network, target.String())
+	}
+	ctx, cancel := context.WithTimeout(ctx, DialTimeout)
+	defer cancel()
+	addrs, err := s.lookup(ctx, target.Host)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range addrs {
+		if rule, ok := s.deny.MatchAddr(a); ok {
+			return nil, &deniedError{addr: a, rule: rule}
+		}
+	}
+	deadline, _ := ctx.Deadline()
+	var errs []error
+	for i, a := range addrs {
+		// Split the time left between the addresses still to try, as
+		// net.Dialer does, so one that blackholes can't starve the rest.
+		share := max(time.Until(deadline)/time.Duration(len(addrs)-i), minDialAttempt)
+		attempt, cancelAttempt := context.WithTimeout(ctx, share)
+		c, err := s.dialer.DialContext(attempt, network, netip.AddrPortFrom(a.Unmap(), target.Port).String())
+		cancelAttempt()
+		if err == nil {
+			return c, nil
+		}
+		errs = append(errs, err)
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if len(errs) == 0 {
+		return nil, fmt.Errorf("forward: %s resolves to no address", target.Host)
+	}
+	return nil, errors.Join(errs...)
+}
+
 // counter adapts an Accountant to a relay.Counter for one direction.
 func counter(acc Accountant, dir string) relay.Counter {
 	if acc == nil {
@@ -297,22 +368,73 @@ func counter(acc Accountant, dir string) relay.Counter {
 // errNonPublic is returned for targets in non-public address space.
 var errNonPublic = errors.New("forward: target address is not public (allow_private_targets is off)")
 
-// denyNonPublic is a net.Dialer Control hook rejecting connections to
-// loopback, private, link-local, CGNAT, multicast and unspecified
-// addresses.
-func denyNonPublic(_, address string, _ syscall.RawConn) error {
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return err
+// deniedError is a dial the deny policy refused: the resolved address
+// and the network rule it falls in.
+type deniedError struct {
+	addr netip.Addr
+	rule string
+}
+
+func (e *deniedError) Error() string {
+	return fmt.Sprintf("forward: %s is in denied network %s", e.addr, e.rule)
+}
+
+// dialGuard returns a net.Dialer Control hook that vets the resolved
+// address of every connection attempt, so names pointing at private
+// space (DNS rebinding) or at a denied network are caught too. Unless
+// allowPrivate, it rejects loopback, private, link-local, CGNAT,
+// multicast and unspecified addresses with errNonPublic; it rejects
+// addresses in deny's networks with a *deniedError. nil means there is
+// nothing to check.
+func dialGuard(allowPrivate bool, deny *route.Rules) func(network, address string, c syscall.RawConn) error {
+	if allowPrivate && deny.Empty() {
+		return nil
 	}
-	ip, err := netip.ParseAddr(host)
-	if err != nil {
-		return err
+	return func(_, address string, _ syscall.RawConn) error {
+		ap, err := netip.ParseAddrPort(address)
+		if err != nil {
+			return err
+		}
+		ip := ap.Addr()
+		if !allowPrivate && !IsPublic(ip) {
+			return errNonPublic
+		}
+		if rule, ok := deny.MatchAddr(ip); ok {
+			return &deniedError{addr: ip, rule: rule}
+		}
+		return nil
 	}
-	if !IsPublic(ip) {
-		return errNonPublic
+}
+
+// logDialError logs a failed dial of st: as a denial when the deny
+// policy refused it, at debug otherwise (not Warn: destinations are
+// user browsing data).
+func (s *Server) logDialError(st *session.Stream, logger *slog.Logger, msg string, err error) {
+	if d, ok := errors.AsType[*deniedError](err); ok {
+		s.logDenied(st, d.rule, d.addr)
+		return
 	}
-	return nil
+	logger.Debug(msg, "err", err)
+}
+
+// logDenied logs a stream the deny policy refused, for the operator to
+// see who hit which rule. The info line carries the user (s.logger's),
+// the rule, and the target only when it is a name; addresses, given as
+// the target or resolved from it (addr), go to debug only: destinations
+// are user browsing data, and CONTRIBUTING.md keeps IPs out of info.
+func (s *Server) logDenied(st *session.Stream, rule string, addr netip.Addr) {
+	logger := s.logger.With("stream", st.ID())
+	t := st.Target()
+	if _, err := netip.ParseAddr(strings.TrimRight(t.Host, ".")); t.IP == nil && err != nil {
+		logger.Info("stream denied by policy", "rule", rule, "target", t.String())
+	} else {
+		logger.Info("stream denied by policy", "rule", rule)
+	}
+	if addr.IsValid() {
+		logger.Debug("denied stream destination", "target", t.String(), "addr", addr)
+	} else {
+		logger.Debug("denied stream destination", "target", t.String())
+	}
 }
 
 var cgnat = netip.MustParsePrefix("100.64.0.0/10")

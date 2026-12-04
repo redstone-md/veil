@@ -10,6 +10,10 @@
 // and is the native format of every consuming language. The base64
 // alphabet is URL-safe (RFC 4648 §5) and unpadded so the resulting
 // link is robust against URL escaping.
+//
+// A link describes how to reach a server, not how the user routes
+// their own traffic: the routing block is dropped in both directions,
+// so a link can neither leak a user's rules nor override them.
 package sharelink
 
 import (
@@ -30,7 +34,9 @@ func Encode(c *config.ClientConfig) (string, error) {
 	if c == nil {
 		return "", errors.New("sharelink: nil config")
 	}
-	body, err := json.Marshal(c)
+	shared := *c
+	shared.Routing = config.DirectRules{}
+	body, err := json.Marshal(&shared)
 	if err != nil {
 		return "", fmt.Errorf("sharelink: marshal: %w", err)
 	}
@@ -53,5 +59,6 @@ func Decode(link string) (*config.ClientConfig, error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("sharelink: json: %w", err)
 	}
+	cfg.Routing = config.DirectRules{}
 	return &cfg, nil
 }

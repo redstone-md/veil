@@ -6,10 +6,13 @@
 // the AsyncStorage helper in ./store.js so its KV schema stays
 // authoritative.
 
+import { Platform } from "react-native";
 import { create } from "zustand";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, useQuery } from "@tanstack/react-query";
 
 import * as nativeStore from "./store";
+import * as veil from "./veil";
+import { prefillSelection } from "./excludedApps";
 
 export const useStore = create((set, get) => ({
   // tunnel state (driven by native bridge events)
@@ -30,6 +33,9 @@ export const useStore = create((set, get) => ({
   // navigation
   tab: "connect",
   setTab: (tab) => set({ tab }),
+  // page open inside the settings tab: "main" or "apps" (Android)
+  settingsPage: "main",
+  setSettingsPage: (settingsPage) => set({ settingsPage }),
 
   // local profile state (mirrors AsyncStorage; loaded once on boot)
   profiles: [],
@@ -41,7 +47,7 @@ export const useStore = create((set, get) => ({
   setPasteLink: (v) => set({ pasteLink: v }),
 
   // settings (mirrors AsyncStorage)
-  settings: { mimicry: "browse", decoy: false, notifications: true, autoConnect: false },
+  settings: nativeStore.DEFAULT_SETTINGS,
 
   // event handler — called by native bridge listener
   applyEvent(e) {
@@ -56,16 +62,10 @@ export const useStore = create((set, get) => ({
   setStatus: (status) => set({ status }),
   setStartedAt: (startedAt) => set({ startedAt }),
   resetCounters: () =>
-    set({ bytesTx: 0, bytesRx: 0, prevTx: 0, prevRx: 0, thru: new Array(30).fill(0), session: null }),
+    set({ bytesTx: 0, bytesRx: 0, prevTx: 0, prevRx: 0, thru: new Array(30).fill(0) }),
   pushThruSample: (delta) =>
     set((s) => ({ thru: [...s.thru.slice(1), delta], prevRx: s.bytesRx, prevTx: s.bytesTx })),
   setUptime: (uptime) => set({ uptime }),
-
-  // Live session detail polled from libveil's metrics JSON:
-  // { cipher, rtt_ms, streams, reconnects }. null until the first poll
-  // (and with libveil builds that predate these fields).
-  session: null,
-  setSession: (session) => set({ session }),
 }));
 
 // ── QueryClient ─────────────────────────────────────────────────
@@ -83,6 +83,34 @@ export const queryClient = new QueryClient({
   },
 });
 
+// Android's launchable apps, read by the first-run prefill and the
+// apps screen.
+export const installedAppsQuery = { queryKey: ["installedApps"], queryFn: veil.installedApps };
+
+const metricsKey = ["metrics"];
+
+// libveil's metrics JSON (see veil_get_metrics), polled once a second
+// while a session is up or coming up: the Android service emits no
+// CONNECTED event, and whether the server requires direct routing has
+// to show regardless. Returns select(metrics), or undefined while no
+// session is live.
+export function useMetrics(select) {
+  const live = useStore((s) => s.status === "connecting" || s.status === "connected");
+  const { data } = useQuery({
+    queryKey: metricsKey,
+    queryFn: async () => JSON.parse((await veil.metricsJson()) || "{}"),
+    enabled: live,
+    refetchInterval: 1000,
+    staleTime: 0,
+    select,
+  });
+  return live ? data : undefined;
+}
+
+// Forgets the last session's metrics when it ends, so neither its
+// detail nor its server's requirements show for the next one.
+export const dropMetrics = () => queryClient.removeQueries({ queryKey: metricsKey });
+
 // ── Persistence facade ──────────────────────────────────────────
 export async function bootPersistedState() {
   const [profiles, activeId, settings] = await Promise.all([
@@ -93,9 +121,18 @@ export async function bootPersistedState() {
   useStore.setState({
     profiles,
     activeId,
-    settings: settings || useStore.getState().settings,
+    settings,
     editor: profiles.find((p) => p.id === activeId)?.config || "",
   });
+  if (Platform.OS === "android" && !settings.excludedApps) await prefillExcludedApps();
+}
+
+// First run on Android: the installed apps from the built-in Russian
+// list bypass the VPN. Runs once; after that the list is the user's.
+// A failed app query saves nothing, so the next launch tries again.
+async function prefillExcludedApps() {
+  const installed = await queryClient.fetchQuery(installedAppsQuery);
+  await patchSettings({ excludedApps: prefillSelection(installed) });
 }
 
 export async function commitProfile(profile) {

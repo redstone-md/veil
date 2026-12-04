@@ -64,7 +64,7 @@ func TestStallDetectedQuickly(t *testing.T) {
 		if err != nil {
 			return
 		}
-		est, err := HandshakeAsResponder(&tconn{c}, *srvKP)
+		est, err := HandshakeAsResponder(&tconn{c}, *srvKP, DenyPolicy{})
 		if err != nil {
 			return
 		}

@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"time"
 
 	M "github.com/xjasonlyu/tun2socks/v2/metadata"
@@ -16,6 +17,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/bufpool"
 	"github.com/redstone-md/veil/core/internal/client"
 	"github.com/redstone-md/veil/core/internal/frame"
+	"github.com/redstone-md/veil/core/internal/outbound"
 	"github.com/redstone-md/veil/core/internal/session"
 )
 
@@ -24,8 +26,22 @@ import (
 // TUN flow through the local SOCKS5 listener. That removes, per flow,
 // a loopback TCP connection (two extra sockets, a SOCKS negotiation
 // round trip) and, per byte, two extra copies and four syscalls.
+//
+// Every flow goes through router (outbound.Router.DialTUN): those the
+// client's direct rules, or the rules its server requires, match bypass
+// the session.
 type sessionDialer struct {
 	cli *client.Client
+	// router returns the router deciding the flows; nil (the client is
+	// not running yet) sends them all through the tunnel.
+	router func() *outbound.Router
+}
+
+// newSessionDialer returns the dialer of a pipe serving cli, routed by
+// cli's router (built once cli runs). cli's direct dial must not
+// re-enter the pipe's own TUN.
+func newSessionDialer(cli *client.Client) *sessionDialer {
+	return &sessionDialer{cli: cli, router: cli.Router}
 }
 
 // sessionWait bounds how long a new flow waits for a session during
@@ -45,6 +61,13 @@ func target(m *M.Metadata) frame.Address {
 
 // DialContext implements proxy.Dialer for TCP flows.
 func (d *sessionDialer) DialContext(ctx context.Context, m *M.Metadata) (net.Conn, error) {
+	return d.router().DialTUN(ctx, netip.AddrPortFrom(m.DstIP.Unmap(), m.DstPort), func(ctx context.Context) (net.Conn, error) {
+		return d.dialStream(ctx, m)
+	})
+}
+
+// dialStream opens the tunnel side of a TCP flow.
+func (d *sessionDialer) dialStream(ctx context.Context, m *M.Metadata) (net.Conn, error) {
 	sess, err := d.session(ctx)
 	if err != nil {
 		return nil, err
@@ -56,15 +79,29 @@ func (d *sessionDialer) DialContext(ctx context.Context, m *M.Metadata) (net.Con
 	return &streamConn{Stream: st, cli: d.cli, remote: m.TCPAddr()}, nil
 }
 
-// DialUDP implements proxy.Dialer for UDP flows: one Datagram stream
-// per flow (tun2socks wraps the result in a symmetric-NAT filter, so
-// a flow only ever talks to its original destination).
+// DialUDP implements proxy.Dialer for UDP flows: a direct socket when
+// the destination address matches the direct rules (UDP is routed by
+// address only), else one Datagram stream per flow. A direct socket
+// that cannot bypass the VPN sends the flow through the tunnel too.
+// tun2socks wraps the result in a symmetric-NAT filter, so a flow only
+// ever talks to its original destination.
 func (d *sessionDialer) DialUDP(m *M.Metadata) (net.PacketConn, error) {
-	sess, err := d.session(context.Background())
+	ctx := context.Background()
+	if r := d.router(); r.Route(target(m)).Direct {
+		return outbound.DialDirectOr(ctx, r, "udp", target(m), func(c net.Conn) net.PacketConn {
+			return &connectedPacketConn{Conn: c, remote: m.UDPAddr()}
+		}, func(ctx context.Context) (net.PacketConn, error) { return d.dialDatagram(ctx, m) })
+	}
+	return d.dialDatagram(ctx, m)
+}
+
+// dialDatagram opens the tunnel side of a UDP flow: a Datagram stream.
+func (d *sessionDialer) dialDatagram(ctx context.Context, m *M.Metadata) (net.PacketConn, error) {
+	sess, err := d.session(ctx)
 	if err != nil {
 		return nil, err
 	}
-	st, err := sess.OpenStreamWithType(context.Background(), target(m), frame.StreamTypeDatagram)
+	st, err := sess.OpenStreamWithType(ctx, target(m), frame.StreamTypeDatagram)
 	if err != nil {
 		return nil, err
 	}
@@ -147,3 +184,18 @@ func (c *datagramConn) LocalAddr() net.Addr                { return &net.UDPAddr
 func (c *datagramConn) SetDeadline(t time.Time) error      { return c.st.SetDeadline(t) }
 func (c *datagramConn) SetReadDeadline(t time.Time) error  { return c.st.SetReadDeadline(t) }
 func (c *datagramConn) SetWriteDeadline(t time.Time) error { return c.st.SetWriteDeadline(t) }
+
+// connectedPacketConn adapts a connected UDP socket (a direct flow) to
+// net.PacketConn: it only talks to remote, which every reply is
+// reported from.
+type connectedPacketConn struct {
+	net.Conn
+	remote net.Addr
+}
+
+func (c *connectedPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
+	n, err := c.Read(p)
+	return n, c.remote, err
+}
+
+func (c *connectedPacketConn) WriteTo(p []byte, _ net.Addr) (int, error) { return c.Write(p) }

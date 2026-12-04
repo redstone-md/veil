@@ -28,11 +28,23 @@ export async function saveActiveId(id) {
   else await AsyncStorage.setItem(KEY_ACTIVE, id);
 }
 
+export const DEFAULT_SETTINGS = {
+  mimicry: "",
+  decoy: false,
+  notifications: true,
+  autoConnect: false,
+  // Russian sites dial from the user's own address (preset:ru), so
+  // the exit's IP never reaches them.
+  ruDirect: true,
+  // excludedApps (Android): package names that bypass the VPN. Absent
+  // until the first-run prefill writes it, so it has no default here.
+};
+
+// Stored settings over the defaults, so a setting added after the user
+// last saved starts at its default.
 export async function loadSettings() {
   const raw = await AsyncStorage.getItem(KEY_SETTINGS);
-  return raw
-    ? JSON.parse(raw)
-    : { mimicry: "", decoy: false, notifications: true };
+  return { ...DEFAULT_SETTINGS, ...(raw ? JSON.parse(raw) : {}) };
 }
 
 export async function saveSettings(settings) {

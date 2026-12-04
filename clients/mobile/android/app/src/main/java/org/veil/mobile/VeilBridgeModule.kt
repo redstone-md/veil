@@ -12,10 +12,12 @@ import android.content.Intent
 import android.net.VpnService
 import android.util.Log
 import com.facebook.react.bridge.ActivityEventListener
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.WritableNativeMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
 
@@ -34,22 +36,55 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
 
     override fun getName(): String = "VeilBridge"
 
+    /** options: { ruDirect: boolean, excludedApps: string[] } — see src/veil.js. */
     @ReactMethod
-    fun start(configText: String, promise: Promise) {
+    fun start(configText: String, options: ReadableMap, promise: Promise) {
+        val start = StartRequest(
+            configText = configText,
+            ruDirect = !options.hasKey("ruDirect") || options.getBoolean("ruDirect"),
+            excludedApps = if (options.hasKey("excludedApps")) {
+                options.getArray("excludedApps")?.toArrayList()?.filterIsInstance<String>().orEmpty()
+            } else {
+                emptyList()
+            },
+        )
         val intent = VpnService.prepare(ctx)
         if (intent == null) {
             // Already prepared.
-            launchService(configText)
+            launchService(start)
             promise.resolve(null)
             return
         }
-        val activity = currentActivity
+        val activity = ctx.currentActivity
         if (activity == null) {
             promise.reject("no_activity", "VeilBridge.start needs a foreground activity")
             return
         }
-        pendingStart = PendingStart(configText, promise)
+        pendingStart = PendingStart(start, promise)
         activity.startActivityForResult(intent, REQ_VPN_PREPARE)
+    }
+
+    /**
+     * The launchable apps on the device other than Veil, as
+     * [{ packageName, label }]. The manifest's <queries> block makes
+     * launcher activities visible on Android 11+.
+     */
+    @ReactMethod
+    fun installedApps(promise: Promise) {
+        val pm = ctx.packageManager
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = Arguments.createArray()
+        pm.queryIntentActivities(launcher, 0)
+            .map { it.activityInfo.applicationInfo }
+            .distinctBy { it.packageName }
+            .filter { it.packageName != ctx.packageName }
+            .forEach { info ->
+                apps.pushMap(Arguments.createMap().apply {
+                    putString("packageName", info.packageName)
+                    putString("label", pm.getApplicationLabel(info).toString())
+                })
+            }
+        promise.resolve(apps)
     }
 
     @ReactMethod
@@ -79,10 +114,12 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
     @ReactMethod
     fun removeListeners(count: Int)    { /* required for NativeEventEmitter */ }
 
-    private fun launchService(configText: String) {
+    private fun launchService(start: StartRequest) {
         val intent = Intent(ctx, VeilVpnService::class.java).apply {
             action = VeilVpnService.ACTION_START
-            putExtra(VeilVpnService.EXTRA_CONFIG, configText)
+            putExtra(VeilVpnService.EXTRA_CONFIG, start.configText)
+            putExtra(VeilVpnService.EXTRA_RU_DIRECT, start.ruDirect)
+            putStringArrayListExtra(VeilVpnService.EXTRA_EXCLUDED_APPS, ArrayList(start.excludedApps))
         }
         ctx.startForegroundService(intent)
     }
@@ -104,12 +141,12 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
 
     // --- ActivityEventListener ---
 
-    override fun onActivityResult(activity: Activity?, requestCode: Int, resultCode: Int, data: Intent?) {
+    override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode != REQ_VPN_PREPARE) return
         val pending = pendingStart ?: return
         pendingStart = null
         if (resultCode == Activity.RESULT_OK) {
-            launchService(pending.configText)
+            launchService(pending.start)
             pending.promise.resolve(null)
         } else {
             pending.promise.reject("vpn_consent_denied", "user denied VPN consent dialog")
@@ -117,7 +154,13 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
         }
     }
 
-    override fun onNewIntent(intent: Intent?) { /* unused */ }
+    override fun onNewIntent(intent: Intent) { /* unused */ }
 
-    private data class PendingStart(val configText: String, val promise: Promise)
+    private data class StartRequest(
+        val configText: String,
+        val ruDirect: Boolean,
+        val excludedApps: List<String>,
+    )
+
+    private data class PendingStart(val start: StartRequest, val promise: Promise)
 }

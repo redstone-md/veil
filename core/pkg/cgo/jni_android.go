@@ -7,9 +7,9 @@
 
 // JNI bridge for the Android VpnService.
 //
-// Java declares three native methods on org.veil.mobile.VeilVpnService:
+// Java declares these native methods on org.veil.mobile.VeilVpnService:
 //
-//	private external fun nativeStart(configText: String, tunFd: Int): Long
+//	private external fun nativeStart(configText: String, tunFd: Int, ruDirect: Boolean): Long
 //	private external fun nativeStop(handle: Long)
 //	private external fun nativeMetrics(handle: Long): String
 //
@@ -17,7 +17,8 @@
 // `Java_<pkg>_<class>_<method>` convention. The functions in this file
 // match those names (with `_` replaced for `.` in the pkg path) and
 // forward to the existing veil_create + veil_mobile_start_with_tun /
-// veil_destroy entry points.
+// veil_destroy entry points. They are instance methods: declared in a
+// companion object, the symbols would change.
 //
 // We deliberately do NOT register an event callback from the JNI side
 // — the Kotlin layer subscribes to events via a separate mechanism
@@ -54,16 +55,26 @@ import "C"
 
 import (
 	"unsafe"
+
+	"github.com/redstone-md/veil/core/internal/mobile"
 )
 
-// Java_org_veil_mobile_VeilVpnService_nativeStart
+// ruDirectRules is the veil_add_direct_rules payload of the "Russian
+// sites bypass the VPN" toggle.
+const ruDirectRules = `{"direct_domains":["preset:ru"],"direct_cidrs":["preset:ru"]}`
+
+// Java_org_veil_mobile_VeilVpnService_nativeStart starts a session on
+// the TUN fd. ruDirect adds preset:ru to the direct rules. Direct
+// flows dial sockets the calling service protects (VpnService.protect)
+// before they connect, so they never loop back into the TUN.
 //
 //export Java_org_veil_mobile_VeilVpnService_nativeStart
 func Java_org_veil_mobile_VeilVpnService_nativeStart(
 	env *C.JNIEnv,
-	_ C.jobject,
+	service C.jobject,
 	configText C.jstring,
 	tunFd C.jint,
+	ruDirect C.jboolean,
 ) C.jlong {
 	cfgPtr := C.veil_jni_get_utf(env, configText)
 	if cfgPtr == nil {
@@ -75,9 +86,32 @@ func Java_org_veil_mobile_VeilVpnService_nativeStart(
 	if handle == 0 {
 		return 0
 	}
-	rc := veil_mobile_start_with_tun(handle, tunFd, nil, unsafe.Pointer(nil))
-	if rc != 0 {
+	if ruDirect == C.JNI_TRUE {
+		rules := C.CString(ruDirectRules)
+		rc := veil_add_direct_rules(handle, rules)
+		C.free(unsafe.Pointer(rules))
+		if rc != 0 {
+			veil_destroy(handle)
+			return 0
+		}
+	}
+	inst := lookup(uint64(handle))
+	if inst == nil {
+		return 0
+	}
+	protector := newVPNProtector(env, service)
+	if protector == nil {
 		veil_destroy(handle)
+		return 0
+	}
+	inst.mu.Lock()
+	inst.directDial = mobile.ProtectedDial(protector.protect)
+	inst.mu.Unlock()
+	keepProtector(C.jlong(handle), protector)
+
+	if veil_mobile_start_with_tun(handle, tunFd, nil, unsafe.Pointer(nil)) != 0 {
+		veil_destroy(handle)
+		releaseProtector(env, C.jlong(handle))
 		return 0
 	}
 	return C.jlong(handle)
@@ -85,12 +119,16 @@ func Java_org_veil_mobile_VeilVpnService_nativeStart(
 
 // Java_org_veil_mobile_VeilVpnService_nativeStop
 //
+// cgo copies parameter names into the exported C prototype, so at most
+// one of them may be `_`.
+//
 //export Java_org_veil_mobile_VeilVpnService_nativeStop
-func Java_org_veil_mobile_VeilVpnService_nativeStop(_ *C.JNIEnv, _ C.jobject, handle C.jlong) {
+func Java_org_veil_mobile_VeilVpnService_nativeStop(env *C.JNIEnv, _ C.jobject, handle C.jlong) {
 	if handle == 0 {
 		return
 	}
 	veil_destroy(C.uint64_t(handle))
+	releaseProtector(env, handle)
 }
 
 // Java_org_veil_mobile_VeilVpnService_nativeMetrics returns the

@@ -171,9 +171,8 @@ func socksConnect(proxy, target string) (net.Conn, error) {
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 	host, ps, _ := net.SplitHostPort(target)
 	port, _ := strconv.Atoi(ps)
-	req := []byte{5, 1, 0, 5, 1, 0, 1}
-	req = append(req, net.ParseIP(host).To4()...)
-	req = append(req, byte(port>>8), byte(port))
+	req := []byte{5, 1, 0, 5, 1, 0}
+	req = appendSocksAddr(req, host, port)
 	if _, err := c.Write(req); err != nil {
 		c.Close()
 		return nil, err
@@ -184,6 +183,17 @@ func socksConnect(proxy, target string) (net.Conn, error) {
 		return nil, fmt.Errorf("socks connect failed: %v rep=%d", err, resp[3])
 	}
 	return c, nil
+}
+
+// appendSocksAddr appends a SOCKS5 ATYP+address+port: IPv4 for an
+// IPv4 literal, a domain name otherwise.
+func appendSocksAddr(b []byte, host string, port int) []byte {
+	if ip := net.ParseIP(host).To4(); ip != nil {
+		b = append(append(b, 1), ip...)
+	} else {
+		b = append(append(b, 3, byte(len(host))), host...)
+	}
+	return append(b, byte(port>>8), byte(port))
 }
 
 // echoThrough sends msg through the SOCKS proxy to target and checks
@@ -267,7 +277,8 @@ type world struct {
 
 // bring up an exit (reality) and a bridge (reality, tunnel+relay)
 // whose upstream link to the exit runs through a counting proxy.
-func newWorld(t *testing.T, ctx context.Context, bridgeExtra string) *world {
+// exitExtra and bridgeExtra are appended to the respective YAML.
+func newWorld(t *testing.T, ctx context.Context, exitExtra, bridgeExtra string) *world {
 	t.Helper()
 	w := &world{dir: t.TempDir()}
 	cover := realityTarget(t)
@@ -289,7 +300,7 @@ func newWorld(t *testing.T, ctx context.Context, bridgeExtra string) *world {
 static_key_path: %q
 authorized_keys_path: %q
 allow_private_targets: true
-`, w.exitAddr, cover, exitKeyPath, exitAuth))
+%s`, w.exitAddr, cover, exitKeyPath, exitAuth, exitExtra))
 	go func() { _ = run(ctx, exitCfg) }()
 
 	// --- bridge ---
@@ -342,7 +353,7 @@ func clientCfg(server string, serverPub []byte, kp *crypto.Keypair, socks string
 func TestBridgeTunnelMode(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	w := newWorld(t, ctx, "")
+	w := newWorld(t, ctx, "", "")
 	echo := echoServer(t, "127.0.0.1:0")
 
 	// Three independent clients, each its own session through the bridge.
@@ -393,7 +404,7 @@ func TestBridgeTunnelMode(t *testing.T) {
 func TestBridgeRelayModeAndRouting(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	w := newWorld(t, ctx, `routing:
+	w := newWorld(t, ctx, "", `routing:
   direct_cidrs: ["127.0.0.1/32"]
 `)
 	direct := echoServer(t, "127.0.0.1:0")
@@ -432,7 +443,7 @@ func TestBridgeRelayModeAndRouting(t *testing.T) {
 func TestBridgeSurvivesLinkLoss(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	w := newWorld(t, ctx, "")
+	w := newWorld(t, ctx, "", "")
 	echo := echoServer(t, "127.0.0.1:0")
 	s := freePort(t)
 	startClient(t, ctx, clientCfg(w.bridgeAdr, w.bridgeKP.Public, w.localUserKP, s))
@@ -447,8 +458,9 @@ func TestBridgeSurvivesLinkLoss(t *testing.T) {
 	}
 }
 
-// startExit brings up a standalone exit (reality) authorising pubs.
-func startExit(t *testing.T, ctx context.Context, dir, name, cover string, pubs ...[]byte) (addr string, kp *crypto.Keypair) {
+// startExit brings up a standalone exit (reality) authorising pubs;
+// extra is appended to its YAML.
+func startExit(t *testing.T, ctx context.Context, dir, name, cover, extra string, pubs ...[]byte) (addr string, kp *crypto.Keypair) {
 	t.Helper()
 	keyPath, kp := writeKey(t, dir, name+".key")
 	var auth string
@@ -465,7 +477,7 @@ func startExit(t *testing.T, ctx context.Context, dir, name, cover string, pubs 
 static_key_path: %q
 authorized_keys_path: %q
 allow_private_targets: true
-`, addr, cover, keyPath, authPath))
+%s`, addr, cover, keyPath, authPath, extra))
 	go func() { _ = run(ctx, cfg) }()
 	return addr, kp
 }
@@ -480,8 +492,8 @@ func TestBridgeTunnelRoutesByExitKey(t *testing.T) {
 	cover := realityTarget(t)
 	_, bridgeAsClient := writeKey(t, dir, "bridge-client.key")
 	_, user := writeKey(t, dir, "user.key")
-	exitA, kpA := startExit(t, ctx, dir, "exitA", cover, bridgeAsClient.Public, user.Public)
-	exitB, kpB := startExit(t, ctx, dir, "exitB", cover, bridgeAsClient.Public, user.Public)
+	exitA, kpA := startExit(t, ctx, dir, "exitA", cover, "", bridgeAsClient.Public, user.Public)
+	exitB, kpB := startExit(t, ctx, dir, "exitB", cover, "", bridgeAsClient.Public, user.Public)
 	linkA, linkB := startCountingProxy(t, exitA), startCountingProxy(t, exitB)
 
 	mkLink := func(addr string, exit *crypto.Keypair) string {

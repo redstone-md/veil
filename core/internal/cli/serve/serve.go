@@ -28,6 +28,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/crypto"
 	"github.com/redstone-md/veil/core/internal/forward"
+	"github.com/redstone-md/veil/core/internal/frame"
 	"github.com/redstone-md/veil/core/internal/route"
 	"github.com/redstone-md/veil/core/internal/session"
 	"github.com/redstone-md/veil/core/internal/transport"
@@ -62,6 +63,10 @@ func run(ctx context.Context, cfgPath string) error {
 	if err != nil {
 		return err
 	}
+	deny, denyPolicy, err := buildDeny(cfg)
+	if err != nil {
+		return fmt.Errorf("deny_domains/deny_cidrs: %w", err)
+	}
 
 	staticKP, err := crypto.LoadOrCreateKeypair(cfg.StaticKeyPath)
 	if err != nil {
@@ -91,6 +96,8 @@ func run(ctx context.Context, cfgPath string) error {
 		store:         store,
 		acceptTunnels: cfg.TunnelsAccepted(),
 		allowPrivate:  cfg.AllowPrivateTargets,
+		deny:          deny,
+		denyPolicy:    denyPolicy,
 	}
 	var br *bridge
 	if len(cfg.Upstreams) > 0 {
@@ -146,6 +153,18 @@ func run(ctx context.Context, cfgPath string) error {
 		}
 		go srv.serveConn(ctx, conn)
 	}
+}
+
+// buildDeny compiles the deny policy, and checks that it fits the
+// handshake that advertises it to clients, who then send these
+// targets direct.
+func buildDeny(cfg *config.ServerConfig) (*route.Rules, session.DenyPolicy, error) {
+	rules, err := route.New(cfg.DenyDomains, cfg.DenyCIDRs)
+	if err != nil {
+		return nil, session.DenyPolicy{}, err
+	}
+	policy := session.DenyPolicy{Domains: cfg.DenyDomains, CIDRs: cfg.DenyCIDRs}
+	return rules, policy, policy.Check()
 }
 
 func buildAuthenticator(cfg *config.ServerConfig) (auth.Authenticator, *users.Store, error) {
@@ -274,6 +293,8 @@ type server struct {
 	direct        *route.Rules
 	acceptTunnels bool
 	allowPrivate  bool
+	deny          *route.Rules       // targets this server refuses to dial
+	denyPolicy    session.DenyPolicy // deny as configured, advertised to clients
 }
 
 // serveConn dispatches an accepted connection: tunnel-routed ones go
@@ -297,7 +318,7 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 	// Bound the handshake so a client that connects and stalls can't
 	// pin a goroutine (slowloris). Closing the conn unblocks the read.
 	hsTimer := time.AfterFunc(handshakeTimeout, func() { _ = conn.Close() })
-	established, err := session.HandshakeAsResponder(conn, staticKP)
+	established, err := session.HandshakeAsResponder(conn, staticKP, s.denyPolicy)
 	hsTimer.Stop()
 	if err != nil {
 		logger.Warn("handshake failed", "err", err)
@@ -341,11 +362,12 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 		Logger:              logger,
 		Accountant:          accountantOrNil(acc),
 		AllowPrivateTargets: s.allowPrivate,
+		Deny:                s.deny,
 	}
 	if s.upstream != nil {
 		fopts.Upstream = s.upstream
 		if !s.direct.Empty() {
-			fopts.Direct = s.direct.Direct
+			fopts.Direct = func(a frame.Address) bool { _, ok := s.direct.Match(a); return ok }
 		}
 	}
 	if s.acceptTunnels {

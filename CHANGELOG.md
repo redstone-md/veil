@@ -16,6 +16,95 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Added
+
+- Android: an "Apps that bypass the VPN" settings page lists the installed
+  apps with a search; the apps switched on are passed to `start` as
+  `excludedApps` and kept out of the VPN with `addDisallowedApplication`,
+  independently of the Russian-sites setting. On first launch the installed
+  apps from a built-in list of popular Russian apps (Ozon, Wildberries,
+  Sber, T-Bank, VTB, Alfa, Gosuslugi, VK, Yandex, Avito, Mail.ru, MAX and
+  others) are switched on; later launches leave the user's choice alone.
+  Apps are listed through a `<queries>` launcher intent, not
+  `QUERY_ALL_PACKAGES`.
+- Android: a "Russian sites bypass the VPN" setting, on by default, sends
+  `preset:ru` to the core, which routes the TUN flows of Russian networks,
+  and of Russian names in TLS SNI or HTTP Host, around the tunnel. Direct
+  sockets are handed to `VpnService.protect` before they connect; one the
+  VPN refuses to protect takes the tunnel. No OS routes are added, so it
+  works the same below Android 13. The setting is locked on while the server
+  requires Russian sites direct.
+- iOS: Russian sites bypass the VPN. The Packet Tunnel extension routes its
+  TUN flows through the client router, so flows to Russian networks, or whose
+  TLS SNI or HTTP Host is a Russian domain, leave from the extension's own
+  sockets, which iOS keeps out of the tunnel. The app's `start(configText,
+  { ruDirect })` stores the toggle in the tunnel's provider configuration
+  (on by default) and the extension adds `preset:ru` to the direct rules.
+- The mobile client builds: `clients/mobile` now carries the Android Gradle
+  project and the iOS Xcode project (app plus Packet Tunnel extension), and
+  the `Mobile` workflow compiles libveil from core for both platforms, builds
+  a debug APK (uploaded as an artifact) and an unsigned iOS app on every
+  change to the app or core. The app moves to Expo SDK 58.
+- `preset:ru` now also works in network lists: it expands to the IPv4 and
+  IPv6 networks RIPE NCC has allocated or assigned to Russia (about 8,700
+  and 2,200 aggregated CIDRs). A bridge with `direct_cidrs: [preset:ru]`
+  sends Russian IPs direct. The list is generated from RIPE NCC
+  delegated-extended stats by `core/internal/route/rugen` and refreshed
+  before each release; address lookups binary-search it.
+- Servers can refuse destinations: `deny_domains` and `deny_cidrs` (top
+  level of the server config, `preset:ru` supported in both) list domain
+  suffixes and networks the server never dials, so services that
+  blacklist foreign IPs never see the exit's address. Networks are checked
+  on every address a name resolves to and every address the server is
+  about to connect to, even with `allow_private_targets` on, so neither a
+  raw IP nor a name on any TLD leads it into a denied network; a name with
+  any address in a denied network is refused whole. Matching TCP and UDP streams,
+  including those of sessions a bridge tunnels in, are closed at once and
+  logged at info level with the user, the matching rule and, for a name,
+  the target; addresses go to the debug level only. Rule matching ignores any number of trailing dots and IPv6
+  zones, so `test.ru..` cannot slip past `ru`. An unknown preset or a
+  malformed network stops the server at startup; both lists are empty by
+  default.
+- `client.yaml` takes a `routing` block with `direct_domains` and
+  `direct_cidrs` (presets such as `preset:ru` included). The SOCKS5
+  proxy dials matching CONNECT targets and UDP ASSOCIATE destinations
+  itself, from the user's own address, instead of sending them through
+  the tunnel; everything else goes through the tunnel as before. Each
+  UDP destination is routed on its own, so one association can mix
+  direct and tunnelled traffic. `veil://` links never carry the
+  block, and a bad rule stops the client at startup. See
+  [docs/INSTALL.md](docs/INSTALL.md#3e-send-some-sites-around-the-tunnel-optional).
+- The desktop client has a "Russian sites bypass the VPN" switch under
+  Settings → Routing, on by default. While it is on, a connection hands
+  the core `preset:ru` for both direct lists, so in SOCKS5 mode Russian
+  sites open from the user's own address. A change takes effect on the
+  next connect. Embedders get the same through the new libveil call
+  `veil_add_direct_rules` (Rust SDK: `Veil::add_direct_rules`), which adds
+  rules to a profile, `veil://` link or YAML, before `veil_start`.
+- A server now tells clients its `deny_domains` and `deny_cidrs` in the
+  handshake (a new message 2 capability, PROTOCOL.md §3.7). For every
+  preset the client knows among them (`preset:ru`), the client always dials
+  the preset's targets itself, on top of its own `routing` rules, so they
+  work instead of being refused. The server's own domains and networks
+  never steer the client, so a hostile server cannot pull traffic out of
+  the tunnel; those targets are only refused. No setting turns the presets
+  off: in the desktop client the "Russian sites bypass the VPN" switch
+  shows as on and locked while connected to such a server, and
+  `veil_get_metrics` reports `direct_required`. A relay bridge advertises
+  its own lists; a tunnel bridge passes the exit's through. Older clients
+  ignore the lists and are still refused by the exit. The lists must fit
+  the handshake (about 2.9 KB), so a server with a longer one refuses to
+  start and suggests presets.
+- Windows TUN mode honours the direct rules too, decided in the core
+  rather than by OS routes. Connections to direct networks open directly
+  at once. TCP connections to web ports (80, 443, 8080, 8443) wait up to
+  300 ms for their first bytes and go direct when the TLS SNI or HTTP/1
+  `Host` matches a direct domain, so a `.ru` site behind Cloudflare sees
+  the user's own address; anything unparsed takes the tunnel. Every other
+  port, and UDP, is routed by address at once. Direct sockets are bound
+  (`IP_UNICAST_IF`) to the interface holding the best default route
+  outside the Wintun adapter.
+
 ### Changed
 
 - uTLS moves to current `master`: the default ClientHello is now Chrome 155
@@ -34,6 +123,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ### Fixed
 
+- The Android JNI `nativeStop` binding no longer exports two C parameters
+  named `_`, which stopped `jni_android.go` from compiling.
 - `veil user show-config > client.yaml` writes a valid config. The share
   link used to follow the YAML on stdout as a bare `veil://…` line, so
   `veil connect` failed with "could not find expected ':'". The link now
@@ -49,6 +140,13 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   ("The job was not acquired by Runner", mostly macOS arm64) are
   rerun automatically, at most twice. Before, they stayed red, and a
   release could ship without one platform's desktop assets.
+- A SOCKS5 UDP association now ends as soon as its control connection
+  closes or the client stops, instead of up to 90 seconds later, and a
+  flow to one destination closes after 90 seconds without traffic, as
+  documented. Before, flows stayed open for the whole association.
+- Replies from an IP destination of a SOCKS5 UDP association keep
+  naming that destination after the association has sent elsewhere;
+  before, the next datagram to another destination could overwrite it.
 
 ## [0.1.2] – 2026-12-03
 

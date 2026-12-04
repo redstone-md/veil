@@ -1,49 +1,45 @@
 # Android — Veil VpnService
 
-This directory holds the Android-specific glue between the React
-Native UI in `clients/mobile/` and `libveil`.
+This directory is the Gradle project of the Android app: the Expo
+template (`MainActivity`, `MainApplication`, Gradle files) plus the
+Veil glue between the React Native UI in `clients/mobile/` and
+`libveil`.
 
 ## Layout
 
 ```
 android/
 ├── app/
+│   ├── build.gradle                 ← debug builds embed the JS bundle
 │   └── src/main/
 │       ├── AndroidManifest.xml      ← VpnService + activity declarations
 │       ├── java/org/veil/mobile/
+│       │   ├── MainApplication.kt   ← registers VeilBridgePackage
 │       │   ├── VeilVpnService.kt    ← TUN owner + libveil session
 │       │   ├── VeilBridgeModule.kt  ← RN ↔ service bridge
 │       │   └── VeilBridgePackage.kt ← ReactPackage registration
-│       ├── jniLibs/<abi>/libveil.so ← built from core/pkg/cgo
-│       └── res/values/strings.xml
+│       ├── jniLibs/<abi>/libveil.so ← built from core/pkg/cgo, not committed
+│       └── res/
+└── gradle.properties                ← reactNativeArchitectures = libveil ABIs
 ```
 
-## Build prerequisites
+## Build
 
-1. **libveil for Android.** Cross-compile each ABI you ship:
+1. **libveil.** `../scripts/build-libveil-android.sh` cross-compiles
+   `core/pkg/cgo` with the NDK for arm64-v8a, armeabi-v7a and x86_64
+   (API 24, the app's `minSdkVersion`, with 16 KB page alignment) into
+   `app/src/main/jniLibs/`. Set `ANDROID_NDK_HOME` to any recent NDK.
+   The ABI list must match `reactNativeArchitectures` in
+   `gradle.properties`.
 
-   ```bash
-   cd <repo>/core
-   ANDROID_NDK=$HOME/Android/Sdk/ndk/26.1.10909125
-   for abi in arm64-v8a armeabi-v7a x86_64; do
-     case $abi in
-       arm64-v8a)   target=aarch64-linux-android   cc=$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang ;;
-       armeabi-v7a) target=armv7-linux-androideabi cc=$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang ;;
-       x86_64)      target=x86_64-linux-android    cc=$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android24-clang ;;
-     esac
-     CGO_ENABLED=1 GOOS=android GOARCH=${target%%-*} CC=$cc \
-       go build -buildmode=c-shared \
-         -o ../clients/mobile/android/app/src/main/jniLibs/$abi/libveil.so \
-         ./pkg/cgo
-   done
-   ```
+2. **APK.** `./gradlew assembleDebug` (JDK 17+). The package and
+   namespace stay `org.veil.mobile`: the JNI symbols in
+   `core/pkg/cgo/jni_android.go` are named after it.
 
-2. **React Native autolinking** picks up `VeilBridgePackage` if the
-   parent project's `react-native.config.js` includes
-   `clients/mobile/android` in its module search. Bare Expo
-   projects do this automatically.
+3. **Module registration.** `VeilBridgePackage` is app code, so
+   autolinking does not see it; `MainApplication` adds it by hand.
 
-3. **Permissions.** The user must grant the Android system VPN
+4. **Permissions.** The user must grant the Android system VPN
    consent dialog the first time `start()` runs. The bridge wires
    that into `VpnService.prepare()` + `startActivityForResult()`.
 
@@ -56,13 +52,50 @@ place. The Kotlin `nativeStart` calls into
 forwards to `veil_create` + `veil_mobile_start_with_tun` — taking
 ownership of the TUN fd handed in by `VpnService.Builder.establish()`.
 
-The TUN ↔ SOCKS5 forwarder runs through
+The TUN forwarder runs through
 [`xjasonlyu/tun2socks/v2/engine`](https://github.com/xjasonlyu/tun2socks)
 inside `core/internal/mobile/tun_pipe.go`. The engine takes the TUN
-fd `VpnService.Builder.establish()` returns and dials TCP / UDP
-flows through the per-session SOCKS5 listener (`127.0.0.1:1080` by
-default). UDP timeout, MTU and the engine log level are at their
-sensible defaults; see `tun_pipe.go` for the knobs.
+fd `VpnService.Builder.establish()` returns and opens each TCP / UDP
+flow on the live session. UDP timeout, MTU and the engine log level
+are at their sensible defaults; see `tun_pipe.go` for the knobs.
+
+## Russian sites bypass the VPN
+
+The setting of that name (on by default) reaches `nativeStart` as
+`ruDirect`, which adds `preset:ru` to the core's direct rules. The
+core's router then decides each TUN flow: Russian networks go direct
+at once, and TCP flows to web ports (80, 443, 8080, 8443) go direct
+when their TLS SNI or HTTP Host names a Russian domain. The rules the
+connected server requires direct apply even with the setting off. No OS routes are installed, so the TUN keeps
+`0.0.0.0/0` and `::/0` on every Android version and the VPN's DNS
+servers stay inside the tunnel.
+
+A direct flow dials a socket Go creates and hands to
+`VpnService.protect(fd)` on the service through JNI before it
+connects, so it leaves through the physical network. If protect
+refuses, the flow takes the tunnel, where a server deny policy still
+applies. A server that requires Russian sites direct (`direct_required`
+in the metrics) gets them direct whatever the setting says, and the
+app shows the setting on and locked.
+
+## Apps that bypass the VPN
+
+A settings page lists the launchable apps (`VeilBridge.installedApps`)
+with a switch and a search. The package names switched on reach the
+service as `excludedApps`, and each goes to
+`VpnService.Builder.addDisallowedApplication`, so that app's traffic
+never enters the TUN; a package uninstalled since it was picked is
+skipped. The list is independent of the Russian-sites setting.
+
+On the first launch the app switches on the installed apps from a
+built-in list of popular Russian apps (`RU_APPS` in
+`src/excludedApps.js`; browsers are left out). It never does so again,
+so the user's later choices stand.
+
+Listing apps on Android 11+ needs package visibility. The manifest
+declares a `<queries>` intent for `MAIN`/`LAUNCHER` rather than the
+`QUERY_ALL_PACKAGES` permission, which Google Play restricts to
+approved use cases. The app list stays on the device.
 
 Constraints: tun2socks's engine package keeps process-wide
 singleton state, so only one Veil tunnel runs in an Android

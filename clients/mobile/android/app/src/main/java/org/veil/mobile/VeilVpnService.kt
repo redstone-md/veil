@@ -34,6 +34,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -66,12 +67,16 @@ class VeilVpnService : VpnService() {
         const val ACTION_START = "org.veil.mobile.START"
         const val ACTION_STOP  = "org.veil.mobile.STOP"
         const val EXTRA_CONFIG = "config_text"
+        /** Boolean: Russian sites bypass the VPN (preset:ru direct). */
+        const val EXTRA_RU_DIRECT = "ru_direct"
+        /** String list: package names of the apps that bypass the VPN. */
+        const val EXTRA_EXCLUDED_APPS = "excluded_apps"
 
         init {
             // libveil ships next to the APK as `libveil.so` per ABI
-            // (arm64-v8a, armeabi-v7a, x86_64). gradle config in
-            // android/app/build.gradle copies the produced binaries
-            // into src/main/jniLibs/<abi>/ at assemble time.
+            // (arm64-v8a, armeabi-v7a, x86_64).
+            // scripts/build-libveil-android.sh writes them into
+            // src/main/jniLibs/<abi>/, which Gradle packages.
             try {
                 System.loadLibrary("veil")
             } catch (e: UnsatisfiedLinkError) {
@@ -82,14 +87,18 @@ class VeilVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> startSession(intent.getStringExtra(EXTRA_CONFIG))
+            ACTION_START -> startSession(
+                intent.getStringExtra(EXTRA_CONFIG),
+                intent.getBooleanExtra(EXTRA_RU_DIRECT, true),
+                intent.getStringArrayListExtra(EXTRA_EXCLUDED_APPS).orEmpty(),
+            )
             ACTION_STOP  -> stopSession()
             else -> Log.w(TAG, "ignoring unknown action: ${intent?.action}")
         }
         return START_STICKY
     }
 
-    private fun startSession(configText: String?) {
+    private fun startSession(configText: String?, ruDirect: Boolean, excludedApps: List<String>) {
         if (configText.isNullOrBlank()) {
             Log.e(TAG, "start without config")
             stopSelf()
@@ -114,8 +123,17 @@ class VeilVpnService : VpnService() {
         // looping the new TUN through itself.
         try {
             builder.addDisallowedApplication(packageName)
-        } catch (_: Exception) {
+        } catch (ignored: Exception) {
             // addDisallowedApplication is unavailable on some OEM forks
+        }
+        // The apps the user picked bypass the VPN entirely, whatever
+        // ruDirect says. One uninstalled since it was picked is skipped.
+        for (app in excludedApps) {
+            try {
+                builder.addDisallowedApplication(app)
+            } catch (e: PackageManager.NameNotFoundException) {
+                Log.i(TAG, "excluded app not installed: $app")
+            }
         }
         val tunPfd = builder.establish()
         if (tunPfd == null) {
@@ -131,15 +149,26 @@ class VeilVpnService : VpnService() {
         startForeground(NOTIF_ID, buildNotification())
 
         // 3. start libveil with the TUN fd. The JNI side calls
-        //    veil_create + veil_start, then sets up tun2socks.
+        //    veil_create + veil_start, then sets up tun2socks. Flows
+        //    the core routes direct dial sockets it hands to protect().
+        //    A started session owns its fd and closes it on nativeStop,
+        //    so it gets a copy: this service still closes tunPfd.
+        var sessionFd: ParcelFileDescriptor? = null
         try {
-            sessionHandle = nativeStart(configText, tunPfd.fd)
-            Log.i(TAG, "libveil session started: handle=$sessionHandle")
-            running = this
+            sessionFd = tunPfd.dup()
+            sessionHandle = nativeStart(configText, sessionFd.fd, ruDirect)
         } catch (e: Throwable) {
             Log.e(TAG, "nativeStart failed", e)
-            stopSession()
         }
+        if (sessionHandle == 0L) {
+            Log.e(TAG, "libveil session did not start")
+            sessionFd?.close()
+            stopSession()
+            return
+        }
+        sessionFd?.detachFd()
+        Log.i(TAG, "libveil session started: handle=$sessionHandle")
+        running = this
     }
 
     @Synchronized
@@ -166,7 +195,7 @@ class VeilVpnService : VpnService() {
         }
         try {
             tun?.close()
-        } catch (_: Exception) {}
+        } catch (ignored: Exception) {}
         tun = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -204,13 +233,13 @@ class VeilVpnService : VpnService() {
     // --- JNI surface --------------------------------------------------
 
     /**
-     * Returns a non-zero opaque handle on success. The implementation
-     * (in core/pkg/cgo/jni_android.go, to be added) calls
-     * veil_create + veil_start and additionally hooks tun2socks onto
-     * tunFd so packets the OS writes flow through the libveil-spawned
-     * SOCKS5 listener.
+     * Returns a non-zero opaque handle on success, 0 on failure. The
+     * implementation in core/pkg/cgo/jni_android.go calls veil_create
+     * (plus veil_add_direct_rules with preset:ru when ruDirect is set)
+     * and veil_mobile_start_with_tun on tunFd. It calls this service's
+     * protect(fd) from Go for every direct socket.
      */
-    private external fun nativeStart(configText: String, tunFd: Int): Long
+    private external fun nativeStart(configText: String, tunFd: Int, ruDirect: Boolean): Long
 
     private external fun nativeStop(handle: Long)
 

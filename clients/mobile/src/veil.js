@@ -34,12 +34,25 @@ export const EVENT_TYPES = {
 
 /**
  * Start a Veil session with the supplied JSON or YAML config text.
- * Returns a Promise that resolves once the native side has accepted
- * the request; runtime state surfaces through onEvent().
+ * With ruDirect (on unless false), the core sends Russian sites (preset:ru, by domain and
+ * network) around the tunnel. On Android, the apps named in excludedApps
+ * (package names) bypass the VPN entirely; iOS ignores the list.
+ * Returns a Promise that resolves once the native side has accepted the
+ * request; runtime state surfaces through onEvent().
  */
-export async function start(configText) {
+export async function start(configText, { ruDirect = true, excludedApps = [] } = {}) {
   if (!VeilBridge) throw new Error("Veil native bridge not available");
-  return VeilBridge.start(configText);
+  return VeilBridge.start(configText, { ruDirect, excludedApps });
+}
+
+/**
+ * Android: the launchable apps installed on the device, other than
+ * Veil itself, as [{ packageName, label }]. Empty on iOS, which cannot
+ * exclude apps from a VPN.
+ */
+export async function installedApps() {
+  if (Platform.OS !== "android" || !VeilBridge) return [];
+  return VeilBridge.installedApps();
 }
 
 export async function stop() {

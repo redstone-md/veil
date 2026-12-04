@@ -10,8 +10,9 @@
 //   - FDPipe — Android. The OS hands us a TUN file descriptor. We
 //     drive xjasonlyu/tun2socks/v2/engine against the fd; the
 //     engine internally builds a gVisor netstack pinned to that fd
-//     and dials each TCP/UDP flow it lifts off the TUN through the
-//     per-session SOCKS5 listener.
+//     and dials each TCP/UDP flow it lifts off the TUN on the live
+//     session, or direct through a socket VpnService.protect keeps
+//     out of the TUN when the client's rules match it.
 //
 //   - CallbackPipe — iOS. NEPacketTunnelProvider exposes
 //     packetFlow.readPackets / writePackets callbacks rather than a
@@ -70,10 +71,13 @@ type FDPipe struct {
 // AttachFD takes ownership of fd and starts the tun2socks engine.
 // The fd is closed when the pipe is closed.
 //
-// The pipe dials the SOCKS5 listener at cli.SOCKSAddr() for every
-// new TCP / UDP flow tun2socks lifts off the TUN. Returns an error
-// if another pipe (FD or callback) is already running in this
-// process.
+// The pipe opens a session stream for every new TCP / UDP flow
+// tun2socks lifts off the TUN, except those the client's router sends
+// direct (outbound.Router.DialTUN): its direct rules and the rules its
+// server requires. The client's direct dialer must keep its sockets
+// out of this TUN (ProtectedDial) or refuse them (Unprotected).
+// Returns an error if another pipe (FD or callback) is already running
+// in this process.
 func AttachFD(fd int, cli *client.Client, logger *slog.Logger) (*FDPipe, error) {
 	if fd < 0 {
 		return nil, errors.New("mobile: invalid tun fd")
@@ -109,7 +113,7 @@ func AttachFD(fd int, cli *client.Client, logger *slog.Logger) (*FDPipe, error) 
 	// the in-process session dialer so flows skip the loopback hop.
 	// (Any flow accepted in the instant before this still works —
 	// it just takes the SOCKS5 path.)
-	tunnel.T().SetDialer(&sessionDialer{cli: cli})
+	tunnel.T().SetDialer(newSessionDialer(cli))
 
 	return &FDPipe{fd: fd, cli: cli, logger: logger}, nil
 }
@@ -156,10 +160,22 @@ type CallbackPipe struct {
 // function may be nil; if so the pipe drops outbound packets but
 // still terminates inbound flows through SOCKS5 (handy for tests
 // that drive only the ingress side).
+//
+// Flows go through the client's router: those its direct rules match
+// leave through the client's direct dialer. On iOS that is a plain
+// socket, which never re-enters the tunnel: the system keeps traffic
+// of the packet tunnel provider's own process out of its tunnel.
 func AttachCallback(emit func([]byte, int), cli *client.Client, logger *slog.Logger) (*CallbackPipe, error) {
 	if cli == nil {
 		return nil, errors.New("mobile: nil client")
 	}
+	return attachCallback(emit, newSessionDialer(cli), logger)
+}
+
+// attachCallback builds a callback-driven pipe whose flows dial
+// through d.
+func attachCallback(emit func([]byte, int), d *sessionDialer, logger *slog.Logger) (*CallbackPipe, error) {
+	cli := d.cli
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -174,7 +190,7 @@ func AttachCallback(emit func([]byte, int), cli *client.Client, logger *slog.Log
 	if lg, err := t2slog.NewLeveled(t2slog.WarnLevel); err == nil {
 		t2slog.SetLogger(lg)
 	}
-	tunnel.T().SetDialer(&sessionDialer{cli: cli})
+	tunnel.T().SetDialer(d)
 	tunnel.T().ProcessAsync()
 
 	const queueLen = 512

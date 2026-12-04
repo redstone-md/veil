@@ -1,66 +1,55 @@
 # iOS — Veil PacketTunnelProvider
 
-This directory holds the Apple-platforms glue between the React Native
-UI in `clients/mobile/` and `libveil`.
+This directory is the Xcode project of the iOS app: the Expo template
+(`Veil/`, `Podfile`) plus the Veil glue between the React Native UI in
+`clients/mobile/` and `libveil`.
 
 ## Layout
 
 ```
 ios/
-├── PacketTunnelProvider/            ← extension target
+├── Veil.xcodeproj                   ← targets Veil (app) + PacketTunnel (extension)
+├── Veil/                            ← Expo app target (AppDelegate, Info.plist, entitlements)
+├── VeilBridge/                      ← host-app React Native module (Veil target)
+│   ├── VeilBridge.swift             ← NETunnelProviderManager wrapper
+│   └── VeilBridge.m                 ← RCT_EXTERN_MODULE glue
+├── PacketTunnelProvider/            ← sources of the PacketTunnel target
 │   ├── PacketTunnelProvider.swift   ← NEPacketTunnelProvider subclass
 │   ├── VeilSession.swift            ← Swift wrapper over the C ABI (ingest + emit)
-│   ├── Veil-Bridging-Header.h       ← re-exports core/pkg/cgo/include/veil.h
+│   ├── Veil-Bridging-Header.h       ← includes core/pkg/cgo/include/veil.h
 │   ├── Info.plist                   ← NetworkExtension target plist
 │   └── PacketTunnel.entitlements    ← App Group + packet-tunnel-provider
-└── VeilBridge/                      ← host-app React Native module
-    ├── VeilBridge.swift             ← NETunnelProviderManager wrapper
-    └── VeilBridge.m                 ← RCT_EXTERN_MODULE glue
+└── libveil/Libveil.xcframework      ← built from core/pkg/cgo, not committed
 ```
 
-## Build prerequisites
+## Build
 
-1. **libveil for iOS.** Cross-compile a fat dylib that contains the
-   device + simulator slices (or build them separately and merge
-   with `lipo`):
+1. **libveil.** `../scripts/build-libveil-ios.sh` builds `core/pkg/cgo`
+   as a static archive (`-buildmode=c-archive`) for devices and the
+   arm64 simulator and wraps both in `libveil/Libveil.xcframework`. A
+   static library, because the App Store only accepts dynamic code
+   inside frameworks and the extension is libveil's only user. The
+   PacketTunnel target links it together with `-lresolv`, Security and
+   CoreFoundation, which the Go runtime needs.
 
-   ```bash
-   cd <repo>/core
-   for sdk in iphoneos iphonesimulator; do
-     case $sdk in
-       iphoneos)         GOOS=ios GOARCH=arm64 SDK=iphoneos      ;;
-       iphonesimulator)  GOOS=ios GOARCH=arm64 SDK=iphonesimulator ;;
-     esac
-     CGO_ENABLED=1 GOOS=ios GOARCH=arm64 \
-       SDKROOT=$(xcrun --sdk $SDK --show-sdk-path) \
-       CC="xcrun --sdk $SDK clang -arch arm64" \
-       go build -buildmode=c-shared \
-         -o ../clients/mobile/ios/PacketTunnelProvider/libveil-$sdk.dylib \
-         ./pkg/cgo
-   done
-   ```
+2. **Pods and app.** `pod install`, then build the `Veil` scheme from
+   `Veil.xcworkspace`. The app target depends on PacketTunnel and
+   embeds `PacketTunnel.appex`. For an unsigned check, pass
+   `CODE_SIGNING_ALLOWED=NO` with `-destination 'generic/platform=iOS'`.
+   `Podfile.lock`, the CocoaPods integration in `Veil.xcodeproj` and
+   `Veil/PrivacyInfo.xcprivacy` are committed, so `pod install` leaves
+   the tree unchanged; after a dependency upgrade, commit what it
+   rewrites.
 
-2. **Xcode target setup.** The bundle identifiers, signing
-   capabilities, and App Group come from your Apple Developer
-   account; this skeleton declares the bundle structure but the
-   project must be wired by hand the first time:
+3. **Signing.** Real devices need a team on both targets, the bundle
+   IDs `org.veil.mobile` and `org.veil.mobile.PacketTunnel`, the
+   **Network Extensions** capability with **Packet Tunnel**, and the
+   App Group `group.org.veil.mobile`. The entitlements files already
+   declare both.
 
-   * Add a NetworkExtension target named `PacketTunnelProvider` to
-     the host React Native project.
-   * Set its bundle ID to `org.veil.mobile.PacketTunnel`.
-   * Enable the **Network Extensions** capability and check
-     **Packet Tunnel**.
-   * Enable **App Groups** with `group.org.veil.mobile`.
-   * Add `libveil-iphoneos.dylib` (and `libveil-iphonesimulator.dylib`
-     under a separate configuration) to **Link Binary With Libraries**.
-   * Add a **Copy Files** build phase, destination = Frameworks,
-     containing the dylib.
-   * Set `Objective-C Bridging Header` to
-     `PacketTunnelProvider/Veil-Bridging-Header.h`.
-
-3. **Host-app side.** The React Native bridge (to be added) uses
-   `NETunnelProviderManager` to install / start / stop the tunnel
-   and `sendProviderMessage` for metrics / version queries.
+The deployment target, iOS 16.4, appears in both targets
+(`IPHONEOS_DEPLOYMENT_TARGET`), the `Podfile` and the libveil script;
+change them together.
 
 ## Status
 
@@ -77,6 +66,16 @@ wired:
   * Outbound (libveil → OS): SOCKS5 reply → tunnel processor →
     netstack → `channel.Endpoint.ReadContext` →
     `@_cdecl("veil_emit_trampoline")` → `packetFlow.writePackets`.
+
+  * Direct flows: the pipe routes every TCP / UDP flow through the
+    client's router, like the Windows Wintun pipe. Flows the direct
+    rules match by IP, TLS SNI or HTTP Host are dialed from a plain
+    socket of the extension process, which iOS keeps out of the
+    tunnel, so no `excludedRoutes` are installed. The app saves the
+    "Russian sites around the VPN" toggle (JS `start(configText,
+    { ruDirect })`) as `ru_direct` in the providerConfiguration next to
+    `veil_config`; the extension reads it, treats a missing key as on,
+    and passes `preset:ru` to `veil_add_direct_rules` before starting.
 
 The CallbackPipe builds its own gVisor stack via
 `xjasonlyu/tun2socks/v2/core.CreateStack` with our channel.Endpoint

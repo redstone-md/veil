@@ -153,7 +153,34 @@ flags bit 0 (CAP_AESGCM)
   msg 2, responder → initiator:  "I have hardware AES-GCM"
   msg 3, initiator → responder:  "switch the transport phase to
                                   AES-256-GCM"
+
+flags bit 1 (CAP_DENY_POLICY), msg 2 only
+  a deny-policy section follows the flags, before the padding:
+
+  deny-policy section := length:u16 (big-endian) || body[length]
+  body := join(domain entries, "\n") || "\n\n" ||
+          join(network entries, "\n")              (UTF-8)
 ```
+
+**Deny policy.** A responder that refuses some targets (`deny_domains`,
+`deny_cidrs`) lists them in message 2 so the initiator dials them itself
+instead of sending them into a refusal. The body holds the entries as
+the responder's configuration has them, presets by name
+(`preset:ru`), domain suffixes first, then a blank line, then networks;
+either list may be empty. A responder with no deny entries leaves the
+bit clear and sends no section. The initiator honours only entries that
+name a preset it ships itself (`preset:ru`): it adds those presets to
+its own direct rules for the whole session, and its user cannot turn
+them off. It MUST ignore every other entry, whether a domain suffix, a
+network or an unknown preset, because honouring them would let a
+server take arbitrary traffic (up to `0.0.0.0/0`) out of the tunnel.
+A section that overruns the payload or lacks the blank line counts as
+no policy. Ignored targets take the tunnel, where the responder refuses
+them. A bridge in relay mode advertises its own policy; in
+tunnel mode it forwards the exit's message 2 unchanged. The section
+plus the widest message 2 padding must fit the 4096-octet handshake
+message, so a body is at most 2944 octets and a server refuses to
+start with a longer one.
 
 Rules:
 
@@ -186,7 +213,8 @@ Without it the messages have fixed lengths and are the first
 application records after the outer TLS handshake, which makes them an
 easy signature. Message 1's payload is padding only. Messages 2 and 3
 always start with the caps header when padded, so padding can never
-be parsed as flags. Earlier releases ignore all handshake payloads,
+be parsed as flags, and a deny-policy section is read only when its
+flag is set, so padding can never be parsed as one either. Earlier releases ignore all handshake payloads,
 and the 4096-octet handshake-message limit is unchanged.
 
 With ChaCha20-Poly1305 the nonce is `0x00000000 || uint64_le(counter)`

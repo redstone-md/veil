@@ -5,8 +5,8 @@
 // VPN connection. The host app (the React Native UI) talks to this
 // provider through NETunnelProviderManager messages.
 //
-// libveil ships as `libveil.dylib` in the extension bundle. The
-// `Veil` Swift wrapper at the bottom of this file calls into the
+// libveil is linked statically into the extension (Libveil.xcframework).
+// The `VeilSession` wrapper in VeilSession.swift calls into the
 // C ABI declared by `core/pkg/cgo/include/veil.h`. The bridging
 // header `Veil-Bridging-Header.h` re-exports the C symbols so
 // Swift can call them directly.
@@ -27,7 +27,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
         // The host app passes the YAML/JSON config text inside the
         // protocol's providerConfiguration dictionary under the
-        // key "veil_config".
+        // key "veil_config", and the "Russian sites around the VPN"
+        // toggle under "ru_direct" (on unless the app saved false).
         guard
             let proto = self.protocolConfiguration as? NETunnelProviderProtocol,
             let providerCfg = proto.providerConfiguration,
@@ -36,6 +37,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             completionHandler(VeilError.missingConfig)
             return
         }
+        let ruDirect = providerCfg["ru_direct"] as? Bool ?? true
 
         // Standard packet-tunnel network settings: full-tunnel /0
         // routes, 10.42.0.2/24 intra-tunnel address, 1.1.1.1 DNS.
@@ -59,6 +61,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             do {
                 let s = try VeilSession.start(
                     configText: configText,
+                    directRules: ruDirect ? .russia : nil,
                     onEvent: { [weak self] ev in
                         self?.forwardEvent(ev)
                     },

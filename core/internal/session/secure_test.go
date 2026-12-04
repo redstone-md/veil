@@ -45,7 +45,7 @@ func TestSecureChannelRoundTrip(t *testing.T) {
 		cliCh <- result{ch: session.NewSecureChannel(pipeConn{cliPipe}, est)}
 	}()
 	go func() {
-		est, err := session.HandshakeAsResponder(pipeConn{srvPipe}, *serverKP)
+		est, err := session.HandshakeAsResponder(pipeConn{srvPipe}, *serverKP, session.DenyPolicy{})
 		if err != nil {
 			srvCh <- result{err: err}
 			return

@@ -52,6 +52,8 @@ export interface VeilMetrics {
   /** Bytes/second over the last second. */
   rate_tx_bps?: number;
   rate_rx_bps?: number;
+  /** The connected server denies a known preset (preset:ru), so its targets go direct whatever the local rules say. */
+  direct_required?: boolean;
 }
 
 /** Categories of runtime event delivered to the start() callback. */

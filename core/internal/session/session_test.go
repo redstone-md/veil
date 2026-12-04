@@ -54,7 +54,7 @@ func newPairedSessions(t *testing.T) (cli, srv *session.Session, cleanup func())
 		cliCh <- result{est, err}
 	}()
 	go func() {
-		est, err := session.HandshakeAsResponder(pipeConn{srvConn}, *serverKP)
+		est, err := session.HandshakeAsResponder(pipeConn{srvConn}, *serverKP, session.DenyPolicy{})
 		srvCh <- result{est, err}
 	}()
 	deadline := time.After(5 * time.Second)

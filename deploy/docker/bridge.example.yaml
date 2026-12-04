@@ -39,7 +39,7 @@ routing:
   strategy: least-rtt          # least-rtt | failover | round-robin
   # Relay mode only: dial these from the bridge instead of the exit.
   direct_domains: ["preset:ru"]
-  direct_cidrs: []
+  direct_cidrs: ["preset:ru"]
 
 # Never let users reach the bridge's localhost / LAN / cloud metadata.
 allow_private_targets: false

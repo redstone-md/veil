@@ -11,6 +11,7 @@
 @interface RCT_EXTERN_MODULE(VeilBridge, RCTEventEmitter)
 
 RCT_EXTERN_METHOD(start:(NSString *)configText
+                  options:(NSDictionary *)options
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 

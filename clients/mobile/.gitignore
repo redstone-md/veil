@@ -23,9 +23,12 @@ android/captures/
 # Native build artefacts
 *.jks
 *.keystore
+!android/app/debug.keystore
 *.so
 *.dylib
 *.dll
+*.a
+ios/libveil/
 
 # Editor / OS
 .DS_Store

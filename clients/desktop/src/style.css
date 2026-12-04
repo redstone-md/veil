@@ -624,6 +624,7 @@ a { color: var(--accent); text-decoration: none; }
   transition: left .18s;
 }
 .toggle.on::after { left: 16px; }
+.toggle:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Segmented */
 

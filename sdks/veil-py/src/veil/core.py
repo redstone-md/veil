@@ -73,6 +73,9 @@ class Metrics:
     reconnects: int = 0
     rate_tx_bps: int = 0
     rate_rx_bps: int = 0
+    # The connected server denies a known preset (preset:ru), so its targets go direct
+    # whatever the local rules say.
+    direct_required: bool = False
 
 
 @dataclass
@@ -276,6 +279,7 @@ class Veil:
             reconnects=int(data.get("reconnects", 0)),
             rate_tx_bps=int(data.get("rate_tx_bps", 0)),
             rate_rx_bps=int(data.get("rate_rx_bps", 0)),
+            direct_required=bool(data.get("direct_required", False)),
         )
 
     def close(self) -> None:

@@ -26,3 +26,10 @@ static_key_path: "/var/lib/veil/server.key"
 # Mounted read-only from the file you maintain next to compose.yml.
 # One base64-encoded client static public key per line.
 authorized_keys_path: "/etc/veil/authorized_keys"
+
+# Domain suffixes and networks this server refuses to dial, so
+# services that blacklist foreign IPs never see the exit's address.
+# Networks are checked on every resolved address. Clients learn the
+# lists in the handshake and dial the presets' targets direct. Empty = off.
+# deny_domains: ["preset:ru"]
+# deny_cidrs: ["preset:ru"]
