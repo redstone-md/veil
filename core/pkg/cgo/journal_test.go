@@ -11,6 +11,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,6 +72,62 @@ func TestSessionEndingOnItsOwnIsReported(t *testing.T) {
 	}
 	if got := lastError(); !strings.Contains(got, "static key") {
 		t.Fatalf("last error = %q, want the static key failure", got)
+	}
+}
+
+// TestHostTextHidesAddresses: the failure text hosts get, core's
+// retry errors and veil_last_error, names no address. Hosts show it
+// and write it back into the journal through veil_log_message, which
+// does not scrub.
+func TestHostTextHidesAddresses(t *testing.T) {
+	const addr = "127.0.0.1:1"
+	_, dialErr := net.Dial("tcp", addr)
+	if dialErr == nil {
+		t.Skip("something listens on " + addr)
+	}
+	server, err := crypto.GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := crypto.GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.ClientConfig{
+		Servers:            []config.ClientServer{{Type: config.TransportReality, Addr: addr, SNI: "www.example.com"}},
+		ServerStaticKeyB64: crypto.EncodePublicKey(server.Public),
+		StaticKeyInlineB64: base64.StdEncoding.EncodeToString(user.Private),
+	}
+	retryErr := make(chan string, 1)
+	cli := client.New(cfg, logger, client.ListenerFunc(func(e client.Event) {
+		if e.Type == client.EventError {
+			select {
+			case retryErr <- e.Message:
+			default:
+			}
+		}
+	}))
+	cli.DisableSOCKS5()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = cli.Run(ctx); close(done) }()
+	var message string
+	select {
+	case message = <-retryErr:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no retry error")
+	}
+	cancel()
+	<-done
+
+	setLastError(fmt.Errorf("start: %w", dialErr))
+	for name, text := range map[string]string{"retry error": message, "last error": lastError()} {
+		if !strings.Contains(text, "refused") {
+			t.Errorf("%s lost the failure: %q", name, text)
+		}
+		if strings.Contains(text, addr) {
+			t.Errorf("%s names the address: %q", name, text)
+		}
 	}
 }
 

@@ -194,7 +194,7 @@ func veil_create(cfgPtr *C.char) C.uint64_t {
 // rejection as the new one, and has the journal redact the inline
 // private key of an accepted config.
 func create(payload string) (uint64, error) {
-	setLastError("")
+	clearLastError()
 	cfg, err := loadConfig(payload)
 	if err != nil {
 		err = fmt.Errorf("invalid config: %w", err)
@@ -338,9 +338,9 @@ func (inst *instance) run(ctx context.Context) {
 	if err == nil {
 		err = errors.New("session ended")
 	}
-	setLastError(err.Error())
+	reason := setLastError(err)
 	inst.logger.Error("libveil: session ended", "err", err)
-	inst.onEvent(client.Event{Type: client.EventStopped, Message: err.Error()})
+	inst.onEvent(client.Event{Type: client.EventStopped, Message: reason})
 }
 
 // veil_stop — request a graceful shutdown of a running client.

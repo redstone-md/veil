@@ -39,7 +39,15 @@ var (
 
 var lastErr atomic.Pointer[string]
 
-func setLastError(text string) { lastErr.Store(&text) }
+// setLastError makes err, without the addresses it names
+// (applog.ErrorText), the text of veil_last_error, and returns it.
+func setLastError(err error) string {
+	text := applog.ErrorText(err)
+	lastErr.Store(&text)
+	return text
+}
+
+func clearLastError() { lastErr.Store(nil) }
 
 // lastError is the text behind veil_last_error.
 func lastError() string {
@@ -52,7 +60,7 @@ func lastError() string {
 // fail records err as the last error, logs it under stage and
 // returns rc, for the exports that report failure as a code.
 func fail(rc C.int, stage string, err error) C.int {
-	setLastError(err.Error())
+	setLastError(err)
 	logger.Error("libveil: "+stage+" failed", "err", err)
 	return rc
 }

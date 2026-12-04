@@ -63,17 +63,19 @@ func (j *Journal) Logger(level slog.Level) *slog.Logger {
 			if destinationKeys[a.Key] {
 				a.Value = slog.StringValue(redacted)
 			} else if err, ok := a.Value.Any().(error); ok {
-				a.Value = slog.StringValue(withoutDestinations(err))
+				a.Value = slog.StringValue(ErrorText(err))
 			}
 			return a
 		},
 	}))
 }
 
-// withoutDestinations is err's text with the addresses, hostnames
-// and URLs its dial, lookup and HTTP errors carry redacted. Node
-// addresses go too; core logs those under their own keys.
-func withoutDestinations(err error) string {
+// ErrorText is err's text with the addresses, hostnames and URLs its
+// dial, lookup and HTTP errors carry redacted: the form of an error
+// that the journal keeps and hosts may show or log. Node addresses go
+// too; core logs those under their own keys. Text formatted into a
+// message rather than wrapped with %w is out of its reach.
+func ErrorText(err error) string {
 	text := err.Error()
 	var walk func(error)
 	walk = func(e error) {

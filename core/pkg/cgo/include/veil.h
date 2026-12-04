@@ -72,7 +72,8 @@ typedef enum {
  *
  *   type         — one of VeilEventType
  *   json_payload — JSON-encoded event body. Valid only for the
- *                  duration of the callback.
+ *                  duration of the callback. Its "message" names no
+ *                  address; "remote" is the server's.
  *   user_data    — opaque pointer passed to veil_start.
  */
 typedef void (*VeilEventCallback)(
@@ -165,7 +166,7 @@ int         veil_set_log_path(const char* path);
 void        veil_log_message(const char* message);
 /* The in-memory log (newest 256 KiB), oldest line first. Free with veil_free_string. */
 char*       veil_log_snapshot(void);
-/* Why the last failing create, direct-rules, traffic-options, start or log-path call failed; "" if none since the last veil_create. Free with veil_free_string. */
+/* Why the last failing create, direct-rules, traffic-options, start or log-path call failed, naming no address; "" if none since the last veil_create. Free with veil_free_string. */
 char*       veil_last_error(void);
 
 /*
