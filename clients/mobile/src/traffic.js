@@ -40,7 +40,8 @@ export function migrateSettings(stored) {
 // veil://<base64url-no-pad of UTF-8 JSON> (core/internal/sharelink).
 function decodeShareLink(link) {
   const b64 = link.slice(SCHEME.length).replace(/-/g, "+").replace(/_/g, "/");
-  const bytes = atob(b64);
+  // Padded: not every atob (Hermes) takes base64 without it.
+  const bytes = atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, "="));
   const utf8 = Array.from(bytes, (c) => "%" + c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
   return JSON.parse(decodeURIComponent(utf8));
 }
