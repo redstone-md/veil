@@ -22,6 +22,14 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   tag and signed with the Veil release key, with a cosign bundle. Its
   version is the tag's (v0.2.0 → 0.2.0, version code 2000).
 
+### Fixed
+
+- Admin panel: share links work. The panel built `veil://reality?addr=…`
+  links that no client parses and that lacked the user's private key, so
+  clients failed with "invalid config". A link is now built by the server
+  in the `veil://` format the clients read and shown once, when the user
+  is added; "Share link" issues a new one by rotating the user's key.
+
 ## [0.2.0] – 2026-12-04
 
 ### Added
