@@ -12,7 +12,9 @@ clients/mobile/
 ├── src/
 │   ├── veil.js                ← native bridge
 │   ├── store.js               ← profile + settings persistence
-│   └── excludedApps.js        ← Android apps that bypass the VPN
+│   ├── tunnelStatus.js        ← what the status shows, from core and host reports
+│   ├── excludedApps.js        ← Android apps that bypass the VPN
+│   └── logExport.js           ← text of the exported session log
 ├── android/                   ← Gradle project: VpnService + JNI bridge
 ├── ios/                       ← Xcode project: app + PacketTunnel extension
 └── scripts/                   ← build libveil from core for each platform
@@ -41,6 +43,7 @@ libveil is always compiled from `core/` rather than checked in.
 ```bash
 cd clients/mobile
 npm ci
+npm test        # JS unit tests (node --test)
 ```
 
 **Android** (Linux or macOS host, Android SDK, JDK 17+, NDK):
@@ -86,10 +89,13 @@ import * as veil from "./src/veil";
 await veil.start(configText, {
   ruDirect: true,                      // Russian sites bypass the VPN
   excludedApps: ["ru.ozon.app.android"], // Android: these apps bypass it entirely
+  mimicry: "browse",                   // traffic shaping: "", "browse", "video", "msg"
+  decoy: false,                        // cover traffic while idle
 });
 const off = veil.onEvent((e) => { ... });
 const m = JSON.parse(await veil.metricsJson());
 await veil.stop();
+await veil.exportLog();  // share sheet with the session log
 ```
 
 On Android this dispatches into `VeilBridgeModule` →
@@ -116,8 +122,10 @@ platform-side tunnel paths are wired end-to-end:
   API.
 * `clients/mobile/ios/VeilBridge/` is the host-app React Native
   module wrapping `NETunnelProviderManager` (install / start / stop
-  / sendProviderMessage for metrics + version) and surfacing
-  NEVPNStatusDidChange notifications onto the JS event channel.
+  / sendProviderMessage for metrics + version). While the tunnel is
+  up or coming up it drains core's events from the extension once a
+  second onto the JS event channel, and reports STOPPED with the
+  extension's reason when the tunnel goes down unasked.
 
 **Android** and **iOS** are both end-to-end functional through
 `core/internal/mobile/tun_pipe.go`:

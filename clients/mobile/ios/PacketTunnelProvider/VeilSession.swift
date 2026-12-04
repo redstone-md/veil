@@ -20,7 +20,8 @@ import NetworkExtension
 
 final class VeilSession {
 
-    typealias EventHandler = (String) -> Void
+    /// Receives the VeilEventType and its JSON payload.
+    typealias EventHandler = (Int32, String) -> Void
     typealias PacketEmitter = (Data, NSNumber) -> Void
 
     private var handle: VeilHandle = 0
@@ -53,6 +54,7 @@ final class VeilSession {
     static func start(
         configText: String,
         directRules: DirectRules?,
+        trafficOptions: String,
         onEvent: @escaping EventHandler,
         onEmit: @escaping PacketEmitter
     ) throws -> VeilSession {
@@ -63,17 +65,28 @@ final class VeilSession {
         let h: VeilHandle = configText.withCString { cstr in
             return veil_create(cstr)
         }
-        guard h != 0 else { throw VeilError.createFailed }
+        guard h != 0 else { throw VeilError.createFailed(lastError()) }
         s.handle = h
 
         if let directRules = directRules {
             let json = String(decoding: try JSONEncoder().encode(directRules), as: UTF8.self)
             let rc = json.withCString { veil_add_direct_rules(h, $0) }
             if rc != 0 {
+                let reason = lastError()
                 veil_destroy(h)
                 s.handle = 0
-                throw VeilError.directRulesRejected(rc)
+                throw VeilError.directRulesRejected(rc, reason)
             }
+        }
+
+        // The user's traffic shaping and cover traffic, as
+        // veil_set_traffic_options JSON; over the profile's own.
+        let trafficRC = trafficOptions.withCString { veil_set_traffic_options(h, $0) }
+        if trafficRC != 0 {
+            let reason = lastError()
+            veil_destroy(h)
+            s.handle = 0
+            throw VeilError.trafficOptionsRejected(trafficRC, reason)
         }
 
         let box = VeilUserData(owner: s)
@@ -82,26 +95,50 @@ final class VeilSession {
 
         let rc = veil_ne_start(h, veil_event_trampoline, veil_emit_trampoline, userPtr)
         if rc != 0 {
+            let reason = lastError()
             veil_destroy(h)
-            throw VeilError.startFailed(rc)
+            s.handle = 0
+            throw VeilError.startFailed(rc, reason)
         }
         return s
     }
 
     static func libraryVersion() -> String {
-        guard let raw = veil_version_string() else {
-            return #"{"version":"unavailable","commit":"","date":""}"#
-        }
+        takeString(veil_version_string()) ?? #"{"version":"unavailable","commit":"","date":""}"#
+    }
+
+    /// Also append libveil's session log to the file at path (an App
+    /// Group container file, so the app can export it); earlier runs stay.
+    static func setLogPath(_ path: String) -> Bool {
+        path.withCString { veil_set_log_path($0) } == 0
+    }
+
+    /// Adds a line of the extension's own (a lifecycle step, a stop
+    /// reason, memory use) to libveil's session log.
+    static func log(_ message: String) {
+        message.withCString { veil_log_message($0) }
+    }
+
+    /// libveil's in-memory session log of this process, oldest line first.
+    static func logSnapshot() -> String {
+        takeString(veil_log_snapshot()) ?? ""
+    }
+
+    /// Why the last failing libveil call failed; empty if none.
+    static func lastError() -> String {
+        takeString(veil_last_error()) ?? ""
+    }
+
+    /// Copies a string libveil returned and frees libveil's copy.
+    private static func takeString(_ raw: UnsafeMutablePointer<CChar>?) -> String? {
+        guard let raw = raw else { return nil }
         defer { veil_free_string(raw) }
         return String(cString: raw)
     }
 
     func metricsJson() -> String {
-        guard handle != 0, let raw = veil_get_metrics(handle) else {
-            return #"{"running":false}"#
-        }
-        defer { veil_free_string(raw) }
-        return String(cString: raw)
+        guard handle != 0 else { return #"{"running":false}"# }
+        return VeilSession.takeString(veil_get_metrics(handle)) ?? #"{"running":false}"#
     }
 
     func stop() {
@@ -133,11 +170,11 @@ final class VeilSession {
     deinit { stop() }
 
     // The C callbacks hop back into Swift through these methods.
-    fileprivate func deliverEvent(jsonCString: UnsafePointer<CChar>?) {
+    fileprivate func deliverEvent(kind: Int32, jsonCString: UnsafePointer<CChar>?) {
         guard let jsonCString = jsonCString else { return }
         let json = String(cString: jsonCString)
         let handler = onEvent
-        queue.async { handler?(json) }
+        queue.async { handler?(kind, json) }
     }
 
     fileprivate func deliverPacket(data: UnsafePointer<UInt8>?, len: Int32, family: Int32) {
@@ -163,8 +200,7 @@ private func veil_event_trampoline(
 ) {
     guard let user = user else { return }
     let box = Unmanaged<VeilUserData>.fromOpaque(user).takeUnretainedValue()
-    box.owner?.deliverEvent(jsonCString: json)
-    _ = kind // duplicated inside the JSON payload
+    box.owner?.deliverEvent(kind: kind, jsonCString: json)
 }
 
 @_cdecl("veil_emit_trampoline")
@@ -181,16 +217,18 @@ private func veil_emit_trampoline(
 
 enum VeilError: LocalizedError {
     case missingConfig
-    case createFailed
-    case directRulesRejected(Int32)
-    case startFailed(Int32)
+    case createFailed(String)
+    case directRulesRejected(Int32, String)
+    case trafficOptionsRejected(Int32, String)
+    case startFailed(Int32, String)
 
     var errorDescription: String? {
         switch self {
         case .missingConfig:        return "missing veil_config in providerConfiguration"
-        case .createFailed:         return "veil_create returned 0; configuration rejected"
-        case .directRulesRejected(let rc): return "veil_add_direct_rules returned \(rc)"
-        case .startFailed(let rc):  return "veil_start returned \(rc)"
+        case .createFailed(let reason): return reason.isEmpty ? "configuration rejected" : reason
+        case .directRulesRejected(let rc, let reason): return "direct rules rejected (\(rc)): \(reason)"
+        case .trafficOptionsRejected(let rc, let reason): return "traffic options rejected (\(rc)): \(reason)"
+        case .startFailed(let rc, let reason):  return "start failed (\(rc)): \(reason)"
         }
     }
 }

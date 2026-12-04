@@ -7,11 +7,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  Alert,
   Animated,
   BackHandler,
   Easing,
   FlatList,
   KeyboardAvoidingView,
+  Linking,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -23,12 +26,15 @@ import {
   View,
 } from "react-native";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { CameraView, useCameraPermissions } from "expo-camera";
 
 import * as veil from "./src/veil";
 import { toggleApp, visibleApps } from "./src/excludedApps";
+import { isLive, tunnelDetail } from "./src/tunnelStatus";
+import { offerImport, pasteFromClipboard, useLinkImport } from "./src/profileImport";
 import {
-  useStore, queryClient, bootPersistedState, commitProfile, dropProfile,
-  selectProfileId, patchSettings, installedAppsQuery, useMetrics, dropMetrics,
+  useStore, queryClient, bootPersistedState, dropProfile,
+  selectProfileId, patchSettings, installedAppsQuery, useMetrics,
 } from "./src/appStore";
 
 // ─── Design tokens ──────────────────────────────────────
@@ -54,6 +60,9 @@ const T = {
 };
 const FONT_MONO = Platform.OS === "ios" ? "Menlo" : "monospace";
 
+// The text of a rejection, for the user.
+const errorText = (e) => (e instanceof Error ? e.message : String(e));
+
 // ─── Root ────────────────────────────────────────────────
 export default function App() {
   return (
@@ -74,33 +83,21 @@ function Root() {
     // Native event subscription — runs for the lifetime of the app.
     const off = veil.onEvent((e) => {
       const st = useStore.getState();
-      st.applyEvent(e);
-      switch (e.type) {
-        case veil.EVENT_TYPES.CONNECTED:
-          st.setStatus("connected");
-          st.setStartedAt(Date.now());
-          break;
-        case veil.EVENT_TYPES.DISCONNECTED:
-          st.setStatus(useStore.getState().status === "connecting" ? "error" : "stopped");
-          st.setStartedAt(0);
-          dropMetrics();
-          break;
-        case veil.EVENT_TYPES.ERROR:
-          st.setStatus("error");
-          st.setStartedAt(0);
-          dropMetrics();
-          break;
-      }
+      st.applyTraffic(e);
+      st.dispatchTunnel({ kind: "event", event: e });
     });
     return off;
   }, []);
+
+  // veil:// links opened from other apps.
+  useLinkImport();
 
   // 1Hz throughput sampler — lives at the root so it doesn't restart
   // when the user switches tabs.
   useEffect(() => {
     const t = setInterval(() => {
       const s = useStore.getState();
-      if (s.status !== "connected") return;
+      if (s.tunnel.phase !== "connected") return;
       const dn = Math.max(0, s.bytesRx - s.prevRx);
       s.pushThruSample(dn); // raw bytes/s; ThruChart scales to the window peak
       if (s.startedAt) {
@@ -129,8 +126,7 @@ function Root() {
 function ConnectScreen() {
   // Each select is a separate hook — only the slice that changes
   // re-renders this component. No flash, no over-render.
-  const status     = useStore((s) => s.status);
-  const transport  = useStore((s) => s.transport);
+  const tunnel     = useStore((s) => s.tunnel);
   const session    = useMetrics(sessionDetail);
   const editor     = useStore((s) => s.editor);
   const activeId   = useStore((s) => s.activeId);
@@ -143,30 +139,31 @@ function ConnectScreen() {
   const setTab     = useStore((s) => s.setTab);
   const active     = profiles.find((p) => p.id === activeId);
 
+  const status = tunnel.phase;
   const labels = {
     idle:        ["Disconnected",     "Tap to connect"],
-    stopped:     ["Disconnected",     "Tap to connect"],
-    connecting:  ["Connecting…",      "Probing transports"],
+    connecting:  ["Connecting…",      tunnelDetail(tunnel)],
     connected:   ["Protected",        active ? `${active.name} · ${uptime}` : "All traffic is tunneled"],
-    error:       ["Connection failed","Server unreachable"],
+    error:       ["Connection failed", tunnelDetail(tunnel)],
   };
   const [title, sub] = labels[status] || labels.idle;
   const isUp = status === "connected";
-  const tLabel = transport ? capitalize(transport) : "Auto";
+  const tLabel = tunnel.transport ? capitalize(tunnel.transport) : "Auto";
 
+  // Connect, or disconnect / cancel from any live state.
   const onPress = async () => {
-    if (status === "connecting") return;
     const st = useStore.getState();
-    if (isUp) {
+    if (isLive(tunnel)) {
+      st.dispatchTunnel({ kind: "stop" });
       try { await veil.stop(); } catch {}
       return;
     }
     const cfg = (editor || "").trim();
     if (!cfg) return;
-    st.setStatus("connecting");
+    st.dispatchTunnel({ kind: "start" });
     st.resetCounters();
-    try { await veil.start(cfg, { ruDirect: !!settings.ruDirect, excludedApps: settings.excludedApps ?? [] }); }
-    catch (e) { st.setStatus("error"); st.applyEvent({ message: String(e) }); }
+    try { await veil.start(cfg, settings); }
+    catch (e) { st.dispatchTunnel({ kind: "fail", message: errorText(e) }); }
   };
 
   return (
@@ -217,35 +214,17 @@ function ConnectScreen() {
 function ProfilesScreen() {
   const profiles  = useStore((s) => s.profiles);
   const activeId  = useStore((s) => s.activeId);
-  const pasteLink = useStore((s) => s.pasteLink);
-  const setPasteLink = useStore((s) => s.setPasteLink);
-
-  const onImport = async () => {
-    const cfg = pasteLink.trim();
-    if (!cfg) return;
-    await commitProfile({
-      id: String(Date.now()),
-      name: `Server ${profiles.length + 1}`,
-      config: cfg,
-    });
-    setPasteLink("");
-  };
 
   return (
     <ScrollView contentContainerStyle={styles.screen}>
-      <View style={[styles.headerRow, { marginTop: 6 }]}>
-        <View>
-          <Text style={styles.bigTitle}>Profiles</Text>
-          <Text style={styles.sub}>{profiles.length} configured</Text>
-        </View>
-        <Pressable style={styles.addBtn} onPress={onImport}>
-          <Text style={styles.addBtnText}>+</Text>
-        </Pressable>
+      <View style={{ marginTop: 6 }}>
+        <Text style={styles.bigTitle}>Profiles</Text>
+        <Text style={styles.sub}>{profiles.length} configured</Text>
       </View>
 
       <View style={{ marginTop: 14, gap: 10 }}>
         {profiles.length === 0 ? (
-          <Text style={styles.empty}>No servers yet. Paste a veil:// link below to add one.</Text>
+          <Text style={styles.empty}>No servers yet. Paste or scan a veil:// link below to add one.</Text>
         ) : profiles.map((p) => {
           const isActive = p.id === activeId;
           return (
@@ -270,22 +249,59 @@ function ProfilesScreen() {
 
       <Text style={[styles.sectionH, { marginTop: 22 }]}>ADD</Text>
       <View style={[styles.card, { gap: 10 }]}>
-        <Text style={styles.fieldLabel}>Paste a veil:// share link</Text>
-        <TextInput
-          value={pasteLink}
-          onChangeText={setPasteLink}
-          placeholder="veil://..."
-          placeholderTextColor={T.textDim}
-          style={styles.input}
-          autoCorrect={false}
-          autoCapitalize="none"
-          multiline
-        />
-        <Pressable style={styles.primaryBtn} onPress={onImport}>
-          <Text style={styles.primaryBtnText}>Import</Text>
+        <Pressable style={styles.primaryBtn} onPress={pasteFromClipboard}>
+          <Text style={styles.primaryBtnText}>Paste from clipboard</Text>
         </Pressable>
+        <ScanQrButton />
       </View>
     </ScrollView>
+  );
+}
+
+// Asks for the camera on first use, then scans in a full-screen camera.
+function ScanQrButton() {
+  const [permission, requestPermission] = useCameraPermissions();
+  const [scanning, setScanning] = useState(false);
+
+  const onPress = async () => {
+    const { granted } = permission?.granted ? permission : await requestPermission();
+    if (granted) setScanning(true);
+    else Alert.alert("Camera access is off", "Allow Veil to use the camera to scan a QR code.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Open settings", onPress: () => Linking.openSettings() },
+    ]);
+  };
+
+  return (
+    <>
+      <Pressable style={styles.primaryBtn} onPress={onPress}>
+        <Text style={styles.primaryBtnText}>Scan QR code</Text>
+      </Pressable>
+      {scanning && <QrScanner onClose={() => setScanning(false)} />}
+    </>
+  );
+}
+
+// Closes on the first QR code it reads and offers the link in it. The
+// camera reports a code on every frame, so later reports are dropped.
+function QrScanner({ onClose }) {
+  const scanned = useRef(false);
+  const onBarcodeScanned = ({ data }) => {
+    if (scanned.current) return;
+    scanned.current = true;
+    onClose();
+    offerImport(data);
+  };
+  return (
+    <Modal animationType="slide" onRequestClose={onClose}>
+      <View style={styles.scanner}>
+        <CameraView style={styles.scannerCamera} facing="back"
+                    barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={onBarcodeScanned} />
+        <Pressable style={[styles.primaryBtn, { marginTop: 16 }]} onPress={onClose}>
+          <Text style={styles.primaryBtnText}>Cancel</Text>
+        </Pressable>
+      </View>
+    </Modal>
   );
 }
 
@@ -307,23 +323,14 @@ function SettingsMain() {
         <RuDirectRow />
         {Platform.OS === "android" && <ExcludedAppsRow />}
         <SettingRow
-          label="Auto-connect" sub="On launch and untrusted Wi-Fi"
-          right={<Switch value={!!settings.autoConnect} onValueChange={(v) => patchSettings({ autoConnect: v })}
-                         trackColor={{ false: T.border, true: T.accent }} thumbColor="#fff" />}
-        />
-        <SettingRow
-          label="Decoy traffic" sub="Inject cover requests when idle"
+          label="Cover traffic" sub="Sends random requests while idle. Uses extra data and battery."
           right={<Switch value={!!settings.decoy} onValueChange={(v) => patchSettings({ decoy: v })}
-                         trackColor={{ false: T.border, true: T.accent }} thumbColor="#fff" />}
-        />
-        <SettingRow
-          label="Notifications" sub="Connect, error, transport switch"
-          right={<Switch value={!!settings.notifications} onValueChange={(v) => patchSettings({ notifications: v })}
                          trackColor={{ false: T.border, true: T.accent }} thumbColor="#fff" />}
         />
       </View>
 
-      <Text style={styles.fieldLabel}>Mimicry profile</Text>
+      <Text style={styles.fieldLabel}>Traffic shaping</Text>
+      <Text style={styles.sub}>Shapes packet sizes and timing like browsing, video or messaging, against blocking by traffic pattern. Slightly slower.</Text>
       <View style={styles.segRow}>
         {["off", "browse", "video", "msg"].map((m) => {
           const cur = settings.mimicry || "off";
@@ -338,6 +345,7 @@ function SettingsMain() {
       </View>
 
       <View style={[styles.settingsGroup, { marginTop: 18 }]}>
+        <ExportLogRow />
         <SettingRow label="Source on GitHub" right={<Text style={styles.chev}>›</Text>} />
         <SettingRow label="Privacy policy"   right={<Text style={styles.chev}>›</Text>} />
       </View>
@@ -361,6 +369,21 @@ function RuDirectRow() {
                      onValueChange={(v) => patchSettings({ ruDirect: v })}
                      trackColor={{ false: T.border, true: T.accent }} thumbColor="#fff" />}
     />
+  );
+}
+
+// Shares the tunnel's session log; a failure, or a platform that has no
+// log yet, shows under the label.
+function ExportLogRow() {
+  const [note, setNote] = useState();
+  const onPress = async () => {
+    try { setNote(await veil.exportLog()); }
+    catch (e) { setNote(errorText(e)); }
+  };
+  return (
+    <Pressable onPress={onPress}>
+      <SettingRow label="Export log" sub={note} right={<Text style={styles.chev}>›</Text>} />
+    </Pressable>
   );
 }
 
@@ -516,14 +539,14 @@ function Orb({ status, onPress }) {
       <Pressable
         onPress={onPress}
         style={[styles.orb, {
-          borderColor: status === "idle" || status === "stopped" ? T.borderS : accent,
+          borderColor: status === "idle" ? T.borderS : accent,
           backgroundColor: T.surface,
           shadowColor: isLive ? accent : "transparent",
           shadowOpacity: isLive ? 0.6 : 0,
           shadowRadius: isLive ? 24 : 0,
         }]}
       >
-        <Text style={[styles.orbIcon, { color: status === "idle" || status === "stopped" ? T.textDim : accent }]}>⏻</Text>
+        <Text style={[styles.orbIcon, { color: status === "idle" ? T.textDim : accent }]}>⏻</Text>
       </Pressable>
     </View>
   );
@@ -623,7 +646,6 @@ const styles = StyleSheet.create({
   screen: { padding: 20, paddingTop: 16, paddingBottom: 100 },
 
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   headBtn: {
     width: 36, height: 36, borderRadius: 18,
     backgroundColor: T.surface, borderWidth: 1, borderColor: T.border,
@@ -701,11 +723,8 @@ const styles = StyleSheet.create({
   profileName: { color: T.text, fontSize: 14, fontWeight: "600" },
   profileHost: { color: T.textDim, fontSize: 11, fontFamily: FONT_MONO, marginTop: 1 },
 
-  addBtn: {
-    width: 36, height: 36, borderRadius: 18,
-    backgroundColor: T.accent, alignItems: "center", justifyContent: "center",
-  },
-  addBtnText: { color: "#fff", fontSize: 18, fontWeight: "600" },
+  scanner: { flex: 1, backgroundColor: T.bg, padding: 20, paddingTop: 60 },
+  scannerCamera: { flex: 1, borderRadius: 14, overflow: "hidden" },
 
   primaryBtn: {
     backgroundColor: T.accent, borderRadius: 9,

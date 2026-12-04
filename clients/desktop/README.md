@@ -12,6 +12,9 @@ chart, traffic counters, session latency (RTT from keep-alive pings),
 open-stream count, negotiated cipher, and paste-in config (veil://
 link or YAML) work. The live session fields come from libveil's
 metrics JSON via the 250 ms metrics poller in `src-tauri/src/lib.rs`.
+A failed connect shows libveil's own reason. libveil's session log
+goes to `veil.log` in the app data directory (`veil.log.1` holds the
+older part); Settings → Export log saves both as one file.
 
 The Tauri host links libveil at runtime via the SDK's dynamic-load
 path; the desktop bundle MUST ship `libveil.{so,dylib,dll}`
@@ -66,7 +69,8 @@ clients/desktop/
     ├── capabilities/
     └── src/
         ├── main.rs         entry point
-        └── lib.rs          #[tauri::command] surface (start/stop/metrics)
+        ├── lib.rs          #[tauri::command] surface (start/stop/metrics)
+        └── session_log.rs  session log file + Export log
 ```
 
 ## What lands in this revision

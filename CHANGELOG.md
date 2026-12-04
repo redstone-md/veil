@@ -16,6 +16,70 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Added
+
+- libveil keeps a session log on the device, in memory and, once the
+  host names a file, in that file across runs (`veil_set_log_path`,
+  `veil_log_snapshot`); the host adds its own lines with
+  `veil_log_message`. It never holds private keys, share links or
+  the destinations of user traffic. `veil_last_error` tells the host
+  why a config was rejected or a session did not start. libveil no
+  longer writes its log to stderr.
+- libveil sends `VEIL_EVENT_STOPPED` (6) when a session ends on its own
+  rather than through `veil_stop`, with the reason in its message and
+  in `veil_last_error`, so the host can take its tunnel down.
+- Mobile: a server is added from a `veil://` link opened from another
+  app, from the clipboard ("Paste from clipboard", which replaces the
+  text field) or from the admin panel's QR code ("Scan QR code"). The
+  app lists every address the link dials, says when another app opened
+  it, and asks before adding it; a damaged link (including one that
+  names a field twice in different case), one without the user's
+  private key or an old `veil://reality?…` link is refused with the
+  reason.
+- Desktop keeps the session log in its app data directory, and
+  Settings → Export log saves it to a file you pick.
+- `veil_set_traffic_options` (Rust SDK: `Veil::set_traffic_options`)
+  sets the user's traffic shaping (mimicry profile) and cover traffic
+  (decoy) on a handle, over the profile's own.
+
+### Fixed
+
+- Desktop and mobile: the Traffic shaping and Cover traffic settings
+  reach the core; before, they were saved and ignored. Both default to
+  off, and settings saved before this start with both off once. The
+  "msg" choice is the core's "messaging" profile. Mobile drops the
+  Auto-connect and Notifications switches, which did nothing.
+- A `veil://` link carries only the server's endpoints and key and the
+  user's inline key. A link that also set the SOCKS listener, a key
+  file path, decoy or mimicry no longer imposes them on the client, and
+  links no longer export them. `veil connect --link` keeps the key in
+  `veil-client.key` when the link has no inline key.
+- Android: a TUN that tun2socks cannot start on no longer exits the
+  app; the start fails with the reason.
+- Android: the app says "Protected" only once the server handshake is
+  done, instead of staying on "Connecting…"; it shows the connect stage,
+  core's error text while retrying, and speed, traffic, transport and
+  latency once connected. Disconnect also cancels a connect.
+- Android: a session that fails to start or ends on its own takes the
+  VPN down and shows why, instead of leaving a VPN up that traffic
+  bypasses. Another VPN app taking over shows "VPN was turned off:
+  another VPN app took over".
+- Android: Export log shares the session log, and the libveil version is
+  reported.
+- Desktop: a rejected link or a failed start shows libveil's reason
+  instead of a bare "create: invalid config"; veil-rs errors carry
+  that text.
+- The session log file moves to `<path>.1` as soon as it reaches 1 MiB,
+  not only when it is opened, so a tunnel that runs for days no longer
+  grows it without bound. A file that stops taking lines is noted once
+  in the in-memory log.
+- An old `veil://reality?…` link is refused with "this is an
+  old-format link; ask for a new one" on every client, instead of a
+  base64 error.
+- Android: a connect that gets no handshake with the server in 45 s
+  gives up and shows core's last retry error, as iOS does, instead of
+  retrying forever. libveil now ends such a mobile session itself.
+
 ## [0.2.1] – 2026-12-04
 
 ### Added

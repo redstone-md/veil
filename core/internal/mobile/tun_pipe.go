@@ -8,11 +8,12 @@
 // mobile platforms expose tunnels very differently:
 //
 //   - FDPipe — Android. The OS hands us a TUN file descriptor. We
-//     drive xjasonlyu/tun2socks/v2/engine against the fd; the
-//     engine internally builds a gVisor netstack pinned to that fd
-//     and dials each TCP/UDP flow it lifts off the TUN on the live
+//     build a tun2socks gVisor netstack pinned to that fd, which
+//     dials each TCP/UDP flow it lifts off the TUN on the live
 //     session, or direct through a socket VpnService.protect keeps
-//     out of the TUN when the client's rules match it.
+//     out of the TUN when the client's rules match it. tun2socks's
+//     engine package is not used: it exits the process on a start
+//     error and replaces the log tun2socks writes to.
 //
 //   - CallbackPipe — iOS. NEPacketTunnelProvider exposes
 //     packetFlow.readPackets / writePackets callbacks rather than a
@@ -23,12 +24,11 @@
 //     them to the registered emit callback (which the Swift side
 //     plugs into packetFlow.writePackets).
 //
-// Engine constraints: tun2socks's engine, tunnel and proxy packages
-// keep state in a process-wide singleton (`tunnel.T()` is global,
-// `engine._defaultStack` is global). FDPipe goes through the engine
-// path; CallbackPipe builds its own stack but still has to share the
-// global `tunnel.T()` dialer hookup. We mirror that with a package-
-// level mutex so two pipes cannot coexist. The mobile clients only
+// Engine constraints: tun2socks's tunnel and log packages keep state
+// in process-wide singletons (`tunnel.T()` and its logger are global).
+// Both pipes build their own stack but share the global `tunnel.T()`
+// dialer hookup. We mirror that with a package-level flag so two
+// pipes cannot coexist. The mobile clients only
 // ever run one tunnel per process, so the constraint is not a
 // usability limitation.
 
@@ -39,12 +39,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"sync"
 	"sync/atomic"
 
 	"github.com/xjasonlyu/tun2socks/v2/core"
-	"github.com/xjasonlyu/tun2socks/v2/engine"
-	t2slog "github.com/xjasonlyu/tun2socks/v2/log"
+	"github.com/xjasonlyu/tun2socks/v2/core/device"
+	"github.com/xjasonlyu/tun2socks/v2/core/device/fdbased"
 	"github.com/xjasonlyu/tun2socks/v2/tunnel"
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
@@ -58,18 +59,18 @@ import (
 // (FDPipe or CallbackPipe) may run at a time.
 var pipeActive atomic.Bool
 
-// FDPipe owns a TUN file descriptor and drives the tun2socks engine
-// between it and the Veil session's SOCKS5 listener.
+// FDPipe owns a TUN file descriptor and runs a tun2socks netstack
+// between it and the Veil session.
 type FDPipe struct {
-	fd     int
-	cli    *client.Client
+	dev    device.Device
+	stk    *stack.Stack
 	logger *slog.Logger
 
 	closed atomic.Bool
 }
 
-// AttachFD takes ownership of fd and starts the tun2socks engine.
-// The fd is closed when the pipe is closed.
+// AttachFD starts a tun2socks netstack on fd. On success the pipe owns
+// fd and closes it on Close; on error fd stays the caller's.
 //
 // The pipe opens a session stream for every new TCP / UDP flow
 // tun2socks lifts off the TUN, except those the client's router sends
@@ -82,6 +83,9 @@ func AttachFD(fd int, cli *client.Client, logger *slog.Logger) (*FDPipe, error) 
 	if fd < 0 {
 		return nil, errors.New("mobile: invalid tun fd")
 	}
+	if err := checkOpenFD(fd); err != nil {
+		return nil, fmt.Errorf("mobile: tun fd %d: %w", fd, err)
+	}
 	if cli == nil {
 		return nil, errors.New("mobile: nil client")
 	}
@@ -92,43 +96,60 @@ func AttachFD(fd int, cli *client.Client, logger *slog.Logger) (*FDPipe, error) 
 		return nil, errors.New("mobile: another tun2socks pipe is already running in this process")
 	}
 
-	socks := cli.SOCKSAddr()
-	logger.Info("mobile: starting tun2socks engine",
-		"tun_fd", fd, "socks5", socks)
-
-	engine.Insert(&engine.Key{
-		Device:   fmt.Sprintf("fd://%d", fd),
-		Proxy:    "socks5://" + socks,
-		LogLevel: "warn",
-		MTU:      1500,
-	})
-	// engine.Start swallows errors via log.Fatalf; the Key fields
-	// above are well-formed (constant scheme strings, integer fd,
-	// known LogLevel) so the failure modes that remain are runtime-
-	// only (e.g. EBADF on the supplied fd) — those terminate the
-	// VpnService process, which matches Android's expectation that
-	// an unusable TUN tears the service down.
-	engine.Start()
-	// The engine wires its dialer to the SOCKS5 URL above; swap in
-	// the in-process session dialer so flows skip the loopback hop.
-	// (Any flow accepted in the instant before this still works —
-	// it just takes the SOCKS5 path.)
-	tunnel.T().SetDialer(newSessionDialer(cli))
-
-	return &FDPipe{fd: fd, cli: cli, logger: logger}, nil
+	logger.Info("mobile: starting tun2socks on the tun fd", "tun_fd", fd)
+	dev, err := fdbased.Open(strconv.Itoa(fd), 1500, 0)
+	if err != nil {
+		pipeActive.Store(false)
+		return nil, fmt.Errorf("mobile: open tun fd: %w", err)
+	}
+	return attachDevice(dev, cli, logger)
 }
 
-// Close stops the tun2socks engine and releases the TUN fd. Safe to
-// call more than once.
+// attachDevice runs the netstack on dev for AttachFD, which holds the
+// pipe slot. On error dev is left open: its fd stays the caller's.
+func attachDevice(dev device.Device, cli *client.Client, logger *slog.Logger) (*FDPipe, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	useEngineLogger(logger)
+	tunnel.T().SetDialer(newSessionDialer(cli))
+	once := &closeOnceDevice{Device: dev}
+	stk, err := core.CreateStack(&core.Config{
+		LinkEndpoint:     once,
+		TransportHandler: tunnel.T(),
+	})
+	if err != nil {
+		pipeActive.Store(false)
+		return nil, fmt.Errorf("mobile: create stack: %w", err)
+	}
+	return &FDPipe{dev: once, stk: stk, logger: logger}, nil
+}
+
+// closeOnceDevice closes its device once however often Close is
+// called. The stack closes its link endpoint when Wait removes the
+// NIC, and a second close of an fd can close a number the process has
+// since reused (Android's fdsan aborts the app for that).
+type closeOnceDevice struct {
+	device.Device
+	once sync.Once
+}
+
+func (d *closeOnceDevice) Close() { d.once.Do(d.Device.Close) }
+
+// Close stops the netstack and closes the TUN fd. Safe to call more
+// than once.
 func (p *FDPipe) Close() {
 	if !p.closed.CompareAndSwap(false, true) {
 		return
 	}
-	p.logger.Info("mobile: stopping tun2socks engine")
-	engine.Stop()
+	p.logger.Info("mobile: stopping tun2socks on the tun fd")
+	// Stop the netstack's readers before the fd goes: Wait closes the
+	// device once they are done, and the Close after it is for a stack
+	// that did not.
+	p.stk.Close()
+	p.stk.Wait()
+	p.dev.Close()
 	pipeActive.Store(false)
-	// engine.Stop closes the device which already owns the fd; we
-	// must not double-close it here.
 }
 
 // CallbackPipe drives an iOS-side tun2socks pipe whose underlying
@@ -185,11 +206,7 @@ func attachCallback(emit func([]byte, int), d *sessionDialer, logger *slog.Logge
 
 	logger.Info("mobile: starting callback-driven tun2socks pipe (in-process dialer)")
 
-	// Per-flow INFO lines from tun2socks cost real CPU on a phone (and
-	// leak browsing metadata into logs); keep warnings only.
-	if lg, err := t2slog.NewLeveled(t2slog.WarnLevel); err == nil {
-		t2slog.SetLogger(lg)
-	}
+	useEngineLogger(logger)
 	tunnel.T().SetDialer(d)
 	tunnel.T().ProcessAsync()
 

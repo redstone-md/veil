@@ -2,29 +2,27 @@
 //
 // Owns the TUN file descriptor and the libveil session on the
 // Android side. The JS layer talks to this service through
-// VeilBridge (a ReactNativeModule) which sends start / stop intents
-// and receives runtime events as broadcast LocalEvents.
+// VeilBridge (a ReactNativeModule), which sends start / stop intents
+// and forwards the session's events (eventSink) to JS as veil-event.
 //
 // libveil itself is a JNI-callable shared library generated from
 // `core/pkg/cgo` with `go build -buildmode=c-shared`. The native
-// methods declared at the bottom of this file are bound at first
-// use through System.loadLibrary("veil") and forward to the C ABI
-// in core/pkg/cgo/include/veil.h.
+// methods declared in this file are bound at first use through
+// System.loadLibrary("veil") and forward to the C ABI in
+// core/pkg/cgo/include/veil.h.
 //
-// TUN routing strategy (Phase 4.6 v0):
+// TUN routing:
 //   1. Establish a TUN with a 10.x.x.x intra-tunnel address and
-//      0.0.0.0/0 routes (full-tunnel), excluding the LAN ranges
-//      operators usually want to reach directly.
-//   2. Hand libveil the configuration text plus the TUN fd so the
-//      Go side can run the SOCKS5 proxy on the loopback and
-//      tun2socks on the fd.
-//   3. (Future) replace the SOCKS5 + tun2socks bounce with a
-//      direct VWP/1 TCP/UDP forwarder once libveil ships one.
+//      0.0.0.0/0 and ::/0 routes (full tunnel).
+//   2. Hand libveil the configuration text plus the TUN fd. Its
+//      tun2socks netstack on the fd opens each TCP/UDP flow on the
+//      session in-process (no SOCKS5 listener), or dials it direct
+//      through a socket protect() keeps out of the TUN when the
+//      client's rules say so.
 //
-// Many of the methods below are stubs that compile but do not
-// fully exercise the libveil JNI surface yet — landing the file
-// layout first lets the JS-facing UX iterate independently of the
-// Go-side JNI work.
+// A session that cannot start, ends on its own (VEIL_EVENT_STOPPED) or
+// is revoked takes the whole VPN down, so traffic never bypasses the
+// node behind a VPN that looks up; JS gets the reason with STOPPED.
 
 package org.veil.mobile
 
@@ -37,13 +35,19 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import androidx.annotation.Keep
+import java.io.File
+import org.json.JSONObject
 
 class VeilVpnService : VpnService() {
 
     private var tun: ParcelFileDescriptor? = null
     private var sessionHandle: Long = 0L
+    private val main = Handler(Looper.getMainLooper())
 
     companion object {
         private const val TAG = "VeilVpnService"
@@ -69,8 +73,55 @@ class VeilVpnService : VpnService() {
         const val EXTRA_CONFIG = "config_text"
         /** Boolean: Russian sites bypass the VPN (preset:ru direct). */
         const val EXTRA_RU_DIRECT = "ru_direct"
+        /** String: veil_set_traffic_options JSON (traffic shaping, cover traffic). */
+        const val EXTRA_TRAFFIC_OPTIONS = "traffic_options"
+        /** Traffic options with both off. */
+        const val TRAFFIC_OFF = "{}"
         /** String list: package names of the apps that bypass the VPN. */
         const val EXTRA_EXCLUDED_APPS = "excluded_apps"
+
+        /** veil.h VEIL_EVENT_STOPPED; the service sends it too, see stopSession. */
+        const val EVENT_STOPPED = 6
+        const val REVOKED = "VPN was turned off: another VPN app took over"
+
+        /** Receives veil-event payloads for JS; set by VeilBridgeModule. */
+        @Volatile
+        var eventSink: ((Map<String, Any?>) -> Unit)? = null
+
+        /** The session log libveil appends to; it rotates a full one to `<name>.1`. */
+        fun logFile(context: Context) = File(context.filesDir, "veil.log")
+
+        /**
+         * Why the last tunnel went down unasked, next to the session log
+         * so a log export has it after this process is gone (iOS keeps
+         * the same file in its App Group). Removed at each start.
+         */
+        fun stopReasonFile(context: Context) = File(context.filesDir, "veil.stop-reason")
+
+        /** Why the last tunnel went down unasked; "" if it did not. */
+        fun lastStopReason(context: Context): String =
+            stopReasonFile(context).takeIf { it.exists() }?.readText().orEmpty()
+
+        /** Logs a tunnel lifecycle line to logcat and to the session log. */
+        fun journal(message: String) {
+            Log.i(TAG, message)
+            try {
+                nativeLogMessage("tunnel: $message")
+            } catch (ignored: UnsatisfiedLinkError) {
+                // libveil is missing; logcat has the line.
+            }
+        }
+
+        // JNI surface needing no session; see core/pkg/cgo/jni_android.go.
+
+        @JvmStatic external fun nativeSetLogPath(path: String): Int
+        /** The in-memory session log, oldest line first. */
+        @JvmStatic external fun nativeLogSnapshot(): String
+        /** Why the last create or start failed; "" if it did not. */
+        @JvmStatic external fun nativeLastError(): String
+        @JvmStatic external fun nativeLogMessage(message: String)
+        /** libveil's {"version","commit","date"} JSON. */
+        @JvmStatic external fun nativeVersion(): String
 
         init {
             // libveil ships next to the APK as `libveil.so` per ABI
@@ -90,24 +141,44 @@ class VeilVpnService : VpnService() {
             ACTION_START -> startSession(
                 intent.getStringExtra(EXTRA_CONFIG),
                 intent.getBooleanExtra(EXTRA_RU_DIRECT, true),
+                intent.getStringExtra(EXTRA_TRAFFIC_OPTIONS) ?: TRAFFIC_OFF,
                 intent.getStringArrayListExtra(EXTRA_EXCLUDED_APPS).orEmpty(),
             )
-            ACTION_STOP  -> stopSession()
+            // stopSelf(startId): a START queued behind this STOP keeps the service.
+            ACTION_STOP  -> stopSession(startId = startId)
             else -> Log.w(TAG, "ignoring unknown action: ${intent?.action}")
         }
         return START_STICKY
     }
 
-    private fun startSession(configText: String?, ruDirect: Boolean, excludedApps: List<String>) {
+    private fun startSession(configText: String?, ruDirect: Boolean, trafficOptions: String, excludedApps: List<String>) {
+        // Foreground first: the bridge started this service with
+        // startForegroundService, and Android kills an app whose such
+        // service stops without having called startForeground, which
+        // would lose the failure below. It also keeps us alive while
+        // the JS app is backgrounded.
+        try {
+            startForeground(NOTIF_ID, buildNotification())
+        } catch (e: Exception) {
+            stopSession("Android refused the VPN service: ${e.message}")
+            return
+        }
         if (configText.isNullOrBlank()) {
-            Log.e(TAG, "start without config")
-            stopSelf()
+            stopSession("No server config to start with")
             return
         }
         if (sessionHandle != 0L) {
             Log.w(TAG, "session already running")
             return
         }
+        try {
+            if (nativeSetLogPath(logFile(this).path) != 0) Log.w(TAG, "session log file: ${nativeLastError()}")
+        } catch (e: UnsatisfiedLinkError) {
+            stopSession("libveil is missing from this app")
+            return
+        }
+        journal("starting")
+        stopReasonFile(this).delete()
 
         // 1. open the TUN.
         val builder = Builder()
@@ -137,38 +208,59 @@ class VeilVpnService : VpnService() {
         }
         val tunPfd = builder.establish()
         if (tunPfd == null) {
-            Log.e(TAG, "VpnService.Builder.establish returned null; user revoked?")
-            stopSelf()
+            stopSession("Android did not allow the VPN; connect again to grant it")
             return
         }
         tun = tunPfd
-        Log.i(TAG, "TUN established fd=${tunPfd.fd}")
+        journal("TUN established")
 
-        // 2. promote to foreground service so Android does not kill
-        //    us when the JS app is backgrounded.
-        startForeground(NOTIF_ID, buildNotification())
-
-        // 3. start libveil with the TUN fd. The JNI side calls
+        // 2. start libveil with the TUN fd. The JNI side calls
         //    veil_create + veil_start, then sets up tun2socks. Flows
         //    the core routes direct dial sockets it hands to protect().
         //    A started session owns its fd and closes it on nativeStop,
         //    so it gets a copy: this service still closes tunPfd.
         var sessionFd: ParcelFileDescriptor? = null
+        var failure = "libveil session did not start"
         try {
             sessionFd = tunPfd.dup()
-            sessionHandle = nativeStart(configText, sessionFd.fd, ruDirect)
+            sessionHandle = nativeStart(configText, sessionFd.fd, ruDirect, trafficOptions)
+            if (sessionHandle == 0L) failure = nativeLastError().ifBlank { failure }
         } catch (e: Throwable) {
             Log.e(TAG, "nativeStart failed", e)
+            failure = e.message ?: failure
         }
         if (sessionHandle == 0L) {
-            Log.e(TAG, "libveil session did not start")
             sessionFd?.close()
-            stopSession()
+            stopSession(failure)
             return
         }
         sessionFd?.detachFd()
-        Log.i(TAG, "libveil session started: handle=$sessionHandle")
+        journal("libveil session started")
         running = this
+    }
+
+    /**
+     * Called by libveil on one of its threads for each event of the
+     * session [handle], with the event's JSON as UTF-8. The JNI side
+     * holds a lock across this call that nativeStop takes, so a STOPPED
+     * is handled on the main thread rather than in place.
+     */
+    @Keep
+    @Suppress("unused")
+    private fun onNativeEvent(handle: Long, type: Int, json: ByteArray) {
+        val event = JSONObject(String(json, Charsets.UTF_8))
+        if (type == EVENT_STOPPED) {
+            val reason = event.optString("message")
+            main.post { if (sessionHandle == handle) stopSession(reason) }
+            return
+        }
+        eventSink?.invoke(event.keys().asSequence().associateWith { event.get(it) })
+    }
+
+    // Another VPN app took over, or the user turned the VPN off in the
+    // system settings.
+    override fun onRevoke() {
+        stopSession(REVOKED)
     }
 
     @Synchronized
@@ -182,8 +274,23 @@ class VeilVpnService : VpnService() {
         }
     }
 
+    /**
+     * Takes the session and the VPN down, then stops the service through
+     * stopSelf([startId]). A [reason] means the tunnel went down unasked
+     * (a failed start, a session that ended, a revoke): it is kept for
+     * the log export and sent to JS as STOPPED. A stop JS asked for sends
+     * nothing, so it cannot land on a connect that follows it.
+     */
     @Synchronized
-    private fun stopSession() {
+    private fun stopSession(reason: String? = null, startId: Int = -1) {
+        if (reason != null) {
+            journal("stopping: $reason")
+            try {
+                stopReasonFile(this).writeText(reason)
+            } catch (e: Exception) {
+                journal("saving the stop reason failed: ${e.message}")
+            }
+        }
         if (running === this) running = null
         if (sessionHandle != 0L) {
             try {
@@ -192,13 +299,18 @@ class VeilVpnService : VpnService() {
                 Log.e(TAG, "nativeStop failed", e)
             }
             sessionHandle = 0L
+            journal("libveil session stopped")
         }
-        try {
-            tun?.close()
-        } catch (ignored: Exception) {}
+        tun?.let {
+            try {
+                it.close()
+            } catch (ignored: Exception) {}
+            journal("TUN closed")
+        }
         tun = null
+        if (reason != null) eventSink?.invoke(mapOf("type" to EVENT_STOPPED, "message" to reason))
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        stopSelf(startId)
     }
 
     private fun buildNotification(): Notification {
@@ -230,16 +342,18 @@ class VeilVpnService : VpnService() {
         stopSession()
     }
 
-    // --- JNI surface --------------------------------------------------
+    // --- JNI surface of a session ------------------------------------
 
     /**
      * Returns a non-zero opaque handle on success, 0 on failure. The
      * implementation in core/pkg/cgo/jni_android.go calls veil_create
-     * (plus veil_add_direct_rules with preset:ru when ruDirect is set)
-     * and veil_mobile_start_with_tun on tunFd. It calls this service's
-     * protect(fd) from Go for every direct socket.
+     * (plus veil_add_direct_rules with preset:ru when ruDirect is set),
+     * veil_set_traffic_options with trafficOptions, and
+     * veil_mobile_start_with_tun on tunFd. It calls this service's
+     * protect(fd) from Go for every direct socket and onNativeEvent for
+     * every event; nativeLastError says why it returned 0.
      */
-    private external fun nativeStart(configText: String, tunFd: Int, ruDirect: Boolean): Long
+    private external fun nativeStart(configText: String, tunFd: Int, ruDirect: Boolean, trafficOptions: String): Long
 
     private external fun nativeStop(handle: Long)
 

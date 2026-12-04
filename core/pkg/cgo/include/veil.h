@@ -9,9 +9,9 @@
  * pkg/cgo/ in this repository.
  *
  * Memory ownership rules:
- *   - Strings returned by veil_get_metrics() and veil_version_string()
- *     are heap-allocated by Veil; the caller MUST free them via
- *     veil_free_string.
+ *   - Strings returned by veil_get_metrics(), veil_version_string(),
+ *     veil_log_snapshot() and veil_last_error() are heap-allocated by
+ *     Veil; the caller MUST free them via veil_free_string.
  *   - Configuration strings handed to veil_create() are copied
  *     internally; the caller may free them immediately after the
  *     call returns.
@@ -61,7 +61,12 @@ typedef enum {
     VEIL_EVENT_DISCONNECTED     = 2,
     VEIL_EVENT_ERROR            = 3,
     VEIL_EVENT_TRAFFIC          = 4,
-    VEIL_EVENT_TRANSPORT_SWITCH = 5
+    VEIL_EVENT_TRANSPORT_SWITCH = 5,
+    /* The session ended on its own (not through veil_stop) and will
+     * not reconnect; "message" and veil_last_error say why. A mobile
+     * session (veil_mobile_start_with_tun, veil_ne_start) also ends
+     * this way when it gets no handshake within 45 s. */
+    VEIL_EVENT_STOPPED          = 6
 } VeilEventType;
 
 /*
@@ -69,7 +74,8 @@ typedef enum {
  *
  *   type         — one of VeilEventType
  *   json_payload — JSON-encoded event body. Valid only for the
- *                  duration of the callback.
+ *                  duration of the callback. Its "message" names no
+ *                  address; "remote" is the server's.
  *   user_data    — opaque pointer passed to veil_start.
  */
 typedef void (*VeilEventCallback)(
@@ -81,8 +87,9 @@ typedef void (*VeilEventCallback)(
  * Lifecycle.
  *
  * veil_create — parse the supplied configuration (JSON or YAML
- *               text; auto-detected by leading character) and return
- *               a non-zero handle on success, 0 on failure.
+ *               text, or a veil:// share link; auto-detected by
+ *               leading characters) and return a non-zero handle on
+ *               success, 0 on failure. veil_last_error says why.
  *
  * veil_add_direct_rules — add the user's own direct-routing rules to
  *               a handle before veil_start. rules_json is
@@ -91,6 +98,18 @@ typedef void (*VeilEventCallback)(
  *               included ("preset:ru"). The profile's own rules stay;
  *               share links never carry any. Returns VEIL_OK,
  *               VEIL_ERR_INVALID_CONFIG for rules that don't parse,
+ *               VEIL_ERR_ALREADY_RUNNING once started, or
+ *               VEIL_ERR_BAD_HANDLE.
+ *
+ * veil_set_traffic_options — set the user's traffic shaping and cover
+ *               traffic on a handle before veil_start, over the
+ *               profile's own. options_json is
+ *               {"mimicry":"browse","decoy":true}: mimicry is a profile
+ *               ("", "browse", "video", "messaging", "search"; the apps'
+ *               setting value "msg" is "messaging"), decoy turns cover
+ *               traffic on; a key left out is off. Returns
+ *               VEIL_OK, VEIL_ERR_INVALID_CONFIG for a payload that
+ *               doesn't parse or an unknown profile,
  *               VEIL_ERR_ALREADY_RUNNING once started, or
  *               VEIL_ERR_BAD_HANDLE.
  *
@@ -105,9 +124,14 @@ typedef void (*VeilEventCallback)(
  * veil_destroy — release every resource associated with the handle.
  *                Calls veil_stop first if the handle is still
  *                running. The handle MUST NOT be used after this.
+ *                It waits out an event callback in progress, and the
+ *                callback is not called once it returns, so user_data
+ *                may be freed then. A callback MUST NOT destroy its own
+ *                handle.
  */
 VeilHandle veil_create(const char* config_text);
 int        veil_add_direct_rules(VeilHandle handle, const char* rules_json);
+int        veil_set_traffic_options(VeilHandle handle, const char* options_json);
 int        veil_start(VeilHandle handle, VeilEventCallback cb, void* user_data);
 int        veil_stop(VeilHandle handle);
 void       veil_destroy(VeilHandle handle);
@@ -132,6 +156,22 @@ void       veil_destroy(VeilHandle handle);
  */
 char*       veil_get_metrics(VeilHandle handle);
 char*       veil_version_string(void);
+
+/*
+ * Diagnostics. One session log per process, kept on the device. It
+ * never holds private keys, veil:// links or the destinations of user
+ * traffic. The file keeps earlier runs; once it reaches 1 MiB, when
+ * veil_set_log_path opens it or while lines are written, it moves to
+ * "<path>.1" (replacing that file) and a new one starts.
+ */
+/* Also append the log to the file at path (created if missing); NULL or "" stops the file. Returns VEIL_OK or VEIL_ERR_INTERNAL. */
+int         veil_set_log_path(const char* path);
+/* Add one line of the host's own (a lifecycle step, a stop reason) to the log at info level, marked from=host. */
+void        veil_log_message(const char* message);
+/* The in-memory log (newest 256 KiB), oldest line first. Free with veil_free_string. */
+char*       veil_log_snapshot(void);
+/* Why the last failing create, direct-rules, traffic-options, start or log-path call failed, naming no address; "" if none since the last veil_create. Free with veil_free_string. */
+char*       veil_last_error(void);
 
 /*
  * Memory.

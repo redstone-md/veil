@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/redstone-md/veil/core/internal/applog"
 	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/crypto"
 	"github.com/redstone-md/veil/core/internal/dpi/decoy"
@@ -41,18 +42,22 @@ const (
 	EventError           EventType = 3
 	EventTraffic         EventType = 4
 	EventTransportSwitch EventType = 5
+	// EventStopped: the session is down for good. Client never emits
+	// it; its host (libveil) does once Run returns on its own.
+	EventStopped EventType = 6
 )
 
 // Event is the structured payload delivered to a Listener. It is
 // JSON-marshallable so the C-API and SDKs can pass it across FFI as
 // a single string.
 type Event struct {
-	Type      EventType `json:"type"`
-	Message   string    `json:"message,omitempty"`
-	Transport string    `json:"transport,omitempty"`
-	Remote    string    `json:"remote,omitempty"`
-	BytesTx   int64     `json:"bytes_tx,omitempty"`
-	BytesRx   int64     `json:"bytes_rx,omitempty"`
+	Type EventType `json:"type"`
+	// Message: an error's text, without the addresses it names.
+	Message   string `json:"message,omitempty"`
+	Transport string `json:"transport,omitempty"`
+	Remote    string `json:"remote,omitempty"`
+	BytesTx   int64  `json:"bytes_tx,omitempty"`
+	BytesRx   int64  `json:"bytes_rx,omitempty"`
 }
 
 // Listener receives runtime events.
@@ -72,6 +77,7 @@ type Client struct {
 	logger     *slog.Logger
 	listener   Listener
 	directDial outbound.DialFunc
+	noSOCKS5   bool
 	router     atomic.Pointer[outbound.Router] // set by Run
 
 	mu      sync.Mutex
@@ -178,6 +184,11 @@ func (c *Client) SetDirectDialer(dial outbound.DialFunc) {
 	c.directDial = dial
 }
 
+// DisableSOCKS5 keeps Run from binding the local SOCKS5 listener, for
+// hosts that carry traffic in-process (the mobile TUN pipes). Call
+// before Run.
+func (c *Client) DisableSOCKS5() { c.noSOCKS5 = true }
+
 // Run brings the client up and blocks until ctx is cancelled or any
 // subsystem terminates.
 func (c *Client) Run(ctx context.Context) error {
@@ -236,8 +247,12 @@ func (c *Client) Run(ctx context.Context) error {
 			c.bytesRx.Add(rx)
 		}
 	})
+	// Without a listener socksErr never fires; the proxy object still
+	// holds the session for SetSession calls.
 	socksErr := make(chan error, 1)
-	go func() { socksErr <- socksProxy.ListenAndServe(ctx, socksAddr) }()
+	if !c.noSOCKS5 {
+		go func() { socksErr <- socksProxy.ListenAndServe(ctx, socksAddr) }()
+	}
 
 	if c.cfg.Decoy.Enabled {
 		c.startDecoy(ctx, staticKP.Public)
@@ -249,7 +264,11 @@ func (c *Client) Run(ctx context.Context) error {
 	go c.trafficTicker(ctx, tickerStop)
 	defer close(tickerStop)
 
-	c.logger.Info("ready", "socks5", socksAddr)
+	if c.noSOCKS5 {
+		c.logger.Info("ready")
+	} else {
+		c.logger.Info("ready", "socks5", socksAddr)
+	}
 
 	// Reconnect loop. Each iteration: race transports, handshake,
 	// install fresh session in the SOCKS5 proxy, run until session
@@ -285,7 +304,7 @@ func (c *Client) reconnectLoop(
 		if err != nil {
 			c.logger.Warn("reconnect: transport dial failed",
 				"err", err, "backoff", backoff, "attempt", attempt)
-			c.emit(Event{Type: EventError, Message: "transport dial: " + err.Error()})
+			c.emitError(fmt.Errorf("transport dial: %w", err))
 			if !sleepBackoff(ctx, backoff) {
 				return nil
 			}
@@ -304,7 +323,7 @@ func (c *Client) reconnectLoop(
 			c.logger.Warn("reconnect: handshake failed",
 				"err", err, "backoff", backoff)
 			_ = conn.Close()
-			c.emit(Event{Type: EventError, Message: "handshake: " + err.Error()})
+			c.emitError(fmt.Errorf("handshake: %w", err))
 			if !sleepBackoff(ctx, backoff) {
 				return nil
 			}
@@ -536,8 +555,14 @@ func (c *Client) emit(e Event) {
 
 func (c *Client) fail(stage string, err error) error {
 	wrapped := fmt.Errorf("%s: %w", stage, err)
-	c.emit(Event{Type: EventError, Message: wrapped.Error()})
+	c.emitError(wrapped)
 	return wrapped
+}
+
+// emitError reports err as an EventError. Its Message, which hosts
+// show and log, names no address (applog.ErrorText).
+func (c *Client) emitError(err error) {
+	c.emit(Event{Type: EventError, Message: applog.ErrorText(err)})
 }
 
 func (c *Client) trafficTicker(ctx context.Context, stop chan struct{}) {

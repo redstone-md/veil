@@ -19,6 +19,8 @@ on:
       - "design/**"
       - "LICENSE"
       - ".gitignore"
+  # Lets a feature branch run the full suite before it has a PR.
+  workflow_dispatch: {}
 
 permissions:
   contents: read

@@ -76,6 +76,9 @@ wired:
     { ruDirect })`) as `ru_direct` in the providerConfiguration next to
     `veil_config`; the extension reads it, treats a missing key as on,
     and passes `preset:ru` to `veil_add_direct_rules` before starting.
+    Traffic shaping and cover traffic ride along the same way, as the
+    `veil_set_traffic_options` JSON under `traffic_options` (missing
+    means both off).
 
 The CallbackPipe builds its own gVisor stack via
 `xjasonlyu/tun2socks/v2/core.CreateStack` with our channel.Endpoint
@@ -84,3 +87,37 @@ in for transport-layer forwarding. tun2socks's internal state is
 process-wide, so a `pipeActive` mutex prevents the iOS path and the
 Android FDPipe from coexisting; mobile clients only ever start one
 tunnel per process so this is not a usability limitation.
+
+## Tunnel status
+
+The extension completes `startTunnel` only on core's handshake
+(`VEIL_EVENT_CONNECTED`), so iOS shows the VPN as connected only then.
+A session that ends on its own (`VEIL_EVENT_STOPPED`) fails a start
+still waiting for it, or cancels the tunnel with
+`cancelTunnelWithError`, so it never stays up while dropping traffic.
+Core ends a mobile session that gets no handshake in 45 s
+(`handshakeTimeout` in `core/pkg/cgo/veil.go`) with its last retry
+error. The extension writes that text to `veil.stop-reason` in the
+App Group container (cleared at each start), and the bridge's
+`lastDisconnectError` prefers it over `fetchLastDisconnectError`.
+
+Core events reach the app through `handleAppMessage`: the extension
+queues them (traffic ticks coalesce into the latest), and `VeilBridge`
+drains them with the `events` message once a second while the tunnel
+is up or coming up, then emits each as `veil-event`, the same input
+Android gives `src/tunnelStatus.js`. When the tunnel goes down without
+a stop from JS, the bridge sends `STOPPED` with `lastDisconnectError`'s
+text.
+
+## Session log
+
+Each start points libveil's session log (`veil_set_log_path`) at
+`veil.log` in the App Group container `group.org.veil.mobile`, so it
+outlives the extension; libveil moves a file that reaches 1 MiB to
+`veil.log.1`, at open or while writing. Besides core's lines, the extension
+logs its start and stop steps with the stop reason, every core event
+but traffic ticks, and its memory footprint (`phys_footprint`) at
+start and every 10 s, through `veil_log_message`. Settings → Export
+log reads both files from the app (`VeilBridge.readLog`), adds
+`lastDisconnectError` (see Tunnel status) and opens the share sheet with the
+result as a text file.

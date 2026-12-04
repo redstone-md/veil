@@ -14,6 +14,7 @@
 
 use std::{
     ffi::{c_char, c_int, c_void, CStr, CString},
+    path::Path,
     sync::{Arc, Mutex},
 };
 
@@ -25,13 +26,14 @@ mod ffi;
 /// All errors surfaced by the Rust bindings.
 #[derive(Debug, Error)]
 pub enum Error {
-    /// libveil reported a non-zero error code.
-    #[error("libveil error: {0:?}")]
-    Lib(LibCode),
-    /// The supplied configuration is invalid (could not be parsed
-    /// or rejected by libveil at create time).
-    #[error("invalid config")]
-    InvalidConfig,
+    /// libveil reported a non-zero error code; `message` is its
+    /// `veil_last_error` text.
+    #[error("{message}")]
+    Lib { code: LibCode, message: String },
+    /// libveil rejected the configuration at create time; carries
+    /// its reason (e.g. "invalid config: sharelink: base64: ...").
+    #[error("{0}")]
+    InvalidConfig(String),
     /// The Veil instance has already been destroyed.
     #[error("instance destroyed")]
     Destroyed,
@@ -69,6 +71,61 @@ impl LibCode {
             -99 => Self::Internal,
             _ => Self::Other(code),
         }
+    }
+}
+
+impl Error {
+    /// The error for a non-zero libveil return code, carrying
+    /// libveil's own reason. Public for callers that reach a raw
+    /// entry point through [`Veil::raw_handle`].
+    pub fn from_rc(rc: i32) -> Self {
+        match last_error() {
+            Some(message) => Error::Lib {
+                code: LibCode::from_raw(rc),
+                message,
+            },
+            None => Self::from_code(rc),
+        }
+    }
+
+    /// The error for a return code alone, for calls libveil records
+    /// no reason for, so stale text from an earlier call is never shown.
+    fn from_code(rc: i32) -> Self {
+        let code = LibCode::from_raw(rc);
+        Error::Lib {
+            code,
+            message: format!("libveil error: {code:?}"),
+        }
+    }
+}
+
+/// libveil's text for the last failing call, if it recorded one.
+fn last_error() -> Option<String> {
+    // SAFETY: veil_last_error returns an owned string or null.
+    let raw = unsafe { ffi::veil_last_error() };
+    if raw.is_null() {
+        return None;
+    }
+    unsafe { take_string(raw) }.ok().filter(|s| !s.is_empty())
+}
+
+/// Also append libveil's process-wide session log to the file at
+/// `path` (created if missing). A file that reaches 1 MiB, at open or
+/// while lines are written, moves to `<path>.1`, so a full export is
+/// `<path>.1` then `<path>`. Call it at every session start, before
+/// [`Veil::create`].
+pub fn set_log_path(path: &Path) -> Result<(), Error> {
+    let cstr = path
+        .to_str()
+        .and_then(|p| CString::new(p).ok())
+        .ok_or_else(|| Error::Lib {
+            code: LibCode::Internal,
+            message: format!("log path {} is not valid UTF-8", path.display()),
+        })?;
+    // SAFETY: cstr stays alive for the duration of the call.
+    match unsafe { ffi::veil_set_log_path(cstr.as_ptr()) } {
+        0 => Ok(()),
+        rc => Err(Error::from_rc(rc)),
     }
 }
 
@@ -175,6 +232,18 @@ pub struct DirectRules {
     pub direct_cidrs: Vec<String>,
 }
 
+/// The user's traffic shaping and cover traffic, over the profile's
+/// own. `mimicry` is a profile (`""` for off, `"browse"`, `"video"`,
+/// `"messaging"` or the apps' `"msg"`, `"search"`); `decoy` turns cover
+/// traffic on.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct TrafficOptions {
+    #[serde(default)]
+    pub mimicry: String,
+    #[serde(default)]
+    pub decoy: bool,
+}
+
 /// libveil version metadata.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Version {
@@ -204,11 +273,14 @@ impl Veil {
     /// Construct a Veil client from a JSON or YAML configuration
     /// string. The format is auto-detected.
     pub fn create(config_text: &str) -> Result<Self, Error> {
-        let cstr = CString::new(config_text).map_err(|_| Error::InvalidConfig)?;
+        let cstr = CString::new(config_text)
+            .map_err(|_| Error::InvalidConfig("invalid config: contains a NUL byte".into()))?;
         // SAFETY: cstr stays alive for the duration of the call.
         let handle = unsafe { ffi::veil_create(cstr.as_ptr()) };
         if handle == 0 {
-            return Err(Error::InvalidConfig);
+            return Err(Error::InvalidConfig(
+                last_error().unwrap_or_else(|| "invalid config".into()),
+            ));
         }
         Ok(Veil {
             handle,
@@ -220,13 +292,29 @@ impl Veil {
     /// profile's own rules stay; share links never carry any.
     pub fn add_direct_rules(&self, rules: &DirectRules) -> Result<(), Error> {
         let json = serde_json::to_string(rules)?;
-        let cstr = CString::new(json).map_err(|_| Error::InvalidConfig)?;
+        let cstr = CString::new(json)
+            .map_err(|_| Error::InvalidConfig("direct rules: contain a NUL byte".into()))?;
         // SAFETY: cstr stays alive for the duration of the call.
         let rc = unsafe { ffi::veil_add_direct_rules(self.handle, cstr.as_ptr()) };
         if rc == 0 {
             Ok(())
         } else {
-            Err(Error::Lib(LibCode::from_raw(rc)))
+            Err(Error::from_rc(rc))
+        }
+    }
+
+    /// Set the user's traffic shaping and cover traffic before `start`,
+    /// over the profile's own.
+    pub fn set_traffic_options(&self, options: &TrafficOptions) -> Result<(), Error> {
+        let json = serde_json::to_string(options)?;
+        let cstr = CString::new(json)
+            .map_err(|_| Error::InvalidConfig("traffic options: contain a NUL byte".into()))?;
+        // SAFETY: cstr stays alive for the duration of the call.
+        let rc = unsafe { ffi::veil_set_traffic_options(self.handle, cstr.as_ptr()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(Error::from_rc(rc))
         }
     }
 
@@ -249,7 +337,7 @@ impl Veil {
         if rc == 0 {
             Ok(())
         } else {
-            Err(Error::Lib(LibCode::from_raw(rc)))
+            Err(Error::from_rc(rc))
         }
     }
 
@@ -260,7 +348,8 @@ impl Veil {
         if rc == 0 {
             Ok(())
         } else {
-            Err(Error::Lib(LibCode::from_raw(rc)))
+            // veil_stop records no reason, so the code is all there is.
+            Err(Error::from_code(rc))
         }
     }
 
@@ -268,7 +357,10 @@ impl Veil {
     pub fn metrics(&self) -> Result<Metrics, Error> {
         let raw = unsafe { ffi::veil_get_metrics(self.handle) };
         if raw.is_null() {
-            return Err(Error::Lib(LibCode::Internal));
+            return Err(Error::Lib {
+                code: LibCode::Internal,
+                message: "libveil returned no metrics".into(),
+            });
         }
         let json = unsafe { take_string(raw)? };
         Ok(serde_json::from_str(&json)?)
@@ -287,7 +379,10 @@ impl Veil {
     pub fn library_version() -> Result<Version, Error> {
         let raw = unsafe { ffi::veil_version_string() };
         if raw.is_null() {
-            return Err(Error::Lib(LibCode::Internal));
+            return Err(Error::Lib {
+                code: LibCode::Internal,
+                message: "libveil returned no version".into(),
+            });
         }
         let json = unsafe { take_string(raw)? };
         Ok(serde_json::from_str(&json)?)

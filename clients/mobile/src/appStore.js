@@ -13,15 +13,13 @@ import { QueryClient, useQuery } from "@tanstack/react-query";
 import * as nativeStore from "./store";
 import * as veil from "./veil";
 import { prefillSelection } from "./excludedApps";
+import { idleTunnel, isLive, reduceTunnel } from "./tunnelStatus";
 
 export const useStore = create((set, get) => ({
-  // tunnel state (driven by native bridge events)
-  status: "idle",
-  transport: "",
-  remote: "",
+  // tunnel status; see ./tunnelStatus.js for what moves it
+  tunnel: idleTunnel,
   bytesTx: 0,
   bytesRx: 0,
-  message: "",
   startedAt: 0,
 
   // throughput rolling buffer (30 samples, ~1s each)
@@ -41,26 +39,29 @@ export const useStore = create((set, get) => ({
   profiles: [],
   activeId: null,
   editor: "",
-  pasteLink: "",
 
   setEditor:    (v) => set({ editor: v }),
-  setPasteLink: (v) => set({ pasteLink: v }),
 
   // settings (mirrors AsyncStorage)
   settings: nativeStore.DEFAULT_SETTINGS,
 
-  // event handler — called by native bridge listener
-  applyEvent(e) {
+  // Applies a tunnelStatus action. Uptime counts from the move into
+  // connected; leaving the live phases forgets the session's metrics.
+  dispatchTunnel(action) {
+    const prev = get().tunnel;
+    const tunnel = reduceTunnel(prev, action);
+    if (tunnel === prev) return;
+    const up = tunnel.phase === "connected";
+    set({ tunnel, startedAt: up ? (prev.phase === "connected" ? get().startedAt : Date.now()) : 0 });
+    if (isLive(prev) && !isLive(tunnel)) dropMetrics();
+  },
+  // A veil-event's byte counters (TRAFFIC carries them).
+  applyTraffic(e) {
     const patch = {};
-    if (e.transport) patch.transport = e.transport;
-    if (e.remote) patch.remote = e.remote;
     if (typeof e.bytes_tx === "number") patch.bytesTx = e.bytes_tx;
     if (typeof e.bytes_rx === "number") patch.bytesRx = e.bytes_rx;
-    if (e.message) patch.message = e.message;
     set(patch);
   },
-  setStatus: (status) => set({ status }),
-  setStartedAt: (startedAt) => set({ startedAt }),
   resetCounters: () =>
     set({ bytesTx: 0, bytesRx: 0, prevTx: 0, prevRx: 0, thru: new Array(30).fill(0) }),
   pushThruSample: (delta) =>
@@ -89,16 +90,21 @@ export const installedAppsQuery = { queryKey: ["installedApps"], queryFn: veil.i
 
 const metricsKey = ["metrics"];
 
+const readMetrics = async () => JSON.parse((await veil.metricsJson()) || "{}");
+
 // libveil's metrics JSON (see veil_get_metrics), polled once a second
-// while a session is up or coming up: the Android service emits no
-// CONNECTED event, and whether the server requires direct routing has
-// to show regardless. Returns select(metrics), or undefined while no
-// session is live.
+// while a session is up or coming up. Each poll also reaches the
+// tunnel status, in case core's CONNECTED event was missed.
+// Returns select(metrics), or undefined while no session is live.
 export function useMetrics(select) {
-  const live = useStore((s) => s.status === "connecting" || s.status === "connected");
+  const live = useStore((s) => isLive(s.tunnel));
   const { data } = useQuery({
     queryKey: metricsKey,
-    queryFn: async () => JSON.parse((await veil.metricsJson()) || "{}"),
+    queryFn: async () => {
+      const metrics = await readMetrics();
+      useStore.getState().dispatchTunnel({ kind: "metrics", metrics });
+      return metrics;
+    },
     enabled: live,
     refetchInterval: 1000,
     staleTime: 0,
@@ -112,7 +118,12 @@ export function useMetrics(select) {
 export const dropMetrics = () => queryClient.removeQueries({ queryKey: metricsKey });
 
 // ── Persistence facade ──────────────────────────────────────────
-export async function bootPersistedState() {
+let booting;
+// Loads the stored profiles and settings into the store, once; every
+// call returns the same promise, so a caller can wait for them.
+export const bootPersistedState = () => (booting ??= loadPersistedState());
+
+async function loadPersistedState() {
   const [profiles, activeId, settings] = await Promise.all([
     nativeStore.loadProfiles(),
     nativeStore.loadActiveId(),
@@ -126,6 +137,17 @@ export async function bootPersistedState() {
   });
   if (Platform.OS === "android" && !settings.excludedApps) await prefillExcludedApps();
 }
+
+// The tunnel outlives the app's JS: as the store loads, pick up one
+// still up. No answer (no tunnel to ask on iOS) leaves the status idle.
+async function restoreTunnel() {
+  try {
+    useStore.getState().dispatchTunnel({ kind: "restore", metrics: await readMetrics() });
+  } catch (e) {
+    console.info("Veil: no running tunnel to pick up:", e);
+  }
+}
+restoreTunnel();
 
 // First run on Android: the installed apps from the built-in Russian
 // list bypass the VPN. Runs once; after that the list is the user's.

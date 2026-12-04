@@ -20,6 +20,7 @@ typedef void (*VeilEventCallback)(int type, const char* json_payload, void* user
 import "C"
 
 import (
+	"errors"
 	"unsafe"
 
 	"github.com/redstone-md/veil/core/internal/mobile"
@@ -32,11 +33,11 @@ import (
 //export veil_desktop_start_with_wintun
 func veil_desktop_start_with_wintun(handle C.uint64_t, adapterName *C.char, mtu C.int, cb C.VeilEventCallback, user unsafe.Pointer) C.int {
 	if adapterName == nil {
-		return -99
+		return fail(-99, "wintun start", errors.New("no adapter name"))
 	}
 	inst := lookup(uint64(handle))
 	if inst == nil {
-		return -6 // VEIL_ERR_BAD_HANDLE
+		return fail(-6, "wintun start", errBadHandle) // VEIL_ERR_BAD_HANDLE
 	}
 	direct := new(mobile.PhysicalDialer)
 	inst.mu.Lock()
@@ -49,7 +50,7 @@ func veil_desktop_start_with_wintun(handle C.uint64_t, adapterName *C.char, mtu 
 	wp, err := mobile.AttachWintun(C.GoString(adapterName), int(mtu), inst.cli, direct, inst.logger)
 	if err != nil {
 		_ = veil_stop(handle)
-		return -99
+		return fail(-99, "wintun start", err)
 	}
 	inst.mu.Lock()
 	inst.wintun = wp
