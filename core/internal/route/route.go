@@ -174,6 +174,10 @@ func (r *Rules) Empty() bool { return r == nil || (len(r.suffixes) == 0 && len(r
 // whether a name can match at all.
 func (r *Rules) HasDomains() bool { return r != nil && len(r.suffixes) > 0 }
 
+// HasNetworks reports whether any network is configured, that is
+// whether an address can match at all.
+func (r *Rules) HasNetworks() bool { return r != nil && len(r.prefixes) > 0 }
+
 // Match reports whether target matches a rule, and which: the domain
 // suffix ("ru") or the network ("77.88.0.0/18"). A domain target is
 // matched by name only; resolve it and use MatchAddr to check where

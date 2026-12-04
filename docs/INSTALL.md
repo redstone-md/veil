@@ -274,11 +274,12 @@ Domain entries are suffixes, so `ru` covers `sub.example.ru`, and
 network entries are CIDRs or single addresses. You can mix your own
 (`"example.com"`, `"203.0.113.0/24"`) with presets. A domain is
 checked by name before the server looks it up. Networks are checked
-on every address the server is about to connect to, after the lookup,
-so it never connects into a denied network, whether the target is a
-raw IP or a name on any TLD. A name whose addresses all lie in denied
-networks is refused; one that also has other addresses is reached on
-those. This check runs whether or not `allow_private_targets` is on. An unknown preset or a malformed
+on every address a name resolves to, and on every address the server
+is about to connect to, so it never connects into a denied network,
+whether the target is a raw IP or a name on any TLD. A name with even
+one address in a denied network is refused, whatever its other
+addresses. This check runs whether or not `allow_private_targets` is
+on. An unknown preset or a malformed
 network stops the server at startup. Both lists are empty by
 default, which leaves every destination allowed.
 

@@ -59,6 +59,9 @@ type Server struct {
 	direct     func(frame.Address) bool
 	tunnel     func(context.Context, *session.Stream)
 	deny       *route.Rules
+	// lookup resolves a target name to its addresses (the dialer's
+	// resolver).
+	lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
 // StreamOpener opens a stream on another Veil session — a bridge's
@@ -93,8 +96,9 @@ type Options struct {
 	// Deny lists targets this host refuses to dial (an exit's deny
 	// policy): matching TCP and datagram streams are closed at once.
 	// Domain rules are checked on the target name, network rules on
-	// every address it resolves to. Streams relayed to an upstream are
-	// left to that exit's policy.
+	// every address it resolves to: one denied address refuses the
+	// name. Streams relayed to an upstream are left to that exit's
+	// policy.
 	Deny *route.Rules
 }
 
@@ -113,7 +117,14 @@ func NewServer(sess *session.Session, opts Options) *Server {
 		guarded.Control = control
 		d = &guarded
 	}
+	resolver := d.Resolver
+	if resolver == nil {
+		resolver = net.DefaultResolver
+	}
 	return &Server{
+		lookup: func(ctx context.Context, host string) ([]netip.Addr, error) {
+			return resolver.LookupNetIP(ctx, "ip", host)
+		},
 		sess:       sess,
 		logger:     opts.Logger,
 		dialer:     d,
@@ -175,7 +186,7 @@ func (s *Server) handle(ctx context.Context, st *session.Stream) {
 		return
 	}
 
-	upstream, err := s.dialer.DialContext(ctx, "tcp", target)
+	upstream, err := s.dial(ctx, "tcp", st.Target())
 	if err != nil {
 		logDialError(logger, "dial upstream failed", err)
 		return
@@ -206,8 +217,7 @@ func (s *Server) viaUpstream(ctx context.Context, st *session.Stream, logger *sl
 // them back len-prefixed. The relay socket is closed when the stream
 // closes or after UDPIdleTimeout of inactivity.
 func (s *Server) handleDatagram(ctx context.Context, st *session.Stream, logger *slog.Logger) {
-	target := st.Target().String()
-	nc, err := s.dialer.DialContext(ctx, "udp", target)
+	nc, err := s.dial(ctx, "udp", st.Target())
 	if err != nil {
 		logDialError(logger, "udp dial failed", err)
 		return
@@ -289,6 +299,44 @@ func (s *Server) handleDatagram(ctx context.Context, st *session.Stream, logger 
 	case <-ctx.Done():
 	}
 	_ = conn.Close()
+}
+
+// dial connects to target over network ("tcp", "udp"). When the deny
+// policy lists networks, a name is resolved here and refused whole if
+// any of its addresses is denied: left to the dialer, the denied ones
+// would only be skipped and the name reached through the rest. The
+// vetted addresses are then dialed in turn, all within DialTimeout.
+// The dialer's Control hook checks every address again regardless.
+func (s *Server) dial(ctx context.Context, network string, target frame.Address) (net.Conn, error) {
+	if target.IP != nil || !s.deny.HasNetworks() {
+		return s.dialer.DialContext(ctx, network, target.String())
+	}
+	ctx, cancel := context.WithTimeout(ctx, DialTimeout)
+	defer cancel()
+	addrs, err := s.lookup(ctx, target.Host)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range addrs {
+		if rule, ok := s.deny.MatchAddr(a); ok {
+			return nil, &deniedError{addr: a, rule: rule}
+		}
+	}
+	var errs []error
+	for _, a := range addrs {
+		c, err := s.dialer.DialContext(ctx, network, netip.AddrPortFrom(a.Unmap(), target.Port).String())
+		if err == nil {
+			return c, nil
+		}
+		errs = append(errs, err)
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if len(errs) == 0 {
+		return nil, fmt.Errorf("forward: %s resolves to no address", target.Host)
+	}
+	return nil, errors.Join(errs...)
 }
 
 // counter adapts an Accountant to a relay.Counter for one direction.
