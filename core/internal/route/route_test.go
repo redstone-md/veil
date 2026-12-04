@@ -62,6 +62,26 @@ func TestMatchNamesTheRule(t *testing.T) {
 	}
 }
 
+// TestIPv4MappedNetworks: a network written in IPv4-mapped IPv6 form
+// holds the IPv4 addresses it maps, in either spelling.
+func TestIPv4MappedNetworks(t *testing.T) {
+	r, err := New(nil, []string{"::ffff:10.0.0.0/104", "::ffff:1.2.3.4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"10.1.2.3", "::ffff:10.1.2.3", "1.2.3.4"} {
+		if !matches(r, frame.Address{Host: host}) {
+			t.Errorf("%s not matched", host)
+		}
+	}
+	if matches(r, frame.Address{Host: "11.0.0.1"}) {
+		t.Error("11.0.0.1 matched")
+	}
+	if _, err := New(nil, []string{"::ffff:0:0/95"}); err == nil {
+		t.Error("a mapped network wider than the IPv4 space was accepted")
+	}
+}
+
 // TestMatchSeesThroughSpelling: trailing dots, case, empty labels and
 // IPv6 zones do not slip a target past a rule.
 func TestMatchSeesThroughSpelling(t *testing.T) {

@@ -19,6 +19,7 @@ package route
 import (
 	"cmp"
 	_ "embed"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -117,6 +118,7 @@ func parseNetworks(entries []string) ([]netip.Prefix, error) {
 			if err != nil {
 				return nil, fmt.Errorf("route: bad address %q: %w", c, err)
 			}
+			a = a.Unmap()
 			out = append(out, netip.PrefixFrom(a, a.BitLen()))
 			continue
 		}
@@ -124,9 +126,24 @@ func parseNetworks(entries []string) ([]netip.Prefix, error) {
 		if err != nil {
 			return nil, fmt.Errorf("route: bad CIDR %q: %w", c, err)
 		}
+		if p, err = unmapPrefix(p); err != nil {
+			return nil, fmt.Errorf("route: CIDR %q: %w", c, err)
+		}
 		out = append(out, p.Masked())
 	}
 	return out, nil
+}
+
+// unmapPrefix rewrites an IPv4-mapped IPv6 network as the IPv4 network
+// it maps, because MatchAddr looks mapped addresses up as IPv4.
+func unmapPrefix(p netip.Prefix) (netip.Prefix, error) {
+	if !p.Addr().Is4In6() {
+		return p, nil
+	}
+	if p.Bits() < 96 {
+		return netip.Prefix{}, errors.New("an IPv4-mapped network must be /96 or narrower")
+	}
+	return netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96), nil
 }
 
 // disjoint sorts prefixes by address and drops those nested in a wider
