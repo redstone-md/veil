@@ -121,6 +121,7 @@ func Java_org_veil_mobile_VeilVpnService_nativeStart(
 	}
 	inst := lookup(uint64(handle))
 	if inst == nil {
+		setLastError(errBadHandle)
 		return 0
 	}
 	svc := newVPNService(env, service)
