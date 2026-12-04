@@ -97,6 +97,11 @@ type instance struct {
 	// direct flows (a TUN session's socket kept out of its own TUN).
 	directDial outbound.DialFunc
 
+	// inProcess, when set before veil_start, runs the client without
+	// its SOCKS5 listener: a TUN session carries traffic in-process,
+	// and on iOS another app may hold the loopback port.
+	inProcess bool
+
 	// Mobile-only: TUN pipes attached via veil_mobile_start_with_tun
 	// (Android, fdPipe) or veil_ne_start (iOS, cbPipe). Both are nil
 	// for desktop / CLI sessions.
@@ -303,6 +308,9 @@ func veil_start(handle C.uint64_t, cb C.VeilEventCallback, user unsafe.Pointer) 
 	inst.cli = client.New(inst.cfg, inst.logger,
 		client.ListenerFunc(inst.onEvent))
 	inst.cli.SetDirectDialer(inst.directDial)
+	if inst.inProcess {
+		inst.cli.DisableSOCKS5()
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	inst.cancel = cancel
 	inst.running.Store(true)
