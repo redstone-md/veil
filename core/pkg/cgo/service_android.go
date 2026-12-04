@@ -13,6 +13,8 @@ package main
 #include <stdint.h>
 #include <stdlib.h>
 
+typedef void (*VeilEventCallback)(int type, const char* json_payload, void* user_data);
+
 // veil_jni_attach gives the calling thread a JNIEnv. Core calls back on
 // Go threads the JVM has never seen, so such a thread is attached;
 // *attached tells the caller to detach it again, within the same C
