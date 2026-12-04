@@ -125,6 +125,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 - The Android JNI `nativeStop` binding no longer exports two C parameters
   named `_`, which stopped `jni_android.go` from compiling.
+- `veil user show-config > client.yaml` writes a valid config. The share
+  link used to follow the YAML on stdout as a bare `veil://…` line, so
+  `veil connect` failed with "could not find expected ':'". The link now
+  goes to stderr and still shows in the terminal.
 - The release workflow no longer fails at signing when the Docker job
   finishes first: it downloads only the `veil-*` and `libveil-*`
   artefacts, not the Docker build record it cannot extract.
