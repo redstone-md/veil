@@ -60,6 +60,16 @@ reason through `nativeLastError`), never as an exit of the app.
 tun2socks warnings go to the core's session log with flow addresses
 masked; `nativeSetLogPath` and `nativeLogSnapshot` reach that log.
 
+The session's core events reach `VeilVpnService.onNativeEvent` on a
+core thread, and the bridge forwards them to JS as `veil-event`. A
+session that fails to start, ends on its own (`VEIL_EVENT_STOPPED`) or
+is revoked by another VPN app takes the whole VPN down (TUN closed,
+service stopped) and sends JS a STOPPED event with the reason, so
+traffic never bypasses the node behind a VPN that looks up. The
+service sets the session log to `files/veil.log` at every start and
+writes its lifecycle steps there; Settings → Export log shares it
+through a `FileProvider`.
+
 ## Russian sites bypass the VPN
 
 The setting of that name (on by default) reaches `nativeStart` as

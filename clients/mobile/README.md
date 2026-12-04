@@ -12,6 +12,7 @@ clients/mobile/
 ├── src/
 │   ├── veil.js                ← native bridge
 │   ├── store.js               ← profile + settings persistence
+│   ├── tunnelStatus.js        ← what the status shows, from core and host reports
 │   ├── excludedApps.js        ← Android apps that bypass the VPN
 │   └── logExport.js           ← text of the exported session log
 ├── android/                   ← Gradle project: VpnService + JNI bridge
@@ -92,7 +93,7 @@ await veil.start(configText, {
 const off = veil.onEvent((e) => { ... });
 const m = JSON.parse(await veil.metricsJson());
 await veil.stop();
-await veil.exportLog();  // share sheet with the session log; Android: "Not available yet"
+await veil.exportLog();  // share sheet with the session log
 ```
 
 On Android this dispatches into `VeilBridgeModule` →

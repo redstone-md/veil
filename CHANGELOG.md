@@ -33,6 +33,16 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 - Android: a TUN that tun2socks cannot start on no longer exits the
   app; the start fails with the reason.
+- Android: the app says "Protected" only once the server handshake is
+  done, instead of staying on "Connecting…"; it shows the connect stage,
+  core's error text while retrying, and speed, traffic, transport and
+  latency once connected. Disconnect also cancels a connect.
+- Android: a session that fails to start or ends on its own takes the
+  VPN down and shows why, instead of leaving a VPN up that traffic
+  bypasses. Another VPN app taking over shows "VPN was turned off:
+  another VPN app took over".
+- Android: Export log shares the session log, and the libveil version is
+  reported.
 
 ## [0.2.1] – 2026-12-04
 
