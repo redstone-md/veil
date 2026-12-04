@@ -275,7 +275,7 @@ function ProfilesScreen() {
           value={pasteLink}
           onChangeText={setPasteLink}
           placeholder="veil://..."
-          placeholderTextColor={T.textMute}
+          placeholderTextColor={T.textDim}
           style={styles.input}
           autoCorrect={false}
           autoCapitalize="none"
@@ -427,7 +427,7 @@ function ExcludedAppsHeader({ query, onQueryChange }) {
         value={query}
         onChangeText={onQueryChange}
         placeholder="Search"
-        placeholderTextColor={T.textMute}
+        placeholderTextColor={T.textDim}
         style={[styles.input, styles.search]}
         autoCorrect={false}
         autoCapitalize="none"
