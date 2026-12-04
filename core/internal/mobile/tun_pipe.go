@@ -72,12 +72,13 @@ type FDPipe struct {
 // The fd is closed when the pipe is closed.
 //
 // The pipe opens a session stream for every new TCP / UDP flow
-// tun2socks lifts off the TUN. With routed set, flows the client's
-// direct rules match go direct instead (outbound.Router.DialTUN); set
-// it only when the client's direct dialer keeps its sockets out of
-// this TUN (ProtectedDial). Returns an error if another pipe (FD or
-// callback) is already running in this process.
-func AttachFD(fd int, cli *client.Client, routed bool, logger *slog.Logger) (*FDPipe, error) {
+// tun2socks lifts off the TUN, except those the client's router sends
+// direct (outbound.Router.DialTUN): its direct rules and the rules its
+// server requires. The client's direct dialer must keep its sockets
+// out of this TUN (ProtectedDial) or refuse them (Unprotected).
+// Returns an error if another pipe (FD or callback) is already running
+// in this process.
+func AttachFD(fd int, cli *client.Client, logger *slog.Logger) (*FDPipe, error) {
 	if fd < 0 {
 		return nil, errors.New("mobile: invalid tun fd")
 	}
@@ -112,11 +113,7 @@ func AttachFD(fd int, cli *client.Client, routed bool, logger *slog.Logger) (*FD
 	// the in-process session dialer so flows skip the loopback hop.
 	// (Any flow accepted in the instant before this still works —
 	// it just takes the SOCKS5 path.)
-	d := &sessionDialer{cli: cli}
-	if routed {
-		d.router = cli.Router
-	}
-	tunnel.T().SetDialer(d)
+	tunnel.T().SetDialer(newSessionDialer(cli))
 
 	return &FDPipe{fd: fd, cli: cli, logger: logger}, nil
 }
@@ -172,7 +169,7 @@ func AttachCallback(emit func([]byte, int), cli *client.Client, logger *slog.Log
 	if cli == nil {
 		return nil, errors.New("mobile: nil client")
 	}
-	return attachCallback(emit, &sessionDialer{cli: cli, router: cli.Router}, logger)
+	return attachCallback(emit, newSessionDialer(cli), logger)
 }
 
 // attachCallback builds a callback-driven pipe whose flows dial

@@ -89,7 +89,7 @@ class VeilVpnService : VpnService() {
         when (intent?.action) {
             ACTION_START -> startSession(
                 intent.getStringExtra(EXTRA_CONFIG),
-                intent.getBooleanExtra(EXTRA_RU_DIRECT, false),
+                intent.getBooleanExtra(EXTRA_RU_DIRECT, true),
                 intent.getStringArrayListExtra(EXTRA_EXCLUDED_APPS).orEmpty(),
             )
             ACTION_STOP  -> stopSession()

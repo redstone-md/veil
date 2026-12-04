@@ -93,7 +93,7 @@ func AttachWintun(adapterName string, mtu int, cli *client.Client, direct *Physi
 		if _, werr := dev.Write([][]byte{packet}, 0); werr != nil {
 			logger.Debug("mobile: wintun write", "err", werr)
 		}
-	}, &sessionDialer{cli: cli, router: cli.Router}, logger)
+	}, newSessionDialer(cli), logger)
 	if err != nil {
 		_ = dev.Close()
 		return nil, fmt.Errorf("mobile: attach callback: %w", err)

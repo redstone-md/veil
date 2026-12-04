@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	M "github.com/xjasonlyu/tun2socks/v2/metadata"
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
@@ -26,6 +27,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/client"
 	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/crypto"
+	"github.com/redstone-md/veil/core/internal/route"
 )
 
 // directDial is one dial the client's direct dialer received; peer is
@@ -198,5 +200,36 @@ func TestCallbackPipeRoutesFlowsByTheClientRules(t *testing.T) {
 	case d := <-dials:
 		t.Fatalf("a flow outside the direct rules was dialed direct: %q", d.address)
 	default:
+	}
+}
+
+// TestPipeDialerHonoursServerRequiredRules: the dialer every pipe
+// installs (Android's included) routes each flow, so with no local
+// rules a target the server requires direct still goes direct.
+func TestPipeDialerHonoursServerRequiredRules(t *testing.T) {
+	dials := make(chan directDial, 1)
+	cli := startOfflineClient(t, config.DirectRules{}, dials)
+	required, err := route.New(nil, []string{"192.0.2.0/24"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli.Router().SetRequired(required)
+
+	conn, err := newSessionDialer(cli).DialContext(t.Context(), &M.Metadata{
+		Network: M.TCP,
+		SrcIP:   netip.MustParseAddr("10.42.0.2"), SrcPort: 50000,
+		DstIP: netip.MustParseAddr("192.0.2.9"), DstPort: 443,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	select {
+	case d := <-dials:
+		if d.address != "tcp 192.0.2.9:443" {
+			t.Fatalf("direct dial = %q, want tcp 192.0.2.9:443", d.address)
+		}
+	default:
+		t.Fatal("a target the server requires direct took the tunnel")
 	}
 }

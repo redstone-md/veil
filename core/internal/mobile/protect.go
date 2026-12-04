@@ -6,6 +6,7 @@
 package mobile
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"syscall"
@@ -13,7 +14,18 @@ import (
 	"github.com/redstone-md/veil/core/internal/outbound"
 )
 
-var errNotProtected = fmt.Errorf("mobile: the VPN refused to protect a direct socket: %w", outbound.ErrNoBypass)
+var (
+	errNotProtected = fmt.Errorf("mobile: the VPN refused to protect a direct socket: %w", outbound.ErrNoBypass)
+	errNoProtector  = fmt.Errorf("mobile: no way to keep a direct socket out of the TUN: %w", outbound.ErrNoBypass)
+)
+
+// Unprotected is the direct dial of a TUN session whose host offers no
+// way to protect sockets. It refuses each one with an error wrapping
+// outbound.ErrNoBypass, so the flows the router sends direct take the
+// tunnel instead of looping back into the TUN.
+func Unprotected(context.Context, string, string) (net.Conn, error) {
+	return nil, errNoProtector
+}
 
 // ProtectedDial returns the direct dial of an Android VpnService
 // session. Each socket is handed to protect (VpnService.protect) after

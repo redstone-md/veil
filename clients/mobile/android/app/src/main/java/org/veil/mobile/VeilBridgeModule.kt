@@ -41,7 +41,7 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
     fun start(configText: String, options: ReadableMap, promise: Promise) {
         val start = StartRequest(
             configText = configText,
-            ruDirect = options.hasKey("ruDirect") && options.getBoolean("ruDirect"),
+            ruDirect = !options.hasKey("ruDirect") || options.getBoolean("ruDirect"),
             excludedApps = if (options.hasKey("excludedApps")) {
                 options.getArray("excludedApps")?.toArrayList()?.filterIsInstance<String>().orEmpty()
             } else {

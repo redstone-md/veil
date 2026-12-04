@@ -27,12 +27,21 @@ import (
 // a loopback TCP connection (two extra sockets, a SOCKS negotiation
 // round trip) and, per byte, two extra copies and four syscalls.
 //
-// With router set, flows the client's direct rules match bypass the
-// session (see outbound.Router.DialTUN). Only a pipe whose direct dial
-// cannot re-enter its own TUN may set it.
+// Every flow goes through router (outbound.Router.DialTUN): those the
+// client's direct rules, or the rules its server requires, match bypass
+// the session.
 type sessionDialer struct {
-	cli    *client.Client
-	router func() *outbound.Router // nil: every flow takes the tunnel
+	cli *client.Client
+	// router returns the router deciding the flows; nil (the client is
+	// not running yet) sends them all through the tunnel.
+	router func() *outbound.Router
+}
+
+// newSessionDialer returns the dialer of a pipe serving cli, routed by
+// cli's router (built once cli runs). cli's direct dial must not
+// re-enter the pipe's own TUN.
+func newSessionDialer(cli *client.Client) *sessionDialer {
+	return &sessionDialer{cli: cli, router: cli.Router}
 }
 
 // sessionWait bounds how long a new flow waits for a session during
@@ -48,15 +57,6 @@ func (d *sessionDialer) session(ctx context.Context) (*session.Session, error) {
 	return d.cli.WaitSession(wctx)
 }
 
-// routes returns the router deciding this dialer's flows, nil when
-// they all take the tunnel.
-func (d *sessionDialer) routes() *outbound.Router {
-	if d.router == nil {
-		return nil
-	}
-	return d.router()
-}
-
 func target(m *M.Metadata) frame.Address {
 	ip := m.DstIP.Unmap()
 	return frame.Address{IP: net.IP(ip.AsSlice()), Port: m.DstPort}
@@ -64,7 +64,7 @@ func target(m *M.Metadata) frame.Address {
 
 // DialContext implements proxy.Dialer for TCP flows.
 func (d *sessionDialer) DialContext(ctx context.Context, m *M.Metadata) (net.Conn, error) {
-	return d.routes().DialTUN(ctx, netip.AddrPortFrom(m.DstIP.Unmap(), m.DstPort), func(ctx context.Context) (net.Conn, error) {
+	return d.router().DialTUN(ctx, netip.AddrPortFrom(m.DstIP.Unmap(), m.DstPort), func(ctx context.Context) (net.Conn, error) {
 		return d.dialStream(ctx, m)
 	})
 }
@@ -89,7 +89,7 @@ func (d *sessionDialer) dialStream(ctx context.Context, m *M.Metadata) (net.Conn
 // tun2socks wraps the result in a symmetric-NAT filter, so a flow only
 // ever talks to its original destination.
 func (d *sessionDialer) DialUDP(m *M.Metadata) (net.PacketConn, error) {
-	if r := d.routes(); r.Route(target(m)).Direct {
+	if r := d.router(); r.Route(target(m)).Direct {
 		ctx, cancel := context.WithTimeout(context.Background(), udpDirectDialTimeout)
 		defer cancel()
 		c, err := r.Dial(ctx, "udp", target(m))
