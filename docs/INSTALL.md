@@ -236,10 +236,11 @@ reach some destinations directly and the rest through the tunnel.
 
 The Windows desktop app applies the same rules in TUN mode, where the
 core sees only the address an application connects to. A connection to
-a direct network opens directly at once. Any other TCP connection waits
-up to 300 ms for its first bytes, and goes direct when the TLS server
-name or HTTP `Host` they carry matches `direct_domains`; anything
-unrecognised goes through the tunnel. UDP is routed by address only. The
+a direct network opens directly at once. A TCP connection to a web port
+(80, 443, 8080, 8443) waits up to 300 ms for its first bytes, and goes
+direct when the TLS server name or HTTP `Host` they carry matches
+`direct_domains`; anything unrecognised goes through the tunnel. Other
+ports, and UDP, are routed by address only, without waiting. The
 core binds each direct connection to the network interface with the best
 default route outside the tunnel adapter, so no OS route is installed
 for them. The Android and iOS TUN modes still send everything

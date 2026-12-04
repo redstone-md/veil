@@ -17,23 +17,21 @@ import (
 )
 
 // sniffTimeout bounds how long a TUN flow waits for its client's first
-// bytes before it is routed by address. A client that speaks first
-// sends them right after the TCP handshake, which the in-process
-// netstack completes locally, so they arrive in well under a
-// millisecond; only server-speaks-first protocols off the ports
-// serverFirst knows (MySQL, SSH servers that wait) pay the full
-// timeout, once per connection. 300 ms is sing-box's default sniff
-// timeout, which makes the same trade.
+// bytes before it is routed by address. A web client sends them right
+// after the TCP handshake, which the in-process netstack completes
+// locally, so they arrive in well under a millisecond; only a web-port
+// flow whose client stays silent pays the full timeout, once per
+// connection. 300 ms is sing-box's default sniff timeout, which makes
+// the same trade.
 const sniffTimeout = 300 * time.Millisecond
 
-// serverFirst reports whether port is the well-known port of a
-// plaintext protocol whose client waits for the server's greeting
-// (FTP, SMTP, submission, POP3, IMAP): its first bytes will not come,
-// so waiting for them would only delay the flow. sing-box skips the
-// same ports.
-func serverFirst(port uint16) bool {
+// webPort reports whether port is one where a TLS SNI or HTTP Host is
+// worth waiting for (HTTP and HTTPS, and their 8080/8443 alternates).
+// Elsewhere the first bytes may never come (the server speaks first)
+// or carry no name, so the flow is routed by address at once.
+func webPort(port uint16) bool {
 	switch port {
-	case 21, 25, 587, 110, 143:
+	case 80, 443, 8080, 8443:
 		return true
 	}
 	return false
@@ -45,9 +43,8 @@ type TunnelFunc func(ctx context.Context) (net.Conn, error)
 // DialTUN opens a TCP flow lifted off a TUN device, where only the
 // destination address is known. A destination in a direct network is
 // dialed direct at once. Otherwise, when the rules (local or required
-// by the server) name domains and the
-// port is not a server-speaks-first one, the flow waits for the
-// client's first bytes and goes direct when the TLS SNI or HTTP Host
+// by the server) name domains and the port is a web one (webPort), the
+// flow waits for the client's first bytes and goes direct when the TLS SNI or HTTP Host
 // they carry matches; anything else, including bytes that never come,
 // takes the tunnel. The direct dial always targets dst: the name only
 // decides the route. A direct dial the platform cannot keep out of its
@@ -61,7 +58,7 @@ func (r *Router) DialTUN(ctx context.Context, dst netip.AddrPort, tunnel TunnelF
 	if r.Route(target).Direct {
 		return r.dialDirectOr(ctx, target, tunnel)
 	}
-	if r == nil || !(r.rules.HasDomains() || r.required.Load().HasDomains()) || serverFirst(dst.Port()) {
+	if r == nil || !(r.rules.HasDomains() || r.required.Load().HasDomains()) || !webPort(dst.Port()) {
 		return tunnel(ctx)
 	}
 	f := &firstBytesConn{

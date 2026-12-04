@@ -219,14 +219,14 @@ func TestTUNFlowRoutesByFirstBytes(t *testing.T) {
 func TestTUNFlowWithSilentClientTakesTheTunnelAfterTimeout(t *testing.T) {
 	r, direct := testRouter(t)
 	tunnel := newEndpoint()
-	dst := netip.MustParseAddrPort("203.0.113.5:3306")
+	dst := netip.MustParseAddrPort("203.0.113.5:443")
 	flow, err := r.DialTUN(t.Context(), dst, tunnel.tunnel(dst))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer flow.Close()
 
-	// The client waits for the server's greeting, so the flow is
+	// A client on a web port that waits for the server's greeting is
 	// routed by address once the sniff timeout passes.
 	start := time.Now()
 	_, server := tunnel.expectDial(t, 5*time.Second)
@@ -245,29 +245,34 @@ func TestTUNFlowWithSilentClientTakesTheTunnelAfterTimeout(t *testing.T) {
 	direct.expectNoDial(t)
 }
 
-func TestTUNFlowToServerFirstPortSkipsTheWait(t *testing.T) {
-	r, direct := testRouter(t)
-	tunnel := newEndpoint()
-	dst := netip.MustParseAddrPort("203.0.113.5:25")
-	flow, err := r.DialTUN(t.Context(), dst, tunnel.tunnel(dst))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer flow.Close()
+// TestTUNFlowOffWebPortsSkipsTheWait: only web ports carry a TLS SNI
+// or HTTP Host worth waiting for, so a flow to any other port is routed
+// by address at once, whether its client or its server speaks first.
+func TestTUNFlowOffWebPortsSkipsTheWait(t *testing.T) {
+	for _, port := range []uint16{22, 25, 3306, 9000} {
+		t.Run(fmt.Sprint(port), func(t *testing.T) {
+			r, direct := testRouter(t)
+			tunnel := newEndpoint()
+			dst := netip.AddrPortFrom(netip.MustParseAddr("203.0.113.5"), port)
+			flow, err := r.DialTUN(t.Context(), dst, tunnel.tunnel(dst))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer flow.Close()
 
-	// SMTP clients wait for the greeting: no first bytes will come, so
-	// the address decides at once.
-	_, server := tunnel.expectDial(t, 0)
-	const greeting = "220 mail ESMTP\r\n"
-	go func() { _, _ = server.Write([]byte(greeting)) }()
-	got := make([]byte, len(greeting))
-	if _, err := io.ReadFull(flow, got); err != nil {
-		t.Fatal(err)
+			_, server := tunnel.expectDial(t, 0)
+			const greeting = "220 ready\r\n"
+			go func() { _, _ = server.Write([]byte(greeting)) }()
+			got := make([]byte, len(greeting))
+			if _, err := io.ReadFull(flow, got); err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != greeting {
+				t.Fatalf("greeting = %q", got)
+			}
+			direct.expectNoDial(t)
+		})
 	}
-	if string(got) != greeting {
-		t.Fatalf("greeting = %q", got)
-	}
-	direct.expectNoDial(t)
 }
 
 // TestTUNFlowSniffsForServerRequiredDomains: with no local rules, the
