@@ -80,7 +80,13 @@ func AttachWintun(adapterName string, mtu int, cli *client.Client, direct *Physi
 		pipeActive.Store(false)
 		return nil, fmt.Errorf("mobile: open wintun adapter %q: %w", adapterName, err)
 	}
-	direct.SkipInterface(dev.(*tun.NativeTun).LUID())
+	native, ok := dev.(*tun.NativeTun)
+	if !ok {
+		_ = dev.Close()
+		pipeActive.Store(false)
+		return nil, fmt.Errorf("mobile: wintun adapter %q is a %T, not a native tun", adapterName, dev)
+	}
+	direct.SkipInterface(native.LUID())
 
 	// Bypass the package-level pipeActive guard inside attachCallback
 	// — we already grabbed it above. Build the CallbackPipe by hand

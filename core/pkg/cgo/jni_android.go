@@ -97,12 +97,15 @@ func Java_org_veil_mobile_VeilVpnService_nativeStart(
 			return 0
 		}
 	}
+	inst := lookup(uint64(handle))
+	if inst == nil {
+		return 0
+	}
 	protector := newVPNProtector(env, service)
 	if protector == nil {
 		veil_destroy(handle)
 		return 0
 	}
-	inst := lookup(uint64(handle))
 	inst.mu.Lock()
 	inst.directDial = mobile.ProtectedDial(protector.protect)
 	inst.mu.Unlock()
