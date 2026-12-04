@@ -87,7 +87,7 @@ func (d *wgDevice) Type() string { return "wireguard" }
 // stack's lock, which a packet the reader is still delivering needs.
 func (d *wgDevice) stop() {
 	d.closeTUN()
-	d.Endpoint.Wait()
+	d.Wait()
 }
 
 // Close closes the TUN, which wakes a parked Read, then the endpoint.
