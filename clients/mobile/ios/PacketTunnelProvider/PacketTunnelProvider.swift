@@ -10,20 +10,38 @@
 // C ABI declared by `core/pkg/cgo/include/veil.h`. The bridging
 // header `Veil-Bridging-Header.h` re-exports the C symbols so
 // Swift can call them directly.
+//
+// Every start points libveil's session log at veil.log in the App
+// Group container, so it outlives this process and the app can export
+// it. Besides core's own lines it gets the tunnel's lifecycle steps,
+// stop reasons, core events and the memory footprint every 10 s.
 
 import NetworkExtension
 import os.log
 
 class PacketTunnelProvider: NEPacketTunnelProvider {
 
+    // The App Group container and the session log's file name in it;
+    // VeilBridge.swift in the app reads the same file to export it.
+    private static let appGroup = "group.org.veil.mobile"
+    private static let logFileName = "veil.log"
+
     private let log = OSLog(subsystem: "org.veil.mobile.PacketTunnel", category: "tunnel")
     private var session: VeilSession?
+    private var memoryTimer: DispatchSourceTimer?
 
     override func startTunnel(
         options: [String : NSObject]?,
         completionHandler: @escaping (Error?) -> Void
     ) {
-        os_log("startTunnel", log: log, type: .info)
+        openSessionLog()
+        VeilSession.log("tunnel: start")
+        startMemoryLog()
+        let fail = { [weak self] (error: Error) in
+            VeilSession.log("tunnel: start failed: \(error.localizedDescription)")
+            self?.stopMemoryLog()
+            completionHandler(error)
+        }
 
         // The host app passes the YAML/JSON config text inside the
         // protocol's providerConfiguration dictionary under the
@@ -34,7 +52,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             let providerCfg = proto.providerConfiguration,
             let configText = providerCfg["veil_config"] as? String
         else {
-            completionHandler(VeilError.missingConfig)
+            fail(VeilError.missingConfig)
             return
         }
         let ruDirect = providerCfg["ru_direct"] as? Bool ?? true
@@ -53,17 +71,16 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
         setTunnelNetworkSettings(settings) { [weak self] error in
             if let error = error {
-                os_log("setTunnelNetworkSettings failed: %{public}@",
-                       log: self?.log ?? .default, type: .error, error.localizedDescription)
-                completionHandler(error)
+                fail(error)
                 return
             }
+            VeilSession.log("tunnel: network settings applied")
             do {
                 let s = try VeilSession.start(
                     configText: configText,
                     directRules: ruDirect ? .russia : nil,
-                    onEvent: { [weak self] ev in
-                        self?.forwardEvent(ev)
+                    onEvent: { [weak self] kind, ev in
+                        self?.forwardEvent(kind: kind, json: ev)
                     },
                     onEmit: { [weak self] data, proto in
                         // libveil produced an outbound IP packet;
@@ -74,9 +91,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 )
                 self?.session = s
                 self?.startReadingPackets()
+                VeilSession.log("tunnel: core started")
                 completionHandler(nil)
             } catch {
-                completionHandler(error)
+                fail(error)
             }
         }
     }
@@ -85,9 +103,11 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         with reason: NEProviderStopReason,
         completionHandler: @escaping () -> Void
     ) {
-        os_log("stopTunnel reason=%{public}d", log: log, type: .info, reason.rawValue)
+        VeilSession.log("tunnel: stop, reason: \(reason.name)")
+        stopMemoryLog()
         session?.stop()
         session = nil
+        VeilSession.log("tunnel: stopped")
         completionHandler()
     }
 
@@ -125,11 +145,81 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    private func forwardEvent(_ json: String) {
-        // Surface the libveil event to the host app via
-        // NEProvider's logger; the host app subscribes through
-        // sendProviderMessage("subscribe") in a follow-up commit.
+    private func forwardEvent(kind: Int32, json: String) {
         os_log("event: %{public}@", log: log, type: .info, json)
+        // Traffic events tick every second; the metrics carry those counters.
+        if kind != Int32(VEIL_EVENT_TRAFFIC.rawValue) {
+            VeilSession.log("core event: \(json)")
+        }
+    }
+
+    /// Points libveil's session log at the App Group container. At
+    /// every start, because libveil rotates a full file only on open.
+    private func openSessionLog() {
+        guard let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroup) else {
+            os_log("App Group container unavailable; the session log stays in memory", log: log, type: .error)
+            return
+        }
+        if !VeilSession.setLogPath(dir.appendingPathComponent(Self.logFileName).path) {
+            os_log("session log file: %{public}@", log: log, type: .error, VeilSession.lastError())
+        }
+    }
+
+    /// Logs the memory footprint now and every 10 s until stopMemoryLog.
+    private func startMemoryLog() {
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timer.schedule(deadline: .now(), repeating: .seconds(10))
+        timer.setEventHandler { Self.logMemoryFootprint() }
+        timer.resume()
+        memoryTimer = timer
+    }
+
+    private func stopMemoryLog() {
+        memoryTimer?.cancel()
+        memoryTimer = nil
+    }
+
+    /// The extension's physical footprint: the figure iOS holds against
+    /// the extension's memory limit (about 50 MB) before killing it.
+    private static func logMemoryFootprint() {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard kr == KERN_SUCCESS else {
+            VeilSession.log("memory: task_info failed (\(kr))")
+            return
+        }
+        VeilSession.log(String(format: "memory: phys_footprint %.1f MiB", Double(info.phys_footprint) / 1_048_576))
+    }
+}
+
+private extension NEProviderStopReason {
+    /// The reason's name, for the session log.
+    var name: String {
+        switch self {
+        case .none:                       return "none"
+        case .userInitiated:              return "user initiated"
+        case .providerFailed:             return "provider failed"
+        case .noNetworkAvailable:         return "no network available"
+        case .unrecoverableNetworkChange: return "unrecoverable network change"
+        case .providerDisabled:           return "provider disabled"
+        case .authenticationCanceled:     return "authentication canceled"
+        case .configurationFailed:        return "configuration failed"
+        case .idleTimeout:                return "idle timeout"
+        case .configurationDisabled:      return "configuration disabled"
+        case .configurationRemoved:       return "configuration removed"
+        case .superceded:                 return "superseded by another VPN"
+        case .userLogout:                 return "user logout"
+        case .userSwitch:                 return "user switch"
+        case .connectionFailed:           return "connection failed"
+        case .sleep:                      return "sleep"
+        case .appUpdate:                  return "app update"
+        @unknown default:                 return "code \(rawValue)"
+        }
     }
 }
 
