@@ -39,4 +39,15 @@ func TestUserLinkDecodes(t *testing.T) {
 	if (&Server{}).userLink("x") != "" {
 		t.Fatal("link built without server info")
 	}
+	wildcard := &Server{serverInfo: &ServerInfo{
+		StaticPubkeyB64: s.serverInfo.StaticPubkeyB64,
+		Transports: []TransportInfo{
+			{Type: "reality", Addr: "0.0.0.0:443"},
+			{Type: "quic", Addr: ":18443"},
+			{Type: "quic", Addr: "[::]:18443"},
+		},
+	}}
+	if wildcard.userLink("x") != "" {
+		t.Fatal("link built from wildcard listen addresses")
+	}
 }

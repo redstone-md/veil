@@ -471,8 +471,9 @@ func validPubkey(b64 string) bool {
 }
 
 // userLink builds the veil:// link for a client private key, listing
-// every transport the server exposes. Empty when server info is not
-// configured (admin started without --server-config).
+// every transport the server exposes at a reachable address. Empty when
+// there is none: admin started without --server-config, or without
+// --public-host while the server listens on a wildcard address.
 func (s *Server) userLink(privB64 string) string {
 	si := s.serverInfo
 	if si == nil || si.StaticPubkeyB64 == "" || len(si.Transports) == 0 {
@@ -483,6 +484,9 @@ func (s *Server) userLink(privB64 string) string {
 		StaticKeyInlineB64: privB64,
 	}
 	for _, t := range si.Transports {
+		if !reachable(t.Addr) {
+			continue
+		}
 		cs := config.ClientServer{
 			Type: config.TransportType(t.Type),
 			Addr: t.Addr,
@@ -494,9 +498,23 @@ func (s *Server) userLink(privB64 string) string {
 		}
 		cfg.Servers = append(cfg.Servers, cs)
 	}
+	if len(cfg.Servers) == 0 {
+		return ""
+	}
 	link, err := sharelink.Encode(&cfg)
 	if err != nil {
 		return ""
 	}
 	return link
+}
+
+// reachable reports whether a client could dial addr: it names a host,
+// not a wildcard listen such as ":443" or "0.0.0.0:443".
+func reachable(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || host == "" {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip == nil || !ip.IsUnspecified()
 }
