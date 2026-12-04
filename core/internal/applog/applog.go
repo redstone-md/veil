@@ -12,6 +12,7 @@
 package applog
 
 import (
+	"fmt"
 	"log/slog"
 	"net"
 	"net/url"
@@ -20,10 +21,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
-// maxFileBytes caps the journal file. SetPath moves a file that has
-// reached it to "<path>.1", replacing the one there, and starts anew.
+// maxFileBytes caps the journal file. A file that has reached it, at
+// SetPath or after a write, moves to "<path>.1", replacing the one
+// there, and the journal starts it anew.
 const maxFileBytes = 1 << 20
 
 // Journal is an io.Writer of log lines. Safe for concurrent use.
@@ -32,7 +35,13 @@ type Journal struct {
 	lines []string
 	size  int
 	limit int
-	file  *os.File
+
+	// The file sink: its path, the open file and its size, and whether
+	// its failure is already noted in the ring.
+	path       string
+	file       *os.File
+	fileSize   int64
+	fileFailed bool
 
 	secrets []string
 }
@@ -130,6 +139,15 @@ func (j *Journal) Write(p []byte) (int, error) {
 	for _, s := range j.secrets {
 		text = strings.ReplaceAll(text, s, redacted)
 	}
+	j.keep(text)
+	if j.file != nil {
+		j.writeFile(text)
+	}
+	return n, nil
+}
+
+// keep adds text's lines to the ring, dropping the oldest past limit.
+func (j *Journal) keep(text string) {
 	for line := range strings.Lines(text) {
 		j.lines = append(j.lines, line)
 		j.size += len(line)
@@ -138,12 +156,25 @@ func (j *Journal) Write(p []byte) (int, error) {
 		j.size -= len(j.lines[0])
 		j.lines = j.lines[1:]
 	}
-	if j.file != nil {
-		// Unbuffered: a line written here survives a crash of the
-		// process right after it.
-		_, _ = j.file.WriteString(text)
+}
+
+// writeFile appends text to the file, moving the file aside once it
+// reaches maxFileBytes. Unbuffered: a line written here survives a
+// crash of the process right after it.
+func (j *Journal) writeFile(text string) {
+	n, err := j.file.WriteString(text)
+	j.fileSize += int64(n)
+	if err == nil && j.fileSize >= maxFileBytes {
+		if err = j.closeFile(); err == nil {
+			err = j.openFile(j.path)
+		}
 	}
-	return n, nil
+	if err != nil && !j.fileFailed {
+		// Into the ring only: through a logger this would wait on j.mu.
+		j.fileFailed = true
+		j.keep(fmt.Sprintf("time=%s level=ERROR msg=%q err=%q\n",
+			time.Now().Format(time.RFC3339Nano), "applog: session log file failed", err.Error()))
+	}
 }
 
 // SetPath appends every following line to the file at path as well,
@@ -153,25 +184,44 @@ func (j *Journal) SetPath(path string) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.file != nil {
-		err := j.file.Close()
-		j.file = nil
-		if err != nil {
+		if err := j.closeFile(); err != nil {
 			return err
 		}
 	}
 	if path == "" {
 		return nil
 	}
+	return j.openFile(path)
+}
+
+// openFile opens the file sink at path for appending, first moving a
+// file that has reached maxFileBytes to "<path>.1".
+func (j *Journal) openFile(path string) error {
 	if info, err := os.Stat(path); err == nil && info.Size() >= maxFileBytes {
 		if err := os.Rename(path, path+".1"); err != nil {
-			return err
+			return fmt.Errorf("session log: move the full file aside: %w", err)
 		}
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
-		return err
+		return fmt.Errorf("session log: open: %w", err)
 	}
-	j.file = f
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return fmt.Errorf("session log: stat: %w", err)
+	}
+	j.path, j.file, j.fileSize, j.fileFailed = path, f, info.Size(), false
+	return nil
+}
+
+// closeFile closes the file sink and stops it.
+func (j *Journal) closeFile() error {
+	err := j.file.Close()
+	j.file = nil
+	if err != nil {
+		return fmt.Errorf("session log: close: %w", err)
+	}
 	return nil
 }
 

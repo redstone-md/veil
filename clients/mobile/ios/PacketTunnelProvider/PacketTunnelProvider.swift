@@ -282,8 +282,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// Points libveil's session log at the App Group container. At
-    /// every start, because libveil rotates a full file only on open.
+    /// Points libveil's session log at the App Group container; done at
+    /// every start, as the extension may run in a new process.
     private func openSessionLog() {
         guard let dir = Self.container else {
             os_log("App Group container unavailable; the session log stays in memory", log: log, type: .error)

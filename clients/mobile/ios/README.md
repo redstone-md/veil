@@ -113,8 +113,8 @@ text.
 
 Each start points libveil's session log (`veil_set_log_path`) at
 `veil.log` in the App Group container `group.org.veil.mobile`, so it
-outlives the extension; libveil moves a file past 1 MiB to
-`veil.log.1` when it opens it. Besides core's lines, the extension
+outlives the extension; libveil moves a file that reaches 1 MiB to
+`veil.log.1`, at open or while writing. Besides core's lines, the extension
 logs its start and stop steps with the stop reason, every core event
 but traffic ticks, and its memory footprint (`phys_footprint`) at
 start and every 10 s, through `veil_log_message`. Settings → Export

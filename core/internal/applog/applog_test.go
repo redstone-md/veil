@@ -89,6 +89,53 @@ func TestFullFileMovesAside(t *testing.T) {
 	}
 }
 
+// A tunnel can run for days on one SetPath: the file moves aside as
+// soon as it reaches the cap, not only at the next open.
+func TestFileRotatesWhileWriting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "veil.log")
+	seed := strings.Repeat("x", maxFileBytes-10)
+	if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	j := New(1 << 10)
+	if err := j.SetPath(path); err != nil {
+		t.Fatal(err)
+	}
+	log := j.Logger(slog.LevelInfo)
+	log.Info("fills the file")
+	log.Info("starts the next one")
+	if err := j.SetPath(""); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := os.ReadFile(path + ".1")
+	if !strings.HasPrefix(string(old), seed) || !strings.Contains(string(old), "fills the file") {
+		t.Fatalf(".1 = %d bytes, want the full file", len(old))
+	}
+	if cur, _ := os.ReadFile(path); strings.Contains(string(cur), "xxx") || !strings.Contains(string(cur), "starts the next one") {
+		t.Fatalf("current file = %.80q", cur)
+	}
+}
+
+// A file that stops taking lines says so once in the ring, which the
+// host still exports, rather than on every line or not at all.
+func TestFileFailureIsNotedOnce(t *testing.T) {
+	j := New(1 << 10)
+	if err := j.SetPath(filepath.Join(t.TempDir(), "veil.log")); err != nil {
+		t.Fatal(err)
+	}
+	_ = j.file.Close() // the file goes away under the journal
+	log := j.Logger(slog.LevelInfo)
+	log.Info("first")
+	log.Info("second")
+	snap := j.Snapshot()
+	if n := strings.Count(snap, "session log file failed"); n != 1 {
+		t.Fatalf("failure noted %d times:\n%s", n, snap)
+	}
+	if !strings.Contains(snap, "second") {
+		t.Fatalf("the ring lost a line:\n%s", snap)
+	}
+}
+
 // TestErrorsLoseTheirDestinations: dial and lookup errors spell the
 // address or hostname they failed on; the journal keeps the rest.
 func TestErrorsLoseTheirDestinations(t *testing.T) {
