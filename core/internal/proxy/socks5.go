@@ -234,7 +234,7 @@ func (s *SOCKS5Server) handleUDPAssociate(ctx context.Context, c net.Conn) {
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
 	go func() {
-		defer relay.Close()
+		defer func() { _ = relay.Close() }()
 		buf := make([]byte, 1)
 		for {
 			if _, err := c.Read(buf); err != nil {

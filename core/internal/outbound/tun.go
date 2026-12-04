@@ -58,7 +58,7 @@ func (r *Router) DialTUN(ctx context.Context, dst netip.AddrPort, tunnel TunnelF
 	if r.Route(target).Direct {
 		return r.dialDirectOr(ctx, target, tunnel)
 	}
-	if r == nil || !(r.rules.HasDomains() || r.required.Load().HasDomains()) || !webPort(dst.Port()) {
+	if r == nil || (!r.rules.HasDomains() && !r.required.Load().HasDomains()) || !webPort(dst.Port()) {
 		return tunnel(ctx)
 	}
 	f := &firstBytesConn{
