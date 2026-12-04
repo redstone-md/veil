@@ -21,4 +21,7 @@ extern "C" {
     pub fn veil_get_metrics(handle: VeilHandle) -> *mut c_char;
     pub fn veil_version_string() -> *mut c_char;
     pub fn veil_free_string(s: *mut c_char);
+
+    pub fn veil_set_log_path(path: *const c_char) -> c_int;
+    pub fn veil_last_error() -> *mut c_char;
 }

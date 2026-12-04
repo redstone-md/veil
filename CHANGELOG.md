@@ -28,6 +28,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - libveil sends `VEIL_EVENT_STOPPED` (6) when a session ends on its own
   rather than through `veil_stop`, with the reason in its message and
   in `veil_last_error`, so the host can take its tunnel down.
+- Desktop keeps the session log in its app data directory, and
+  Settings → Export log saves it to a file you pick.
 
 ### Fixed
 
@@ -43,6 +45,9 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   another VPN app took over".
 - Android: Export log shares the session log, and the libveil version is
   reported.
+- Desktop: a rejected link or a failed start shows libveil's reason
+  instead of a bare "create: invalid config"; veil-rs errors carry
+  that text.
 
 ## [0.2.1] – 2026-12-04
 
