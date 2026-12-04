@@ -89,7 +89,8 @@ type Client struct {
 
 	// Live connection state for metrics / the in-process TUN dialer.
 	sess       atomic.Pointer[session.Session]
-	sessReady  chan struct{} // closed+replaced each time a session comes up
+	conn       atomic.Pointer[transport.Conn] // the live session's transport
+	sessReady  chan struct{}                  // closed+replaced each time a session comes up
 	readyMu    sync.Mutex
 	transport  atomic.Pointer[string]
 	remote     atomic.Pointer[string]
@@ -101,6 +102,20 @@ type Client struct {
 
 // Session returns the live session, or nil while (re)connecting.
 func (c *Client) Session() *session.Session { return c.sess.Load() }
+
+// PathStats reports the path of the live session's transport; false
+// while reconnecting or when the transport cannot tell.
+func (c *Client) PathStats() (transport.PathStats, bool) {
+	conn := c.conn.Load()
+	if conn == nil {
+		return transport.PathStats{}, false
+	}
+	ps, ok := (*conn).(transport.PathStatser)
+	if !ok {
+		return transport.PathStats{}, false
+	}
+	return ps.PathStats()
+}
 
 // Router returns the router of the client's direct rules, shared by
 // the SOCKS5 proxy and in-process TUN dialers. It is nil until Run
@@ -140,13 +155,18 @@ func (c *Client) WaitSession(ctx context.Context) (*session.Session, error) {
 	}
 }
 
-func (c *Client) setSession(s *session.Session, transport, remote string) {
+// setSession publishes the live session s, carried by conn over the
+// transport named label; a nil s says there is none.
+func (c *Client) setSession(s *session.Session, conn transport.Conn, label string) {
 	c.sess.Store(s)
 	if s == nil {
+		c.conn.Store(nil)
 		c.since.Store(0)
 		return
 	}
-	c.transport.Store(&transport)
+	remote := conn.RemoteAddr().String()
+	c.conn.Store(&conn)
+	c.transport.Store(&label)
 	c.remote.Store(&remote)
 	c.since.Store(time.Now().UnixNano())
 	c.readyMu.Lock()
@@ -358,7 +378,7 @@ func (c *Client) reconnectLoop(
 		// Hot-swap into the SOCKS5 listener so new accepts use the
 		// fresh session immediately.
 		socksProxy.SetSession(sess)
-		c.setSession(sess, label, conn.RemoteAddr().String())
+		c.setSession(sess, conn, label)
 		c.logger.Info("transport cipher", "cipher", secure.Cipher().String())
 
 		runErr := make(chan error, 1)
@@ -366,7 +386,7 @@ func (c *Client) reconnectLoop(
 
 		select {
 		case err := <-runErr:
-			c.setSession(nil, "", "")
+			c.setSession(nil, nil, "")
 			c.reconnects.Add(1)
 			_ = sess.Close()
 			_ = conn.Close()
@@ -398,7 +418,7 @@ func (c *Client) reconnectLoop(
 			backoff = nextBackoff(backoff, maxBackoff)
 			continue
 		case err := <-socksErr:
-			c.setSession(nil, "", "")
+			c.setSession(nil, nil, "")
 			_ = sess.Close()
 			_ = conn.Close()
 			if err != nil {
@@ -406,7 +426,7 @@ func (c *Client) reconnectLoop(
 			}
 			return nil
 		case <-ctx.Done():
-			c.setSession(nil, "", "")
+			c.setSession(nil, nil, "")
 			_ = sess.Close()
 			_ = conn.Close()
 			c.emit(Event{Type: EventDisconnected, Transport: label})
