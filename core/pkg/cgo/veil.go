@@ -326,6 +326,8 @@ func veil_start(handle C.uint64_t, cb C.VeilEventCallback, user unsafe.Pointer) 
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	inst.cancel = cancel
+	inst.handshaken.Store(false)
+	inst.retryErr.Store(nil)
 	inst.running.Store(true)
 	inst.mu.Unlock()
 

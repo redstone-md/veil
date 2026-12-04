@@ -81,6 +81,27 @@ func TestSessionEndingOnItsOwnIsReported(t *testing.T) {
 // does not scrub.
 func TestHostTextHidesAddresses(t *testing.T) {
 	cfg, dialErr := unreachableServer(t)
+	texts := map[string]string{}
+	for _, transport := range []config.TransportType{config.TransportReality, config.TransportWSS} {
+		cfg.Servers[0].Type = transport
+		texts[string(transport)+" retry error"] = firstRetryError(t, cfg)
+	}
+	setLastError(fmt.Errorf("start: %w", dialErr))
+	texts["last error"] = lastError()
+	for name, text := range texts {
+		if !strings.Contains(text, "refused") {
+			t.Errorf("%s lost the failure: %q", name, text)
+		}
+		if strings.Contains(text, unreachableAddr) {
+			t.Errorf("%s names the address: %q", name, text)
+		}
+	}
+}
+
+// firstRetryError runs a client on cfg until its first EventError and
+// returns that event's message.
+func firstRetryError(t *testing.T, cfg *config.ClientConfig) string {
+	t.Helper()
 	retryErr := make(chan string, 1)
 	cli := client.New(cfg, logger, client.ListenerFunc(func(e client.Event) {
 		if e.Type == client.EventError {
@@ -94,23 +115,13 @@ func TestHostTextHidesAddresses(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = cli.Run(ctx); close(done) }()
-	var message string
+	defer func() { cancel(); <-done }()
 	select {
-	case message = <-retryErr:
+	case message := <-retryErr:
+		return message
 	case <-time.After(10 * time.Second):
 		t.Fatal("no retry error")
-	}
-	cancel()
-	<-done
-
-	setLastError(fmt.Errorf("start: %w", dialErr))
-	for name, text := range map[string]string{"retry error": message, "last error": lastError()} {
-		if !strings.Contains(text, "refused") {
-			t.Errorf("%s lost the failure: %q", name, text)
-		}
-		if strings.Contains(text, unreachableAddr) {
-			t.Errorf("%s names the address: %q", name, text)
-		}
+		return ""
 	}
 }
 
@@ -125,6 +136,8 @@ func TestMobileSessionGivesUpWithoutHandshake(t *testing.T) {
 	inst.cli = client.New(cfg, logger, client.ListenerFunc(inst.onEvent))
 	inst.cli.DisableSOCKS5()
 	inst.running.Store(true)
+	// The client's own retry errors say the same, if one comes in time.
+	inst.onEvent(client.Event{Type: client.EventError, Message: "transport dial: connection refused"})
 
 	finished := make(chan struct{})
 	go func() { inst.run(context.Background()); close(finished) }()
@@ -134,7 +147,7 @@ func TestMobileSessionGivesUpWithoutHandshake(t *testing.T) {
 		t.Fatal("the session is still retrying")
 	}
 	got := lastError()
-	for _, want := range []string{"no handshake with the server in 500ms", "transport dial", "refused"} {
+	for _, want := range []string{"no handshake with the server in 500ms: transport dial", "refused"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("last error = %q, want %q in it", got, want)
 		}
