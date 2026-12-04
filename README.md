@@ -262,8 +262,9 @@ The [roadmap](docs/ROADMAP.md) tracks what's wired and what isn't. As of this re
 - ⚠️ **Desktop GUI client** (Tauri 2) functions in SOCKS5 mode end-to-end. The system-wide
   TUN mode is wired through Wintun but has not been exercised on a wide hardware matrix yet.
 - ⚠️ **Mobile clients** (React Native + iOS NEPacketTunnelProvider + Android VpnService)
-  are scaffolded with the platform-specific TUN code wired into libveil; bring-up against
-  Xcode / Android NDK builds is the operator's job until we ship signed binaries.
+  run their TUN through libveil. Each release carries a signed Android APK
+  (`veil-android.apk`); iOS builds are uploaded to TestFlight. Neither has been exercised on
+  a wide device matrix yet.
 - ⚠️ **Per-app split tunneling on Windows** is not a thing yet (would require a signed
   kernel driver). The desktop instead supports CIDR-level split routing — game IPs / LAN
   ranges that bypass the tunnel without kernel-mode work.

@@ -16,6 +16,12 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Added
+
+- Releases carry a signed Android app, `veil-android.apk`, built from the
+  tag and signed with the Veil release key, with a cosign bundle. Its
+  version is the tag's (v0.2.0 → 0.2.0, version code 2000).
+
 ## [0.2.0] – 2026-12-04
 
 ### Added

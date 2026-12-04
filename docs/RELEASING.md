@@ -66,8 +66,8 @@ users do not need to read this document.
    git push origin vX.Y.Z
    ```
 
-3. **Watch the runs**: the tag starts three workflows, `Release`,
-   `Desktop client` and `Installer`. `Release` will:
+3. **Watch the runs**: the tag starts four workflows, `Release`,
+   `Desktop client`, `Installer` and `Android release`. `Release` will:
    - Build `veil` for `linux/amd64`, `linux/arm64`,
      `darwin/amd64`, `darwin/arm64`, `windows/amd64`.
    - Build `libveil.{so,dylib,dll}` on the matching native runners.
@@ -81,6 +81,10 @@ users do not need to read this document.
    `Desktop client` and `Installer` add the desktop and installer
    bundles (`Veil_X.Y.Z_*`, `Veil.Installer_X.Y.Z_*`), the updater
    `.sig` files and `latest.json` to the same release.
+   `Android release` adds `veil-android.apk`, signed with the Veil
+   release key from the `ANDROID_*` secrets, and its `.sigstore`
+   bundle. Keep an offline copy of that keystore: an APK signed with
+   another key cannot update installed copies.
 
    If GitHub has no runner for a job (macOS arm64 is the usual
    one), it cancels the job after about 15 minutes with "The job
@@ -94,8 +98,9 @@ users do not need to read this document.
    bundles, and the `*.sbom.json` SBOMs. It should also hold the
    desktop client for Windows (msi, setup.exe), Linux (AppImage,
    deb) and macOS (dmg, `Veil.app.tar.gz`), the installer bundles,
-   and a `latest.json` that lists `windows-x86_64`, `linux-x86_64`
-   and `darwin-aarch64` at version X.Y.Z.
+   a `latest.json` that lists `windows-x86_64`, `linux-x86_64`
+   and `darwin-aarch64` at version X.Y.Z, and `veil-android.apk`
+   with its `.sigstore` bundle.
 
 5. **Spot-check the signature** locally:
 
