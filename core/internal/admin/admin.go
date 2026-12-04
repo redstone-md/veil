@@ -491,7 +491,9 @@ func (s *Server) shareLink(privB64 string) shareLink {
 	img, err := qrPNG(link)
 	if err != nil {
 		// The page still shows the link text; only the QR is missing.
-		s.logger.Warn("admin: render link QR", "err", err)
+		// The error is not logged: it may quote the link, which carries
+		// the user's private key.
+		s.logger.Warn("admin: link too long for a QR code", "link_len", len(link))
 	}
 	return shareLink{Link: link, LinkQRPNG: img}
 }

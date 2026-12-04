@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"image/png"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -25,8 +26,9 @@ import (
 
 // issuedLink is the part of a key-issuing response the page renders.
 type issuedLink struct {
-	ID        string `json:"id"`
-	Link      string `json:"link"`
+	ID         string `json:"id"`
+	PrivkeyB64 string `json:"privkey_b64"`
+	Link       string `json:"link"`
 	LinkQRPNG []byte `json:"link_qr_png"`
 }
 
@@ -102,6 +104,29 @@ func TestIssuedLinkCarriesScannableQR(t *testing.T) {
 	}
 	if got := decodeQR(t, rotated.LinkQRPNG); got != rotated.Link {
 		t.Fatalf("regen: QR decodes to %q, want the link %q", got, rotated.Link)
+	}
+}
+
+// A link too long for a QR code is still issued as text, and the failure
+// is logged without the link: it carries the user's private key.
+func TestOversizedLinkKeepsKeyOutOfLog(t *testing.T) {
+	var log bytes.Buffer
+	transports := make([]TransportInfo, 40)
+	for i := range transports {
+		transports[i] = TransportInfo{Type: "wss", Addr: "vpn.example.net:443", SNI: "cdn.example.net", Path: "/ws/" + strings.Repeat("x", 40)}
+	}
+	s := newLinkServer(t, transports...)
+	s.logger = slog.New(slog.NewTextHandler(&log, nil))
+
+	created := post(t, s.handleUsers, "/api/users", `{"name":"carol"}`)
+	if created.Link == "" || created.LinkQRPNG != nil {
+		t.Fatalf("want the link without a QR, got link=%d bytes, qr=%d bytes", len(created.Link), len(created.LinkQRPNG))
+	}
+	if log.Len() == 0 {
+		t.Fatal("QR failure not logged")
+	}
+	if strings.Contains(log.String(), created.Link[len(created.Link)-40:]) || strings.Contains(log.String(), created.PrivkeyB64) {
+		t.Fatalf("log leaks the link or key: %s", log.String())
 	}
 }
 
