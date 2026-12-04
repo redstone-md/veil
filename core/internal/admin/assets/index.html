@@ -303,10 +303,11 @@
     font-family: var(--fontMono); font-size: 11px; color: var(--accent);
     line-height: 1.5;
   }
-  /* The PNG carries its own white quiet zone; pixelated keeps modules crisp. */
+  /* The PNG carries its own white quiet zone. It is larger than shown, and
+     smooth downscaling keeps modules even where nearest-neighbour would not. */
   .link-qr {
     display: block; width: 280px; max-width: 100%; margin: 12px auto 0;
-    border-radius: 8px; image-rendering: pixelated;
+    border-radius: 8px;
   }
 
   /* ── Toast ──────────────────────────────────── */
