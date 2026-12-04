@@ -6,7 +6,9 @@
 package applog
 
 import (
+	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,6 +86,33 @@ func TestFullFileMovesAside(t *testing.T) {
 	}
 	if cur, _ := os.ReadFile(path); strings.Contains(string(cur), "xxx") || !strings.Contains(string(cur), "fresh") {
 		t.Fatalf("current file = %.80q", cur)
+	}
+}
+
+// TestErrorsLoseTheirDestinations: dial and lookup errors spell the
+// address or hostname they failed on; the journal keeps the rest.
+func TestErrorsLoseTheirDestinations(t *testing.T) {
+	_, dialErr := net.Dial("tcp", "127.0.0.1:1")
+	if dialErr == nil {
+		t.Skip("something listens on 127.0.0.1:1")
+	}
+	_, dnsErr := net.Dial("tcp", "veil-journal-test.invalid:443")
+	if dnsErr == nil {
+		t.Skip("the resolver answered for an .invalid name")
+	}
+	j := New(1 << 10)
+	log := j.Logger(slog.LevelInfo)
+	log.Warn("direct dial failed", "err", fmt.Errorf("direct: %w", dialErr))
+	log.Warn("direct dial failed", "err", dnsErr)
+
+	snap := j.Snapshot()
+	if !strings.Contains(snap, "dial tcp") {
+		t.Fatalf("journal lost the error:\n%s", snap)
+	}
+	for _, leak := range []string{"127.0.0.1:1", "veil-journal-test.invalid"} {
+		if strings.Contains(snap, leak) {
+			t.Errorf("journal leaks %q:\n%s", leak, snap)
+		}
 	}
 }
 

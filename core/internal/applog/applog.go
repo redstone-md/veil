@@ -13,6 +13,8 @@ package applog
 
 import (
 	"log/slog"
+	"net"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -60,10 +62,48 @@ func (j *Journal) Logger(level slog.Level) *slog.Logger {
 		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
 			if destinationKeys[a.Key] {
 				a.Value = slog.StringValue(redacted)
+			} else if err, ok := a.Value.Any().(error); ok {
+				a.Value = slog.StringValue(withoutDestinations(err))
 			}
 			return a
 		},
 	}))
+}
+
+// withoutDestinations is err's text with the addresses, hostnames
+// and URLs its dial, lookup and HTTP errors carry redacted. Node
+// addresses go too; core logs those under their own keys.
+func withoutDestinations(err error) string {
+	text := err.Error()
+	var walk func(error)
+	walk = func(e error) {
+		switch e := e.(type) {
+		case *net.OpError:
+			if e.Addr != nil {
+				text = strings.ReplaceAll(text, e.Addr.String(), redacted)
+			}
+		case *net.DNSError:
+			if e.Name != "" {
+				text = strings.ReplaceAll(text, e.Name, redacted)
+			}
+		case *url.Error:
+			if e.URL != "" {
+				text = strings.ReplaceAll(text, e.URL, redacted)
+			}
+		}
+		switch e := e.(type) {
+		case interface{ Unwrap() error }:
+			if inner := e.Unwrap(); inner != nil {
+				walk(inner)
+			}
+		case interface{ Unwrap() []error }:
+			for _, inner := range e.Unwrap() {
+				walk(inner)
+			}
+		}
+	}
+	walk(err)
+	return text
 }
 
 // Redact makes the journal replace secret wherever it appears in a
