@@ -82,8 +82,9 @@ wired:
 
 The pipe (`core/internal/mobile/tun_pipe.go`) builds its gVisor stack
 via `xjasonlyu/tun2socks/v2/core.CreateStack`, MTU 1380 like the
-tunnel settings, and logs the tunnel's packet and byte rates every
-10 s while traffic flows.
+tunnel settings, and logs the tunnel's rates, CPU, GC and memory, and
+the transport socket's TCP_CONNECTION_INFO every 10 s while traffic
+flows (see [`../README.md`](../README.md)).
 
 ## Tunnel status
 

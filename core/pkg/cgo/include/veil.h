@@ -192,7 +192,8 @@ void        veil_free_string(char* s);
  *   MTU to 1380, the netstack's. Returns the same error codes as
  *   veil_start; on success the handle behaves identically to a
  *   handle returned by veil_start. While traffic flows, the log gets
- *   the TUN's packet and byte rates every 10 s.
+ *   a line every 10 s with the TUN's packet and byte rates, CPU, GC
+ *   and memory figures and the transport path's RTT and windows.
  *
  *   Android: the fd VpnService.Builder.establish returns. libveil
  *     owns it for the lifetime of the session and closes it on

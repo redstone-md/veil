@@ -377,7 +377,7 @@ func TestPipeLogsThroughputWhileTrafficFlows(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	got := out.String()
-	for _, want := range []string{"rx_pkt_s=", "rx_bytes_s=", "tx_pkt_s=", "tx_bytes_s="} {
+	for _, want := range []string{"rx_pkt_s=", "rx_bytes_s=", "tx_pkt_s=", "tx_bytes_s=", "gc=", "heap_mib=", "goroutines="} {
 		if !strings.Contains(got, want) {
 			t.Errorf("throughput line lacks %s:\n%s", want, got)
 		}

@@ -34,7 +34,6 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/xjasonlyu/tun2socks/v2/core"
 	"github.com/xjasonlyu/tun2socks/v2/core/device"
@@ -60,6 +59,7 @@ var pipeActive atomic.Bool
 type FDPipe struct {
 	dev    *closeOnceDevice
 	stk    *stack.Stack
+	cli    *client.Client
 	logger *slog.Logger
 
 	closed atomic.Bool
@@ -125,7 +125,7 @@ func attachDevice(dev device.Device, cli *client.Client, logger *slog.Logger) (*
 		pipeActive.Store(false)
 		return nil, fmt.Errorf("mobile: create stack: %w", err)
 	}
-	p := &FDPipe{dev: once, stk: stk, logger: logger, done: make(chan struct{})}
+	p := &FDPipe{dev: once, stk: stk, cli: cli, logger: logger, done: make(chan struct{})}
 	p.wg.Add(1)
 	go p.logThroughput()
 	return p, nil
@@ -162,54 +162,4 @@ func (p *FDPipe) Close() {
 	p.stk.Wait()
 	p.dev.Close()
 	pipeActive.Store(false)
-}
-
-// throughputInterval is how often a pipe logs its rates while traffic
-// flows.
-var throughputInterval = 10 * time.Second
-
-// tunCounters are a netstack's totals across its NICs. rx is what the
-// OS handed the TUN (the apps' uploads), tx what the netstack wrote
-// back to it (their downloads).
-type tunCounters struct {
-	rxPackets, rxBytes, txPackets, txBytes uint64
-}
-
-func countersOf(stk *stack.Stack) tunCounters {
-	var c tunCounters
-	for _, nic := range stk.NICInfo() {
-		c.rxPackets += nic.Stats.Rx.Packets.Value()
-		c.rxBytes += nic.Stats.Rx.Bytes.Value()
-		c.txPackets += nic.Stats.Tx.Packets.Value()
-		c.txBytes += nic.Stats.Tx.Bytes.Value()
-	}
-	return c
-}
-
-// logThroughput logs the pipe's packet and byte rates every
-// throughputInterval in which traffic flowed, until Close. The line
-// names no address.
-func (p *FDPipe) logThroughput() {
-	defer p.wg.Done()
-	ticker := time.NewTicker(throughputInterval)
-	defer ticker.Stop()
-	last, lastAt := countersOf(p.stk), time.Now()
-	for {
-		select {
-		case <-p.done:
-			return
-		case now := <-ticker.C:
-			cur := countersOf(p.stk)
-			if cur.rxBytes != last.rxBytes || cur.txBytes != last.txBytes {
-				secs := now.Sub(lastAt).Seconds()
-				perSec := func(n, prev uint64) uint64 { return uint64(float64(n-prev) / secs) }
-				p.logger.Info("mobile: tun throughput",
-					"rx_pkt_s", perSec(cur.rxPackets, last.rxPackets),
-					"rx_bytes_s", perSec(cur.rxBytes, last.rxBytes),
-					"tx_pkt_s", perSec(cur.txPackets, last.txPackets),
-					"tx_bytes_s", perSec(cur.txBytes, last.txBytes))
-			}
-			last, lastAt = cur, now
-		}
-	}
 }
