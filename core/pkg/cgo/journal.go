@@ -6,7 +6,7 @@
 //go:build cgo
 
 // Session log and failure text behind veil_set_log_path,
-// veil_log_snapshot and veil_last_error. One journal per process: the
+// veil_log_message, veil_log_snapshot and veil_last_error. One journal per process: the
 // path is set before any handle exists, a failed veil_create has no
 // handle, and tun2socks logs process-wide.
 

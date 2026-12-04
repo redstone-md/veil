@@ -20,7 +20,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 - libveil keeps a session log on the device, in memory and, once the
   host names a file, in that file across runs (`veil_set_log_path`,
-  `veil_log_snapshot`). It never holds private keys, share links or
+  `veil_log_snapshot`); the host adds its own lines with
+  `veil_log_message`. It never holds private keys, share links or
   the destinations of user traffic. `veil_last_error` tells the host
   why a config was rejected or a session did not start. libveil no
   longer writes its log to stderr.
