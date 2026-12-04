@@ -8,6 +8,9 @@ EXPORTS
     veil_get_metrics
     veil_version_string
     veil_free_string
+    veil_set_log_path
+    veil_log_snapshot
+    veil_last_error
     veil_mobile_start_with_tun
     veil_ne_start
     veil_ne_ingest_packet
