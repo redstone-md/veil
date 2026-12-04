@@ -29,7 +29,7 @@ type issuedLink struct {
 	ID         string `json:"id"`
 	PrivkeyB64 string `json:"privkey_b64"`
 	Link       string `json:"link"`
-	LinkQRPNG []byte `json:"link_qr_png"`
+	LinkQRPNG  []byte `json:"link_qr_png"`
 }
 
 func newLinkServer(t *testing.T, transports ...TransportInfo) *Server {

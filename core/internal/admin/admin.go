@@ -433,7 +433,7 @@ type userView struct {
 	PubkeyB64  string `json:"pubkey_b64"`
 	PrivkeyB64 string `json:"privkey_b64,omitempty"`
 	shareLink
-	CreatedAt            int64  `json:"created_at"`
+	CreatedAt             int64  `json:"created_at"`
 	ExpiresAt             *int64 `json:"expires_at,omitempty"`
 	QuotaBytesPerMonth    *int64 `json:"quota_bytes_per_month,omitempty"`
 	UsedBytesCurrentMonth int64  `json:"used_bytes_current_month"`
