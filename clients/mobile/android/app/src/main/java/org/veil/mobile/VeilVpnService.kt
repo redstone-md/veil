@@ -134,13 +134,25 @@ class VeilVpnService : VpnService() {
                 intent.getBooleanExtra(EXTRA_RU_DIRECT, true),
                 intent.getStringArrayListExtra(EXTRA_EXCLUDED_APPS).orEmpty(),
             )
-            ACTION_STOP  -> stopSession()
+            // stopSelf(startId): a START queued behind this STOP keeps the service.
+            ACTION_STOP  -> stopSession(startId = startId)
             else -> Log.w(TAG, "ignoring unknown action: ${intent?.action}")
         }
         return START_STICKY
     }
 
     private fun startSession(configText: String?, ruDirect: Boolean, excludedApps: List<String>) {
+        // Foreground first: the bridge started this service with
+        // startForegroundService, and Android kills an app whose such
+        // service stops without having called startForeground, which
+        // would lose the failure below. It also keeps us alive while
+        // the JS app is backgrounded.
+        try {
+            startForeground(NOTIF_ID, buildNotification())
+        } catch (e: Exception) {
+            stopSession("Android refused the VPN service: ${e.message}")
+            return
+        }
         if (configText.isNullOrBlank()) {
             stopSession("No server config to start with")
             return
@@ -191,11 +203,7 @@ class VeilVpnService : VpnService() {
         tun = tunPfd
         journal("TUN established")
 
-        // 2. promote to foreground service so Android does not kill
-        //    us when the JS app is backgrounded.
-        startForeground(NOTIF_ID, buildNotification())
-
-        // 3. start libveil with the TUN fd. The JNI side calls
+        // 2. start libveil with the TUN fd. The JNI side calls
         //    veil_create + veil_start, then sets up tun2socks. Flows
         //    the core routes direct dial sockets it hands to protect().
         //    A started session owns its fd and closes it on nativeStop,
@@ -256,14 +264,14 @@ class VeilVpnService : VpnService() {
     }
 
     /**
-     * Takes the session and the VPN down. A [reason] means the tunnel
-     * went down unasked (a failed start, a session that ended, a
-     * revoke): it is kept for the log export and sent to JS. Each stop
-     * that had something up sends JS one STOPPED.
+     * Takes the session and the VPN down, then stops the service through
+     * stopSelf([startId]). A [reason] means the tunnel went down unasked
+     * (a failed start, a session that ended, a revoke): it is kept for
+     * the log export and sent to JS as STOPPED. A stop JS asked for sends
+     * nothing, so it cannot land on a connect that follows it.
      */
     @Synchronized
-    private fun stopSession(reason: String? = null) {
-        val wasUp = tun != null || sessionHandle != 0L
+    private fun stopSession(reason: String? = null, startId: Int = -1) {
         if (reason != null) {
             lastStopReason = reason
             journal("stopping: $reason")
@@ -285,9 +293,9 @@ class VeilVpnService : VpnService() {
             journal("TUN closed")
         }
         tun = null
-        if (wasUp || reason != null) eventSink?.invoke(mapOf("type" to EVENT_STOPPED, "message" to reason))
+        if (reason != null) eventSink?.invoke(mapOf("type" to EVENT_STOPPED, "message" to reason))
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        stopSelf(startId)
     }
 
     private fun buildNotification(): Notification {
