@@ -81,11 +81,7 @@ func (r *Router) DialTUN(ctx context.Context, dst netip.AddrPort, tunnel TunnelF
 // dialDirectOr dials target direct over TCP, or through tunnel when the
 // direct socket cannot bypass the VPN.
 func (r *Router) dialDirectOr(ctx context.Context, target frame.Address, tunnel TunnelFunc) (net.Conn, error) {
-	c, err := r.Dial(ctx, "tcp", target)
-	if errors.Is(err, ErrNoBypass) {
-		return tunnel(ctx)
-	}
-	return c, err
+	return DialDirectOr(ctx, r, "tcp", target, func(c net.Conn) net.Conn { return c }, tunnel)
 }
 
 // firstBytesConn is a flow whose route waits on its first bytes. Writes

@@ -20,6 +20,7 @@ import (
 	"errors"
 	"net"
 	"sync/atomic"
+	"time"
 
 	"github.com/redstone-md/veil/core/internal/frame"
 	"github.com/redstone-md/veil/core/internal/route"
@@ -93,8 +94,36 @@ func (r *Router) HasRequired() bool {
 	return r != nil && !r.required.Load().Empty()
 }
 
+// udpDialTimeout bounds opening a direct UDP socket, which may resolve
+// a domain first. Callers wait on it inline (a SOCKS5 association's
+// single reader, a TUN flow being set up), so a slow resolver must not
+// stall them for long.
+const udpDialTimeout = 5 * time.Second
+
 // Dial opens a direct connection to target over network ("tcp",
-// "udp").
+// "udp"). A UDP dial gives up after udpDialTimeout.
 func (r *Router) Dial(ctx context.Context, network string, target frame.Address) (net.Conn, error) {
+	if network == "udp" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, udpDialTimeout)
+		defer cancel()
+	}
 	return r.dial(ctx, network, target.String())
+}
+
+// DialDirectOr opens a flow the router sends direct: a socket dialed to
+// target over network and adapted by direct, or, when the platform
+// cannot keep that socket out of its VPN (ErrNoBypass), the flow's
+// tunnel side.
+func DialDirectOr[C any](ctx context.Context, r *Router, network string, target frame.Address,
+	direct func(net.Conn) C, tunnel func(context.Context) (C, error)) (C, error) {
+	c, err := r.Dial(ctx, network, target)
+	if errors.Is(err, ErrNoBypass) {
+		return tunnel(ctx)
+	}
+	if err != nil {
+		var none C
+		return none, err
+	}
+	return direct(c), nil
 }

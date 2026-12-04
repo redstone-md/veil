@@ -7,7 +7,6 @@ package client
 
 import (
 	"log/slog"
-	"strings"
 
 	"github.com/redstone-md/veil/core/internal/route"
 	"github.com/redstone-md/veil/core/internal/session"
@@ -31,8 +30,7 @@ func requiredRules(p session.DenyPolicy, logger *slog.Logger) *route.Rules {
 func knownPresets(entries []string, logger *slog.Logger) []string {
 	var out []string
 	for _, e := range entries {
-		name, isPreset := strings.CutPrefix(strings.ToLower(strings.TrimSpace(e)), "preset:")
-		if _, known := route.Presets[name]; isPreset && known {
+		if route.IsKnownPreset(e) {
 			out = append(out, e)
 			continue
 		}

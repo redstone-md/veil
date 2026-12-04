@@ -48,9 +48,6 @@ func newSessionDialer(cli *client.Client) *sessionDialer {
 // a reconnect before failing (tun2socks then RSTs the app's flow).
 const sessionWait = 5 * time.Second
 
-// udpDirectDialTimeout bounds a direct UDP dial; DialUDP has no ctx.
-const udpDirectDialTimeout = 5 * time.Second
-
 func (d *sessionDialer) session(ctx context.Context) (*session.Session, error) {
 	wctx, cancel := context.WithTimeout(ctx, sessionWait)
 	defer cancel()
@@ -89,22 +86,22 @@ func (d *sessionDialer) dialStream(ctx context.Context, m *M.Metadata) (net.Conn
 // tun2socks wraps the result in a symmetric-NAT filter, so a flow only
 // ever talks to its original destination.
 func (d *sessionDialer) DialUDP(m *M.Metadata) (net.PacketConn, error) {
+	ctx := context.Background()
 	if r := d.router(); r.Route(target(m)).Direct {
-		ctx, cancel := context.WithTimeout(context.Background(), udpDirectDialTimeout)
-		defer cancel()
-		c, err := r.Dial(ctx, "udp", target(m))
-		if err == nil {
-			return &connectedPacketConn{Conn: c, remote: m.UDPAddr()}, nil
-		}
-		if !errors.Is(err, outbound.ErrNoBypass) {
-			return nil, err
-		}
+		return outbound.DialDirectOr(ctx, r, "udp", target(m), func(c net.Conn) net.PacketConn {
+			return &connectedPacketConn{Conn: c, remote: m.UDPAddr()}
+		}, func(ctx context.Context) (net.PacketConn, error) { return d.dialDatagram(ctx, m) })
 	}
-	sess, err := d.session(context.Background())
+	return d.dialDatagram(ctx, m)
+}
+
+// dialDatagram opens the tunnel side of a UDP flow: a Datagram stream.
+func (d *sessionDialer) dialDatagram(ctx context.Context, m *M.Metadata) (net.PacketConn, error) {
+	sess, err := d.session(ctx)
 	if err != nil {
 		return nil, err
 	}
-	st, err := sess.OpenStreamWithType(context.Background(), target(m), frame.StreamTypeDatagram)
+	st, err := sess.OpenStreamWithType(ctx, target(m), frame.StreamTypeDatagram)
 	if err != nil {
 		return nil, err
 	}

@@ -21,12 +21,6 @@ import (
 	"github.com/redstone-md/veil/core/internal/session"
 )
 
-// udpDirectDialTimeout bounds opening a direct UDP socket, which may
-// resolve a domain first. The association's single reader waits on
-// it, so a slow resolver must not stall the association's other flows
-// for long.
-const udpDirectDialTimeout = 5 * time.Second
-
 // udpFlowMux multiplexes the datagrams of one SOCKS5 UDP association
 // onto one flow per (src_addr, dst_addr) pair.
 //
@@ -137,9 +131,8 @@ func (m *udpFlowMux) open(src *net.UDPAddr, dst frame.Address) (*udpFlow, error)
 	f := &udpFlow{src: src, dst: dst}
 	f.touch()
 	if d := m.router.Route(dst); d.Direct {
-		ctx, cancel := context.WithTimeout(m.ctx, udpDirectDialTimeout)
-		defer cancel()
-		conn, err := m.router.Dial(ctx, "udp", dst)
+		// Bounded by the router: the association's single reader waits.
+		conn, err := m.router.Dial(m.ctx, "udp", dst)
 		if err != nil {
 			return nil, err
 		}

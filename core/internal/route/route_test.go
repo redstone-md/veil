@@ -150,3 +150,18 @@ func TestPresetInNetworkList(t *testing.T) {
 		t.Error("unknown preset accepted in a network list")
 	}
 }
+
+func TestIsKnownPreset(t *testing.T) {
+	for entry, want := range map[string]bool{
+		"preset:ru":   true,
+		" PRESET:RU ": true,
+		"preset:mars": false,
+		"preset:":     false,
+		"ru":          false,
+		"10.0.0.0/8":  false,
+	} {
+		if got := IsKnownPreset(entry); got != want {
+			t.Errorf("IsKnownPreset(%q) = %v, want %v", entry, got, want)
+		}
+	}
+}

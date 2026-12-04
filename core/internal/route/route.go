@@ -148,12 +148,26 @@ func disjoint(prefixes []netip.Prefix) []netip.Prefix {
 	return slices.Clip(out)
 }
 
+// presetName returns the preset an entry names ("preset:ru" → "ru"),
+// and whether it names one at all.
+func presetName(entry string) (string, bool) {
+	return strings.CutPrefix(strings.ToLower(strings.TrimSpace(entry)), "preset:")
+}
+
+// IsKnownPreset reports whether entry names a preset of this build
+// ("preset:ru"), in any case and with surrounding space.
+func IsKnownPreset(entry string) bool {
+	name, ok := presetName(entry)
+	_, known := Presets[name]
+	return ok && known
+}
+
 // expand replaces "preset:<name>" entries with the part of the preset
 // that pick selects.
 func expand(entries []string, pick func(Preset) []string) ([]string, error) {
 	var out []string
 	for _, e := range entries {
-		name, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(e)), "preset:")
+		name, ok := presetName(e)
 		if !ok {
 			out = append(out, e)
 			continue
