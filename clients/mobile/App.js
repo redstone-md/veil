@@ -28,7 +28,7 @@ import * as veil from "./src/veil";
 import { toggleApp, visibleApps } from "./src/excludedApps";
 import {
   useStore, queryClient, bootPersistedState, commitProfile, dropProfile,
-  selectProfileId, patchSettings, installedAppsQuery, useMetrics,
+  selectProfileId, patchSettings, installedAppsQuery, useMetrics, dropMetrics,
 } from "./src/appStore";
 
 // ─── Design tokens ──────────────────────────────────────
@@ -83,10 +83,12 @@ function Root() {
         case veil.EVENT_TYPES.DISCONNECTED:
           st.setStatus(useStore.getState().status === "connecting" ? "error" : "stopped");
           st.setStartedAt(0);
+          dropMetrics();
           break;
         case veil.EVENT_TYPES.ERROR:
           st.setStatus("error");
           st.setStartedAt(0);
+          dropMetrics();
           break;
       }
     });

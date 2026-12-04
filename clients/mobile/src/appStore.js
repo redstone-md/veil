@@ -87,15 +87,17 @@ export const queryClient = new QueryClient({
 // apps screen.
 export const installedAppsQuery = { queryKey: ["installedApps"], queryFn: veil.installedApps };
 
+const metricsKey = ["metrics"];
+
 // libveil's metrics JSON (see veil_get_metrics), polled once a second
 // while a session is up or coming up: the Android service emits no
 // CONNECTED event, and whether the server requires direct routing has
 // to show regardless. Returns select(metrics), or undefined while no
-// session is live, so nothing of a finished session lingers.
+// session is live.
 export function useMetrics(select) {
   const live = useStore((s) => s.status !== "idle" && s.status !== "stopped");
   const { data } = useQuery({
-    queryKey: ["metrics"],
+    queryKey: metricsKey,
     queryFn: async () => JSON.parse((await veil.metricsJson()) || "{}"),
     enabled: live,
     refetchInterval: 1000,
@@ -104,6 +106,10 @@ export function useMetrics(select) {
   });
   return live ? data : undefined;
 }
+
+// Forgets the last session's metrics when it ends, so neither its
+// detail nor its server's requirements show for the next one.
+export const dropMetrics = () => queryClient.removeQueries({ queryKey: metricsKey });
 
 // ── Persistence facade ──────────────────────────────────────────
 export async function bootPersistedState() {
