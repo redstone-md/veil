@@ -209,6 +209,19 @@ func veil_set_log_path(path *C.char) C.int {
 	return C.VEIL_OK
 }
 
+// veil_log_message — add one line of the host's own to the journal,
+// such as a tunnel lifecycle step, at info level.
+//
+//export veil_log_message
+func veil_log_message(message *C.char) {
+	logHost(C.GoString(message))
+}
+
+// logHost backs veil_log_message; from=host tells its lines from core's.
+func logHost(message string) {
+	logger.Info(message, "from", "host")
+}
+
 // veil_log_snapshot — the in-memory journal, oldest line first.
 // Caller MUST free with veil_free_string.
 //

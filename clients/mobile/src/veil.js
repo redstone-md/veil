@@ -12,7 +12,9 @@
 // React Native UI and any future Node-side tooling can share JS
 // helpers without forking on platform.
 
-import { NativeEventEmitter, NativeModules, Platform } from "react-native";
+import { NativeEventEmitter, NativeModules, Platform, Share } from "react-native";
+
+import { composeLogExport } from "./logExport";
 
 const { VeilBridge } = NativeModules;
 
@@ -68,6 +70,25 @@ export async function metricsJson() {
 export async function libraryVersion() {
   if (!VeilBridge) return JSON.stringify({ version: "unavailable" });
   return VeilBridge.libraryVersion();
+}
+
+/**
+ * Opens the system share sheet with the tunnel's session log (current
+ * and rotated-out file) and the system's last disconnect error, as one
+ * text file. Resolves once the sheet closes, or with "Not available yet"
+ * where the native side cannot read the log (Android until it gains
+ * readLog, lastDisconnectError and saveLogExport).
+ */
+export async function exportLog() {
+  if (!VeilBridge?.readLog) return "Not available yet";
+  const [{ previous, current }, disconnectError] = await Promise.all([
+    VeilBridge.readLog(),
+    VeilBridge.lastDisconnectError(),
+  ]);
+  const url = await VeilBridge.saveLogExport(
+    composeLogExport({ previous, current, disconnectError, exportedAt: new Date() }),
+  );
+  await Share.share({ url });
 }
 
 /**
