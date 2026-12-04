@@ -4,7 +4,7 @@ name: Mobile
 # every change to the app or to core (libveil is compiled from core in
 # the same job, never taken from the repo):
 #
-#   * Android: libveil.so for arm64-v8a, armeabi-v7a and x86_64 via the
+#   * Android: the app's JS unit tests (npm test), libveil.so for arm64-v8a, armeabi-v7a and x86_64 via the
 #     runner's NDK, then a debug APK with the JS bundle embedded, so it
 #     installs and runs on a phone without Metro. The APK is uploaded.
 #   * iOS: Libveil.xcframework (static) for the PacketTunnel extension,
@@ -64,6 +64,10 @@ jobs:
       - name: npm ci
         working-directory: clients/mobile
         run: npm ci
+
+      - name: npm test
+        working-directory: clients/mobile
+        run: npm test
 
       - name: build libveil (Android ABIs)
         run: bash clients/mobile/scripts/build-libveil-android.sh
