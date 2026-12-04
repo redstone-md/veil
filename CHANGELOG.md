@@ -28,11 +28,24 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - libveil sends `VEIL_EVENT_STOPPED` (6) when a session ends on its own
   rather than through `veil_stop`, with the reason in its message and
   in `veil_last_error`, so the host can take its tunnel down.
+- Mobile: a server is added from a `veil://` link opened from another
+  app, from the clipboard ("Paste from clipboard", which replaces the
+  text field) or from the admin panel's QR code ("Scan QR code"). The
+  app lists every address the link dials, says when another app opened
+  it, and asks before adding it; a damaged link (including one that
+  names a field twice in different case), one without the user's
+  private key or an old `veil://reality?…` link is refused with the
+  reason.
 - Desktop keeps the session log in its app data directory, and
   Settings → Export log saves it to a file you pick.
 
 ### Fixed
 
+- A `veil://` link carries only the server's endpoints and key and the
+  user's inline key. A link that also set the SOCKS listener, a key
+  file path, decoy or mimicry no longer imposes them on the client, and
+  links no longer export them. `veil connect --link` keeps the key in
+  `veil-client.key` when the link has no inline key.
 - Android: a TUN that tun2socks cannot start on no longer exits the
   app; the start fails with the reason.
 - Android: the app says "Protected" only once the server handshake is

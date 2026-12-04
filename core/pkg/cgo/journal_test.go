@@ -100,7 +100,6 @@ func TestJournalNeverHoldsKeyOrLink(t *testing.T) {
 		Servers:            []config.ClientServer{{Type: config.TransportQUIC, Addr: "127.0.0.1:1"}},
 		ServerStaticKeyB64: crypto.EncodePublicKey(server.Public),
 		StaticKeyInlineB64: key,
-		SOCKS5Listen:       "127.0.0.1:0",
 	})
 	if err != nil {
 		t.Fatal(err)

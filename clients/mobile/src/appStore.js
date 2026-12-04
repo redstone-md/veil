@@ -39,10 +39,8 @@ export const useStore = create((set, get) => ({
   profiles: [],
   activeId: null,
   editor: "",
-  pasteLink: "",
 
   setEditor:    (v) => set({ editor: v }),
-  setPasteLink: (v) => set({ pasteLink: v }),
 
   // settings (mirrors AsyncStorage)
   settings: nativeStore.DEFAULT_SETTINGS,
@@ -120,7 +118,12 @@ export function useMetrics(select) {
 export const dropMetrics = () => queryClient.removeQueries({ queryKey: metricsKey });
 
 // ── Persistence facade ──────────────────────────────────────────
-export async function bootPersistedState() {
+let booting;
+// Loads the stored profiles and settings into the store, once; every
+// call returns the same promise, so a caller can wait for them.
+export const bootPersistedState = () => (booting ??= loadPersistedState());
+
+async function loadPersistedState() {
   const [profiles, activeId, settings] = await Promise.all([
     nativeStore.loadProfiles(),
     nativeStore.loadActiveId(),

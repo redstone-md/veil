@@ -71,15 +71,13 @@ func run(ctx context.Context, cfgPath, link string, statsEvery time.Duration) er
 		if err != nil {
 			return fmt.Errorf("decode link: %w", err)
 		}
+		// A link never names a key file; without an inline key the
+		// client's key lives in the working directory.
+		c.StaticKeyPath = "veil-client.key"
 		if err := c.Validate(); err != nil {
 			return err
 		}
 		cfg = c
-		// Without an explicit config path, default the static key
-		// into the user's working directory.
-		if cfg.StaticKeyPath == "" {
-			cfg.StaticKeyPath = "veil-client.key"
-		}
 	}
 
 	logger := slog.Default()
