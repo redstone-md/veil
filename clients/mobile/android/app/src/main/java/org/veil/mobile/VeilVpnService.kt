@@ -34,6 +34,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -68,6 +69,8 @@ class VeilVpnService : VpnService() {
         const val EXTRA_CONFIG = "config_text"
         /** Boolean: Russian sites bypass the VPN (preset:ru direct). */
         const val EXTRA_RU_DIRECT = "ru_direct"
+        /** String list: package names of the apps that bypass the VPN. */
+        const val EXTRA_EXCLUDED_APPS = "excluded_apps"
 
         init {
             // libveil ships next to the APK as `libveil.so` per ABI
@@ -87,6 +90,7 @@ class VeilVpnService : VpnService() {
             ACTION_START -> startSession(
                 intent.getStringExtra(EXTRA_CONFIG),
                 intent.getBooleanExtra(EXTRA_RU_DIRECT, false),
+                intent.getStringArrayListExtra(EXTRA_EXCLUDED_APPS).orEmpty(),
             )
             ACTION_STOP  -> stopSession()
             else -> Log.w(TAG, "ignoring unknown action: ${intent?.action}")
@@ -94,7 +98,7 @@ class VeilVpnService : VpnService() {
         return START_STICKY
     }
 
-    private fun startSession(configText: String?, ruDirect: Boolean) {
+    private fun startSession(configText: String?, ruDirect: Boolean, excludedApps: List<String>) {
         if (configText.isNullOrBlank()) {
             Log.e(TAG, "start without config")
             stopSelf()
@@ -121,6 +125,15 @@ class VeilVpnService : VpnService() {
             builder.addDisallowedApplication(packageName)
         } catch (ignored: Exception) {
             // addDisallowedApplication is unavailable on some OEM forks
+        }
+        // The apps the user picked bypass the VPN entirely, whatever
+        // ruDirect says. One uninstalled since it was picked is skipped.
+        for (app in excludedApps) {
+            try {
+                builder.addDisallowedApplication(app)
+            } catch (e: PackageManager.NameNotFoundException) {
+                Log.i(TAG, "excluded app not installed: $app")
+            }
         }
         val tunPfd = builder.establish()
         if (tunPfd == null) {

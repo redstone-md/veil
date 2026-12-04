@@ -77,6 +77,25 @@ applies. A server that requires Russian sites direct (`direct_required`
 in the metrics) gets them direct whatever the setting says, and the
 app shows the setting on and locked.
 
+## Apps that bypass the VPN
+
+A settings page lists the launchable apps (`VeilBridge.installedApps`)
+with a switch and a search. The package names switched on reach the
+service as `excludedApps`, and each goes to
+`VpnService.Builder.addDisallowedApplication`, so that app's traffic
+never enters the TUN; a package uninstalled since it was picked is
+skipped. The list is independent of the Russian-sites setting.
+
+On the first launch the app switches on the installed apps from a
+built-in list of popular Russian apps (`RU_APPS` in
+`src/excludedApps.js`; browsers are left out). It never does so again,
+so the user's later choices stand.
+
+Listing apps on Android 11+ needs package visibility. The manifest
+declares a `<queries>` intent for `MAIN`/`LAUNCHER` rather than the
+`QUERY_ALL_PACKAGES` permission, which Google Play restricts to
+approved use cases. The app list stays on the device.
+
 Constraints: tun2socks's engine package keeps process-wide
 singleton state, so only one Veil tunnel runs in an Android
 process at a time. The mobile clients only ever start one tunnel
