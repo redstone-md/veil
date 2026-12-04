@@ -33,6 +33,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   names a field twice in different case), one without the user's
   private key or an old `veil://reality?…` link is refused with the
   reason.
+- Desktop keeps the session log in its app data directory, and
+  Settings → Export log saves it to a file you pick.
 
 ### Fixed
 
@@ -41,9 +43,11 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   file path, decoy or mimicry no longer imposes them on the client, and
   links no longer export them. `veil connect --link` keeps the key in
   `veil-client.key` when the link has no inline key.
-
 - Android: a TUN that tun2socks cannot start on no longer exits the
   app; the start fails with the reason.
+- Desktop: a rejected link or a failed start shows libveil's reason
+  instead of a bare "create: invalid config"; veil-rs errors carry
+  that text.
 
 ## [0.2.1] – 2026-12-04
 

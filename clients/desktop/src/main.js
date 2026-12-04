@@ -448,6 +448,8 @@ function renderSettings(host) {
     })));
   pad.append(settingsRow("Show notifications", "Connect, error, transport switch.",
     toggle(state.settings.notifications, (v) => patchSettings({ notifications: v }))));
+  pad.append(settingsRow("Session log", "Stays on this device until you export it.",
+    el("button", { class: "subtle", onclick: exportLog }, "Export log")));
 
   pad.append(el("div", { style: "height:18px" }));
   pad.append(sectionHeader("TRANSPORT"));
@@ -493,6 +495,16 @@ function renderSettings(host) {
   ));
 
   host.append(pad);
+}
+
+// exportLog saves the session log where the user picks; the host
+// shows the save dialog itself.
+async function exportLog() {
+  try {
+    if (await invoke("export_log")) toast("Log saved.", "success");
+  } catch (e) {
+    toast("Export failed: " + e, "error");
+  }
 }
 
 // settingsRow lays out a labelled setting; the label also names a
