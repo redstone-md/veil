@@ -22,7 +22,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   host names a file, in that file across runs (`veil_set_log_path`,
   `veil_log_snapshot`). It never holds private keys, share links or
   the destinations of user traffic. `veil_last_error` tells the host
-  why a config was rejected or a session did not start.
+  why a config was rejected or a session did not start. libveil no
+  longer writes its log to stderr.
 
 ### Fixed
 
