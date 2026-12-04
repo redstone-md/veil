@@ -41,6 +41,7 @@ final class VeilBridge: RCTEventEmitter {
     // providerConfiguration keys PacketTunnelProvider reads.
     private static let configKey = "veil_config"
     private static let ruDirectKey = "ru_direct"
+    private static let trafficOptionsKey = "traffic_options"
 
     private var hasObservers = false
     // The last NEVPNStatus seen, so a tunnel going down is told apart
@@ -52,9 +53,10 @@ final class VeilBridge: RCTEventEmitter {
     override func startObserving() { hasObservers = true; subscribeStatus() }
     override func stopObserving()  { hasObservers = false; unsubscribeStatus() }
 
-    /// Saves the config and the "Russian sites around the VPN" toggle
-    /// into the tunnel's providerConfiguration, then starts it. The
-    /// toggle lives there, not in startVPNTunnel's options, because
+    /// Saves the config, the "Russian sites around the VPN" toggle and
+    /// the traffic options (veil_set_traffic_options JSON) into the
+    /// tunnel's providerConfiguration, then starts it. The settings
+    /// live there, not in startVPNTunnel's options, because
     /// the system starts the tunnel without options too (from
     /// Settings, on demand, after a restart).
     @objc(start:options:resolver:rejecter:)
@@ -76,6 +78,7 @@ final class VeilBridge: RCTEventEmitter {
                 var providerCfg = proto.providerConfiguration ?? [:]
                 providerCfg[Self.configKey] = configText
                 providerCfg[Self.ruDirectKey] = options?["ruDirect"] as? Bool ?? true
+                providerCfg[Self.trafficOptionsKey] = options?["trafficOptions"] as? String ?? "{}"
                 proto.providerConfiguration = providerCfg
                 manager.protocolConfiguration = proto
                 manager.isEnabled = true

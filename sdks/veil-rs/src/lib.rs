@@ -231,6 +231,17 @@ pub struct DirectRules {
     pub direct_cidrs: Vec<String>,
 }
 
+/// The user's traffic shaping and cover traffic, over the profile's
+/// own. `mimicry` is a profile (`""` for off, `"browse"`, `"video"`,
+/// `"messaging"`, `"search"`); `decoy` turns cover traffic on.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct TrafficOptions {
+    #[serde(default)]
+    pub mimicry: String,
+    #[serde(default)]
+    pub decoy: bool,
+}
+
 /// libveil version metadata.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Version {
@@ -283,6 +294,21 @@ impl Veil {
             .map_err(|_| Error::InvalidConfig("direct rules: contain a NUL byte".into()))?;
         // SAFETY: cstr stays alive for the duration of the call.
         let rc = unsafe { ffi::veil_add_direct_rules(self.handle, cstr.as_ptr()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(Error::from_rc(rc))
+        }
+    }
+
+    /// Set the user's traffic shaping and cover traffic before `start`,
+    /// over the profile's own.
+    pub fn set_traffic_options(&self, options: &TrafficOptions) -> Result<(), Error> {
+        let json = serde_json::to_string(options)?;
+        let cstr = CString::new(json)
+            .map_err(|_| Error::InvalidConfig("traffic options: contain a NUL byte".into()))?;
+        // SAFETY: cstr stays alive for the duration of the call.
+        let rc = unsafe { ffi::veil_set_traffic_options(self.handle, cstr.as_ptr()) };
         if rc == 0 {
             Ok(())
         } else {

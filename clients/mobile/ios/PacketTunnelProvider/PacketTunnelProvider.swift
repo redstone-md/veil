@@ -46,7 +46,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         // The host app passes the YAML/JSON config text inside the
         // protocol's providerConfiguration dictionary under the
         // key "veil_config", and the "Russian sites around the VPN"
-        // toggle under "ru_direct" (on unless the app saved false).
+        // toggle under "ru_direct" (on unless the app saved false), and
+        // the traffic options under "traffic_options" (off if absent).
         guard
             let proto = self.protocolConfiguration as? NETunnelProviderProtocol,
             let providerCfg = proto.providerConfiguration,
@@ -56,6 +57,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             return
         }
         let ruDirect = providerCfg["ru_direct"] as? Bool ?? true
+        let trafficOptions = providerCfg["traffic_options"] as? String ?? "{}"
 
         // Standard packet-tunnel network settings: full-tunnel /0
         // routes, 10.42.0.2/24 intra-tunnel address, 1.1.1.1 DNS.
@@ -79,6 +81,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 let s = try VeilSession.start(
                     configText: configText,
                     directRules: ruDirect ? .russia : nil,
+                    trafficOptions: trafficOptions,
                     onEvent: { [weak self] kind, ev in
                         self?.forwardEvent(kind: kind, json: ev)
                     },

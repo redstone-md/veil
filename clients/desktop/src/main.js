@@ -26,6 +26,7 @@ getVersion().then((v) => {
 }).catch(() => { _appVersion = "v?"; });
 
 import { state, set, subscribeAll, throughput, liveStats, queryClient, cachedInvoke, invalidate } from "./store.js";
+import { migrateSettings, trafficOptions } from "./traffic.js";
 
 const appWindow = getCurrentWindow();
 const STORE_FILE = "veil.store.json";
@@ -42,8 +43,13 @@ async function bootStore() {
     profiles: (await store.get("profiles")) || [],
     activeId: (await store.get("active_profile")) || null,
   });
+  // A migration is saved at once, so it runs once.
   const persisted = await store.get("settings");
-  if (persisted) set((s) => ({ settings: { ...s.settings, ...persisted } }));
+  if (persisted) {
+    const migrated = migrateSettings(persisted);
+    set((s) => ({ settings: { ...s.settings, ...migrated } }));
+    if (migrated !== persisted) await persistSettings();
+  }
   if (state.activeId) {
     const p = state.profiles.find((p) => p.id === state.activeId);
     if (p) state.configEditor = p.config;
@@ -455,10 +461,10 @@ function renderSettings(host) {
   pad.append(sectionHeader("TRANSPORT"));
   pad.append(settingsRow("Adaptive transport", "Race Reality → WSS → QUIC → MASQUE.",
     segmented(["auto", "reality", "wss", "quic", "masque"], state.settings.transport, (v) => patchSettings({ transport: v }))));
-  pad.append(settingsRow("Statistical mimicry", "Pad + jitter packets to look like browsing.",
+  pad.append(settingsRow("Traffic shaping", "Shapes packet sizes and timing like browsing, video or messaging, against blocking by traffic pattern. Slightly slower.",
     segmented(["off", "browse", "video", "msg"], state.settings.mimicry || "off",
       (v) => patchSettings({ mimicry: v === "off" ? "" : v }))));
-  pad.append(settingsRow("Decoy traffic", "Inject cover requests when idle.",
+  pad.append(settingsRow("Cover traffic", "Sends random requests while idle. Uses extra data and battery.",
     toggle(state.settings.decoy, (v) => patchSettings({ decoy: v }))));
 
   pad.append(el("div", { style: "height:18px" }));
@@ -685,6 +691,7 @@ async function connect() {
   }
 
   const directRules = state.settings.ruDirect ? RU_DIRECT_RULES : null;
+  const traffic = trafficOptions(state.settings);
   try {
     if (state.settings.mode === "tun") {
       const serverIPs = extractServerHosts(cfg);
@@ -692,9 +699,10 @@ async function connect() {
         .split(/\r?\n/).map((l) => l.replace(/#.*$/, "").trim()).filter(Boolean);
       await invoke("tun_start", { args: {
         config_text: cfg, bypass_cidrs: bypassCidrs, server_ips: serverIPs, direct_rules: directRules,
+        traffic_options: traffic,
       } });
     } else {
-      await invoke("veil_start", { configText: cfg, directRules });
+      await invoke("veil_start", { configText: cfg, directRules, trafficOptions: traffic });
     }
   } catch (e) {
     liveStats.message = String(e);

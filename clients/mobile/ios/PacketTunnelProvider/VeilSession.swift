@@ -54,6 +54,7 @@ final class VeilSession {
     static func start(
         configText: String,
         directRules: DirectRules?,
+        trafficOptions: String,
         onEvent: @escaping EventHandler,
         onEmit: @escaping PacketEmitter
     ) throws -> VeilSession {
@@ -76,6 +77,16 @@ final class VeilSession {
                 s.handle = 0
                 throw VeilError.directRulesRejected(rc, reason)
             }
+        }
+
+        // The user's traffic shaping and cover traffic, as
+        // veil_set_traffic_options JSON; over the profile's own.
+        let trafficRC = trafficOptions.withCString { veil_set_traffic_options(h, $0) }
+        if trafficRC != 0 {
+            let reason = lastError()
+            veil_destroy(h)
+            s.handle = 0
+            throw VeilError.trafficOptionsRejected(trafficRC, reason)
         }
 
         let box = VeilUserData(owner: s)
@@ -208,6 +219,7 @@ enum VeilError: LocalizedError {
     case missingConfig
     case createFailed(String)
     case directRulesRejected(Int32, String)
+    case trafficOptionsRejected(Int32, String)
     case startFailed(Int32, String)
 
     var errorDescription: String? {
@@ -215,6 +227,7 @@ enum VeilError: LocalizedError {
         case .missingConfig:        return "missing veil_config in providerConfiguration"
         case .createFailed(let reason): return reason.isEmpty ? "configuration rejected" : reason
         case .directRulesRejected(let rc, let reason): return "direct rules rejected (\(rc)): \(reason)"
+        case .trafficOptionsRejected(let rc, let reason): return "traffic options rejected (\(rc)): \(reason)"
         case .startFailed(let rc, let reason):  return "start failed (\(rc)): \(reason)"
         }
     }

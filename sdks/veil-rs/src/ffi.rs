@@ -14,6 +14,7 @@ pub type VeilEventCallback =
 extern "C" {
     pub fn veil_create(config_text: *const c_char) -> VeilHandle;
     pub fn veil_add_direct_rules(handle: VeilHandle, rules_json: *const c_char) -> c_int;
+    pub fn veil_set_traffic_options(handle: VeilHandle, options_json: *const c_char) -> c_int;
     pub fn veil_start(handle: VeilHandle, cb: VeilEventCallback, user_data: *mut c_void) -> c_int;
     pub fn veil_stop(handle: VeilHandle) -> c_int;
     pub fn veil_destroy(handle: VeilHandle);

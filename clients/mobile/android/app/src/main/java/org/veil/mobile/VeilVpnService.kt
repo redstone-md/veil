@@ -74,6 +74,10 @@ class VeilVpnService : VpnService() {
         const val EXTRA_CONFIG = "config_text"
         /** Boolean: Russian sites bypass the VPN (preset:ru direct). */
         const val EXTRA_RU_DIRECT = "ru_direct"
+        /** String: veil_set_traffic_options JSON (traffic shaping, cover traffic). */
+        const val EXTRA_TRAFFIC_OPTIONS = "traffic_options"
+        /** Traffic options with both off. */
+        const val TRAFFIC_OFF = "{}"
         /** String list: package names of the apps that bypass the VPN. */
         const val EXTRA_EXCLUDED_APPS = "excluded_apps"
 
@@ -132,6 +136,7 @@ class VeilVpnService : VpnService() {
             ACTION_START -> startSession(
                 intent.getStringExtra(EXTRA_CONFIG),
                 intent.getBooleanExtra(EXTRA_RU_DIRECT, true),
+                intent.getStringExtra(EXTRA_TRAFFIC_OPTIONS) ?: TRAFFIC_OFF,
                 intent.getStringArrayListExtra(EXTRA_EXCLUDED_APPS).orEmpty(),
             )
             // stopSelf(startId): a START queued behind this STOP keeps the service.
@@ -141,7 +146,7 @@ class VeilVpnService : VpnService() {
         return START_STICKY
     }
 
-    private fun startSession(configText: String?, ruDirect: Boolean, excludedApps: List<String>) {
+    private fun startSession(configText: String?, ruDirect: Boolean, trafficOptions: String, excludedApps: List<String>) {
         // Foreground first: the bridge started this service with
         // startForegroundService, and Android kills an app whose such
         // service stops without having called startForeground, which
@@ -212,7 +217,7 @@ class VeilVpnService : VpnService() {
         var failure = "libveil session did not start"
         try {
             sessionFd = tunPfd.dup()
-            sessionHandle = nativeStart(configText, sessionFd.fd, ruDirect)
+            sessionHandle = nativeStart(configText, sessionFd.fd, ruDirect, trafficOptions)
             if (sessionHandle == 0L) failure = nativeLastError().ifBlank { failure }
         } catch (e: Throwable) {
             Log.e(TAG, "nativeStart failed", e)
@@ -332,12 +337,13 @@ class VeilVpnService : VpnService() {
     /**
      * Returns a non-zero opaque handle on success, 0 on failure. The
      * implementation in core/pkg/cgo/jni_android.go calls veil_create
-     * (plus veil_add_direct_rules with preset:ru when ruDirect is set)
-     * and veil_mobile_start_with_tun on tunFd. It calls this service's
+     * (plus veil_add_direct_rules with preset:ru when ruDirect is set),
+     * veil_set_traffic_options with trafficOptions, and
+     * veil_mobile_start_with_tun on tunFd. It calls this service's
      * protect(fd) from Go for every direct socket and onNativeEvent for
      * every event; nativeLastError says why it returned 0.
      */
-    private external fun nativeStart(configText: String, tunFd: Int, ruDirect: Boolean): Long
+    private external fun nativeStart(configText: String, tunFd: Int, ruDirect: Boolean, trafficOptions: String): Long
 
     private external fun nativeStop(handle: Long)
 

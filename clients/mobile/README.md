@@ -89,6 +89,8 @@ import * as veil from "./src/veil";
 await veil.start(configText, {
   ruDirect: true,                      // Russian sites bypass the VPN
   excludedApps: ["ru.ozon.app.android"], // Android: these apps bypass it entirely
+  mimicry: "browse",                   // traffic shaping: "", "browse", "video", "msg"
+  decoy: false,                        // cover traffic while idle
 });
 const off = veil.onEvent((e) => { ... });
 const m = JSON.parse(await veil.metricsJson());

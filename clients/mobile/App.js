@@ -160,7 +160,7 @@ function ConnectScreen() {
     if (!cfg) return;
     st.dispatchTunnel({ kind: "start" });
     st.resetCounters();
-    try { await veil.start(cfg, { ruDirect: !!settings.ruDirect, excludedApps: settings.excludedApps ?? [] }); }
+    try { await veil.start(cfg, settings); }
     catch (e) { st.dispatchTunnel({ kind: "fail", message: e instanceof Error ? e.message : String(e) }); }
   };
 
@@ -321,23 +321,14 @@ function SettingsMain() {
         <RuDirectRow />
         {Platform.OS === "android" && <ExcludedAppsRow />}
         <SettingRow
-          label="Auto-connect" sub="On launch and untrusted Wi-Fi"
-          right={<Switch value={!!settings.autoConnect} onValueChange={(v) => patchSettings({ autoConnect: v })}
-                         trackColor={{ false: T.border, true: T.accent }} thumbColor="#fff" />}
-        />
-        <SettingRow
-          label="Decoy traffic" sub="Inject cover requests when idle"
+          label="Cover traffic" sub="Sends random requests while idle. Uses extra data and battery."
           right={<Switch value={!!settings.decoy} onValueChange={(v) => patchSettings({ decoy: v })}
-                         trackColor={{ false: T.border, true: T.accent }} thumbColor="#fff" />}
-        />
-        <SettingRow
-          label="Notifications" sub="Connect, error, transport switch"
-          right={<Switch value={!!settings.notifications} onValueChange={(v) => patchSettings({ notifications: v })}
                          trackColor={{ false: T.border, true: T.accent }} thumbColor="#fff" />}
         />
       </View>
 
-      <Text style={styles.fieldLabel}>Mimicry profile</Text>
+      <Text style={styles.fieldLabel}>Traffic shaping</Text>
+      <Text style={styles.sub}>Shapes packet sizes and timing like browsing, video or messaging, against blocking by traffic pattern. Slightly slower.</Text>
       <View style={styles.segRow}>
         {["off", "browse", "video", "msg"].map((m) => {
           const cur = settings.mimicry || "off";

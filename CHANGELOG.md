@@ -38,9 +38,17 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   reason.
 - Desktop keeps the session log in its app data directory, and
   Settings → Export log saves it to a file you pick.
+- `veil_set_traffic_options` (Rust SDK: `Veil::set_traffic_options`)
+  sets the user's traffic shaping (mimicry profile) and cover traffic
+  (decoy) on a handle, over the profile's own.
 
 ### Fixed
 
+- Desktop and mobile: the Traffic shaping and Cover traffic settings
+  reach the core; before, they were saved and ignored. Both default to
+  off, and settings saved before this start with both off once. The
+  "msg" choice is the core's "messaging" profile. Mobile drops the
+  Auto-connect and Notifications switches, which did nothing.
 - A `veil://` link carries only the server's endpoints and key and the
   user's inline key. A link that also set the SOCKS listener, a key
   file path, decoy or mimicry no longer imposes them on the client, and

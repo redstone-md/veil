@@ -98,6 +98,17 @@ typedef void (*VeilEventCallback)(
  *               VEIL_ERR_ALREADY_RUNNING once started, or
  *               VEIL_ERR_BAD_HANDLE.
  *
+ * veil_set_traffic_options — set the user's traffic shaping and cover
+ *               traffic on a handle before veil_start, over the
+ *               profile's own. options_json is
+ *               {"mimicry":"browse","decoy":true}: mimicry is a profile
+ *               ("", "browse", "video", "messaging", "search"), decoy
+ *               turns cover traffic on; a key left out is off. Returns
+ *               VEIL_OK, VEIL_ERR_INVALID_CONFIG for a payload that
+ *               doesn't parse or an unknown profile,
+ *               VEIL_ERR_ALREADY_RUNNING once started, or
+ *               VEIL_ERR_BAD_HANDLE.
+ *
  * veil_start  — bring the client up. Spawns internal goroutines
  *               that handle the transport, session, SOCKS5 listener
  *               and decoy engine. cb may be NULL to opt out of
@@ -116,6 +127,7 @@ typedef void (*VeilEventCallback)(
  */
 VeilHandle veil_create(const char* config_text);
 int        veil_add_direct_rules(VeilHandle handle, const char* rules_json);
+int        veil_set_traffic_options(VeilHandle handle, const char* options_json);
 int        veil_start(VeilHandle handle, VeilEventCallback cb, void* user_data);
 int        veil_stop(VeilHandle handle);
 void       veil_destroy(VeilHandle handle);
@@ -153,7 +165,7 @@ int         veil_set_log_path(const char* path);
 void        veil_log_message(const char* message);
 /* The in-memory log (newest 256 KiB), oldest line first. Free with veil_free_string. */
 char*       veil_log_snapshot(void);
-/* Why the last failing create, direct-rules, start or log-path call failed; "" if none since the last veil_create. Free with veil_free_string. */
+/* Why the last failing create, direct-rules, traffic-options, start or log-path call failed; "" if none since the last veil_create. Free with veil_free_string. */
 char*       veil_last_error(void);
 
 /*
