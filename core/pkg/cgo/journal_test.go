@@ -11,6 +11,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,6 +73,111 @@ func TestSessionEndingOnItsOwnIsReported(t *testing.T) {
 	if got := lastError(); !strings.Contains(got, "static key") {
 		t.Fatalf("last error = %q, want the static key failure", got)
 	}
+}
+
+// TestHostTextHidesAddresses: the failure text hosts get, core's
+// retry errors and veil_last_error, names no address. Hosts show it
+// and write it back into the journal through veil_log_message, which
+// does not scrub.
+func TestHostTextHidesAddresses(t *testing.T) {
+	cfg, dialErr := unreachableServer(t)
+	texts := map[string]string{}
+	for _, transport := range []config.TransportType{config.TransportReality, config.TransportWSS} {
+		cfg.Servers[0].Type = transport
+		texts[string(transport)+" retry error"] = firstRetryError(t, cfg)
+	}
+	setLastError(fmt.Errorf("start: %w", dialErr))
+	texts["last error"] = lastError()
+	for name, text := range texts {
+		if !strings.Contains(text, "refused") {
+			t.Errorf("%s lost the failure: %q", name, text)
+		}
+		if strings.Contains(text, unreachableAddr) {
+			t.Errorf("%s names the address: %q", name, text)
+		}
+	}
+}
+
+// firstRetryError runs a client on cfg until its first EventError and
+// returns that event's message.
+func firstRetryError(t *testing.T, cfg *config.ClientConfig) string {
+	t.Helper()
+	retryErr := make(chan string, 1)
+	cli := client.New(cfg, logger, client.ListenerFunc(func(e client.Event) {
+		if e.Type == client.EventError {
+			select {
+			case retryErr <- e.Message:
+			default:
+			}
+		}
+	}))
+	cli.DisableSOCKS5()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = cli.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case message := <-retryErr:
+		return message
+	case <-time.After(10 * time.Second):
+		t.Fatal("no retry error")
+		return ""
+	}
+}
+
+// TestMobileSessionGivesUpWithoutHandshake: a mobile session that gets
+// no handshake in time ends on its own with core's last retry error,
+// so the host takes its tunnel down instead of retrying forever.
+func TestMobileSessionGivesUpWithoutHandshake(t *testing.T) {
+	defer func(d time.Duration) { handshakeTimeout = d }(handshakeTimeout)
+	handshakeTimeout = 500 * time.Millisecond
+	cfg, _ := unreachableServer(t)
+	inst := &instance{cfg: cfg, logger: logger, inProcess: true}
+	inst.cli = client.New(cfg, logger, client.ListenerFunc(inst.onEvent))
+	inst.cli.DisableSOCKS5()
+	inst.running.Store(true)
+	// The client's own retry errors say the same, if one comes in time.
+	inst.onEvent(client.Event{Type: client.EventError, Message: "transport dial: connection refused"})
+
+	finished := make(chan struct{})
+	go func() { inst.run(context.Background()); close(finished) }()
+	select {
+	case <-finished:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the session is still retrying")
+	}
+	got := lastError()
+	for _, want := range []string{"no handshake with the server in 500ms: transport dial", "refused"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("last error = %q, want %q in it", got, want)
+		}
+	}
+}
+
+// unreachableAddr refuses connections, unless something listens there.
+const unreachableAddr = "127.0.0.1:1"
+
+// unreachableServer is a valid config whose only server refuses every
+// connection, and the error a dial to it gives.
+func unreachableServer(t *testing.T) (*config.ClientConfig, error) {
+	t.Helper()
+	_, dialErr := net.Dial("tcp", unreachableAddr)
+	if dialErr == nil {
+		t.Skip("something listens on " + unreachableAddr)
+	}
+	server, err := crypto.GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := crypto.GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &config.ClientConfig{
+		Servers:            []config.ClientServer{{Type: config.TransportReality, Addr: unreachableAddr, SNI: "www.example.com"}},
+		ServerStaticKeyB64: crypto.EncodePublicKey(server.Public),
+		StaticKeyInlineB64: base64.StdEncoding.EncodeToString(user.Private),
+	}, dialErr
 }
 
 // TestHostLinesJoinTheJournal: a line the host logs lands in the

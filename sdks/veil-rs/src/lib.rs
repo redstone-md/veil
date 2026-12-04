@@ -110,9 +110,10 @@ fn last_error() -> Option<String> {
 }
 
 /// Also append libveil's process-wide session log to the file at
-/// `path` (created if missing). Opening a file over 1 MiB first moves
-/// it to `<path>.1`, so a full export is `<path>.1` then `<path>`.
-/// Call it at every session start, before [`Veil::create`].
+/// `path` (created if missing). A file that reaches 1 MiB, at open or
+/// while lines are written, moves to `<path>.1`, so a full export is
+/// `<path>.1` then `<path>`. Call it at every session start, before
+/// [`Veil::create`].
 pub fn set_log_path(path: &Path) -> Result<(), Error> {
     let cstr = path
         .to_str()
@@ -233,7 +234,8 @@ pub struct DirectRules {
 
 /// The user's traffic shaping and cover traffic, over the profile's
 /// own. `mimicry` is a profile (`""` for off, `"browse"`, `"video"`,
-/// `"messaging"`, `"search"`); `decoy` turns cover traffic on.
+/// `"messaging"` or the apps' `"msg"`, `"search"`); `decoy` turns cover
+/// traffic on.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct TrafficOptions {
     #[serde(default)]

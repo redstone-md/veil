@@ -157,9 +157,21 @@ jobs:
           gendef veil.dll
           dlltool -d veil.def -l veil.lib
 
+      # The Rust SDK's tests drive the libveil built above.
+      - name: cargo test (veil-rs)
+        working-directory: sdks/veil-rs
+        shell: bash
+        run: |
+          export LD_LIBRARY_PATH="$PWD" DYLD_LIBRARY_PATH="$PWD" PATH="$PWD:$PATH"
+          cargo test
+
       - name: install JS deps
         working-directory: clients/desktop
         run: npm ci || npm install
+
+      - name: npm test
+        working-directory: clients/desktop
+        run: npm test
 
       # ---- Optional installer codesigning -----------------------
       # Mirrors installer.yml. Each secret is opt-in; missing

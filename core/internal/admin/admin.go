@@ -496,21 +496,28 @@ func (s *Server) shareLink(privB64 string) shareLink {
 		return shareLink{}
 	}
 	img, err := qrPNG(link)
-	if err != nil {
-		// The page still shows the link text; only the QR is missing.
-		// The error is not logged: it may quote the link, which carries
-		// the user's private key.
+	// The page still shows the link text; only the QR is missing.
+	switch {
+	case errors.Is(err, errQRTooLong):
 		s.logger.Warn("admin: link too long for a QR code", "link_len", len(link))
+	case err != nil:
+		s.logger.Warn("admin: QR code failed", "err", err)
 	}
 	return shareLink{Link: link, LinkQRPNG: img}
 }
 
+// errQRTooLong: the text does not fit the largest QR code. qr.Encode
+// with qr.Auto fails only for that, and its own error quotes the text,
+// which for a share link carries the user's private key.
+var errQRTooLong = errors.New("too long for a QR code")
+
 // qrPNG renders text as a QR code PNG: black modules on white, with the
-// four-module quiet zone scanners need to find the code.
+// four-module quiet zone scanners need to find the code. Its errors
+// never quote text.
 func qrPNG(text string) ([]byte, error) {
 	code, err := qr.Encode(text, qr.M, qr.Auto)
 	if err != nil {
-		return nil, err
+		return nil, errQRTooLong
 	}
 	const quiet, px = 4, 4 // margin in modules, pixels per module
 	n := code.Bounds().Dx()

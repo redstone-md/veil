@@ -12,9 +12,11 @@
 // Swift can call them directly.
 //
 // The tunnel reports "connected" to the system only once core
-// reports the server handshake. A start without one in 45 s fails, and
-// a session that ends on its own (VEIL_EVENT_STOPPED) cancels the
-// tunnel, so it never stays up while dropping traffic. Either way the
+// reports the server handshake. A session that ends on its own
+// (VEIL_EVENT_STOPPED) fails a start still waiting for it or cancels
+// the tunnel, so it never stays up while dropping traffic; core ends a
+// session that gets no handshake in time (handshakeTimeout in
+// core/pkg/cgo/veil.go). Either way the
 // error carries core's text, which is also left in the App Group for
 // the app. Core events wait in a queue the app drains once a second
 // with the "events" message.
@@ -36,10 +38,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private static let logFileName = "veil.log"
     private static let stopReasonFileName = "veil.stop-reason"
     private static let errorDomain = "org.veil.mobile.PacketTunnel"
-    // How long a start waits for core's handshake. Each of core's
-    // attempts races every transport, and the slowest gives up within
-    // 20 s, so this spans at least two full attempts.
-    private static let handshakeTimeoutSeconds = 45
     // Core events kept for the app; the oldest go first.
     private static let maxQueuedEvents = 64
 
@@ -51,9 +49,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private var session: VeilSession?
     // startTunnel's completion, held until core reports the handshake.
     private var pendingStart: ((Error?) -> Void)?
-    private var handshakeTimeout: DispatchWorkItem?
-    // Core's latest retry error; a start that times out fails with it.
-    private var lastCoreError = ""
     // Core events (JSON) the app has not drained yet, oldest first;
     // each traffic tick replaces the one before it.
     private var queuedEvents: [String] = []
@@ -138,7 +133,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             return
         }
         startReadingPackets()
-        scheduleHandshakeTimeout()
         VeilSession.log("tunnel: core started, waiting for the handshake")
     }
 
@@ -210,11 +204,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 VeilSession.log("tunnel: connected")
                 start(nil)
             }
-        case Int32(VEIL_EVENT_ERROR.rawValue):
-            lastCoreError = Self.message(of: json)
         case Int32(VEIL_EVENT_STOPPED.rawValue):
-            let reason = Self.message(of: json)
-            end(reason.isEmpty ? "The session ended" : reason)
+            end(Self.message(of: json))
         default:
             break
         }
@@ -228,16 +219,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         queuedEvents = []
         latestTraffic = nil
         return "[\(events.joined(separator: ","))]"
-    }
-
-    private func scheduleHandshakeTimeout() {
-        let timeout = DispatchWorkItem { [weak self] in
-            guard let self = self, self.pendingStart != nil else { return }
-            let why = self.lastCoreError.isEmpty ? "the server did not answer" : self.lastCoreError
-            self.end("No handshake with the server in \(Self.handshakeTimeoutSeconds) s: \(why)")
-        }
-        handshakeTimeout = timeout
-        queue.asyncAfter(deadline: .now() + .seconds(Self.handshakeTimeoutSeconds), execute: timeout)
     }
 
     /// Takes the tunnel down on its own because of reason, which the
@@ -257,10 +238,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         start(error)
     }
 
-    /// The held start completion, at most once; cancels the timeout.
+    /// The held start completion, at most once.
     private func takePendingStart() -> ((Error?) -> Void)? {
-        handshakeTimeout?.cancel()
-        handshakeTimeout = nil
         defer { pendingStart = nil }
         return pendingStart
     }
@@ -303,8 +282,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// Points libveil's session log at the App Group container. At
-    /// every start, because libveil rotates a full file only on open.
+    /// Points libveil's session log at the App Group container; done at
+    /// every start, as the extension may run in a new process.
     private func openSessionLog() {
         guard let dir = Self.container else {
             os_log("App Group container unavailable; the session log stays in memory", log: log, type: .error)

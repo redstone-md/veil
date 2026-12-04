@@ -11,15 +11,14 @@
 // System.loadLibrary("veil") and forward to the C ABI in
 // core/pkg/cgo/include/veil.h.
 //
-// TUN routing strategy (Phase 4.6 v0):
+// TUN routing:
 //   1. Establish a TUN with a 10.x.x.x intra-tunnel address and
-//      0.0.0.0/0 routes (full-tunnel), excluding the LAN ranges
-//      operators usually want to reach directly.
-//   2. Hand libveil the configuration text plus the TUN fd so the
-//      Go side can run the SOCKS5 proxy on the loopback and
-//      tun2socks on the fd.
-//   3. (Future) replace the SOCKS5 + tun2socks bounce with a
-//      direct VWP/1 TCP/UDP forwarder once libveil ships one.
+//      0.0.0.0/0 and ::/0 routes (full tunnel).
+//   2. Hand libveil the configuration text plus the TUN fd. Its
+//      tun2socks netstack on the fd opens each TCP/UDP flow on the
+//      session in-process (no SOCKS5 listener), or dials it direct
+//      through a socket protect() keeps out of the TUN when the
+//      client's rules say so.
 //
 // A session that cannot start, ends on its own (VEIL_EVENT_STOPPED) or
 // is revoked takes the whole VPN down, so traffic never bypasses the
@@ -89,13 +88,19 @@ class VeilVpnService : VpnService() {
         @Volatile
         var eventSink: ((Map<String, Any?>) -> Unit)? = null
 
-        /** Why the last tunnel went down unasked; "" if none did. */
-        @Volatile
-        var lastStopReason: String = ""
-            private set
-
         /** The session log libveil appends to; it rotates a full one to `<name>.1`. */
         fun logFile(context: Context) = File(context.filesDir, "veil.log")
+
+        /**
+         * Why the last tunnel went down unasked, next to the session log
+         * so a log export has it after this process is gone (iOS keeps
+         * the same file in its App Group). Removed at each start.
+         */
+        fun stopReasonFile(context: Context) = File(context.filesDir, "veil.stop-reason")
+
+        /** Why the last tunnel went down unasked; "" if it did not. */
+        fun lastStopReason(context: Context): String =
+            stopReasonFile(context).takeIf { it.exists() }?.readText().orEmpty()
 
         /** Logs a tunnel lifecycle line to logcat and to the session log. */
         fun journal(message: String) {
@@ -173,6 +178,7 @@ class VeilVpnService : VpnService() {
             return
         }
         journal("starting")
+        stopReasonFile(this).delete()
 
         // 1. open the TUN.
         val builder = Builder()
@@ -244,7 +250,7 @@ class VeilVpnService : VpnService() {
     private fun onNativeEvent(handle: Long, type: Int, json: ByteArray) {
         val event = JSONObject(String(json, Charsets.UTF_8))
         if (type == EVENT_STOPPED) {
-            val reason = event.optString("message").ifBlank { "The session ended" }
+            val reason = event.optString("message")
             main.post { if (sessionHandle == handle) stopSession(reason) }
             return
         }
@@ -278,8 +284,12 @@ class VeilVpnService : VpnService() {
     @Synchronized
     private fun stopSession(reason: String? = null, startId: Int = -1) {
         if (reason != null) {
-            lastStopReason = reason
             journal("stopping: $reason")
+            try {
+                stopReasonFile(this).writeText(reason)
+            } catch (e: Exception) {
+                journal("saving the stop reason failed: ${e.message}")
+            }
         }
         if (running === this) running = null
         if (sessionHandle != 0L) {

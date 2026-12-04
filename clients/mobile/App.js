@@ -33,7 +33,7 @@ import { toggleApp, visibleApps } from "./src/excludedApps";
 import { isLive, tunnelDetail } from "./src/tunnelStatus";
 import { offerImport, pasteFromClipboard, useLinkImport } from "./src/profileImport";
 import {
-  useStore, queryClient, bootPersistedState, restoreTunnel, dropProfile,
+  useStore, queryClient, bootPersistedState, dropProfile,
   selectProfileId, patchSettings, installedAppsQuery, useMetrics,
 } from "./src/appStore";
 
@@ -60,6 +60,9 @@ const T = {
 };
 const FONT_MONO = Platform.OS === "ios" ? "Menlo" : "monospace";
 
+// The text of a rejection, for the user.
+const errorText = (e) => (e instanceof Error ? e.message : String(e));
+
 // ─── Root ────────────────────────────────────────────────
 export default function App() {
   return (
@@ -76,7 +79,6 @@ function Root() {
 
   useEffect(() => {
     bootPersistedState();
-    restoreTunnel();
 
     // Native event subscription — runs for the lifetime of the app.
     const off = veil.onEvent((e) => {
@@ -161,7 +163,7 @@ function ConnectScreen() {
     st.dispatchTunnel({ kind: "start" });
     st.resetCounters();
     try { await veil.start(cfg, settings); }
-    catch (e) { st.dispatchTunnel({ kind: "fail", message: e instanceof Error ? e.message : String(e) }); }
+    catch (e) { st.dispatchTunnel({ kind: "fail", message: errorText(e) }); }
   };
 
   return (
@@ -376,7 +378,7 @@ function ExportLogRow() {
   const [note, setNote] = useState();
   const onPress = async () => {
     try { setNote(await veil.exportLog()); }
-    catch (e) { setNote(e instanceof Error ? e.message : String(e)); }
+    catch (e) { setNote(errorText(e)); }
   };
   return (
     <Pressable onPress={onPress}>

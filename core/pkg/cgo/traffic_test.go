@@ -43,11 +43,25 @@ func TestSetTrafficOptionsOff(t *testing.T) {
 	}
 }
 
-// TestSetTrafficOptionsRejects: a payload core can't apply is an error
-// and leaves the profile as it was.
+// TestSetTrafficOptionsTakesSettingValues: hosts pass the values their
+// settings store as they are; "msg", the apps' name for messaging,
+// is that profile.
+func TestSetTrafficOptionsTakesSettingValues(t *testing.T) {
+	for setting, profile := range map[string]string{"": "", "browse": "browse", "video": "video", "msg": "messaging", "messaging": "messaging"} {
+		var cfg config.ClientConfig
+		if err := setTrafficOptions(&cfg, `{"mimicry":"`+setting+`"}`); err != nil {
+			t.Errorf("%q: %v", setting, err)
+		} else if cfg.Mimicry != profile {
+			t.Errorf("%q became %q, want %q", setting, cfg.Mimicry, profile)
+		}
+	}
+}
+
+// TestSetTrafficOptionsRejects: a payload core can't apply, an unknown
+// mimicry value included, is an error and leaves the profile as it was.
 func TestSetTrafficOptionsRejects(t *testing.T) {
 	cfg := config.ClientConfig{Mimicry: "video"}
-	for _, payload := range []string{`{"mimicry":"msg","decoy":true}`, `not json`} {
+	for _, payload := range []string{`{"mimicry":"turbo","decoy":true}`, `not json`} {
 		if err := setTrafficOptions(&cfg, payload); err == nil {
 			t.Errorf("%s: accepted", payload)
 		}

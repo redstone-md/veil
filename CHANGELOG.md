@@ -69,6 +69,16 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - Desktop: a rejected link or a failed start shows libveil's reason
   instead of a bare "create: invalid config"; veil-rs errors carry
   that text.
+- The session log file moves to `<path>.1` as soon as it reaches 1 MiB,
+  not only when it is opened, so a tunnel that runs for days no longer
+  grows it without bound. A file that stops taking lines is noted once
+  in the in-memory log.
+- An old `veil://reality?…` link is refused with "this is an
+  old-format link; ask for a new one" on every client, instead of a
+  base64 error.
+- Android: a connect that gets no handshake with the server in 45 s
+  gives up and shows core's last retry error, as iOS does, instead of
+  retrying forever. libveil now ends such a mobile session itself.
 
 ## [0.2.1] – 2026-12-04
 

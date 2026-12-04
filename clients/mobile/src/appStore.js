@@ -138,13 +138,16 @@ async function loadPersistedState() {
   if (Platform.OS === "android" && !settings.excludedApps) await prefillExcludedApps();
 }
 
-// The tunnel outlives the app's JS: on launch, pick up one still up.
-// No answer (no tunnel to ask on iOS) leaves the status idle.
-export async function restoreTunnel() {
+// The tunnel outlives the app's JS: as the store loads, pick up one
+// still up. No answer (no tunnel to ask on iOS) leaves the status idle.
+async function restoreTunnel() {
   try {
     useStore.getState().dispatchTunnel({ kind: "restore", metrics: await readMetrics() });
-  } catch {}
+  } catch (e) {
+    console.info("Veil: no running tunnel to pick up:", e);
+  }
 }
+restoreTunnel();
 
 // First run on Android: the installed apps from the built-in Russian
 // list bypass the VPN. Runs once; after that the list is the user's.

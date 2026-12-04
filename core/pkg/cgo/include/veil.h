@@ -63,7 +63,9 @@ typedef enum {
     VEIL_EVENT_TRAFFIC          = 4,
     VEIL_EVENT_TRANSPORT_SWITCH = 5,
     /* The session ended on its own (not through veil_stop) and will
-     * not reconnect; "message" and veil_last_error say why. */
+     * not reconnect; "message" and veil_last_error say why. A mobile
+     * session (veil_mobile_start_with_tun, veil_ne_start) also ends
+     * this way when it gets no handshake within 45 s. */
     VEIL_EVENT_STOPPED          = 6
 } VeilEventType;
 
@@ -72,7 +74,8 @@ typedef enum {
  *
  *   type         — one of VeilEventType
  *   json_payload — JSON-encoded event body. Valid only for the
- *                  duration of the callback.
+ *                  duration of the callback. Its "message" names no
+ *                  address; "remote" is the server's.
  *   user_data    — opaque pointer passed to veil_start.
  */
 typedef void (*VeilEventCallback)(
@@ -102,8 +105,9 @@ typedef void (*VeilEventCallback)(
  *               traffic on a handle before veil_start, over the
  *               profile's own. options_json is
  *               {"mimicry":"browse","decoy":true}: mimicry is a profile
- *               ("", "browse", "video", "messaging", "search"), decoy
- *               turns cover traffic on; a key left out is off. Returns
+ *               ("", "browse", "video", "messaging", "search"; the apps'
+ *               setting value "msg" is "messaging"), decoy turns cover
+ *               traffic on; a key left out is off. Returns
  *               VEIL_OK, VEIL_ERR_INVALID_CONFIG for a payload that
  *               doesn't parse or an unknown profile,
  *               VEIL_ERR_ALREADY_RUNNING once started, or
@@ -156,8 +160,9 @@ char*       veil_version_string(void);
 /*
  * Diagnostics. One session log per process, kept on the device. It
  * never holds private keys, veil:// links or the destinations of user
- * traffic. The file keeps earlier runs; at 1 MiB it moves to
- * "<path>.1" (replacing that file) when veil_set_log_path opens it.
+ * traffic. The file keeps earlier runs; once it reaches 1 MiB, when
+ * veil_set_log_path opens it or while lines are written, it moves to
+ * "<path>.1" (replacing that file) and a new one starts.
  */
 /* Also append the log to the file at path (created if missing); NULL or "" stops the file. Returns VEIL_OK or VEIL_ERR_INTERNAL. */
 int         veil_set_log_path(const char* path);
@@ -165,7 +170,7 @@ int         veil_set_log_path(const char* path);
 void        veil_log_message(const char* message);
 /* The in-memory log (newest 256 KiB), oldest line first. Free with veil_free_string. */
 char*       veil_log_snapshot(void);
-/* Why the last failing create, direct-rules, traffic-options, start or log-path call failed; "" if none since the last veil_create. Free with veil_free_string. */
+/* Why the last failing create, direct-rules, traffic-options, start or log-path call failed, naming no address; "" if none since the last veil_create. Free with veil_free_string. */
 char*       veil_last_error(void);
 
 /*

@@ -91,11 +91,13 @@ tunnel per process so this is not a usability limitation.
 ## Tunnel status
 
 The extension completes `startTunnel` only on core's handshake
-(`VEIL_EVENT_CONNECTED`), so iOS shows the VPN as connected only then;
-a start with no handshake in 45 s fails with core's last error. A
-session that ends on its own (`VEIL_EVENT_STOPPED`) cancels the tunnel
-with `cancelTunnelWithError`, so it never stays up while dropping
-traffic. The extension writes that text to `veil.stop-reason` in the
+(`VEIL_EVENT_CONNECTED`), so iOS shows the VPN as connected only then.
+A session that ends on its own (`VEIL_EVENT_STOPPED`) fails a start
+still waiting for it, or cancels the tunnel with
+`cancelTunnelWithError`, so it never stays up while dropping traffic.
+Core ends a mobile session that gets no handshake in 45 s
+(`handshakeTimeout` in `core/pkg/cgo/veil.go`) with its last retry
+error. The extension writes that text to `veil.stop-reason` in the
 App Group container (cleared at each start), and the bridge's
 `lastDisconnectError` prefers it over `fetchLastDisconnectError`.
 
@@ -111,8 +113,8 @@ text.
 
 Each start points libveil's session log (`veil_set_log_path`) at
 `veil.log` in the App Group container `group.org.veil.mobile`, so it
-outlives the extension; libveil moves a file past 1 MiB to
-`veil.log.1` when it opens it. Besides core's lines, the extension
+outlives the extension; libveil moves a file that reaches 1 MiB to
+`veil.log.1`, at open or while writing. Besides core's lines, the extension
 logs its start and stop steps with the stop reason, every core event
 but traffic ticks, and its memory footprint (`phys_footprint`) at
 start and every 10 s, through `veil_log_message`. Settings → Export

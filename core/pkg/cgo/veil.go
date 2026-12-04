@@ -68,6 +68,7 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"gopkg.in/yaml.v3"
@@ -102,8 +103,15 @@ type instance struct {
 
 	// inProcess, when set before veil_start, runs the client without
 	// its SOCKS5 listener: a TUN session carries traffic in-process,
-	// and on iOS another app may hold the loopback port.
+	// and on iOS another app may hold the loopback port. Such a
+	// session also ends if its first handshake takes longer than
+	// handshakeTimeout.
 	inProcess bool
+
+	// What the events have said so far: whether a handshake was made,
+	// and the latest retry error.
+	handshaken atomic.Bool
+	retryErr   atomic.Pointer[string]
 
 	// Mobile-only: TUN pipes attached via veil_mobile_start_with_tun
 	// (Android, fdPipe) or veil_ne_start (iOS, cbPipe). Both are nil
@@ -194,7 +202,7 @@ func veil_create(cfgPtr *C.char) C.uint64_t {
 // rejection as the new one, and has the journal redact the inline
 // private key of an accepted config.
 func create(payload string) (uint64, error) {
-	setLastError("")
+	clearLastError()
 	cfg, err := loadConfig(payload)
 	if err != nil {
 		err = fmt.Errorf("invalid config: %w", err)
@@ -318,6 +326,8 @@ func veil_start(handle C.uint64_t, cb C.VeilEventCallback, user unsafe.Pointer) 
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	inst.cancel = cancel
+	inst.handshaken.Store(false)
+	inst.retryErr.Store(nil)
 	inst.running.Store(true)
 	inst.mu.Unlock()
 
@@ -330,17 +340,54 @@ func veil_start(handle C.uint64_t, cb C.VeilEventCallback, user unsafe.Pointer) 
 // come back: the reason becomes the last error and the host gets
 // VEIL_EVENT_STOPPED, so it can take its tunnel down.
 func (inst *instance) run(ctx context.Context) {
-	err := inst.cli.Run(ctx)
+	runCtx := ctx
+	if inst.inProcess {
+		var stop context.CancelFunc
+		runCtx, stop = inst.handshakeDeadline(ctx)
+		defer stop()
+	}
+	err := inst.cli.Run(runCtx)
 	inst.running.Store(false)
 	if ctx.Err() != nil {
 		return
 	}
+	if cause := context.Cause(runCtx); cause != nil {
+		err = cause
+	}
 	if err == nil {
 		err = errors.New("session ended")
 	}
-	setLastError(err.Error())
+	reason := setLastError(err)
 	inst.logger.Error("libveil: session ended", "err", err)
-	inst.onEvent(client.Event{Type: client.EventStopped, Message: err.Error()})
+	inst.onEvent(client.Event{Type: client.EventStopped, Message: reason})
+}
+
+// handshakeTimeout is how long a mobile session may go without its
+// first handshake. Each attempt races every transport and the slowest
+// gives up within 20 s, so this spans at least two full attempts.
+// Mobile hosts take their tunnel down on the STOPPED that follows
+// rather than keep one that carries nothing.
+var handshakeTimeout = 45 * time.Second
+
+// handshakeDeadline is ctx, cancelled with a cause naming the latest
+// retry error if no handshake is made within handshakeTimeout. stop
+// releases it.
+func (inst *instance) handshakeDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	timer := time.AfterFunc(handshakeTimeout, func() {
+		if inst.handshaken.Load() {
+			return
+		}
+		why := "the server did not answer"
+		if p := inst.retryErr.Load(); p != nil {
+			why = *p
+		}
+		cancel(fmt.Errorf("no handshake with the server in %s: %s", handshakeTimeout, why))
+	})
+	return ctx, func() {
+		timer.Stop()
+		cancel(nil)
+	}
 }
 
 // veil_stop — request a graceful shutdown of a running client.
@@ -448,8 +495,15 @@ func veil_version_string() *C.char {
 	return C.CString(string(b))
 }
 
-// onEvent dispatches a Go-side event into the C callback if any.
+// onEvent notes what e says about the handshake and dispatches it
+// into the C callback if any.
 func (inst *instance) onEvent(e client.Event) {
+	switch e.Type {
+	case client.EventConnected:
+		inst.handshaken.Store(true)
+	case client.EventError:
+		inst.retryErr.Store(&e.Message)
+	}
 	inst.cbMu.RLock()
 	defer inst.cbMu.RUnlock()
 	if inst.cb == nil {

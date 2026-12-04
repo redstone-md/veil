@@ -1,16 +1,8 @@
 // Traffic shaping (mimicry) and cover traffic (decoy) are the user's
-// own settings. Core takes them through veil_set_traffic_options, over
-// whatever the profile says. Twin of clients/desktop/src/traffic.js;
-// keep the two in step.
-
-// Settings choice → core mimicry profile (core/internal/dpi/mimicry).
-// Anything else, "" included, is off.
-const MIMICRY_PROFILES = { browse: "browse", video: "video", msg: "messaging" };
-
-/** The veil_set_traffic_options payload for settings.mimicry and settings.decoy. */
-export function trafficOptions({ mimicry, decoy }) {
-  return { mimicry: MIMICRY_PROFILES[mimicry] ?? "", decoy: !!decoy };
-}
+// own settings. They reach core as stored, through
+// veil_set_traffic_options, which maps and checks the values. What is
+// left here is the one-time reset of settings saved before they did.
+// Twin of clients/desktop/src/traffic.js; keep the two in step.
 
 // Version of the stored settings. Before 2, mimicry and decoy were saved
 // but never reached core.

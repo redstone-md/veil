@@ -61,6 +61,7 @@ static inline jstring veil_jni_new_utf(JNIEnv* env, const char* p) {
 import "C"
 
 import (
+	"errors"
 	"unsafe"
 
 	"github.com/redstone-md/veil/core/internal/mobile"
@@ -88,7 +89,7 @@ func Java_org_veil_mobile_VeilVpnService_nativeStart(
 ) C.jlong {
 	cfgPtr := C.veil_jni_get_utf(env, configText)
 	if cfgPtr == nil {
-		setLastError("no config")
+		setLastError(errors.New("no config"))
 		return 0
 	}
 	defer C.veil_jni_release_utf(env, configText, cfgPtr)
@@ -108,7 +109,7 @@ func Java_org_veil_mobile_VeilVpnService_nativeStart(
 	}
 	optsPtr := C.veil_jni_get_utf(env, trafficOptions)
 	if optsPtr == nil {
-		setLastError("no traffic options")
+		setLastError(errors.New("no traffic options"))
 		veil_destroy(handle)
 		return 0
 	}
@@ -120,12 +121,13 @@ func Java_org_veil_mobile_VeilVpnService_nativeStart(
 	}
 	inst := lookup(uint64(handle))
 	if inst == nil {
+		setLastError(errBadHandle)
 		return 0
 	}
 	svc := newVPNService(env, service)
 	if svc == nil {
 		veil_destroy(handle)
-		setLastError("VpnService.protect or onNativeEvent is unavailable")
+		setLastError(errors.New("VpnService.protect or onNativeEvent is unavailable"))
 		return 0
 	}
 	inst.mu.Lock()

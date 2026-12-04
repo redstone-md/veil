@@ -30,6 +30,11 @@ import (
 // Scheme is the URI prefix.
 const Scheme = "veil://"
 
+// ErrOldFormat: the link is one admin panels before v0.2.1 issued,
+// veil://<transport>?addr=…, which no client reads. Its text is for the
+// user; the mobile app's link check says the same.
+var ErrOldFormat = errors.New("this is an old-format link; ask for a new one")
+
 // Encode produces a shareable veil:// link from a ClientConfig.
 func Encode(c *config.ClientConfig) (string, error) {
 	if c == nil {
@@ -51,6 +56,9 @@ func Decode(link string) (*config.ClientConfig, error) {
 		return nil, fmt.Errorf("sharelink: missing %q prefix", Scheme)
 	}
 	body := strings.TrimPrefix(link, Scheme)
+	if strings.Contains(body, "?") {
+		return nil, ErrOldFormat
+	}
 	raw, err := base64.RawURLEncoding.DecodeString(body)
 	if err != nil {
 		return nil, fmt.Errorf("sharelink: base64: %w", err)
