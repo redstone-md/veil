@@ -495,7 +495,10 @@ function renderSettings(host) {
   host.append(pad);
 }
 
+// settingsRow lays out a labelled setting; the label also names a
+// switch or option group for screen readers.
 function settingsRow(label, sub, control) {
+  if (control.hasAttribute("role")) control.setAttribute("aria-label", label);
   return el("div", { class: "settings-row" },
     el("div", { class: "text" },
       el("div", { class: "label" }, label),
@@ -1330,10 +1333,13 @@ function glyph(kind, size = 16) {
 }
 
 function toggle(on, onchange, disabled = false) {
-  return el("button", { class: "toggle" + (on ? " on" : ""), disabled, onclick: () => onchange(!on) });
+  return el("button", {
+    class: "toggle" + (on ? " on" : ""), role: "switch", "aria-checked": String(on),
+    disabled, onclick: () => onchange(!on),
+  });
 }
 function segmented(options, value, onchange) {
-  const wrap = el("div", { class: "seg" });
+  const wrap = el("div", { class: "seg", role: "group" });
   for (const o of options) {
     wrap.append(el("button", {
       class: "seg-item" + (o === value ? " on" : ""),
