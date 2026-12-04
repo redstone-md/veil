@@ -95,7 +95,7 @@ const metricsKey = ["metrics"];
 // to show regardless. Returns select(metrics), or undefined while no
 // session is live.
 export function useMetrics(select) {
-  const live = useStore((s) => s.status !== "idle" && s.status !== "stopped");
+  const live = useStore((s) => s.status === "connecting" || s.status === "connected");
   const { data } = useQuery({
     queryKey: metricsKey,
     queryFn: async () => JSON.parse((await veil.metricsJson()) || "{}"),
