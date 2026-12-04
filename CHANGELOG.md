@@ -24,11 +24,16 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   the destinations of user traffic. `veil_last_error` tells the host
   why a config was rejected or a session did not start. libveil no
   longer writes its log to stderr.
+- Desktop keeps the session log in its app data directory, and
+  Settings → Export log saves it to a file you pick.
 
 ### Fixed
 
 - Android: a TUN that tun2socks cannot start on no longer exits the
   app; the start fails with the reason.
+- Desktop: a rejected link or a failed start shows libveil's reason
+  instead of a bare "create: invalid config"; veil-rs errors carry
+  that text.
 
 ## [0.2.1] – 2026-12-04
 
