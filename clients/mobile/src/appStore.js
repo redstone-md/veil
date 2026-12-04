@@ -41,10 +41,8 @@ export const useStore = create((set, get) => ({
   profiles: [],
   activeId: null,
   editor: "",
-  pasteLink: "",
 
   setEditor:    (v) => set({ editor: v }),
-  setPasteLink: (v) => set({ pasteLink: v }),
 
   // settings (mirrors AsyncStorage)
   settings: nativeStore.DEFAULT_SETTINGS,

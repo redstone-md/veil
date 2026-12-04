@@ -25,6 +25,12 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   the destinations of user traffic. `veil_last_error` tells the host
   why a config was rejected or a session did not start. libveil no
   longer writes its log to stderr.
+- Mobile: a server is added from a `veil://` link opened from another
+  app, from the clipboard ("Paste from clipboard", which replaces the
+  text field) or from the admin panel's QR code ("Scan QR code"). The
+  app shows the server's address and asks before adding it; a damaged
+  link, one without the user's private key or an old
+  `veil://reality?…` link is refused with the reason.
 
 ### Fixed
 
