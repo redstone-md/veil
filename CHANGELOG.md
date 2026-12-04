@@ -16,6 +16,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+## [0.2.1] – 2026-12-04
+
 ### Added
 
 - Releases carry a signed Android app, `veil-android.apk`, built from the
@@ -613,7 +615,8 @@ Release-pipeline iterations on top of alpha.1.
 
 ---
 
-[Unreleased]: https://github.com/redstone-md/veil/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/redstone-md/veil/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/redstone-md/veil/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/redstone-md/veil/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/redstone-md/veil/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/redstone-md/veil/compare/core/v0.1.0...v0.1.1
