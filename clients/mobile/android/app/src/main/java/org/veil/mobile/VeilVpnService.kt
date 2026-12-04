@@ -151,14 +151,24 @@ class VeilVpnService : VpnService() {
         // 3. start libveil with the TUN fd. The JNI side calls
         //    veil_create + veil_start, then sets up tun2socks. Flows
         //    the core routes direct dial sockets it hands to protect().
+        //    A started session owns its fd and closes it on nativeStop,
+        //    so it gets a copy: this service still closes tunPfd.
+        var sessionFd: ParcelFileDescriptor? = null
         try {
-            sessionHandle = nativeStart(configText, tunPfd.fd, ruDirect)
-            Log.i(TAG, "libveil session started: handle=$sessionHandle")
-            running = this
+            sessionFd = tunPfd.dup()
+            sessionHandle = nativeStart(configText, sessionFd.fd, ruDirect)
         } catch (e: Throwable) {
             Log.e(TAG, "nativeStart failed", e)
-            stopSession()
         }
+        if (sessionHandle == 0L) {
+            Log.e(TAG, "libveil session did not start")
+            sessionFd?.close()
+            stopSession()
+            return
+        }
+        sessionFd?.detachFd()
+        Log.i(TAG, "libveil session started: handle=$sessionHandle")
+        running = this
     }
 
     @Synchronized

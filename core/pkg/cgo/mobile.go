@@ -57,7 +57,8 @@ import (
 // Brings the client up exactly like veil_start and additionally
 // installs an internal tun2socks pipe owning the supplied TUN file
 // descriptor. The fd MUST remain valid for the lifetime of the
-// session; libveil closes it on veil_destroy. Negative tun_fd or a
+// session; libveil closes it on veil_destroy. When the start fails the
+// fd stays the caller's to close. Negative tun_fd or a
 // bad handle returns the same error codes as veil_start.
 //
 //export veil_mobile_start_with_tun
