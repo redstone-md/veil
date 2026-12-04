@@ -26,13 +26,7 @@ if (!VeilBridge) {
 
 const emitter = VeilBridge ? new NativeEventEmitter(VeilBridge) : null;
 
-export const EVENT_TYPES = {
-  CONNECTED: 1,
-  DISCONNECTED: 2,
-  ERROR: 3,
-  TRAFFIC: 4,
-  TRANSPORT_SWITCH: 5,
-};
+export { EVENT_TYPES } from "./tunnelStatus";
 
 /**
  * Start a Veil session with the supplied JSON or YAML config text.
@@ -74,10 +68,10 @@ export async function libraryVersion() {
 
 /**
  * Opens the system share sheet with the tunnel's session log (current
- * and rotated-out file) and the system's last disconnect error, as one
- * text file. Resolves once the sheet closes, or with "Not available yet"
- * where the native side cannot read the log (Android until it gains
- * readLog, lastDisconnectError and saveLogExport).
+ * and rotated-out file) and the last reason the tunnel went down, as
+ * one text file. Resolves once the sheet closes (iOS) or opens
+ * (Android), or with "Not available yet" where the native side cannot
+ * read the log.
  */
 export async function exportLog() {
   if (!VeilBridge?.readLog) return "Not available yet";

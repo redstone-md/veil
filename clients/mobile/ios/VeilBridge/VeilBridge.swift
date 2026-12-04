@@ -260,17 +260,18 @@ final class VeilBridge: RCTEventEmitter {
     @objc private func statusChanged(_ note: Notification) {
         guard hasObservers, let conn = note.object as? NEVPNConnection else { return }
         // Map NEVPNStatus → libveil VeilEventType so the JS layer
-        // can drive the same switch statement it does for the
-        // libveil event channel.
+        // reads it like the libveil event channel (src/tunnelStatus.js).
+        // The tunnel being down is STOPPED (6); a message would make it
+        // a failure.
         let kind: Int
         let message: String
         switch conn.status {
-        case .invalid:       kind = 3; message = "tunnel manager invalid"
-        case .disconnected:  kind = 2; message = "disconnected"
+        case .invalid:       kind = 6; message = "tunnel manager invalid"
+        case .disconnected:  kind = 6; message = ""
         case .connecting:    kind = 0; message = "connecting"
         case .connected:     kind = 1; message = "connected"
         case .reasserting:   kind = 0; message = "reasserting"
-        case .disconnecting: kind = 2; message = "disconnecting"
+        case .disconnecting: kind = 0; message = "disconnecting"
         @unknown default:    kind = 3; message = "unknown VPN status"
         }
         if kind == 0 { return } // intermediate; skip
