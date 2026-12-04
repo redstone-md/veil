@@ -11,11 +11,10 @@ import "testing"
 
 // TestLoadConfigReadsTrafficSettings: the desktop and mobile clients
 // write the user's traffic shaping and cover traffic choice into a
-// profile as Mimicry and Decoy.Enabled (clients/*/src/traffic.js).
+// share link as Mimicry and Decoy.Enabled (clients/*/src/traffic.js).
+// The link is that code's output for mimicry "msg" and decoy on.
 func TestLoadConfigReadsTrafficSettings(t *testing.T) {
-	cfg, err := loadConfig(`{"Servers":[{"Type":"reality","Addr":"203.0.113.7:443"}],` +
-		`"ServerStaticKeyB64":"c2VydmVy","StaticKeyInlineB64":"Y2xpZW50",` +
-		`"Mimicry":"messaging","Decoy":{"Enabled":true,"Region":"ru"}}`)
+	cfg, err := loadConfig("veil://eyJTZXJ2ZXJzIjpbeyJUeXBlIjoicmVhbGl0eSIsIkFkZHIiOiIyMDMuMC4xMTMuNzo0NDMifV0sIlNlcnZlclN0YXRpY0tleUI2NCI6ImMyVnlkbVZ5IiwiU3RhdGljS2V5SW5saW5lQjY0IjoiWTJ4cFpXNTAiLCJNaW1pY3J5IjoibWVzc2FnaW5nIiwiRGVjb3kiOnsiRW5hYmxlZCI6dHJ1ZSwiUmVnaW9uIjoicnUifX0")
 	if err != nil {
 		t.Fatal(err)
 	}
