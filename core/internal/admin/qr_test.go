@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"image/png"
 	"log/slog"
 	"net/http"
@@ -127,6 +128,19 @@ func TestOversizedLinkKeepsKeyOutOfLog(t *testing.T) {
 	}
 	if strings.Contains(log.String(), created.Link[len(created.Link)-40:]) || strings.Contains(log.String(), created.PrivkeyB64) {
 		t.Fatalf("log leaks the link or key: %s", log.String())
+	}
+}
+
+// Text past a QR code's capacity is told apart from other failures, and
+// the error does not quote the text, as the library's own does.
+func TestQRTooLong(t *testing.T) {
+	text := "veil://" + strings.Repeat("A", 4000)
+	_, err := qrPNG(text)
+	if !errors.Is(err, errQRTooLong) {
+		t.Fatalf("err = %v, want errQRTooLong", err)
+	}
+	if strings.Contains(err.Error(), "AAAA") {
+		t.Fatalf("error quotes the text: %.80s", err)
 	}
 }
 
