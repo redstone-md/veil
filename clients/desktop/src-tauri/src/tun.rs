@@ -163,7 +163,7 @@ pub struct TunStartArgs {
     #[serde(default)]
     pub server_ips: Vec<String>,
     /// The user's own direct rules, handed to the core like in SOCKS5
-    /// mode. TUN flows don't consult them yet.
+    /// mode. The core routes TUN flows by them; no OS route is added.
     #[serde(default)]
     pub direct_rules: Option<DirectRules>,
 }

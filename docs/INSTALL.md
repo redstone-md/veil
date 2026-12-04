@@ -243,8 +243,10 @@ direct when the TLS server name or HTTP `Host` they carry matches
 ports, and UDP, are routed by address only, without waiting. The
 core binds each direct connection to the network interface with the best
 default route outside the tunnel adapter, so no OS route is installed
-for them. The Android and iOS TUN modes still send everything
-through the tunnel.
+for them. The Android and iOS apps route their TUN flows the same way,
+in the core: Android protects each direct socket with
+`VpnService.protect`, and iOS keeps the packet tunnel's own sockets out
+of the tunnel.
 
 ---
 

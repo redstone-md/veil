@@ -64,8 +64,9 @@ are at their sensible defaults; see `tun_pipe.go` for the knobs.
 The setting of that name (on by default) reaches `nativeStart` as
 `ruDirect`, which adds `preset:ru` to the core's direct rules. The
 core's router then decides each TUN flow: Russian networks go direct
-at once, and other TCP flows go direct when their TLS SNI or HTTP Host
-names a Russian domain. No OS routes are installed, so the TUN keeps
+at once, and TCP flows to web ports (80, 443, 8080, 8443) go direct
+when their TLS SNI or HTTP Host names a Russian domain. The rules the
+connected server requires direct apply even with the setting off. No OS routes are installed, so the TUN keeps
 `0.0.0.0/0` and `::/0` on every Android version and the VPN's DNS
 servers stay inside the tunnel.
 
