@@ -6,14 +6,19 @@
 package mobile
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/netip"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	t2slog "github.com/xjasonlyu/tun2socks/v2/log"
 	M "github.com/xjasonlyu/tun2socks/v2/metadata"
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
@@ -231,5 +236,41 @@ func TestPipeDialerHonoursServerRequiredRules(t *testing.T) {
 		}
 	default:
 		t.Fatal("a target the server requires direct took the tunnel")
+	}
+}
+
+// TestAttachFDFailureReturnsAndFreesTheSlot: an fd tun2socks cannot
+// use is an error for the host to show, not an exit of the app.
+func TestAttachFDFailureReturnsAndFreesTheSlot(t *testing.T) {
+	cli := startOfflineClient(t, config.DirectRules{}, make(chan directDial))
+	if _, err := AttachFD(1<<20, cli, nil); err == nil {
+		t.Fatal("AttachFD accepted an fd that is not open")
+	}
+	pipe, err := AttachCallback(nil, cli, nil)
+	if err != nil {
+		t.Fatalf("the failed attach kept the pipe slot: %v", err)
+	}
+	pipe.Close()
+}
+
+// TestEngineLogsHideTrafficDestinations: tun2socks names each flow's
+// destination in its warnings; the session log keeps the warning
+// without the addresses.
+func TestEngineLogsHideTrafficDestinations(t *testing.T) {
+	var out bytes.Buffer
+	useEngineLogger(slog.New(slog.NewTextHandler(&out, nil)))
+	t2slog.Warnf("[TCP] dial %s: %v", "203.0.113.7:443", errors.New("dial tcp 203.0.113.7:443: connection refused"))
+	t2slog.Warnf("[UDP] symmetric NAT %s->%s: drop packet from %s", "10.42.0.2:5000", "[2001:db8::1]:443", "198.51.100.1:443")
+
+	got := out.String()
+	for _, want := range []string{"[TCP] dial", "connection refused", "symmetric NAT"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log lost %q:\n%s", want, got)
+		}
+	}
+	for _, leak := range []string{"203.0.113.7", "10.42.0.2", "2001:db8::1", "198.51.100.1"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("log leaks %q:\n%s", leak, got)
+		}
 	}
 }

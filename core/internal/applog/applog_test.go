@@ -1,0 +1,148 @@
+// Veil VPN
+// Copyright 2026 Veil VPN Project Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+
+package applog
+
+import (
+	"fmt"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestSnapshotHoldsLoggedRecords(t *testing.T) {
+	j := New(1 << 10)
+	log := j.Logger(slog.LevelInfo)
+	log.Info("transport connected", "transport", "quic")
+	log.Debug("below the level")
+
+	snap := j.Snapshot()
+	if !strings.Contains(snap, "transport connected") || !strings.Contains(snap, "transport=quic") {
+		t.Fatalf("snapshot misses the record:\n%s", snap)
+	}
+	if strings.Contains(snap, "below the level") {
+		t.Fatalf("snapshot holds a record below the level:\n%s", snap)
+	}
+}
+
+func TestRingKeepsNewestLinesWithinLimit(t *testing.T) {
+	j := New(16)
+	for _, line := range []string{"aaaaaa\n", "bbbbbb\n", "cccccc\n"} {
+		if _, err := j.Write([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := j.Snapshot(); got != "bbbbbb\ncccccc\n" {
+		t.Fatalf("snapshot = %q", got)
+	}
+}
+
+// Each process opens the file anew: the iOS extension restarts with
+// every connection, and the previous run is what the user exports.
+func TestFileKeepsPreviousSession(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "veil.log")
+	for _, msg := range []string{"first session", "second session"} {
+		j := New(1 << 10)
+		if err := j.SetPath(path); err != nil {
+			t.Fatal(err)
+		}
+		j.Logger(slog.LevelInfo).Info(msg)
+		if err := j.SetPath(""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := strings.Index(string(raw), "first session")
+	second := strings.Index(string(raw), "second session")
+	if first < 0 || second < first {
+		t.Fatalf("file lost a session:\n%s", raw)
+	}
+}
+
+func TestFullFileMovesAside(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "veil.log")
+	full := strings.Repeat("x", maxFileBytes)
+	if err := os.WriteFile(path, []byte(full), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	j := New(1 << 10)
+	if err := j.SetPath(path); err != nil {
+		t.Fatal(err)
+	}
+	j.Logger(slog.LevelInfo).Info("fresh")
+	if err := j.SetPath(""); err != nil {
+		t.Fatal(err)
+	}
+	if old, _ := os.ReadFile(path + ".1"); string(old) != full {
+		t.Fatalf("previous file not kept as .1 (%d bytes)", len(old))
+	}
+	if cur, _ := os.ReadFile(path); strings.Contains(string(cur), "xxx") || !strings.Contains(string(cur), "fresh") {
+		t.Fatalf("current file = %.80q", cur)
+	}
+}
+
+// TestErrorsLoseTheirDestinations: dial and lookup errors spell the
+// address or hostname they failed on; the journal keeps the rest.
+func TestErrorsLoseTheirDestinations(t *testing.T) {
+	_, dialErr := net.Dial("tcp", "127.0.0.1:1")
+	if dialErr == nil {
+		t.Skip("something listens on 127.0.0.1:1")
+	}
+	_, dnsErr := net.Dial("tcp", "veil-journal-test.invalid:443")
+	if dnsErr == nil {
+		t.Skip("the resolver answered for an .invalid name")
+	}
+	j := New(1 << 10)
+	log := j.Logger(slog.LevelInfo)
+	log.Warn("direct dial failed", "err", fmt.Errorf("direct: %w", dialErr))
+	log.Warn("direct dial failed", "err", dnsErr)
+
+	snap := j.Snapshot()
+	if !strings.Contains(snap, "dial tcp") {
+		t.Fatalf("journal lost the error:\n%s", snap)
+	}
+	for _, leak := range []string{"127.0.0.1:1", "veil-journal-test.invalid"} {
+		if strings.Contains(snap, leak) {
+			t.Errorf("journal leaks %q:\n%s", leak, snap)
+		}
+	}
+}
+
+func TestJournalRedactsSecretsLinksAndDestinations(t *testing.T) {
+	const key = "c2VjcmV0LWtleS1ieXRlcw=="
+	const linkBody = "eyJzZXJ2ZXJzIjpbXX0"
+	path := filepath.Join(t.TempDir(), "veil.log")
+	j := New(1 << 10)
+	if err := j.SetPath(path); err != nil {
+		t.Fatal(err)
+	}
+	j.Redact(key)
+	log := j.Logger(slog.LevelDebug)
+	log.Warn("decode veil://"+linkBody+" failed", "key", key)
+	log.Warn("session open stream", "target", "example.com:443", "dst", "203.0.113.7:443")
+	if err := j.SetPath(""); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, out := range map[string]string{"snapshot": j.Snapshot(), "file": string(file)} {
+		if !strings.Contains(out, "session open stream") {
+			t.Fatalf("%s lost the record:\n%s", name, out)
+		}
+		for _, leak := range []string{key, linkBody, "example.com", "203.0.113.7"} {
+			if strings.Contains(out, leak) {
+				t.Errorf("%s leaks %q:\n%s", name, leak, out)
+			}
+		}
+	}
+}

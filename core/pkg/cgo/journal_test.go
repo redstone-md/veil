@@ -1,0 +1,106 @@
+// Veil VPN
+// Copyright 2026 Veil VPN Project Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+
+//go:build cgo
+
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/redstone-md/veil/core/internal/client"
+	"github.com/redstone-md/veil/core/internal/config"
+	"github.com/redstone-md/veil/core/internal/crypto"
+	"github.com/redstone-md/veil/core/internal/sharelink"
+)
+
+// TestCreateErrorIsKept: the reason a config is rejected reaches the
+// host through veil_last_error and the journal.
+func TestCreateErrorIsKept(t *testing.T) {
+	if _, err := create(`{"servers": []`); err == nil {
+		t.Fatal("create accepted a truncated config")
+	}
+	got := lastError()
+	if got == "" {
+		t.Fatal("no last error after a rejected config")
+	}
+	if !strings.Contains(journal.Snapshot(), got) {
+		t.Fatalf("journal misses %q:\n%s", got, journal.Snapshot())
+	}
+}
+
+// TestJournalNeverHoldsKeyOrLink: a session created from a share
+// link, run and failing to reach its server, leaves neither the link
+// nor the private key in the snapshot or the file, even where code
+// logs them outright.
+func TestJournalNeverHoldsKeyOrLink(t *testing.T) {
+	server, err := crypto.GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := crypto.GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := base64.StdEncoding.EncodeToString(user.Private)
+	link, err := sharelink.Encode(&config.ClientConfig{
+		Servers:            []config.ClientServer{{Type: config.TransportQUIC, Addr: "127.0.0.1:1"}},
+		ServerStaticKeyB64: crypto.EncodePublicKey(server.Public),
+		StaticKeyInlineB64: key,
+		SOCKS5Listen:       "127.0.0.1:0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "veil.log")
+	if err := journal.SetPath(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = journal.SetPath("") })
+
+	// A link whose config does not validate still carries the key.
+	badLink, err := sharelink.Encode(&config.ClientConfig{StaticKeyInlineB64: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := create(badLink); err == nil {
+		t.Fatal("create accepted a link without servers")
+	}
+	if text := lastError(); strings.Contains(text, key) || strings.Contains(text, badLink) {
+		t.Fatalf("last error echoes the link: %q", text)
+	}
+
+	h, err := create(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer drop(h)
+	inst := lookup(h)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = client.New(inst.cfg, inst.logger, nil).Run(ctx)
+	inst.logger.Warn("config "+link, "key", key, "link", link)
+
+	file, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, out := range map[string]string{"snapshot": journal.Snapshot(), "file": string(file)} {
+		if !strings.Contains(out, "client static key ready") {
+			t.Fatalf("%s misses the session:\n%s", name, out)
+		}
+		for _, leak := range []string{key, strings.TrimPrefix(link, "veil://"), strings.TrimPrefix(badLink, "veil://")} {
+			if strings.Contains(out, leak) {
+				t.Errorf("%s leaks %.24q…:\n%s", name, leak, out)
+			}
+		}
+	}
+}

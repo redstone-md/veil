@@ -47,6 +47,7 @@ static inline void veil_invoke_emit_cb(VeilEmitPacketCallback cb, const uint8_t*
 import "C"
 
 import (
+	"errors"
 	"unsafe"
 
 	"github.com/redstone-md/veil/core/internal/mobile"
@@ -64,11 +65,11 @@ import (
 //export veil_mobile_start_with_tun
 func veil_mobile_start_with_tun(handle C.uint64_t, tunFd C.int, cb C.VeilEventCallback, user unsafe.Pointer) C.int {
 	if tunFd < 0 {
-		return C.int(C.VEIL_MOBILE_ERR_INTERNAL)
+		return fail(C.VEIL_MOBILE_ERR_INTERNAL, "tun start", errors.New("invalid tun fd"))
 	}
 	inst := lookup(uint64(handle))
 	if inst == nil {
-		return C.int(C.VEIL_MOBILE_ERR_BAD_HANDLE)
+		return fail(C.VEIL_MOBILE_ERR_BAD_HANDLE, "tun start", errBadHandle)
 	}
 	// Direct flows need the host's protected dial (see the JNI
 	// nativeStart); without one they take the tunnel, which veil_start
@@ -85,7 +86,7 @@ func veil_mobile_start_with_tun(handle C.uint64_t, tunFd C.int, cb C.VeilEventCa
 	pipe, err := mobile.AttachFD(int(tunFd), inst.cli, inst.logger)
 	if err != nil {
 		_ = veil_stop(handle)
-		return C.int(C.VEIL_MOBILE_ERR_INTERNAL)
+		return fail(C.VEIL_MOBILE_ERR_INTERNAL, "tun start", err)
 	}
 	inst.mu.Lock()
 	inst.fdPipe = pipe
@@ -109,7 +110,7 @@ func veil_ne_start(handle C.uint64_t, cb C.VeilEventCallback, emit C.VeilEmitPac
 	}
 	inst := lookup(uint64(handle))
 	if inst == nil {
-		return C.int(C.VEIL_MOBILE_ERR_BAD_HANDLE)
+		return fail(C.VEIL_MOBILE_ERR_BAD_HANDLE, "packet tunnel start", errBadHandle)
 	}
 
 	// Wrap the C function pointer behind a Go closure so the
@@ -126,7 +127,7 @@ func veil_ne_start(handle C.uint64_t, cb C.VeilEventCallback, emit C.VeilEmitPac
 	pipe, err := mobile.AttachCallback(emitFn, inst.cli, inst.logger)
 	if err != nil {
 		_ = veil_stop(handle)
-		return C.int(C.VEIL_MOBILE_ERR_INTERNAL)
+		return fail(C.VEIL_MOBILE_ERR_INTERNAL, "packet tunnel start", err)
 	}
 	inst.mu.Lock()
 	inst.cbPipe = pipe
