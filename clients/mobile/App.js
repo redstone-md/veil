@@ -28,7 +28,7 @@ import * as veil from "./src/veil";
 import { toggleApp, visibleApps } from "./src/excludedApps";
 import {
   useStore, queryClient, bootPersistedState, commitProfile, dropProfile,
-  selectProfileId, patchSettings, installedAppsQuery,
+  selectProfileId, patchSettings, installedAppsQuery, useMetrics,
 } from "./src/appStore";
 
 // ─── Design tokens ──────────────────────────────────────
@@ -83,12 +83,10 @@ function Root() {
         case veil.EVENT_TYPES.DISCONNECTED:
           st.setStatus(useStore.getState().status === "connecting" ? "error" : "stopped");
           st.setStartedAt(0);
-          st.setDirectRequired(false);
           break;
         case veil.EVENT_TYPES.ERROR:
           st.setStatus("error");
           st.setStartedAt(0);
-          st.setDirectRequired(false);
           break;
       }
     });
@@ -100,25 +98,6 @@ function Root() {
   useEffect(() => {
     const t = setInterval(() => {
       const s = useStore.getState();
-      if (s.status === "idle" || s.status === "stopped") return;
-      // Session detail (RTT, cipher, open streams) from libveil. Read
-      // while connecting too: the Android service emits no CONNECTED
-      // event, and whether the server requires direct routing has to
-      // show regardless.
-      veil.metricsJson()
-        .then((raw) => {
-          const m = JSON.parse(raw || "{}");
-          const st = useStore.getState();
-          st.setDirectRequired(!!(m.connected && m.direct_required));
-          if (!m.connected) return;
-          st.setSession({
-            cipher: m.cipher || "",
-            rtt_ms: m.rtt_ms || 0,
-            streams: typeof m.streams === "number" ? m.streams : null,
-            reconnects: m.reconnects || 0,
-          });
-        })
-        .catch(() => {});
       if (s.status !== "connected") return;
       const dn = Math.max(0, s.bytesRx - s.prevRx);
       s.pushThruSample(dn); // raw bytes/s; ThruChart scales to the window peak
@@ -150,7 +129,7 @@ function ConnectScreen() {
   // re-renders this component. No flash, no over-render.
   const status     = useStore((s) => s.status);
   const transport  = useStore((s) => s.transport);
-  const session    = useStore((s) => s.session);
+  const session    = useMetrics(sessionDetail);
   const editor     = useStore((s) => s.editor);
   const activeId   = useStore((s) => s.activeId);
   const profiles   = useStore((s) => s.profiles);
@@ -371,11 +350,11 @@ function SettingsMain() {
 // while connected to one it shows on and locked.
 function RuDirectRow() {
   const ruDirect = useStore((s) => !!s.settings.ruDirect);
-  const directRequired = useStore((s) => s.directRequired);
+  const directRequired = useMetrics(isDirectRequired) ?? false;
   return (
     <SettingRow
       label="Russian sites bypass the VPN"
-      sub={directRequired ? "Required by this server" : "Takes effect on the next connect"}
+      sub={directRequired ? undefined : "Takes effect on the next connect"}
       right={<Switch value={ruDirect || directRequired} disabled={directRequired}
                      onValueChange={(v) => patchSettings({ ruDirect: v })}
                      trackColor={{ false: T.border, true: T.accent }} thumbColor="#fff" />}
@@ -599,6 +578,20 @@ function Stat({ label, value }) {
 // ─── Helpers ─────────────────────────────────────────────
 function pad2(n) { return n < 10 ? "0" + n : "" + n; }
 function capitalize(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
+// Metrics selectors for useMetrics. sessionDetail is null until the
+// session is up (and lacks fields older libveil builds don't report).
+function sessionDetail(m) {
+  if (!m.connected) return null;
+  return {
+    cipher: m.cipher || "",
+    rtt_ms: m.rtt_ms || 0,
+    streams: typeof m.streams === "number" ? m.streams : null,
+  };
+}
+// The connected server denies Russian sites, so the core sends them
+// direct whatever settings.ruDirect says.
+const isDirectRequired = (m) => !!(m.connected && m.direct_required);
+
 function fmtLatency(sess) {
   if (!sess || !sess.rtt_ms) return "—";
   return sess.rtt_ms < 10 ? `${sess.rtt_ms.toFixed(1)} ms` : `${Math.round(sess.rtt_ms)} ms`;

@@ -8,7 +8,7 @@
 
 import { Platform } from "react-native";
 import { create } from "zustand";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, useQuery } from "@tanstack/react-query";
 
 import * as nativeStore from "./store";
 import * as veil from "./veil";
@@ -62,21 +62,10 @@ export const useStore = create((set, get) => ({
   setStatus: (status) => set({ status }),
   setStartedAt: (startedAt) => set({ startedAt }),
   resetCounters: () =>
-    set({ bytesTx: 0, bytesRx: 0, prevTx: 0, prevRx: 0, thru: new Array(30).fill(0), session: null }),
+    set({ bytesTx: 0, bytesRx: 0, prevTx: 0, prevRx: 0, thru: new Array(30).fill(0) }),
   pushThruSample: (delta) =>
     set((s) => ({ thru: [...s.thru.slice(1), delta], prevRx: s.bytesRx, prevTx: s.bytesTx })),
   setUptime: (uptime) => set({ uptime }),
-
-  // Live session detail polled from libveil's metrics JSON:
-  // { cipher, rtt_ms, streams, reconnects }. null until the first poll
-  // (and with libveil builds that predate these fields).
-  session: null,
-  setSession: (session) => set({ session }),
-
-  // The connected server denies Russian sites, so the core sends them
-  // direct whatever settings.ruDirect says. Polled from the metrics.
-  directRequired: false,
-  setDirectRequired: (directRequired) => set({ directRequired }),
 }));
 
 // ── QueryClient ─────────────────────────────────────────────────
@@ -97,6 +86,24 @@ export const queryClient = new QueryClient({
 // Android's launchable apps, read by the first-run prefill and the
 // apps screen.
 export const installedAppsQuery = { queryKey: ["installedApps"], queryFn: veil.installedApps };
+
+// libveil's metrics JSON (see veil_get_metrics), polled once a second
+// while a session is up or coming up: the Android service emits no
+// CONNECTED event, and whether the server requires direct routing has
+// to show regardless. Returns select(metrics), or undefined while no
+// session is live, so nothing of a finished session lingers.
+export function useMetrics(select) {
+  const live = useStore((s) => s.status !== "idle" && s.status !== "stopped");
+  const { data } = useQuery({
+    queryKey: ["metrics"],
+    queryFn: async () => JSON.parse((await veil.metricsJson()) || "{}"),
+    enabled: live,
+    refetchInterval: 1000,
+    staleTime: 0,
+    select,
+  });
+  return live ? data : undefined;
+}
 
 // ── Persistence facade ──────────────────────────────────────────
 export async function bootPersistedState() {
