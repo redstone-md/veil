@@ -24,7 +24,8 @@ CGO_ENABLED=1 go build \
   ./pkg/cgo
 ```
 
-(Substitute `.dylib` on macOS, `.dll` on Windows.)
+(Substitute `.dylib` on macOS, `.dll` on Windows.) `cargo test`
+links against it too.
 
 ## Use the crate
 
