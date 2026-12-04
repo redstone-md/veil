@@ -6,8 +6,8 @@ fn rejected_link_reports_why() {
         Ok(_) => panic!("an old-format link must be rejected"),
         Err(e) => e.to_string(),
     };
-    assert!(
-        err.starts_with("invalid config: sharelink: base64:"),
-        "got {err:?}"
+    assert_eq!(
+        err,
+        "invalid config: this is an old-format link; ask for a new one"
     );
 }

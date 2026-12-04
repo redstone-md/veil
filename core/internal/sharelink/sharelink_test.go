@@ -151,6 +151,16 @@ func TestDecodeRejectsBadBase64(t *testing.T) {
 	}
 }
 
+// Admin panels before v0.2.1 issued veil://<transport>?addr=… links;
+// their owner needs to hear that, not a base64 error.
+func TestDecodeExplainsOldFormat(t *testing.T) {
+	t.Parallel()
+	_, err := sharelink.Decode("veil://reality?addr=203.0.113.7:443&sni=www.microsoft.com&pbk=abc")
+	if err == nil || err.Error() != "this is an old-format link; ask for a new one" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestEncodeRejectsNil(t *testing.T) {
 	t.Parallel()
 	if _, err := sharelink.Encode(nil); err == nil {

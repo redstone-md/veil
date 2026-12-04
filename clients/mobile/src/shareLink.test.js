@@ -81,6 +81,6 @@ test("a link without the user's private key is refused", () => {
 
 test("an old admin-panel link asks for a new one", () => {
   assert.deepEqual(parseShareLink("veil://reality?addr=203.0.113.7:443&sni=www.microsoft.com&pbk=abc"), {
-    error: "This link is in an old format Veil cannot read. Issue a new link in the admin panel.",
+    error: "This is an old-format link; ask for a new one.",
   });
 });

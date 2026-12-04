@@ -12,8 +12,9 @@
 const LINK = /veil:\/\/([\w-]+(?:\?\S*)?)/;
 
 // Admin panels before v0.2.1 issued veil://<transport>?addr=… links,
-// which no client parses.
+// which no client parses. The text is core's (sharelink.ErrOldFormat).
 const OLD_FORMAT = /^[a-z]+\?/i;
+const OLD_FORMAT_ERROR = "This is an old-format link; ask for a new one.";
 
 // The fields a link carries (sharelink.serverOnly); core drops the rest.
 const SERVER_FIELDS = ["Servers", "ServerStaticKeyB64", "StaticKeyInlineB64"];
@@ -28,7 +29,7 @@ const reissue = (problem) => `${problem} Issue a new link in the admin panel.`;
 export function parseShareLink(text) {
   const match = LINK.exec(text);
   if (!match) return { error: "No veil:// link found." };
-  if (OLD_FORMAT.test(match[1])) return { error: reissue("This link is in an old format Veil cannot read.") };
+  if (OLD_FORMAT.test(match[1])) return { error: OLD_FORMAT_ERROR };
 
   const config = decodeConfig(match[1]);
   if (!config) return { error: "This link is incomplete or damaged. Copy the whole link again." };
