@@ -153,11 +153,14 @@ func echoes(t *testing.T, addr string) (tcpPort, udpPort uint16) {
 // although the allowed address serves the port; a name resolving only
 // to allowed addresses is served.
 func TestNameWithADeniedAddressIsRefusedWhole(t *testing.T) {
-	deny, err := route.New(nil, []string{"127.0.0.1"})
+	// The denied address is never dialled, so it needs no listener; the
+	// allowed one is 127.0.0.1 because macOS has no other loopback
+	// address up by default.
+	deny, err := route.New(nil, []string{"192.0.2.0/24"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	denied, allowed := netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("127.0.0.2")
+	denied, allowed := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("127.0.0.1")
 	tcpPort, udpPort := echoes(t, allowed.String())
 	cli := serve(t, Options{AllowPrivateTargets: true, Deny: deny}, map[string][]netip.Addr{
 		"mixed.test": {denied, allowed},
