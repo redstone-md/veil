@@ -94,7 +94,7 @@ const readMetrics = async () => JSON.parse((await veil.metricsJson()) || "{}");
 
 // libveil's metrics JSON (see veil_get_metrics), polled once a second
 // while a session is up or coming up. Each poll also reaches the
-// tunnel status, which a platform without core events (iOS) relies on.
+// tunnel status, in case core's CONNECTED event was missed.
 // Returns select(metrics), or undefined while no session is live.
 export function useMetrics(select) {
   const live = useStore((s) => isLive(s.tunnel));

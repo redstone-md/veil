@@ -88,6 +88,25 @@ process-wide, so a `pipeActive` mutex prevents the iOS path and the
 Android FDPipe from coexisting; mobile clients only ever start one
 tunnel per process so this is not a usability limitation.
 
+## Tunnel status
+
+The extension completes `startTunnel` only on core's handshake
+(`VEIL_EVENT_CONNECTED`), so iOS shows the VPN as connected only then;
+a start with no handshake in 45 s fails with core's last error. A
+session that ends on its own (`VEIL_EVENT_STOPPED`) cancels the tunnel
+with `cancelTunnelWithError`, so it never stays up while dropping
+traffic. The extension writes that text to `veil.stop-reason` in the
+App Group container (cleared at each start), and the bridge's
+`lastDisconnectError` prefers it over `fetchLastDisconnectError`.
+
+Core events reach the app through `handleAppMessage`: the extension
+queues them (traffic ticks coalesce into the latest), and `VeilBridge`
+drains them with the `events` message once a second while the tunnel
+is up or coming up, then emits each as `veil-event`, the same input
+Android gives `src/tunnelStatus.js`. When the tunnel goes down without
+a stop from JS, the bridge sends `STOPPED` with `lastDisconnectError`'s
+text.
+
 ## Session log
 
 Each start points libveil's session log (`veil_set_log_path`) at

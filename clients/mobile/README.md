@@ -122,8 +122,10 @@ platform-side tunnel paths are wired end-to-end:
   API.
 * `clients/mobile/ios/VeilBridge/` is the host-app React Native
   module wrapping `NETunnelProviderManager` (install / start / stop
-  / sendProviderMessage for metrics + version) and surfacing
-  NEVPNStatusDidChange notifications onto the JS event channel.
+  / sendProviderMessage for metrics + version). While the tunnel is
+  up or coming up it drains core's events from the extension once a
+  second onto the JS event channel, and reports STOPPED with the
+  extension's reason when the tunnel goes down unasked.
 
 **Android** and **iOS** are both end-to-end functional through
 `core/internal/mobile/tun_pipe.go`:
