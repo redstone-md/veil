@@ -26,7 +26,7 @@ getVersion().then((v) => {
 }).catch(() => { _appVersion = "v?"; });
 
 import { state, set, subscribeAll, throughput, liveStats, queryClient, cachedInvoke, invalidate } from "./store.js";
-import { migrateSettings, trafficOptions } from "./traffic.js";
+import { migrateSettings } from "./traffic.js";
 
 const appWindow = getCurrentWindow();
 const STORE_FILE = "veil.store.json";
@@ -691,7 +691,8 @@ async function connect() {
   }
 
   const directRules = state.settings.ruDirect ? RU_DIRECT_RULES : null;
-  const traffic = trafficOptions(state.settings);
+  // veil_set_traffic_options takes the settings' values as stored.
+  const traffic = { mimicry: state.settings.mimicry, decoy: state.settings.decoy };
   try {
     if (state.settings.mode === "tun") {
       const serverIPs = extractServerHosts(cfg);

@@ -105,8 +105,9 @@ typedef void (*VeilEventCallback)(
  *               traffic on a handle before veil_start, over the
  *               profile's own. options_json is
  *               {"mimicry":"browse","decoy":true}: mimicry is a profile
- *               ("", "browse", "video", "messaging", "search"), decoy
- *               turns cover traffic on; a key left out is off. Returns
+ *               ("", "browse", "video", "messaging", "search"; the apps'
+ *               setting value "msg" is "messaging"), decoy turns cover
+ *               traffic on; a key left out is off. Returns
  *               VEIL_OK, VEIL_ERR_INVALID_CONFIG for a payload that
  *               doesn't parse or an unknown profile,
  *               VEIL_ERR_ALREADY_RUNNING once started, or

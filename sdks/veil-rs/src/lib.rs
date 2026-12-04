@@ -234,7 +234,8 @@ pub struct DirectRules {
 
 /// The user's traffic shaping and cover traffic, over the profile's
 /// own. `mimicry` is a profile (`""` for off, `"browse"`, `"video"`,
-/// `"messaging"`, `"search"`); `decoy` turns cover traffic on.
+/// `"messaging"` or the apps' `"msg"`, `"search"`); `decoy` turns cover
+/// traffic on.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct TrafficOptions {
     #[serde(default)]

@@ -15,23 +15,32 @@ import (
 
 // trafficOptionsJSON is the veil_set_traffic_options payload: the
 // user's traffic shaping (a mimicry profile, "" for off) and cover
-// traffic (decoy) choice. A key left out is off.
+// traffic (decoy) choice, as the apps' settings store them. A key
+// left out is off.
 type trafficOptionsJSON struct {
 	Mimicry string `json:"mimicry"`
 	Decoy   bool   `json:"decoy"`
 }
 
+// mimicrySettings maps the apps' stored mimicry values that are not a
+// profile's own name to that profile.
+var mimicrySettings = map[string]mimicry.Profile{"msg": mimicry.ProfileMessaging}
+
 // setTrafficOptions writes the payload's choice over the profile's own.
-// An unknown profile is an error and leaves cfg as it was.
+// An unknown mimicry value is an error and leaves cfg as it was.
 func setTrafficOptions(cfg *config.ClientConfig, payload string) error {
 	var in trafficOptionsJSON
 	if err := json.Unmarshal([]byte(payload), &in); err != nil {
 		return fmt.Errorf("traffic options payload: %w", err)
 	}
-	if !mimicry.Profile(in.Mimicry).Known() {
+	profile, ok := mimicrySettings[in.Mimicry]
+	if !ok {
+		profile = mimicry.Profile(in.Mimicry)
+	}
+	if !profile.Known() {
 		return fmt.Errorf("unknown mimicry profile %q", in.Mimicry)
 	}
-	cfg.Mimicry = in.Mimicry
+	cfg.Mimicry = string(profile)
 	cfg.Decoy.Enabled = in.Decoy
 	return nil
 }
