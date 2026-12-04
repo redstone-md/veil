@@ -83,6 +83,9 @@ func AttachFD(fd int, cli *client.Client, logger *slog.Logger) (*FDPipe, error) 
 	if fd < 0 {
 		return nil, errors.New("mobile: invalid tun fd")
 	}
+	if err := checkOpenFD(fd); err != nil {
+		return nil, fmt.Errorf("mobile: tun fd %d: %w", fd, err)
+	}
 	if cli == nil {
 		return nil, errors.New("mobile: nil client")
 	}
