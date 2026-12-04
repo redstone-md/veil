@@ -25,8 +25,17 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   the destinations of user traffic. `veil_last_error` tells the host
   why a config was rejected or a session did not start. libveil no
   longer writes its log to stderr.
+- `veil_set_traffic_options` (Rust SDK: `Veil::set_traffic_options`)
+  sets the user's traffic shaping (mimicry profile) and cover traffic
+  (decoy) on a handle, over the profile's own.
 
 ### Fixed
+
+- Desktop and mobile: the Traffic shaping and Cover traffic settings
+  reach the core; before, they were saved and ignored. Both default to
+  off, and settings saved before this start with both off once. The
+  "msg" choice is the core's "messaging" profile. Mobile drops the
+  Auto-connect and Notifications switches, which did nothing.
 
 - Android: a TUN that tun2socks cannot start on no longer exits the
   app; the start fails with the reason.

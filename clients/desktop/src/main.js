@@ -26,7 +26,7 @@ getVersion().then((v) => {
 }).catch(() => { _appVersion = "v?"; });
 
 import { state, set, subscribeAll, throughput, liveStats, queryClient, cachedInvoke, invalidate } from "./store.js";
-import { decodeShareLink, migrateSettings, withTrafficSettings } from "./traffic.js";
+import { migrateSettings, trafficOptions } from "./traffic.js";
 
 const appWindow = getCurrentWindow();
 const STORE_FILE = "veil.store.json";
@@ -679,17 +679,18 @@ async function connect() {
   }
 
   const directRules = state.settings.ruDirect ? RU_DIRECT_RULES : null;
+  const traffic = trafficOptions(state.settings);
   try {
-    const configText = withTrafficSettings(cfg, state.settings);
     if (state.settings.mode === "tun") {
       const serverIPs = extractServerHosts(cfg);
       const bypassCidrs = (state.settings.bypassCidrs || "")
         .split(/\r?\n/).map((l) => l.replace(/#.*$/, "").trim()).filter(Boolean);
       await invoke("tun_start", { args: {
-        config_text: configText, bypass_cidrs: bypassCidrs, server_ips: serverIPs, direct_rules: directRules,
+        config_text: cfg, bypass_cidrs: bypassCidrs, server_ips: serverIPs, direct_rules: directRules,
+        traffic_options: traffic,
       } });
     } else {
-      await invoke("veil_start", { configText, directRules });
+      await invoke("veil_start", { configText: cfg, directRules, trafficOptions: traffic });
     }
   } catch (e) {
     liveStats.message = String(e);
@@ -1386,6 +1387,11 @@ function extractServerHosts(cfg) {
     for (const m of cfg.matchAll(/addr:\s*([^\s\n]+)/g)) out.add(m[1].split(":")[0].replace(/['"]/g, ""));
   }
   return [...out];
+}
+function decodeShareLink(link) {
+  const b64 = link.slice("veil://".length).replace(/-/g, "+").replace(/_/g, "/");
+  const padded = b64 + "==".slice((b64.length % 4) ? -(4 - (b64.length % 4)) : 0);
+  return JSON.parse(atob(padded));
 }
 
 // ─── formatters ────────────────────────────────────────────────
