@@ -63,7 +63,9 @@ typedef enum {
     VEIL_EVENT_TRAFFIC          = 4,
     VEIL_EVENT_TRANSPORT_SWITCH = 5,
     /* The session ended on its own (not through veil_stop) and will
-     * not reconnect; "message" and veil_last_error say why. */
+     * not reconnect; "message" and veil_last_error say why. A mobile
+     * session (veil_mobile_start_with_tun, veil_ne_start) also ends
+     * this way when it gets no handshake within 45 s. */
     VEIL_EVENT_STOPPED          = 6
 } VeilEventType;
 

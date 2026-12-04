@@ -65,7 +65,9 @@ core thread, and the bridge forwards them to JS as `veil-event`. A
 session that fails to start, ends on its own (`VEIL_EVENT_STOPPED`) or
 is revoked by another VPN app takes the whole VPN down (TUN closed,
 service stopped) and sends JS a STOPPED event with the reason, so
-traffic never bypasses the node behind a VPN that looks up. The
+traffic never bypasses the node behind a VPN that looks up. Core ends
+a session that gets no handshake in 45 s (`handshakeTimeout` in
+`core/pkg/cgo/veil.go`) with its last retry error, as on iOS. The
 service sets the session log to `files/veil.log` at every start and
 writes its lifecycle steps there; Settings → Export log shares it
 through a `FileProvider`.

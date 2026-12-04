@@ -91,11 +91,13 @@ tunnel per process so this is not a usability limitation.
 ## Tunnel status
 
 The extension completes `startTunnel` only on core's handshake
-(`VEIL_EVENT_CONNECTED`), so iOS shows the VPN as connected only then;
-a start with no handshake in 45 s fails with core's last error. A
-session that ends on its own (`VEIL_EVENT_STOPPED`) cancels the tunnel
-with `cancelTunnelWithError`, so it never stays up while dropping
-traffic. The extension writes that text to `veil.stop-reason` in the
+(`VEIL_EVENT_CONNECTED`), so iOS shows the VPN as connected only then.
+A session that ends on its own (`VEIL_EVENT_STOPPED`) fails a start
+still waiting for it, or cancels the tunnel with
+`cancelTunnelWithError`, so it never stays up while dropping traffic.
+Core ends a mobile session that gets no handshake in 45 s
+(`handshakeTimeout` in `core/pkg/cgo/veil.go`) with its last retry
+error. The extension writes that text to `veil.stop-reason` in the
 App Group container (cleared at each start), and the bridge's
 `lastDisconnectError` prefers it over `fetchLastDisconnectError`.
 

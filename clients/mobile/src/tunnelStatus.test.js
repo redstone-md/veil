@@ -121,8 +121,8 @@ test("iOS: a session that ends on its own fails with core's text, relayed and th
   assert.equal(tunnelDetail(failed), reason);
 });
 
-test("iOS: a start with no handshake in time fails with the extension's text", () => {
-  const reason = "No handshake with the server in 45 s: transport dial: i/o timeout";
+test("a start with no handshake in time fails with core's text", () => {
+  const reason = "no handshake with the server in 45s: transport dial: i/o timeout";
   const failed = run(
     { kind: "start" },
     event({ type: EVENT_TYPES.ERROR, message: "transport dial: i/o timeout" }),

@@ -69,6 +69,9 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - Desktop: a rejected link or a failed start shows libveil's reason
   instead of a bare "create: invalid config"; veil-rs errors carry
   that text.
+- Android: a connect that gets no handshake with the server in 45 s
+  gives up and shows core's last retry error, as iOS does, instead of
+  retrying forever. libveil now ends such a mobile session itself.
 
 ## [0.2.1] – 2026-12-04
 
