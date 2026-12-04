@@ -9,9 +9,9 @@
  * pkg/cgo/ in this repository.
  *
  * Memory ownership rules:
- *   - Strings returned by veil_get_metrics() and veil_version_string()
- *     are heap-allocated by Veil; the caller MUST free them via
- *     veil_free_string.
+ *   - Strings returned by veil_get_metrics(), veil_version_string(),
+ *     veil_log_snapshot() and veil_last_error() are heap-allocated by
+ *     Veil; the caller MUST free them via veil_free_string.
  *   - Configuration strings handed to veil_create() are copied
  *     internally; the caller may free them immediately after the
  *     call returns.
@@ -81,8 +81,9 @@ typedef void (*VeilEventCallback)(
  * Lifecycle.
  *
  * veil_create — parse the supplied configuration (JSON or YAML
- *               text; auto-detected by leading character) and return
- *               a non-zero handle on success, 0 on failure.
+ *               text, or a veil:// share link; auto-detected by
+ *               leading characters) and return a non-zero handle on
+ *               success, 0 on failure. veil_last_error says why.
  *
  * veil_add_direct_rules — add the user's own direct-routing rules to
  *               a handle before veil_start. rules_json is
@@ -132,6 +133,19 @@ void       veil_destroy(VeilHandle handle);
  */
 char*       veil_get_metrics(VeilHandle handle);
 char*       veil_version_string(void);
+
+/*
+ * Diagnostics. One session log per process, kept on the device. It
+ * never holds private keys, veil:// links or the destinations of user
+ * traffic. The file keeps earlier runs; at 1 MiB it moves to
+ * "<path>.1" (replacing that file) when veil_set_log_path opens it.
+ */
+/* Also append the log to the file at path (created if missing); NULL or "" stops the file. Returns VEIL_OK or VEIL_ERR_INTERNAL. */
+int         veil_set_log_path(const char* path);
+/* The in-memory log (newest 256 KiB), oldest line first. Free with veil_free_string. */
+char*       veil_log_snapshot(void);
+/* Why the last failing create, direct-rules, start or log-path call failed; "" if none since the last veil_create. Free with veil_free_string. */
+char*       veil_last_error(void);
 
 /*
  * Memory.

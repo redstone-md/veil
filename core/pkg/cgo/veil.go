@@ -15,8 +15,9 @@
 // ABI does not drift with cgo's auto-generated declarations).
 //
 // Memory rules:
-//   - Strings returned by veil_get_metrics / veil_version_string MUST
-//     be released by the caller via veil_free_string.
+//   - Strings returned by veil_get_metrics, veil_version_string,
+//     veil_log_snapshot and veil_last_error MUST be released by the
+//     caller via veil_free_string.
 //   - The opaque VeilHandle is an integer; it is safe to copy.
 //   - Event-callback pointers must remain valid for the lifetime of
 //     the started handle.
@@ -62,8 +63,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
-	"os"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -171,20 +172,58 @@ func loadConfig(payload string) (*config.ClientConfig, error) {
 	return &c, c.Validate()
 }
 
-// veil_create — parse the supplied config (JSON or YAML) and return
-// an opaque handle. Returns 0 on failure.
+// veil_create — parse the supplied config (JSON, YAML or veil://
+// link) and return an opaque handle. Returns 0 on failure;
+// veil_last_error then says why.
 //
 //export veil_create
 func veil_create(cfgPtr *C.char) C.uint64_t {
-	cfg, err := loadConfig(C.GoString(cfgPtr))
+	h, _ := create(C.GoString(cfgPtr))
+	return C.uint64_t(h)
+}
+
+// create backs veil_create. It clears the last error, records a
+// rejection as the new one, and has the journal redact the inline
+// private key of an accepted config.
+func create(payload string) (uint64, error) {
+	setLastError("")
+	cfg, err := loadConfig(payload)
 	if err != nil {
-		return 0
+		err = fmt.Errorf("invalid config: %w", err)
+		fail(C.VEIL_ERR_INVALID_CONFIG, "create", err)
+		return 0, err
 	}
-	inst := &instance{
-		cfg:    cfg,
-		logger: slog.New(slog.NewTextHandler(os.Stderr, nil)),
+	journal.Redact(cfg.StaticKeyInlineB64)
+	logger.Info("libveil: config loaded", "version", buildinfo.Version, "servers", len(cfg.Servers))
+	return newHandle(&instance{cfg: cfg, logger: logger}), nil
+}
+
+// veil_set_log_path — also append the journal to the file at path,
+// keeping earlier runs; empty or NULL stops the file sink.
+//
+//export veil_set_log_path
+func veil_set_log_path(path *C.char) C.int {
+	if err := journal.SetPath(C.GoString(path)); err != nil {
+		return fail(C.VEIL_ERR_INTERNAL, "log path", err)
 	}
-	return C.uint64_t(newHandle(inst))
+	return C.VEIL_OK
+}
+
+// veil_log_snapshot — the in-memory journal, oldest line first.
+// Caller MUST free with veil_free_string.
+//
+//export veil_log_snapshot
+func veil_log_snapshot() *C.char {
+	return C.CString(journal.Snapshot())
+}
+
+// veil_last_error — why the last failing create, direct-rules, start or
+// log-path call failed; "" if none since the last veil_create. Caller
+// MUST free with veil_free_string.
+//
+//export veil_last_error
+func veil_last_error() *C.char {
+	return C.CString(lastError())
 }
 
 // veil_add_direct_rules — add the user's own direct-routing rules to a
@@ -196,15 +235,15 @@ func veil_create(cfgPtr *C.char) C.uint64_t {
 func veil_add_direct_rules(handle C.uint64_t, rulesJSON *C.char) C.int {
 	inst := lookup(uint64(handle))
 	if inst == nil {
-		return C.VEIL_ERR_BAD_HANDLE
+		return fail(C.VEIL_ERR_BAD_HANDLE, "direct rules", errBadHandle)
 	}
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	if inst.running.Load() {
-		return C.VEIL_ERR_ALREADY_RUNNING
+		return fail(C.VEIL_ERR_ALREADY_RUNNING, "direct rules", errRunning)
 	}
 	if err := addDirectRules(inst.cfg, C.GoString(rulesJSON)); err != nil {
-		return C.VEIL_ERR_INVALID_CONFIG
+		return fail(C.VEIL_ERR_INVALID_CONFIG, "direct rules", err)
 	}
 	return C.VEIL_OK
 }
@@ -217,12 +256,12 @@ func veil_add_direct_rules(handle C.uint64_t, rulesJSON *C.char) C.int {
 func veil_start(handle C.uint64_t, cb C.VeilEventCallback, user unsafe.Pointer) C.int {
 	inst := lookup(uint64(handle))
 	if inst == nil {
-		return C.VEIL_ERR_BAD_HANDLE
+		return fail(C.VEIL_ERR_BAD_HANDLE, "start", errBadHandle)
 	}
 	inst.mu.Lock()
 	if inst.running.Load() {
 		inst.mu.Unlock()
-		return C.VEIL_ERR_ALREADY_RUNNING
+		return fail(C.VEIL_ERR_ALREADY_RUNNING, "start", errRunning)
 	}
 	inst.cb = cb
 	inst.user = user
@@ -236,7 +275,9 @@ func veil_start(handle C.uint64_t, cb C.VeilEventCallback, user unsafe.Pointer) 
 
 	go func() {
 		defer inst.running.Store(false)
-		_ = inst.cli.Run(ctx)
+		if err := inst.cli.Run(ctx); err != nil {
+			inst.logger.Error("libveil: session ended", "err", err)
+		}
 	}()
 	return C.VEIL_OK
 }

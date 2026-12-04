@@ -52,12 +52,13 @@ place. The Kotlin `nativeStart` calls into
 forwards to `veil_create` + `veil_mobile_start_with_tun` — taking
 ownership of the TUN fd handed in by `VpnService.Builder.establish()`.
 
-The TUN forwarder runs through
-[`xjasonlyu/tun2socks/v2/engine`](https://github.com/xjasonlyu/tun2socks)
-inside `core/internal/mobile/tun_pipe.go`. The engine takes the TUN
-fd `VpnService.Builder.establish()` returns and opens each TCP / UDP
-flow on the live session. UDP timeout, MTU and the engine log level
-are at their sensible defaults; see `tun_pipe.go` for the knobs.
+The TUN forwarder is a [`xjasonlyu/tun2socks`](https://github.com/xjasonlyu/tun2socks)
+netstack built in `core/internal/mobile/tun_pipe.go` on the TUN fd
+`VpnService.Builder.establish()` returns; it opens each TCP / UDP flow
+on the live session. A start failure comes back as an error (the
+reason through `nativeLastError`), never as an exit of the app.
+tun2socks warnings go to the core's session log with flow addresses
+masked; `nativeSetLogPath` and `nativeLogSnapshot` reach that log.
 
 ## Russian sites bypass the VPN
 
