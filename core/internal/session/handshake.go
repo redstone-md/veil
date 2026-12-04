@@ -58,21 +58,10 @@ func HandshakeAsInitiator(conn transport.Conn, local crypto.Keypair, remoteStati
 
 // HandshakeAsResponder performs the Noise XK responder role over
 // conn and returns the established CipherStates plus the learned
-// peer static key.
-func HandshakeAsResponder(conn transport.Conn, local crypto.Keypair) (*Established, error) {
-	return HandshakeAsResponderWith(conn, local, ResponderOptions{})
-}
-
-// ResponderOptions is what a responder advertises beyond its ciphers.
-type ResponderOptions struct {
-	// Deny is the policy sent to the initiator in msg2. It must pass
-	// DenyPolicy.Check.
-	Deny DenyPolicy
-}
-
-// HandshakeAsResponderWith is HandshakeAsResponder advertising opts.
-func HandshakeAsResponderWith(conn transport.Conn, local crypto.Keypair, opts ResponderOptions) (*Established, error) {
-	if err := opts.Deny.Check(); err != nil {
+// peer static key. deny is the policy advertised to the initiator in
+// msg2 (the zero value advertises none); it must pass DenyPolicy.Check.
+func HandshakeAsResponder(conn transport.Conn, local crypto.Keypair, deny DenyPolicy) (*Established, error) {
+	if err := deny.Check(); err != nil {
 		return nil, err
 	}
 	hs, err := crypto.NewHandshake(crypto.HandshakeConfig{
@@ -82,7 +71,7 @@ func HandshakeAsResponderWith(conn transport.Conn, local crypto.Keypair, opts Re
 	if err != nil {
 		return nil, err
 	}
-	return runResponder(conn, hs, opts)
+	return runResponder(conn, hs, deny)
 }
 
 func runInitiator(conn transport.Conn, hs *noise.HandshakeState, remoteStatic []byte) (*Established, error) {
@@ -143,7 +132,7 @@ func runInitiator(conn transport.Conn, hs *noise.HandshakeState, remoteStatic []
 	}, nil
 }
 
-func runResponder(conn transport.Conn, hs *noise.HandshakeState, opts ResponderOptions) (*Established, error) {
+func runResponder(conn transport.Conn, hs *noise.HandshakeState, deny DenyPolicy) (*Established, error) {
 	// -> e
 	in, err := readFramed(conn)
 	if err != nil {
@@ -160,7 +149,7 @@ func runResponder(conn transport.Conn, hs *noise.HandshakeState, opts ResponderO
 	if crypto.HasAESGCMHardware() {
 		offer |= capAESGCM
 	}
-	msg, _, _, err := hs.WriteMessage(nil, withPadding(encodeOffer(offer, opts.Deny), padMsg2Min, padMsg2Max))
+	msg, _, _, err := hs.WriteMessage(nil, withPadding(encodeOffer(offer, deny), padMsg2Min, padMsg2Max))
 	if err != nil {
 		return nil, fmt.Errorf("xk msg2 write: %w", err)
 	}

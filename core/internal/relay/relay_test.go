@@ -45,7 +45,7 @@ func pair(t *testing.T) (*session.Session, *session.Session) {
 	}
 	cc, sc := make(chan r, 1), make(chan r, 1)
 	go func() { e, err := session.HandshakeAsInitiator(tc{a}, *cliKP, srvKP.Public); cc <- r{e, err} }()
-	go func() { e, err := session.HandshakeAsResponder(tc{b}, *srvKP); sc <- r{e, err} }()
+	go func() { e, err := session.HandshakeAsResponder(tc{b}, *srvKP, session.DenyPolicy{}); sc <- r{e, err} }()
 	c, s := <-cc, <-sc
 	if c.err != nil || s.err != nil {
 		t.Fatal(c.err, s.err)

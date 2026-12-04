@@ -49,7 +49,10 @@ func serve(t *testing.T, opts Options, hosts map[string][]netip.Addr) *session.S
 		e, err := session.HandshakeAsInitiator(testConn{a}, *cliKP, srvKP.Public)
 		cc <- result{e, err}
 	}()
-	go func() { e, err := session.HandshakeAsResponder(testConn{b}, *srvKP); sc <- result{e, err} }()
+	go func() {
+		e, err := session.HandshakeAsResponder(testConn{b}, *srvKP, session.DenyPolicy{})
+		sc <- result{e, err}
+	}()
 	c, s := <-cc, <-sc
 	if c.err != nil || s.err != nil {
 		t.Fatal(c.err, s.err)

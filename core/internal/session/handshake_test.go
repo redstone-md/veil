@@ -62,7 +62,7 @@ func TestNoiseXKHandshakeOverPipe(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		est, err := session.HandshakeAsResponder(pipeConn{serverSide}, *serverKP)
+		est, err := session.HandshakeAsResponder(pipeConn{serverSide}, *serverKP, session.DenyPolicy{})
 		serverCh <- result{est, err}
 	}()
 
@@ -152,7 +152,7 @@ func TestNoiseXKWrongServerKey(t *testing.T) {
 		clientErr <- err
 	}()
 	go func() {
-		_, err := session.HandshakeAsResponder(pipeConn{serverSide}, *serverKP)
+		_, err := session.HandshakeAsResponder(pipeConn{serverSide}, *serverKP, session.DenyPolicy{})
 		if err == nil {
 			t.Errorf("responder accepted handshake with mismatched initiator es")
 		}

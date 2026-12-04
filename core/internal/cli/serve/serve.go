@@ -318,7 +318,7 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 	// Bound the handshake so a client that connects and stalls can't
 	// pin a goroutine (slowloris). Closing the conn unblocks the read.
 	hsTimer := time.AfterFunc(handshakeTimeout, func() { _ = conn.Close() })
-	established, err := session.HandshakeAsResponderWith(conn, staticKP, session.ResponderOptions{Deny: s.denyPolicy})
+	established, err := session.HandshakeAsResponder(conn, staticKP, s.denyPolicy)
 	hsTimer.Stop()
 	if err != nil {
 		logger.Warn("handshake failed", "err", err)

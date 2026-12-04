@@ -40,7 +40,7 @@ func TestDenyPolicyReachesInitiator(t *testing.T) {
 	oldCli := func(c *tconn) (*Established, error) { return legacyInitiator(c, *cliKP, srvKP.Public) }
 	withPolicy := func(p DenyPolicy) hsFn {
 		return func(c *tconn) (*Established, error) {
-			return HandshakeAsResponderWith(c, *srvKP, ResponderOptions{Deny: p})
+			return HandshakeAsResponder(c, *srvKP, p)
 		}
 	}
 	oldSrv := func(c *tconn) (*Established, error) { return legacyResponder(c, *srvKP) }

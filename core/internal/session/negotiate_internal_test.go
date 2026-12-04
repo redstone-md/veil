@@ -123,7 +123,7 @@ func TestCipherNegotiation(t *testing.T) {
 	srvKP, _ := crypto.GenerateKeypair()
 	cliKP, _ := crypto.GenerateKeypair()
 	newCli := func(c *tconn) (*Established, error) { return HandshakeAsInitiator(c, *cliKP, srvKP.Public) }
-	newSrv := func(c *tconn) (*Established, error) { return HandshakeAsResponder(c, *srvKP) }
+	newSrv := func(c *tconn) (*Established, error) { return HandshakeAsResponder(c, *srvKP, DenyPolicy{}) }
 	oldCli := func(c *tconn) (*Established, error) { return legacyInitiator(c, *cliKP, srvKP.Public) }
 	oldSrv := func(c *tconn) (*Established, error) { return legacyResponder(c, *srvKP) }
 
