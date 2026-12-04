@@ -10,6 +10,7 @@ package mobile
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/bits"
 	"net"
 	"strings"
@@ -60,7 +61,7 @@ func (d *PhysicalDialer) bind(network, _ string, rc syscall.RawConn) error {
 	}
 	index, err := defaultRouteInterface(family, d.tunnelLUID.Load())
 	if err != nil {
-		return err
+		return fmt.Errorf("mobile: bind %s socket: %w", network, err)
 	}
 	value := int(index)
 	if family == windows.AF_INET {
@@ -73,9 +74,12 @@ func (d *PhysicalDialer) bind(network, _ string, rc syscall.RawConn) error {
 	if err := rc.Control(func(fd uintptr) {
 		serr = windows.SetsockoptInt(windows.Handle(fd), level, opt, value)
 	}); err != nil {
-		return err
+		return fmt.Errorf("mobile: bind %s socket: %w", network, err)
 	}
-	return serr
+	if serr != nil {
+		return fmt.Errorf("mobile: bind %s socket to interface %d: %w", network, index, serr)
+	}
+	return nil
 }
 
 // defaultRouteInterface returns the index of the connected interface
@@ -85,7 +89,7 @@ func (d *PhysicalDialer) bind(network, _ string, rc syscall.RawConn) error {
 func defaultRouteInterface(family uint16, skip uint64) (uint32, error) {
 	var table *windows.MibIpForwardTable2
 	if err := windows.GetIpForwardTable2(family, &table); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("mobile: read the route table: %w", err)
 	}
 	defer windows.FreeMibTable(unsafe.Pointer(table))
 	var best, bestMetric uint32

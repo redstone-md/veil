@@ -9,6 +9,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 
 	"github.com/redstone-md/veil/core/internal/config"
@@ -27,14 +28,14 @@ type directRulesJSON struct {
 func addDirectRules(cfg *config.ClientConfig, payload string) error {
 	var in directRulesJSON
 	if err := json.Unmarshal([]byte(payload), &in); err != nil {
-		return err
+		return fmt.Errorf("direct rules payload: %w", err)
 	}
 	merged := config.DirectRules{
 		DirectDomains: union(cfg.Routing.DirectDomains, in.DirectDomains),
 		DirectCIDRs:   union(cfg.Routing.DirectCIDRs, in.DirectCIDRs),
 	}
 	if _, err := merged.Rules(); err != nil {
-		return err
+		return fmt.Errorf("direct rules: %w", err)
 	}
 	cfg.Routing = merged
 	return nil
