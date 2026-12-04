@@ -8,12 +8,9 @@
 // onto a serial DispatchQueue before invoking the user's closure so
 // the Swift side never sees re-entrancy.
 //
-// Packet flow: NEPacketTunnelProvider.packetFlow.readPackets gives
-// us inbound IP packets in a Swift-array shape; we forward each one
-// through veil_ne_ingest_packet. libveil produces outbound packets
-// asynchronously and hands them back through an emit callback this
-// file installs at start time; the callback shovels them into
-// packetFlow.writePackets.
+// Packets never pass through Swift: libveil reads and writes the
+// tunnel's utun socket itself (veil_mobile_start_with_tun), as
+// WireGuard for iOS does.
 
 import Foundation
 import NetworkExtension
@@ -22,15 +19,13 @@ final class VeilSession {
 
     /// Receives the VeilEventType and its JSON payload.
     typealias EventHandler = (Int32, String) -> Void
-    typealias PacketEmitter = (Data, NSNumber) -> Void
 
     private var handle: VeilHandle = 0
     private let queue = DispatchQueue(label: "org.veil.event-queue")
     private var onEvent: EventHandler?
-    private var onEmit: PacketEmitter?
-    // Retained box for the C user_data so the trampolines can find
-    // their way back to this Swift instance without us having to
-    // keep a global registry.
+    // Retained box for the C user_data so the trampoline can find its
+    // way back to this Swift instance without us having to keep a
+    // global registry.
     private var userDataBox: VeilUserData?
 
     /// The user's own direct-routing rules, in the veil_add_direct_rules
@@ -51,16 +46,18 @@ final class VeilSession {
         }
     }
 
+    /// Starts a session carrying the traffic of the tunnel's utun
+    /// socket tunFD, which stays the system's: libveil works on a
+    /// duplicate.
     static func start(
         configText: String,
         directRules: DirectRules?,
         trafficOptions: String,
-        onEvent: @escaping EventHandler,
-        onEmit: @escaping PacketEmitter
+        tunFD: Int32,
+        onEvent: @escaping EventHandler
     ) throws -> VeilSession {
         let s = VeilSession()
         s.onEvent = onEvent
-        s.onEmit = onEmit
 
         let h: VeilHandle = configText.withCString { cstr in
             return veil_create(cstr)
@@ -93,7 +90,7 @@ final class VeilSession {
         s.userDataBox = box
         let userPtr = Unmanaged.passUnretained(box).toOpaque()
 
-        let rc = veil_ne_start(h, veil_event_trampoline, veil_emit_trampoline, userPtr)
+        let rc = veil_mobile_start_with_tun(h, tunFD, veil_event_trampoline, userPtr)
         if rc != 0 {
             let reason = lastError()
             veil_destroy(h)
@@ -149,41 +146,14 @@ final class VeilSession {
         }
     }
 
-    /// Pump one batch of packets read off NEPacketTunnelFlow into
-    /// libveil. Each Data is one IP packet; the matching protocol
-    /// in `protocols` carries AF_INET (2 on Apple platforms) or
-    /// AF_INET6 (30) — we collapse those into the family value
-    /// libveil expects (4 for IPv4, 6 for IPv6).
-    func writePackets(_ packets: [Data], protocols: [NSNumber]) {
-        guard handle != 0 else { return }
-        for (idx, packet) in packets.enumerated() {
-            let proto = idx < protocols.count ? protocols[idx].int32Value : Int32(2)
-            let family: Int32 = (proto == 30) ? 6 : 4
-            packet.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
-                guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self),
-                      raw.count > 0 else { return }
-                _ = veil_ne_ingest_packet(handle, base, Int32(raw.count), family)
-            }
-        }
-    }
-
     deinit { stop() }
 
-    // The C callbacks hop back into Swift through these methods.
+    // The C event callback hops back into Swift through this method.
     fileprivate func deliverEvent(kind: Int32, jsonCString: UnsafePointer<CChar>?) {
         guard let jsonCString = jsonCString else { return }
         let json = String(cString: jsonCString)
         let handler = onEvent
         queue.async { handler?(kind, json) }
-    }
-
-    fileprivate func deliverPacket(data: UnsafePointer<UInt8>?, len: Int32, family: Int32) {
-        guard let data = data, len > 0 else { return }
-        let buffer = UnsafeBufferPointer(start: data, count: Int(len))
-        let copy = Data(buffer: buffer)
-        let proto = NSNumber(value: family == 6 ? Int32(30) : Int32(2))
-        let emit = onEmit
-        queue.async { emit?(copy, proto) }
     }
 }
 
@@ -203,20 +173,9 @@ private func veil_event_trampoline(
     box.owner?.deliverEvent(kind: kind, jsonCString: json)
 }
 
-@_cdecl("veil_emit_trampoline")
-private func veil_emit_trampoline(
-    _ data: UnsafePointer<UInt8>?,
-    _ len: Int32,
-    _ family: Int32,
-    _ user: UnsafeMutableRawPointer?
-) {
-    guard let user = user else { return }
-    let box = Unmanaged<VeilUserData>.fromOpaque(user).takeUnretainedValue()
-    box.owner?.deliverPacket(data: data, len: len, family: family)
-}
-
 enum VeilError: LocalizedError {
     case missingConfig
+    case noTunnelSocket
     case createFailed(String)
     case directRulesRejected(Int32, String)
     case trafficOptionsRejected(Int32, String)
@@ -225,6 +184,7 @@ enum VeilError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingConfig:        return "missing veil_config in providerConfiguration"
+        case .noTunnelSocket:       return "the packet tunnel's utun socket was not found"
         case .createFailed(let reason): return reason.isEmpty ? "configuration rejected" : reason
         case .directRulesRejected(let rc, let reason): return "direct rules rejected (\(rc)): \(reason)"
         case .trafficOptionsRejected(let rc, let reason): return "traffic options rejected (\(rc)): \(reason)"

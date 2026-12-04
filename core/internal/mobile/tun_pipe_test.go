@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -21,6 +22,7 @@ import (
 
 	t2slog "github.com/xjasonlyu/tun2socks/v2/log"
 	M "github.com/xjasonlyu/tun2socks/v2/metadata"
+	wgtun "golang.zx2c4.com/wireguard/tun"
 	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
@@ -80,23 +82,23 @@ func startOfflineClient(t *testing.T, rules config.DirectRules, dials chan<- dir
 	return cli
 }
 
-// appStack is the device side of a CallbackPipe: a netstack standing
-// in for the apps whose packets iOS hands the packet tunnel provider.
+// appStack is the device side of a pipe: a netstack standing in for
+// the apps whose packets the OS hands the TUN.
 type appStack struct {
 	stk *stack.Stack
 	ep  *channel.Endpoint
 }
 
-// newAppStack wires a netstack at 10.42.0.2 to the pipe's ingest side
-// and returns it with the emit callback the pipe answers it through.
-func newAppStack(t *testing.T) (*appStack, func([]byte, int)) {
+// newAppStack builds a netstack at 10.42.0.2 whose packets go nowhere
+// until feed sends them on.
+func newAppStack(t *testing.T) *appStack {
 	t.Helper()
 	a := &appStack{
 		stk: stack.New(stack.Options{
 			NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol},
 			TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol},
 		}),
-		ep: channel.New(512, 1500, ""),
+		ep: channel.New(512, MTU, ""),
 	}
 	if err := a.stk.CreateNIC(1, a.ep); err != nil {
 		t.Fatal(err)
@@ -110,23 +112,25 @@ func newAppStack(t *testing.T) (*appStack, func([]byte, int)) {
 	}
 	a.stk.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: 1}})
 	t.Cleanup(func() { a.ep.Close(); a.stk.Close() })
-
-	return a, func(packet []byte, _ int) {
-		pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(packet)})
-		a.ep.InjectInbound(ipv4.ProtocolNumber, pkt)
-		pkt.DecRef()
-	}
+	return a
 }
 
-// feed pumps the packets the apps send into the pipe until ctx ends.
-func (a *appStack) feed(ctx context.Context, pipe *CallbackPipe) {
+// deliver hands the apps one packet the pipe sent them.
+func (a *appStack) deliver(packet []byte) {
+	pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(packet)})
+	a.ep.InjectInbound(ipv4.ProtocolNumber, pkt)
+	pkt.DecRef()
+}
+
+// feed passes each packet the apps send to sink until ctx ends.
+func (a *appStack) feed(ctx context.Context, sink func([]byte)) {
 	for {
 		pkt := a.ep.ReadContext(ctx)
 		if pkt == nil {
 			return
 		}
 		buf := pkt.ToBuffer()
-		pipe.Ingest(buf.Flatten(), 4)
+		sink(buf.Flatten())
 		buf.Release()
 		pkt.DecRef()
 	}
@@ -149,23 +153,112 @@ func (a *appStack) dial(t *testing.T, dst netip.AddrPort) net.Conn {
 	return c
 }
 
-// TestCallbackPipeRoutesFlowsByTheClientRules: on the iOS pipe a flow
-// into a direct network reaches the client's direct dialer with the
-// app's bytes intact, while any other flow takes the tunnel and never
-// touches it.
-func TestCallbackPipeRoutesFlowsByTheClientRules(t *testing.T) {
-	dials := make(chan directDial, 4)
-	cli := startOfflineClient(t, config.DirectRules{DirectCIDRs: []string{"192.0.2.0/24"}}, dials)
-	apps, emit := newAppStack(t)
-	pipe, err := AttachCallback(emit, cli, nil)
+// fakeUTUN is a wireguard-go TUN device framed like darwin's utun: it
+// reads and writes each packet offset bytes into its buffer and needs
+// the 4 bytes before it for the address family. Read parks until a
+// packet comes or Close.
+type fakeUTUN struct {
+	in, out chan []byte
+	closed  chan struct{}
+	closes  atomic.Int32
+}
+
+func newFakeUTUN() *fakeUTUN {
+	return &fakeUTUN{in: make(chan []byte, 64), out: make(chan []byte, 64), closed: make(chan struct{})}
+}
+
+func (f *fakeUTUN) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	if offset < utunHeader {
+		return 0, io.ErrShortBuffer
+	}
+	select {
+	case p := <-f.in:
+		copy(bufs[0][offset-utunHeader:], []byte{0, 0, 0, 2}) // AF_INET
+		sizes[0] = copy(bufs[0][offset:], p)
+		return 1, nil
+	case <-f.closed:
+		return 0, os.ErrClosed
+	}
+}
+
+func (f *fakeUTUN) Write(bufs [][]byte, offset int) (int, error) {
+	if offset < utunHeader {
+		return 0, io.ErrShortBuffer
+	}
+	for i, buf := range bufs {
+		select {
+		case f.out <- bytes.Clone(buf[offset:]):
+		case <-f.closed:
+			return i, os.ErrClosed
+		}
+	}
+	return len(bufs), nil
+}
+
+func (f *fakeUTUN) Close() error {
+	if f.closes.Add(1) == 1 {
+		close(f.closed)
+	}
+	return nil
+}
+
+func (f *fakeUTUN) File() *os.File             { return nil }
+func (f *fakeUTUN) MTU() (int, error)          { return MTU, nil }
+func (f *fakeUTUN) Name() (string, error)      { return "utun9", nil }
+func (f *fakeUTUN) Events() <-chan wgtun.Event { return nil }
+func (f *fakeUTUN) BatchSize() int             { return 1 }
+
+// attachUTUN runs a pipe on utun, as AttachFD runs one on iOS's utun
+// socket, and wires utun to apps.
+func attachUTUN(t *testing.T, cli *client.Client, utun *fakeUTUN, apps *appStack, logger *slog.Logger) *FDPipe {
+	t.Helper()
+	dev, err := newWGDevice(utun, utunHeader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipe, err := attachDevice(dev, cli, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pipe.Close)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go apps.feed(ctx, pipe)
+	go apps.feed(ctx, func(p []byte) {
+		select {
+		case utun.in <- bytes.Clone(p):
+		case <-ctx.Done():
+		}
+	})
+	go func() {
+		for {
+			select {
+			case p := <-utun.out:
+				apps.deliver(p)
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return pipe
+}
 
+// TestUTUNPipeRoutesFlowsByTheClientRules: on the iOS pipe a flow into
+// a direct network reaches the client's direct dialer with the app's
+// bytes intact, while any other flow takes the tunnel and never
+// touches it.
+func TestUTUNPipeRoutesFlowsByTheClientRules(t *testing.T) {
+	dials := make(chan directDial, 4)
+	cli := startOfflineClient(t, config.DirectRules{DirectCIDRs: []string{"192.0.2.0/24"}}, dials)
+	apps := newAppStack(t)
+	attachUTUN(t, cli, newFakeUTUN(), apps, nil)
+	assertRoutesByTheClientRules(t, apps, dials)
+}
+
+// assertRoutesByTheClientRules has apps open a flow into the direct
+// network 192.0.2.0/24, which must reach dials, and one outside it,
+// which must not.
+func assertRoutesByTheClientRules(t *testing.T, apps *appStack, dials <-chan directDial) {
+	t.Helper()
 	tunnelled := apps.dial(t, netip.MustParseAddrPort("198.51.100.7:443"))
 	if _, err := tunnelled.Write([]byte("to the exit")); err != nil {
 		t.Fatal(err)
@@ -209,6 +302,26 @@ func TestCallbackPipeRoutesFlowsByTheClientRules(t *testing.T) {
 	}
 }
 
+// TestUTUNPipeCloseWakesTheReader: Close returns while the device's
+// Read is parked, closing the device once, so veil_destroy cannot hang
+// on an idle tunnel.
+func TestUTUNPipeCloseWakesTheReader(t *testing.T) {
+	cli := startOfflineClient(t, config.DirectRules{}, make(chan directDial))
+	utun := newFakeUTUN()
+	pipe := attachUTUN(t, cli, utun, newAppStack(t), nil)
+
+	closed := make(chan struct{})
+	go func() { pipe.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close hung on a parked read")
+	}
+	if n := utun.closes.Load(); n != 1 {
+		t.Fatalf("device closed %d times, want 1", n)
+	}
+}
+
 // TestPipeDialerHonoursServerRequiredRules: the dialer every pipe
 // installs (Android's included) routes each flow, so with no local
 // rules a target the server requires direct still goes direct.
@@ -247,11 +360,10 @@ func TestAttachFDFailureReturnsAndFreesTheSlot(t *testing.T) {
 	if _, err := AttachFD(1<<20, cli, nil); err == nil {
 		t.Fatal("AttachFD accepted an fd that is not open")
 	}
-	pipe, err := AttachCallback(nil, cli, nil)
-	if err != nil {
-		t.Fatalf("the failed attach kept the pipe slot: %v", err)
+	if !pipeActive.CompareAndSwap(false, true) {
+		t.Fatal("the failed attach kept the pipe slot")
 	}
-	pipe.Close()
+	pipeActive.Store(false)
 }
 
 // TestEngineLogsHideTrafficDestinations: tun2socks names each flow's
@@ -294,7 +406,7 @@ func (d *countingDevice) Close() {
 // fdsan aborts the app for.
 func TestFDPipeClosesItsDeviceOnce(t *testing.T) {
 	cli := startOfflineClient(t, config.DirectRules{}, make(chan directDial))
-	dev := &countingDevice{Endpoint: channel.New(16, 1500, "")}
+	dev := &countingDevice{Endpoint: channel.New(16, MTU, "")}
 	pipe, err := attachDevice(dev, cli, nil)
 	if err != nil {
 		t.Fatal(err)

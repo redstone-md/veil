@@ -42,6 +42,19 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   sets the user's traffic shaping (mimicry profile) and cover traffic
   (decoy) on a handle, over the profile's own.
 
+### Changed
+
+- iOS: libveil reads and writes the packet tunnel's utun socket itself,
+  as WireGuard for iOS does, instead of taking every packet through a
+  Swift callback; `veil_mobile_start_with_tun` serves iOS as well as
+  Android. On both, the netstack's MTU is the tunnel's 1380 instead of
+  1500.
+
+### Removed
+
+- libveil: `veil_ne_start`, `veil_ne_ingest_packet` and
+  `VeilEmitPacketCallback`, the iOS packet-callback API.
+
 ### Fixed
 
 - Desktop and mobile: the Traffic shaping and Cover traffic settings

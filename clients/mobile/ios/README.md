@@ -57,15 +57,15 @@ Phase 4.6 — end-to-end functional. PacketTunnelProvider, VeilSession,
 the host-app VeilBridge module, and the full tun2socks pipe are all
 wired:
 
-  * Inbound (OS → libveil): `packetFlow.readPackets` →
-    `veil_ne_ingest_packet` → `CallbackPipe.Ingest` →
-    `channel.Endpoint.InjectInbound` → gVisor netstack →
-    `tunnel.T().HandleTCP/UDP` → SOCKS5 dial against the per-session
-    listener.
-
-  * Outbound (libveil → OS): SOCKS5 reply → tunnel processor →
-    netstack → `channel.Endpoint.ReadContext` →
-    `@_cdecl("veil_emit_trampoline")` → `packetFlow.writePackets`.
+  * Packets: once the network settings are applied, the extension
+    finds the tunnel's utun socket (the descriptor whose
+    `UTUN_OPT_IFNAME` names a utun interface, as WireGuard for iOS
+    reads it) and passes it to `veil_mobile_start_with_tun`. libveil
+    reads and writes a duplicate of it through wireguard-go's utun
+    device and the same gVisor netstack Android uses, which opens each
+    flow on the session. No packet passes through Swift or
+    `packetFlow`. Without a utun socket the start fails with that
+    reason.
 
   * Direct flows: the pipe routes every TCP / UDP flow through the
     client's router, like the Windows Wintun pipe. Flows the direct
@@ -80,13 +80,9 @@ wired:
     `veil_set_traffic_options` JSON under `traffic_options` (missing
     means both off).
 
-The CallbackPipe builds its own gVisor stack via
-`xjasonlyu/tun2socks/v2/core.CreateStack` with our channel.Endpoint
-as the LinkEndpoint, then plumbs `tunnel.T()` and the SOCKS5 dialer
-in for transport-layer forwarding. tun2socks's internal state is
-process-wide, so a `pipeActive` mutex prevents the iOS path and the
-Android FDPipe from coexisting; mobile clients only ever start one
-tunnel per process so this is not a usability limitation.
+The pipe (`core/internal/mobile/tun_pipe.go`) builds its gVisor stack
+via `xjasonlyu/tun2socks/v2/core.CreateStack`, MTU 1380 like the
+tunnel settings.
 
 ## Tunnel status
 

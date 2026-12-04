@@ -11,6 +11,10 @@
 // header `Veil-Bridging-Header.h` re-exports the C symbols so
 // Swift can call them directly.
 //
+// Packets do not go through packetFlow: once the network settings are
+// applied, the extension finds the tunnel's utun socket and libveil
+// reads and writes it directly, as WireGuard for iOS does.
+//
 // The tunnel reports "connected" to the system only once core
 // reports the server handshake. A session that ends on its own
 // (VEIL_EVENT_STOPPED) fails a start still waiting for it or cancels
@@ -96,6 +100,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         )
         settings.ipv4Settings?.includedRoutes = [NEIPv4Route.default()]
         settings.dnsSettings = NEDNSSettings(servers: ["1.1.1.1", "9.9.9.9"])
+        // libveil's netstack MTU (mobile.MTU in core/internal/mobile).
         settings.mtu = 1380
 
         setTunnelNetworkSettings(settings) { [weak self] error in
@@ -113,27 +118,46 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private func startSession(configText: String, ruDirect: Bool, trafficOptions: String) {
+        guard let tunFD = Self.utunFileDescriptor() else {
+            end(VeilError.noTunnelSocket.localizedDescription)
+            return
+        }
         do {
             session = try VeilSession.start(
                 configText: configText,
                 directRules: ruDirect ? .russia : nil,
                 trafficOptions: trafficOptions,
+                tunFD: tunFD,
                 onEvent: { [weak self] kind, json in
                     self?.queue.async { self?.handle(kind: kind, json: json) }
-                },
-                onEmit: { [weak self] data, proto in
-                    // libveil produced an outbound IP packet;
-                    // hand it to NEPacketTunnelFlow which will
-                    // surface it to the OS.
-                    self?.packetFlow.writePackets([data], withProtocols: [proto])
                 }
             )
         } catch {
             end(error.localizedDescription)
             return
         }
-        startReadingPackets()
         VeilSession.log("tunnel: core started, waiting for the handshake")
+    }
+
+    /// The file descriptor of this tunnel's utun socket: the open
+    /// descriptor whose UTUN_OPT_IFNAME, an option of the
+    /// com.apple.net.utun_control socket, names a utun interface.
+    /// WireGuard for iOS reads the name the same way. The iOS SDK lacks
+    /// both constants: SYSPROTO_CONTROL (<sys/kern_control.h>) and
+    /// UTUN_OPT_IFNAME (<net/if_utun.h>) are 2.
+    private static func utunFileDescriptor() -> Int32? {
+        var name = [CChar](repeating: 0, count: Int(IFNAMSIZ))
+        return name.withUnsafeMutableBufferPointer { buffer -> Int32? in
+            guard let base = buffer.baseAddress else { return nil }
+            for fd: Int32 in 0...1024 {
+                var length = socklen_t(buffer.count)
+                if getsockopt(fd, 2 /* SYSPROTO_CONTROL */, 2 /* UTUN_OPT_IFNAME */, base, &length) == 0,
+                   String(cString: base).hasPrefix("utun") {
+                    return fd
+                }
+            }
+            return nil
+        }
     }
 
     override func stopTunnel(
@@ -165,20 +189,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             default:        reply = nil
             }
             completionHandler?(reply.map { Data($0.utf8) })
-        }
-    }
-
-    private func startReadingPackets() {
-        // The packet flow is: read IP packets from packetFlow,
-        // hand them to libveil's TUN-side ingestion entry point
-        // (to be added in core/pkg/cgo/ne_ios.go), and write back
-        // any packets libveil produces. Phase 4.6 v0 lands the
-        // skeleton; the actual packetFlow ↔ libveil pump connects
-        // up alongside the iOS-specific cgo entry point.
-        packetFlow.readPackets { [weak self] packets, protocols in
-            guard let self = self else { return }
-            self.session?.writePackets(packets, protocols: protocols)
-            self.startReadingPackets()
         }
     }
 

@@ -188,7 +188,7 @@ class VeilVpnService : VpnService() {
             .addRoute("::", 0)
             .addDnsServer("1.1.1.1")
             .addDnsServer("9.9.9.9")
-            .setMtu(1380)
+            .setMtu(1380) // libveil's netstack MTU (mobile.MTU in core/internal/mobile)
             .setBlocking(false)
         // Exempt our own process so libveil can dial out without
         // looping the new TUN through itself.
