@@ -79,10 +79,11 @@ export async function exportLog() {
     VeilBridge.readLog(),
     VeilBridge.lastDisconnectError(),
   ]);
-  const url = await VeilBridge.saveLogExport(
-    composeLogExport({ previous, current, disconnectError, exportedAt: new Date() }),
-  );
-  await Share.share({ url });
+  const text = composeLogExport({ previous, current, disconnectError, exportedAt: new Date() });
+  // React Native's Share drops `url` on Android, so the bridge shares
+  // the file there itself.
+  if (Platform.OS === "android") return VeilBridge.shareLogExport(text);
+  await Share.share({ url: await VeilBridge.saveLogExport(text) });
 }
 
 /**
