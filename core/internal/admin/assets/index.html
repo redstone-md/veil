@@ -297,6 +297,11 @@
     font-family: var(--fontMono); font-size: 11px; color: var(--accent);
     line-height: 1.5;
   }
+  /* The PNG carries its own white quiet zone; pixelated keeps modules crisp. */
+  .link-qr {
+    display: block; width: 280px; max-width: 100%; margin: 12px auto 0;
+    border-radius: 8px; image-rendering: pixelated;
+  }
 
   /* ── Toast ──────────────────────────────────── */
   #toast {
@@ -1288,6 +1293,7 @@ function showIssuedLink(name, r) {
       : 'Server address unknown (start the admin daemon with --server-config and --public-host), so only the private key can be shown. Shown once.'),
     el('label', null, link ? 'veil:// link' : 'Client private key (base64)'),
     el('div', { class: 'link-out', id: 'il-out' }, link || r.privkey_b64 || ''),
+    r.link_qr_png && el('img', { class: 'link-qr', alt: 'QR code of the link', src: 'data:image/png;base64,' + r.link_qr_png }),
     el('div', { class: 'footer' },
       el('button', { class: 'btn', onclick: closeModal }, 'Close'),
       el('button', { class: 'btn primary', onclick: () => {

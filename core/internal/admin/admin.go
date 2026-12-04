@@ -10,6 +10,7 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	_ "embed"
@@ -17,12 +18,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/draw"
+	"image/png"
 	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/boombuler/barcode"
+	"github.com/boombuler/barcode/qr"
 
 	"github.com/redstone-md/veil/core/internal/buildinfo"
 	"github.com/redstone-md/veil/core/internal/config"
@@ -269,7 +276,7 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 			// surfaced to the operator inside the admin GUI / API
 			// response only — never logged or persisted.
 			view.PrivkeyB64 = base64.StdEncoding.EncodeToString(generatedPriv)
-			view.Link = s.userLink(view.PrivkeyB64)
+			view.shareLink = s.shareLink(view.PrivkeyB64)
 		}
 		writeJSON(w, http.StatusCreated, view)
 	default:
@@ -334,11 +341,11 @@ func (s *Server) handleUserOne(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{
-			"pubkey_b64":  body.PubkeyB64,
-			"privkey_b64": priv,
-			"link":        s.userLink(priv),
-		})
+		writeJSON(w, http.StatusOK, struct {
+			PubkeyB64  string `json:"pubkey_b64"`
+			PrivkeyB64 string `json:"privkey_b64"`
+			shareLink
+		}{body.PubkeyB64, priv, s.shareLink(priv)})
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -418,11 +425,8 @@ type userView struct {
 	Name       string `json:"name"`
 	PubkeyB64  string `json:"pubkey_b64"`
 	PrivkeyB64 string `json:"privkey_b64,omitempty"`
-	// Link is a ready veil:// link (sharelink format) carrying the
-	// generated private key; returned together with PrivkeyB64 when
-	// the server knows its public key and transports.
-	Link                  string `json:"link,omitempty"`
-	CreatedAt             int64  `json:"created_at"`
+	shareLink
+	CreatedAt            int64  `json:"created_at"`
 	ExpiresAt             *int64 `json:"expires_at,omitempty"`
 	QuotaBytesPerMonth    *int64 `json:"quota_bytes_per_month,omitempty"`
 	UsedBytesCurrentMonth int64  `json:"used_bytes_current_month"`
@@ -468,6 +472,52 @@ var _ = strconv.Itoa
 func validPubkey(b64 string) bool {
 	raw, err := base64.StdEncoding.DecodeString(b64)
 	return err == nil && len(raw) == 32
+}
+
+// shareLink is the one-shot payload issued with a server-generated
+// private key: a ready veil:// link (sharelink format) and the same
+// link as a QR code PNG (base64 in JSON) for a phone camera. Both are
+// empty when the server's public key or a reachable transport is unknown.
+type shareLink struct {
+	Link      string `json:"link,omitempty"`
+	LinkQRPNG []byte `json:"link_qr_png,omitempty"`
+}
+
+func (s *Server) shareLink(privB64 string) shareLink {
+	link := s.userLink(privB64)
+	if link == "" {
+		return shareLink{}
+	}
+	img, err := qrPNG(link)
+	if err != nil {
+		// The page still shows the link text; only the QR is missing.
+		s.logger.Warn("admin: render link QR", "err", err)
+	}
+	return shareLink{Link: link, LinkQRPNG: img}
+}
+
+// qrPNG renders text as a QR code PNG: black modules on white, with the
+// four-module quiet zone scanners need to find the code.
+func qrPNG(text string) ([]byte, error) {
+	code, err := qr.Encode(text, qr.M, qr.Auto)
+	if err != nil {
+		return nil, err
+	}
+	const quiet, px = 4, 4 // margin in modules, pixels per module
+	n := code.Bounds().Dx()
+	scaled, err := barcode.Scale(code, n*px, n*px)
+	if err != nil {
+		return nil, err
+	}
+	side := (n + 2*quiet) * px
+	img := image.NewGray(image.Rect(0, 0, side, side))
+	draw.Draw(img, img.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.Draw(img, scaled.Bounds().Add(image.Pt(quiet*px, quiet*px)), scaled, image.Point{}, draw.Src)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // userLink builds the veil:// link for a client private key, listing
