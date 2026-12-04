@@ -28,9 +28,11 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - Mobile: a server is added from a `veil://` link opened from another
   app, from the clipboard ("Paste from clipboard", which replaces the
   text field) or from the admin panel's QR code ("Scan QR code"). The
-  app shows the server's address and asks before adding it; a damaged
-  link, one without the user's private key or an old
-  `veil://reality?…` link is refused with the reason.
+  app lists every address the link dials, says when another app opened
+  it, and asks before adding it; a damaged link (including one that
+  names a field twice in different case), one without the user's
+  private key or an old `veil://reality?…` link is refused with the
+  reason.
 
 ### Fixed
 

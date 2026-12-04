@@ -6,14 +6,16 @@ import { useEffect } from "react";
 import { Alert, Linking } from "react-native";
 import * as Clipboard from "expo-clipboard";
 
-import { commitProfile, selectProfileId, useStore } from "./appStore";
+import { bootPersistedState, commitProfile, selectProfileId, useStore } from "./appStore";
 import { parseShareLink } from "./shareLink";
 
 /**
- * Checks the link in text and asks whether to add its server. A link
+ * Checks the link in text and asks whether to add its server, listing
+ * every address the link dials. fromOtherApp says so in the prompt,
+ * since the user did not bring that link in from inside Veil. A link
  * that is already a profile becomes the active one instead.
  */
-export function offerImport(text) {
+export function offerImport(text, { fromOtherApp = false } = {}) {
   const parsed = parseShareLink(text);
   if (parsed.error) {
     Alert.alert("Cannot add this server", parsed.error);
@@ -26,7 +28,8 @@ export function offerImport(text) {
     Alert.alert("Already added", `${existing.name} is now selected.`);
     return;
   }
-  Alert.alert("Add server?", parsed.address, [
+  const origin = fromOtherApp ? "Another app opened this link.\n\n" : "";
+  Alert.alert("Add server?", origin + parsed.addresses.join("\n"), [
     { text: "Cancel", style: "cancel" },
     {
       text: "Add",
@@ -46,17 +49,17 @@ export async function pasteFromClipboard() {
 
 // The app's other URL schemes (org.veil.mobile, used by dev builds) carry no link.
 const offerOpenedUrl = (url) => {
-  if (url?.startsWith("veil://")) offerImport(url);
+  if (url?.startsWith("veil://")) offerImport(url, { fromOtherApp: true });
 };
 
 /**
- * Offers the veil:// link that launched the app, and each one opened
- * while it runs. Profiles finish loading from storage long before the
- * user answers the prompt, so the new one lands after them.
+ * Offers the veil:// link that launched the app, once the stored
+ * profiles are loaded (to find it among them and add after them), and
+ * each link opened while the app runs.
  */
 export function useLinkImport() {
   useEffect(() => {
-    Linking.getInitialURL().then(offerOpenedUrl);
+    bootPersistedState().then(() => Linking.getInitialURL()).then(offerOpenedUrl);
     const sub = Linking.addEventListener("url", ({ url }) => offerOpenedUrl(url));
     return () => sub.remove();
   }, []);

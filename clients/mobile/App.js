@@ -100,7 +100,7 @@ function Root() {
     return off;
   }, []);
 
-  // veil:// links opened from other apps, after the boot above.
+  // veil:// links opened from other apps.
   useLinkImport();
 
   // 1Hz throughput sampler — lives at the root so it doesn't restart
