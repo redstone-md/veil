@@ -25,6 +25,9 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   the destinations of user traffic. `veil_last_error` tells the host
   why a config was rejected or a session did not start. libveil no
   longer writes its log to stderr.
+- libveil sends `VEIL_EVENT_STOPPED` (6) when a session ends on its own
+  rather than through `veil_stop`, with the reason in its message and
+  in `veil_last_error`, so the host can take its tunnel down.
 
 ### Fixed
 

@@ -46,7 +46,8 @@ typedef enum {
     VEIL_EVENT_DISCONNECTED = 2,
     VEIL_EVENT_ERROR = 3,
     VEIL_EVENT_TRAFFIC = 4,
-    VEIL_EVENT_TRANSPORT_SWITCH = 5
+    VEIL_EVENT_TRANSPORT_SWITCH = 5,
+    VEIL_EVENT_STOPPED = 6
 } VeilEventType;
 
 typedef void (*VeilEventCallback)(int type, const char* json_payload, void* user_data);
@@ -286,13 +287,26 @@ func veil_start(handle C.uint64_t, cb C.VeilEventCallback, user unsafe.Pointer) 
 	inst.running.Store(true)
 	inst.mu.Unlock()
 
-	go func() {
-		defer inst.running.Store(false)
-		if err := inst.cli.Run(ctx); err != nil {
-			inst.logger.Error("libveil: session ended", "err", err)
-		}
-	}()
+	go inst.run(ctx)
 	return C.VEIL_OK
+}
+
+// run drives the started client until it ends. Unless ctx was
+// cancelled (veil_stop), the session ended on its own and will not
+// come back: the reason becomes the last error and the host gets
+// VEIL_EVENT_STOPPED, so it can take its tunnel down.
+func (inst *instance) run(ctx context.Context) {
+	err := inst.cli.Run(ctx)
+	inst.running.Store(false)
+	if ctx.Err() != nil {
+		return
+	}
+	if err == nil {
+		err = errors.New("session ended")
+	}
+	setLastError(err.Error())
+	inst.logger.Error("libveil: session ended", "err", err)
+	inst.onEvent(client.Event{Type: client.EventStopped, Message: err.Error()})
 }
 
 // veil_stop — request a graceful shutdown of a running client.
@@ -421,6 +435,3 @@ func (inst *instance) onEvent(e client.Event) {
 
 // main is required for buildmode=c-shared but is never invoked.
 func main() {}
-
-// keep imports referenced even if some paths above shake out.
-var _ = errors.New

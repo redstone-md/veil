@@ -61,7 +61,10 @@ typedef enum {
     VEIL_EVENT_DISCONNECTED     = 2,
     VEIL_EVENT_ERROR            = 3,
     VEIL_EVENT_TRAFFIC          = 4,
-    VEIL_EVENT_TRANSPORT_SWITCH = 5
+    VEIL_EVENT_TRANSPORT_SWITCH = 5,
+    /* The session ended on its own (not through veil_stop) and will
+     * not reconnect; "message" and veil_last_error say why. */
+    VEIL_EVENT_STOPPED          = 6
 } VeilEventType;
 
 /*
