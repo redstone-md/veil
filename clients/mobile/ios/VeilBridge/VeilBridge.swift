@@ -306,11 +306,9 @@ final class VeilBridge: RCTEventEmitter {
             return
         }
         stopDrainingEvents()
-        if wasDown { return }
-        if stopRequested {
-            stopRequested = false
-            return
-        }
+        let asked = stopRequested
+        stopRequested = false
+        if wasDown || asked { return }
         let removed = conn.status == .invalid
         Self.disconnectReason(of: conn) { reason in
             let message = reason.isEmpty && removed ? "The VPN configuration was removed" : reason

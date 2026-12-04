@@ -36,8 +36,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private static let logFileName = "veil.log"
     private static let stopReasonFileName = "veil.stop-reason"
     private static let errorDomain = "org.veil.mobile.PacketTunnel"
-    // How long a start waits for core's handshake; core's retry backoff
-    // makes five or six attempts by then.
+    // How long a start waits for core's handshake. Each of core's
+    // attempts races every transport, and the slowest gives up within
+    // 20 s, so this spans at least two full attempts.
     private static let handshakeTimeoutSeconds = 45
     // Core events kept for the app; the oldest go first.
     private static let maxQueuedEvents = 64

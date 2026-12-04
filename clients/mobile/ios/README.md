@@ -116,6 +116,6 @@ outlives the extension; libveil moves a file past 1 MiB to
 logs its start and stop steps with the stop reason, every core event
 but traffic ticks, and its memory footprint (`phys_footprint`) at
 start and every 10 s, through `veil_log_message`. Settings → Export
-log reads both files from the app (`VeilBridge.readLog`), adds the
-system's last disconnect error and opens the share sheet with the
+log reads both files from the app (`VeilBridge.readLog`), adds
+`lastDisconnectError` (see Tunnel status) and opens the share sheet with the
 result as a text file.
