@@ -322,13 +322,20 @@ func TestExitDeniesNetworks(t *testing.T) {
 	startLegacyClient(t, ctx, clientCfg(w.exitAddr, w.exitKP.Public, w.userKP, direct))
 	startLegacyClient(t, ctx, clientCfg(w.bridgeAdr, w.exitKP.Public, w.userKP, tunnelled))
 
+	// Records are looked up by host:port, so no port may serve twice: the
+	// port freePort releases can come back to a later echo server.
+	usedPorts := map[string]bool{}
 	for _, tc := range []struct{ socks, via string }{{direct, ""}, {tunnelled, "tunnel-via-"}} {
 		waitUntil(t, "allowed address via "+tc.socks, 20*time.Second, func() error {
 			return echoThrough(tc.socks, allowed, []byte("allowed"))
 		})
 		// A live echo behind the denied address: a leak would answer.
-		_, tcpPort, _ := net.SplitHostPort(echoServer(t, "127.0.0.1:0"))
-		_, udpPort, _ := net.SplitHostPort(freePort(t))
+		var tcpPort, udpPort string
+		for tcpPort == "" || usedPorts[tcpPort] || usedPorts[udpPort] || tcpPort == udpPort {
+			_, tcpPort, _ = net.SplitHostPort(echoServer(t, "127.0.0.1:0"))
+			_, udpPort, _ = net.SplitHostPort(freePort(t))
+		}
+		usedPorts[tcpPort], usedPorts[udpPort] = true, true
 		var targets []string
 		for _, host := range []string{"127.0.0.1", "localhost"} {
 			tcp, udp := net.JoinHostPort(host, tcpPort), net.JoinHostPort(host, udpPort)
