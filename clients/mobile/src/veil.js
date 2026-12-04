@@ -16,7 +16,7 @@ import { NativeEventEmitter, NativeModules, Platform, Share } from "react-native
 
 import { composeLogExport } from "./logExport";
 
-import { withTrafficSettings } from "./traffic";
+import { trafficOptions } from "./traffic";
 
 const { VeilBridge } = NativeModules;
 
@@ -38,17 +38,20 @@ export const EVENT_TYPES = {
 
 /**
  * Start a Veil session with the supplied veil:// link, JSON or YAML
- * config text and the user's settings. mimicry and decoy are written
- * into the config (see ./traffic.js). With ruDirect (on unless false),
+ * config text and the user's settings. With ruDirect (on unless false),
  * the core sends Russian sites (preset:ru, by domain and network)
- * around the tunnel. On Android, the apps named in excludedApps
- * (package names) bypass the VPN entirely; iOS ignores the list.
+ * around the tunnel. mimicry and decoy reach core as traffic options
+ * (see ./traffic.js), over the profile's own. On Android, the apps
+ * named in excludedApps (package names) bypass the VPN entirely; iOS
+ * ignores the list.
  * Returns a Promise that resolves once the native side has accepted the
  * request; runtime state surfaces through onEvent().
  */
 export async function start(configText, { ruDirect = true, excludedApps = [], mimicry = "", decoy = false } = {}) {
   if (!VeilBridge) throw new Error("Veil native bridge not available");
-  return VeilBridge.start(withTrafficSettings(configText, { mimicry, decoy }), { ruDirect, excludedApps });
+  return VeilBridge.start(configText, {
+    ruDirect, excludedApps, trafficOptions: JSON.stringify(trafficOptions({ mimicry, decoy })),
+  });
 }
 
 /**

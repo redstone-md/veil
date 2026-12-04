@@ -1,38 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { migrateSettings, withTrafficSettings } from "./traffic.js";
+import { migrateSettings, trafficOptions } from "./traffic.js";
 
-// veil:// + base64url of
-// {"Servers":[{"Type":"reality","Addr":"203.0.113.7:443"}],"Mimicry":"","Decoy":{"Enabled":false,"Region":"ru"}}
-const LINK =
-  "veil://eyJTZXJ2ZXJzIjpbeyJUeXBlIjoicmVhbGl0eSIsIkFkZHIiOiIyMDMuMC4xMTMuNzo0NDMifV0sIk1pbWljcnkiOiIiLCJEZWNveSI6eyJFbmFibGVkIjpmYWxzZSwiUmVnaW9uIjoicnUifX0";
-
-const decode = (link) =>
-  JSON.parse(Buffer.from(link.slice("veil://".length), "base64url").toString("utf8"));
-
-test("a link carries the chosen mimicry and decoy to core, still as a link", () => {
-  const out = withTrafficSettings(LINK, { mimicry: "browse", decoy: true });
-  assert.ok(out.startsWith("veil://"));
-  assert.deepEqual(decode(out), {
-    Servers: [{ Type: "reality", Addr: "203.0.113.7:443" }],
-    Mimicry: "browse",
-    Decoy: { Enabled: true, Region: "ru" },
-  });
-});
-
-test("a JSON profile stays JSON, and off overrides what the profile says", () => {
-  const out = withTrafficSettings('{"Mimicry":"video","Decoy":{"Enabled":true}}', { mimicry: "", decoy: false });
-  assert.deepEqual(JSON.parse(out), { Mimicry: "", Decoy: { Enabled: false } });
-});
-
-test("a YAML profile is hand-written and keeps its own values", () => {
-  const yaml = "servers:\n  - type: reality\n    addr: 203.0.113.7:443\nmimicry: video\n";
-  assert.equal(withTrafficSettings(yaml, { mimicry: "browse", decoy: true }), yaml);
+test("the chosen mimicry and decoy become core's traffic options", () => {
+  assert.deepEqual(trafficOptions({ mimicry: "browse", decoy: true }), { mimicry: "browse", decoy: true });
 });
 
 test("the msg choice is core's messaging profile", () => {
-  assert.equal(decode(withTrafficSettings(LINK, { mimicry: "msg", decoy: false })).Mimicry, "messaging");
+  assert.deepEqual(trafficOptions({ mimicry: "msg", decoy: false }), { mimicry: "messaging", decoy: false });
+});
+
+test("off, or a choice core doesn't know, is no shaping", () => {
+  assert.deepEqual(trafficOptions({ mimicry: "", decoy: false }), { mimicry: "", decoy: false });
+  assert.deepEqual(trafficOptions({ mimicry: "turbo" }), { mimicry: "", decoy: false });
 });
 
 test("settings saved before both reached core start off once", () => {

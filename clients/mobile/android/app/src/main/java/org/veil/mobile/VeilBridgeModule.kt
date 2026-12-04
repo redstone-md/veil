@@ -36,12 +36,14 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
 
     override fun getName(): String = "VeilBridge"
 
-    /** options: { ruDirect: boolean, excludedApps: string[] } — see src/veil.js. */
+    /** options: { ruDirect: boolean, excludedApps: string[], trafficOptions: string } — see src/veil.js. */
     @ReactMethod
     fun start(configText: String, options: ReadableMap, promise: Promise) {
         val start = StartRequest(
             configText = configText,
             ruDirect = !options.hasKey("ruDirect") || options.getBoolean("ruDirect"),
+            trafficOptions = (if (options.hasKey("trafficOptions")) options.getString("trafficOptions") else null)
+                ?: VeilVpnService.TRAFFIC_OFF,
             excludedApps = if (options.hasKey("excludedApps")) {
                 options.getArray("excludedApps")?.toArrayList()?.filterIsInstance<String>().orEmpty()
             } else {
@@ -119,6 +121,7 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
             action = VeilVpnService.ACTION_START
             putExtra(VeilVpnService.EXTRA_CONFIG, start.configText)
             putExtra(VeilVpnService.EXTRA_RU_DIRECT, start.ruDirect)
+            putExtra(VeilVpnService.EXTRA_TRAFFIC_OPTIONS, start.trafficOptions)
             putStringArrayListExtra(VeilVpnService.EXTRA_EXCLUDED_APPS, ArrayList(start.excludedApps))
         }
         ctx.startForegroundService(intent)
@@ -159,6 +162,7 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
     private data class StartRequest(
         val configText: String,
         val ruDirect: Boolean,
+        val trafficOptions: String,
         val excludedApps: List<String>,
     )
 
