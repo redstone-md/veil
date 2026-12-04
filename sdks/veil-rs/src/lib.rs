@@ -79,9 +79,23 @@ impl Error {
     /// libveil's own reason. Public for callers that reach a raw
     /// entry point through [`Veil::raw_handle`].
     pub fn from_rc(rc: i32) -> Self {
+        match last_error() {
+            Some(message) => Error::Lib {
+                code: LibCode::from_raw(rc),
+                message,
+            },
+            None => Self::from_code(rc),
+        }
+    }
+
+    /// The error for a return code alone, for calls libveil records
+    /// no reason for, so stale text from an earlier call is never shown.
+    fn from_code(rc: i32) -> Self {
         let code = LibCode::from_raw(rc);
-        let message = last_error().unwrap_or_else(|| format!("libveil error: {code:?}"));
-        Error::Lib { code, message }
+        Error::Lib {
+            code,
+            message: format!("libveil error: {code:?}"),
+        }
     }
 }
 
@@ -306,7 +320,8 @@ impl Veil {
         if rc == 0 {
             Ok(())
         } else {
-            Err(Error::from_rc(rc))
+            // veil_stop records no reason, so the code is all there is.
+            Err(Error::from_code(rc))
         }
     }
 
