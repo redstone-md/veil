@@ -91,3 +91,43 @@ test("a start the platform refuses fails with its text", () => {
   assert.equal(failed.phase, "error");
   assert.equal(tunnelDetail(failed), "user denied VPN consent dialog");
 });
+
+// iOS relays the extension's buffered core events once a second, the
+// newest traffic tick last, and sends STOPPED itself when the system
+// takes the tunnel down, with the reason the extension left.
+test("iOS: a relayed batch shows the stage, and only core's handshake connects", () => {
+  const connecting = run(
+    { kind: "start" },
+    event({ type: EVENT_TYPES.TRANSPORT_SWITCH, transport: "quic" }),
+    event({ type: EVENT_TYPES.TRAFFIC, bytes_tx: 120, bytes_rx: 300 }),
+  );
+  assert.equal(connecting.phase, "connecting");
+  assert.equal(tunnelDetail(connecting), "Handshake over quic");
+
+  const up = reduceTunnel(connecting, event({ type: EVENT_TYPES.CONNECTED, transport: "quic", remote: "203.0.113.7:443" }));
+  assert.equal(up.phase, "connected");
+  assert.equal(up.remote, "203.0.113.7:443");
+});
+
+test("iOS: a session that ends on its own fails with core's text, relayed and then from the host", () => {
+  const reason = "session: keepalive timeout";
+  const failed = run(
+    { kind: "start" },
+    event({ type: EVENT_TYPES.CONNECTED, transport: "quic" }),
+    event({ type: EVENT_TYPES.STOPPED, message: reason }),
+    event({ type: EVENT_TYPES.STOPPED, message: reason }),
+  );
+  assert.equal(failed.phase, "error");
+  assert.equal(tunnelDetail(failed), reason);
+});
+
+test("iOS: a start with no handshake in time fails with the extension's text", () => {
+  const reason = "No handshake with the server in 45 s: transport dial: i/o timeout";
+  const failed = run(
+    { kind: "start" },
+    event({ type: EVENT_TYPES.ERROR, message: "transport dial: i/o timeout" }),
+    event({ type: EVENT_TYPES.STOPPED, message: reason }),
+  );
+  assert.equal(failed.phase, "error");
+  assert.equal(tunnelDetail(failed), reason);
+});
