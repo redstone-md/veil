@@ -15,15 +15,18 @@
 //   readLog()         → { current, previous }: the extension's session
 //                       log from the App Group container, read directly
 //                       so it works while the extension is down
-//   lastDisconnectError() → why the system last took the tunnel down
+//   lastDisconnectError() → why the tunnel last went down: the reason
+//                       the extension left in the App Group, else the
+//                       system's last disconnect error
 //   saveLogExport(text) → writes text to a temporary file, resolves
 //                       its file:// URL for the share sheet
 //   addListener / removeListeners → required by NativeEventEmitter
 //
-// Tunnel events are surfaced through NEVPNStatusDidChange
-// notifications rather than a custom event channel — that gives us
-// connect / disconnect transitions for free without having to wire
-// a separate IPC.
+// veil-event carries core's own events, as on Android: while the
+// tunnel is up or coming up, the bridge drains the ones the extension
+// queued with the "events" provider message once a second. When the
+// tunnel goes down without a stop from JS, the bridge sends STOPPED
+// itself with lastDisconnectError's text.
 
 import Foundation
 import NetworkExtension
@@ -38,20 +41,46 @@ final class VeilBridge: RCTEventEmitter {
     // The session log PacketTunnelProvider keeps in the App Group
     // container; libveil moves a full one to "<name>.1".
     private static let logFileName = "veil.log"
+    // Why the tunnel last ended on its own, as PacketTunnelProvider
+    // leaves it in the App Group container.
+    private static let stopReasonFileName = "veil.stop-reason"
     // providerConfiguration keys PacketTunnelProvider reads.
     private static let configKey = "veil_config"
     private static let ruDirectKey = "ru_direct"
     private static let trafficOptionsKey = "traffic_options"
+    // veil.h VEIL_EVENT_STOPPED.
+    private static let eventStopped = 6
 
     private var hasObservers = false
+    // The tunnel's status tracking below runs on the main queue.
     // The last NEVPNStatus seen, so a tunnel going down is told apart
     // from a manager settling into .disconnected while start saves it.
     private var lastStatus: NEVPNStatus = .disconnected
+    // The tunnel's connection, which the event drain asks.
+    private var connection: NETunnelProviderSession?
+    private var eventDrain: DispatchSourceTimer?
+    // JS stopped the tunnel that is going down, so its end is no STOPPED.
+    private var stopRequested = false
 
     override static func requiresMainQueueSetup() -> Bool { false }
     override func supportedEvents() -> [String]! { ["veil-event"] }
-    override func startObserving() { hasObservers = true; subscribeStatus() }
-    override func stopObserving()  { hasObservers = false; unsubscribeStatus() }
+
+    override func startObserving() {
+        hasObservers = true
+        subscribeStatus()
+        // A tunnel already up when the app launches sends no status
+        // change; pick it up from the saved manager.
+        NETunnelProviderManager.loadAllFromPreferences { managers, _ in
+            guard let conn = managers?.first(where: Self.isVeilTunnel)?.connection as? NETunnelProviderSession else { return }
+            DispatchQueue.main.async { self.track(conn) }
+        }
+    }
+
+    override func stopObserving() {
+        hasObservers = false
+        unsubscribeStatus()
+        DispatchQueue.main.async { self.stopDrainingEvents() }
+    }
 
     /// Saves the config, the "Russian sites around the VPN" toggle and
     /// the traffic options (veil_set_traffic_options JSON) into the
@@ -114,8 +143,11 @@ final class VeilBridge: RCTEventEmitter {
             case .failure(let err):
                 reject("manager_load", err.localizedDescription, err)
             case .success(let manager):
-                manager.connection.stopVPNTunnel()
-                resolve(nil)
+                DispatchQueue.main.async {
+                    if !Self.isDown(manager.connection.status) { self.stopRequested = true }
+                    manager.connection.stopVPNTunnel()
+                    resolve(nil)
+                }
             }
         }
     }
@@ -132,11 +164,10 @@ final class VeilBridge: RCTEventEmitter {
 
     @objc(readLog:rejecter:)
     func readLog(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
-        guard let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroup) else {
+        guard let current = Self.containerFile(Self.logFileName) else {
             reject("no_app_group", "the App Group container is unavailable", nil)
             return
         }
-        let current = dir.appendingPathComponent(Self.logFileName)
         // A missing file reads as "" and a line cut short by a killed
         // extension decodes lossily rather than failing the export.
         let read = { (url: URL) in (try? Data(contentsOf: url)).map { String(decoding: $0, as: UTF8.self) } ?? "" }
@@ -156,13 +187,7 @@ final class VeilBridge: RCTEventEmitter {
                 resolve("")
                 return
             }
-            manager.connection.fetchLastDisconnectError { error in
-                guard let error = error as NSError? else {
-                    resolve("")
-                    return
-                }
-                resolve("\(error.localizedDescription) (\(error.domain) \(error.code))")
-            }
+            Self.disconnectReason(of: manager.connection) { resolve($0) }
         }
     }
 
@@ -264,32 +289,87 @@ final class VeilBridge: RCTEventEmitter {
     }
 
     @objc private func statusChanged(_ note: Notification) {
-        guard hasObservers, let conn = note.object as? NEVPNConnection else { return }
-        let wasUp = lastStatus != .disconnected && lastStatus != .invalid
+        guard let conn = note.object as? NETunnelProviderSession else { return }
+        DispatchQueue.main.async { self.track(conn) }
+    }
+
+    /// Follows the tunnel's status: drains the extension's events while
+    /// it is up or coming up, and sends STOPPED when it goes down without
+    /// a stop from JS. Core's CONNECTED, not the system's status, says
+    /// the tunnel is up.
+    private func track(_ conn: NETunnelProviderSession) {
+        let wasDown = Self.isDown(lastStatus)
         lastStatus = conn.status
-        // Map NEVPNStatus → libveil VeilEventType so the JS layer
-        // reads it like the libveil event channel (src/tunnelStatus.js).
-        // A tunnel that was up going down is STOPPED (6); a message
-        // would make it a failure.
-        let kind: Int
-        let message: String
-        switch conn.status {
-        case .invalid:       kind = wasUp ? 6 : 0; message = "tunnel manager invalid"
-        case .disconnected:  kind = wasUp ? 6 : 0; message = ""
-        case .connecting:    kind = 0; message = "connecting"
-        case .connected:     kind = 1; message = "connected"
-        case .reasserting:   kind = 0; message = "reasserting"
-        case .disconnecting: kind = 0; message = "disconnecting"
-        @unknown default:    kind = 3; message = "unknown VPN status"
+        connection = conn
+        guard Self.isDown(conn.status) else {
+            startDrainingEvents()
+            return
         }
-        if kind == 0 { return } // intermediate; skip
-        sendEvent(withName: "veil-event", body: [
-            "type":      kind,
-            "message":   message,
-            "transport": "NetworkExtension",
-            "remote":    "",
-            "bytes_tx":  0,
-            "bytes_rx":  0,
-        ])
+        stopDrainingEvents()
+        let asked = stopRequested
+        stopRequested = false
+        if wasDown || asked { return }
+        let removed = conn.status == .invalid
+        Self.disconnectReason(of: conn) { reason in
+            let message = reason.isEmpty && removed ? "The VPN configuration was removed" : reason
+            DispatchQueue.main.async { self.emit(["type": Self.eventStopped, "message": message]) }
+        }
+    }
+
+    private func startDrainingEvents() {
+        guard eventDrain == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now(), repeating: .seconds(1))
+        timer.setEventHandler { [weak self] in self?.drainEvents() }
+        timer.resume()
+        eventDrain = timer
+    }
+
+    private func stopDrainingEvents() {
+        eventDrain?.cancel()
+        eventDrain = nil
+    }
+
+    /// Asks the extension for the core events it queued (a JSON array)
+    /// and sends each as veil-event. While the extension cannot answer
+    /// yet, the next tick asks again.
+    private func drainEvents() {
+        try? connection?.sendProviderMessage(Data("events".utf8)) { reply in
+            guard let reply = reply,
+                  let events = (try? JSONSerialization.jsonObject(with: reply)) as? [[String: Any]]
+            else { return }
+            DispatchQueue.main.async { events.forEach(self.emit) }
+        }
+    }
+
+    private func emit(_ event: [String: Any]) {
+        guard hasObservers else { return }
+        sendEvent(withName: "veil-event", body: event)
+    }
+
+    private static func isDown(_ status: NEVPNStatus) -> Bool {
+        status == .disconnected || status == .invalid
+    }
+
+    private static func containerFile(_ name: String) -> URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)?.appendingPathComponent(name)
+    }
+
+    /// Why the tunnel last went down: the reason PacketTunnelProvider
+    /// left when it ended the tunnel on its own, else the system's last
+    /// disconnect error; "" if neither.
+    private static func disconnectReason(of conn: NEVPNConnection, _ completion: @escaping (String) -> Void) {
+        if let url = containerFile(stopReasonFileName),
+           let reason = try? String(contentsOf: url, encoding: .utf8), !reason.isEmpty {
+            completion(reason)
+            return
+        }
+        conn.fetchLastDisconnectError { error in
+            guard let error = error as NSError? else {
+                completion("")
+                return
+            }
+            completion("\(error.localizedDescription) (\(error.domain) \(error.code))")
+        }
     }
 }
