@@ -59,7 +59,10 @@ const offerOpenedUrl = (url) => {
  */
 export function useLinkImport() {
   useEffect(() => {
-    bootPersistedState().then(() => Linking.getInitialURL()).then(offerOpenedUrl);
+    bootPersistedState()
+      .then(() => Linking.getInitialURL())
+      .then(offerOpenedUrl)
+      .catch((e) => console.warn("Veil: offering the link that opened the app failed:", e));
     const sub = Linking.addEventListener("url", ({ url }) => offerOpenedUrl(url));
     return () => sub.remove();
   }, []);
