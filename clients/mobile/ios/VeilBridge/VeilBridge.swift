@@ -43,6 +43,9 @@ final class VeilBridge: RCTEventEmitter {
     private static let ruDirectKey = "ru_direct"
 
     private var hasObservers = false
+    // The last NEVPNStatus seen, so a tunnel going down is told apart
+    // from a manager settling into .disconnected while start saves it.
+    private var lastStatus: NEVPNStatus = .disconnected
 
     override static func requiresMainQueueSetup() -> Bool { false }
     override func supportedEvents() -> [String]! { ["veil-event"] }
@@ -259,15 +262,17 @@ final class VeilBridge: RCTEventEmitter {
 
     @objc private func statusChanged(_ note: Notification) {
         guard hasObservers, let conn = note.object as? NEVPNConnection else { return }
+        let wasUp = lastStatus != .disconnected && lastStatus != .invalid
+        lastStatus = conn.status
         // Map NEVPNStatus → libveil VeilEventType so the JS layer
         // reads it like the libveil event channel (src/tunnelStatus.js).
-        // The tunnel being down is STOPPED (6); a message would make it
-        // a failure.
+        // A tunnel that was up going down is STOPPED (6); a message
+        // would make it a failure.
         let kind: Int
         let message: String
         switch conn.status {
-        case .invalid:       kind = 6; message = "tunnel manager invalid"
-        case .disconnected:  kind = 6; message = ""
+        case .invalid:       kind = wasUp ? 6 : 0; message = "tunnel manager invalid"
+        case .disconnected:  kind = wasUp ? 6 : 0; message = ""
         case .connecting:    kind = 0; message = "connecting"
         case .connected:     kind = 1; message = "connected"
         case .reasserting:   kind = 0; message = "reasserting"
