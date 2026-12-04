@@ -94,24 +94,44 @@ func AttachFD(fd int, cli *client.Client, logger *slog.Logger) (*FDPipe, error) 
 	}
 
 	logger.Info("mobile: starting tun2socks on the tun fd", "tun_fd", fd)
-	useEngineLogger(logger)
 	dev, err := fdbased.Open(strconv.Itoa(fd), 1500, 0)
 	if err != nil {
 		pipeActive.Store(false)
 		return nil, fmt.Errorf("mobile: open tun fd: %w", err)
 	}
+	return attachDevice(dev, cli, logger)
+}
+
+// attachDevice runs the netstack on dev for AttachFD, which holds the
+// pipe slot. On error dev is left open: its fd stays the caller's.
+func attachDevice(dev device.Device, cli *client.Client, logger *slog.Logger) (*FDPipe, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	useEngineLogger(logger)
 	tunnel.T().SetDialer(newSessionDialer(cli))
+	once := &closeOnceDevice{Device: dev}
 	stk, err := core.CreateStack(&core.Config{
-		LinkEndpoint:     dev,
+		LinkEndpoint:     once,
 		TransportHandler: tunnel.T(),
 	})
 	if err != nil {
-		// dev.Close would close fd, which stays the caller's.
 		pipeActive.Store(false)
 		return nil, fmt.Errorf("mobile: create stack: %w", err)
 	}
-	return &FDPipe{dev: dev, stk: stk, logger: logger}, nil
+	return &FDPipe{dev: once, stk: stk, logger: logger}, nil
 }
+
+// closeOnceDevice closes its device once however often Close is
+// called. The stack closes its link endpoint when Wait removes the
+// NIC, and a second close of an fd can close a number the process has
+// since reused (Android's fdsan aborts the app for that).
+type closeOnceDevice struct {
+	device.Device
+	once sync.Once
+}
+
+func (d *closeOnceDevice) Close() { d.once.Do(d.Device.Close) }
 
 // Close stops the netstack and closes the TUN fd. Safe to call more
 // than once.
@@ -120,9 +140,12 @@ func (p *FDPipe) Close() {
 		return
 	}
 	p.logger.Info("mobile: stopping tun2socks on the tun fd")
-	p.dev.Close()
+	// Stop the netstack's readers before the fd goes: Wait closes the
+	// device once they are done, and the Close after it is for a stack
+	// that did not.
 	p.stk.Close()
 	p.stk.Wait()
+	p.dev.Close()
 	pipeActive.Store(false)
 }
 

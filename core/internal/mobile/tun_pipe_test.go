@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -272,5 +273,34 @@ func TestEngineLogsHideTrafficDestinations(t *testing.T) {
 		if strings.Contains(got, leak) {
 			t.Errorf("log leaks %q:\n%s", leak, got)
 		}
+	}
+}
+
+// countingDevice is a TUN device that counts how often it is closed.
+type countingDevice struct {
+	*channel.Endpoint
+	closes atomic.Int32
+}
+
+func (d *countingDevice) Name() string { return "counting" }
+func (d *countingDevice) Type() string { return "counting" }
+func (d *countingDevice) Close() {
+	d.closes.Add(1)
+	d.Endpoint.Close()
+}
+
+// TestFDPipeClosesItsDeviceOnce: closing an fd twice can close a
+// number the process has since handed to someone else, which Android's
+// fdsan aborts the app for.
+func TestFDPipeClosesItsDeviceOnce(t *testing.T) {
+	cli := startOfflineClient(t, config.DirectRules{}, make(chan directDial))
+	dev := &countingDevice{Endpoint: channel.New(16, 1500, "")}
+	pipe, err := attachDevice(dev, cli, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipe.Close()
+	if n := dev.closes.Load(); n != 1 {
+		t.Fatalf("device closed %d times, want 1", n)
 	}
 }
