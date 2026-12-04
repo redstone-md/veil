@@ -94,8 +94,10 @@ android {
         applicationId 'org.veil.mobile'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "0.0.1"
+        // Release CI passes the tag's version: -PveilVersionName=0.2.0
+        // -PveilVersionCode=2000.
+        versionCode((findProperty('veilVersionCode') ?: '1').toInteger())
+        versionName(findProperty('veilVersionName') ?: '0.0.1')
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
@@ -106,15 +108,24 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        // The release key is a PKCS12 keystore whose key shares the store
+        // password. Release CI provides it; without it a release build is
+        // signed with the debug key.
+        if (System.getenv('VEIL_ANDROID_KEYSTORE')) {
+            release {
+                storeFile file(System.getenv('VEIL_ANDROID_KEYSTORE'))
+                storePassword System.getenv('VEIL_ANDROID_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('VEIL_ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('VEIL_ANDROID_KEYSTORE_PASSWORD')
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.findByName('release') ?: signingConfigs.debug
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
             minifyEnabled enableMinifyInReleaseBuilds

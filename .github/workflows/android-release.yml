@@ -1,0 +1,130 @@
+name: Android release
+
+# Builds the Android app for a `vX.Y.Z` tag, signed with the Veil release
+# key, and attaches it to the tag's GitHub Release as veil-android.apk
+# with a cosign keyless bundle (veil-android.apk.sigstore).
+#
+# The release key lives in three repository secrets:
+#   ANDROID_KEYSTORE_B64       PKCS12 keystore, base64
+#   ANDROID_KEYSTORE_PASSWORD  store password, also the key's password
+#   ANDROID_KEY_ALIAS          key alias
+#
+# Third-party actions are pinned to commits: this job holds the release
+# key, which cannot be replaced once installs exist.
+#
+# Run it by hand to attach an APK to an existing release: it builds the
+# ref it is dispatched on and uploads to the given tag.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the APK to (e.g. v0.2.0)"
+        required: true
+
+permissions:
+  contents: write   # upload Release assets
+  id-token: write   # cosign keyless OIDC
+
+jobs:
+  apk:
+    name: android / signed APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: core/go.mod
+          check-latest: true
+          cache: true
+          cache-dependency-path: core/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: clients/mobile/package-lock.json
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a  # v4.4.3
+
+      # v0.2.0 → versionName 0.2.0, versionCode 2000; a pre-release suffix
+      # is dropped from the code, so bump the patch between pre-releases.
+      - name: resolve version
+        id: version
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          name=${TAG#v}
+          IFS=. read -r major minor patch <<<"${name%%-*}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$((major * 1000000 + minor * 1000 + patch))" >> "$GITHUB_OUTPUT"
+
+      - name: write release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          [ -n "$KEYSTORE_B64" ] || { echo "ANDROID_KEYSTORE_B64 is not set" >&2; exit 1; }
+          base64 -d <<<"$KEYSTORE_B64" > "$RUNNER_TEMP/veil-release.p12"
+
+      - name: npm ci
+        working-directory: clients/mobile
+        run: npm ci
+
+      - name: build libveil (Android ABIs)
+        run: bash clients/mobile/scripts/build-libveil-android.sh
+
+      - name: assemble release APK
+        working-directory: clients/mobile/android
+        env:
+          VEIL_ANDROID_KEYSTORE: ${{ runner.temp }}/veil-release.p12
+          VEIL_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          VEIL_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: >
+          ./gradlew assembleRelease --no-daemon
+          "-PveilVersionName=$VERSION_NAME"
+          "-PveilVersionCode=$VERSION_CODE"
+
+      - name: check APK contents and signer
+        run: |
+          set -euo pipefail
+          apk=clients/mobile/android/app/build/outputs/apk/release/app-release.apk
+          bash clients/mobile/scripts/check-apk.sh "$apk"
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          certs=$("$apksigner" verify --print-certs "$apk")
+          echo "$certs"
+          if grep -q "CN=Android Debug" <<<"$certs"; then
+            echo "APK is signed with the debug key" >&2
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$apk" dist/veil-android.apk
+
+      - name: remove release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/veil-release.p12"
+
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac  # v3.9.1
+
+      - name: sign APK (cosign keyless)
+        working-directory: dist
+        run: cosign sign-blob --yes --bundle veil-android.apk.sigstore veil-android.apk
+
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2.6.2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          fail_on_unmatched_files: true
+          files: dist/*

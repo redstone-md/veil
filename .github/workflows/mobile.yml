@@ -72,20 +72,8 @@ jobs:
         working-directory: clients/mobile/android
         run: ./gradlew assembleDebug --no-daemon
 
-      # A green Gradle run does not prove the APK is usable: check that
-      # libveil made it in for every ABI and that the JS bundle is embedded.
       - name: check APK contents
-        working-directory: clients/mobile/android/app/build/outputs/apk/debug
-        run: |
-          set -euo pipefail
-          listing=$(unzip -l app-debug.apk)
-          for entry in \
-            lib/arm64-v8a/libveil.so \
-            lib/armeabi-v7a/libveil.so \
-            lib/x86_64/libveil.so \
-            assets/index.android.bundle; do
-            grep -q " $entry\$" <<<"$listing" || { echo "missing from APK: $entry"; exit 1; }
-          done
+        run: bash clients/mobile/scripts/check-apk.sh clients/mobile/android/app/build/outputs/apk/debug/app-debug.apk
 
       - uses: actions/upload-artifact@v4
         with:
