@@ -7,6 +7,7 @@ use std::{
 };
 
 use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::DialogExt;
 
 fn log_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
@@ -27,10 +28,26 @@ pub fn open(app: &AppHandle) {
     }
 }
 
-/// Settings → Export log: save the whole log to `dest`.
+/// Settings → Export log: ask where to save, then write the whole log
+/// there. The destination comes only from the native save dialog,
+/// never from the webview. `Ok(false)` when the user cancels.
 #[tauri::command]
-pub async fn export_log(app: AppHandle, dest: PathBuf) -> Result<(), String> {
-    write_export(&log_path(&app)?, &dest)
+pub async fn export_log(app: AppHandle) -> Result<bool, String> {
+    let log = log_path(&app)?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_file_name("veil.log")
+        .add_filter("Log", &["log", "txt"])
+        .save_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+    let Some(picked) = rx.await.map_err(|e| format!("save dialog: {e}"))? else {
+        return Ok(false);
+    };
+    let dest = picked.into_path().map_err(|e| format!("save dialog: {e}"))?;
+    write_export(&log, &dest)?;
+    Ok(true)
 }
 
 /// Write `<log>.1` then `<log>` to `dest`, oldest line first.

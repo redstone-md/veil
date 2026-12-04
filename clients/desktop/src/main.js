@@ -12,7 +12,6 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
 import { Store } from "@tauri-apps/plugin-store";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { save } from "@tauri-apps/plugin-dialog";
 
 // Resolved once at module load. The label nodes that render this
 // (sidebar foot + onboarding foot) read it lazily, so the empty
@@ -498,13 +497,11 @@ function renderSettings(host) {
   host.append(pad);
 }
 
-// exportLog saves the session log (older part first) where the user picks.
+// exportLog saves the session log where the user picks; the host
+// shows the save dialog itself.
 async function exportLog() {
   try {
-    const dest = await save({ defaultPath: "veil.log", filters: [{ name: "Log", extensions: ["log", "txt"] }] });
-    if (!dest) return;
-    await invoke("export_log", { dest });
-    toast("Log saved.", "success");
+    if (await invoke("export_log")) toast("Log saved.", "success");
   } catch (e) {
     toast("Export failed: " + e, "error");
   }
