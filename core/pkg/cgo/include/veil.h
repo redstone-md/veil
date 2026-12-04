@@ -142,6 +142,8 @@ char*       veil_version_string(void);
  */
 /* Also append the log to the file at path (created if missing); NULL or "" stops the file. Returns VEIL_OK or VEIL_ERR_INTERNAL. */
 int         veil_set_log_path(const char* path);
+/* Add one line of the host's own (a lifecycle step, a stop reason) to the log at info level, marked from=host. */
+void        veil_log_message(const char* message);
 /* The in-memory log (newest 256 KiB), oldest line first. Free with veil_free_string. */
 char*       veil_log_snapshot(void);
 /* Why the last failing create, direct-rules, start or log-path call failed; "" if none since the last veil_create. Free with veil_free_string. */

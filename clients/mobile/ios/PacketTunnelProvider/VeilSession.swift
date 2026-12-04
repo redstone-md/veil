@@ -20,7 +20,8 @@ import NetworkExtension
 
 final class VeilSession {
 
-    typealias EventHandler = (String) -> Void
+    /// Receives the VeilEventType and its JSON payload.
+    typealias EventHandler = (Int32, String) -> Void
     typealias PacketEmitter = (Data, NSNumber) -> Void
 
     private var handle: VeilHandle = 0
@@ -101,6 +102,12 @@ final class VeilSession {
         path.withCString { veil_set_log_path($0) } == 0
     }
 
+    /// Adds a line of the extension's own (a lifecycle step, a stop
+    /// reason, memory use) to libveil's session log.
+    static func log(_ message: String) {
+        message.withCString { veil_log_message($0) }
+    }
+
     /// libveil's in-memory session log of this process, oldest line first.
     static func logSnapshot() -> String {
         takeString(veil_log_snapshot()) ?? ""
@@ -152,11 +159,11 @@ final class VeilSession {
     deinit { stop() }
 
     // The C callbacks hop back into Swift through these methods.
-    fileprivate func deliverEvent(jsonCString: UnsafePointer<CChar>?) {
+    fileprivate func deliverEvent(kind: Int32, jsonCString: UnsafePointer<CChar>?) {
         guard let jsonCString = jsonCString else { return }
         let json = String(cString: jsonCString)
         let handler = onEvent
-        queue.async { handler?(json) }
+        queue.async { handler?(kind, json) }
     }
 
     fileprivate func deliverPacket(data: UnsafePointer<UInt8>?, len: Int32, family: Int32) {
@@ -182,8 +189,7 @@ private func veil_event_trampoline(
 ) {
     guard let user = user else { return }
     let box = Unmanaged<VeilUserData>.fromOpaque(user).takeUnretainedValue()
-    box.owner?.deliverEvent(jsonCString: json)
-    _ = kind // duplicated inside the JSON payload
+    box.owner?.deliverEvent(kind: kind, jsonCString: json)
 }
 
 @_cdecl("veil_emit_trampoline")
