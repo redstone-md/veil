@@ -25,7 +25,9 @@ import (
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/buildinfo"
+	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/crypto"
+	"github.com/redstone-md/veil/core/internal/sharelink"
 	"github.com/redstone-md/veil/core/internal/users"
 )
 
@@ -267,6 +269,7 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 			// surfaced to the operator inside the admin GUI / API
 			// response only — never logged or persisted.
 			view.PrivkeyB64 = base64.StdEncoding.EncodeToString(generatedPriv)
+			view.Link = s.userLink(view.PrivkeyB64)
 		}
 		writeJSON(w, http.StatusCreated, view)
 	default:
@@ -306,15 +309,36 @@ func (s *Server) handleUserOne(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad json", http.StatusBadRequest)
 			return
 		}
+		// Empty pubkey: rotate to a server-generated keypair and return
+		// the private half (and a link) once, as on creation. The old
+		// key — and every link that carried it — stops working.
+		var priv string
 		if body.PubkeyB64 == "" {
-			http.Error(w, "pubkey_b64 required", http.StatusBadRequest)
+			kp, gerr := crypto.GenerateKeypair()
+			if gerr != nil {
+				http.Error(w, "key generation failed", http.StatusInternalServerError)
+				return
+			}
+			body.PubkeyB64 = base64.StdEncoding.EncodeToString(kp.Public)
+			priv = base64.StdEncoding.EncodeToString(kp.Private)
+		}
+		if !validPubkey(body.PubkeyB64) {
+			http.Error(w, "pubkey_b64 must be a base64 X25519 public key (32 bytes)", http.StatusBadRequest)
 			return
 		}
 		if err := s.store.RegenKey(r.Context(), id, body.PubkeyB64); err != nil {
 			s.respondNotFoundOrErr(w, err)
 			return
 		}
-		w.WriteHeader(http.StatusNoContent)
+		if priv == "" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{
+			"pubkey_b64":  body.PubkeyB64,
+			"privkey_b64": priv,
+			"link":        s.userLink(priv),
+		})
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
@@ -390,10 +414,14 @@ func writeJSON(w http.ResponseWriter, status int, body interface{}) {
 // no copy after that single response. All other endpoints leave it
 // blank.
 type userView struct {
-	ID                    string `json:"id"`
-	Name                  string `json:"name"`
-	PubkeyB64             string `json:"pubkey_b64"`
-	PrivkeyB64            string `json:"privkey_b64,omitempty"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	PubkeyB64  string `json:"pubkey_b64"`
+	PrivkeyB64 string `json:"privkey_b64,omitempty"`
+	// Link is a ready veil:// link (sharelink format) carrying the
+	// generated private key; returned together with PrivkeyB64 when
+	// the server knows its public key and transports.
+	Link                  string `json:"link,omitempty"`
 	CreatedAt             int64  `json:"created_at"`
 	ExpiresAt             *int64 `json:"expires_at,omitempty"`
 	QuotaBytesPerMonth    *int64 `json:"quota_bytes_per_month,omitempty"`
@@ -436,3 +464,39 @@ func mapUsers(in []*users.User) []userView {
 
 // _ keeps strconv referenced even if removed from later code paths.
 var _ = strconv.Itoa
+
+func validPubkey(b64 string) bool {
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	return err == nil && len(raw) == 32
+}
+
+// userLink builds the veil:// link for a client private key, listing
+// every transport the server exposes. Empty when server info is not
+// configured (admin started without --server-config).
+func (s *Server) userLink(privB64 string) string {
+	si := s.serverInfo
+	if si == nil || si.StaticPubkeyB64 == "" || len(si.Transports) == 0 {
+		return ""
+	}
+	cfg := config.ClientConfig{
+		ServerStaticKeyB64: si.StaticPubkeyB64,
+		StaticKeyInlineB64: privB64,
+	}
+	for _, t := range si.Transports {
+		cs := config.ClientServer{
+			Type: config.TransportType(t.Type),
+			Addr: t.Addr,
+			SNI:  t.SNI,
+			Path: t.Path,
+		}
+		if cs.Type == config.TransportReality {
+			cs.Fingerprint = "rotate"
+		}
+		cfg.Servers = append(cfg.Servers, cs)
+	}
+	link, err := sharelink.Encode(&cfg)
+	if err != nil {
+		return ""
+	}
+	return link
+}
