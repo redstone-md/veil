@@ -18,6 +18,8 @@
 //	@JvmStatic external fun nativeSetLogPath(path: String): Int
 //	@JvmStatic external fun nativeLogSnapshot(): String
 //	@JvmStatic external fun nativeLastError(): String
+//	@JvmStatic external fun nativeLogMessage(message: String)
+//	@JvmStatic external fun nativeVersion(): String
 //
 // JNI binds those by symbol name following the
 // `Java_<pkg>_<class>_<method>` convention. The functions in this file
@@ -26,10 +28,9 @@
 // methods static members of VeilVpnService, so their symbols carry the
 // service's class name too.
 //
-// We deliberately do NOT register an event callback from the JNI side
-// — the Kotlin layer subscribes to events via a separate mechanism
-// (the bridge module emits 'veil-event' to React Native by polling
-// metricsJson; an event-callback variant lands in a follow-up).
+// A started session's events reach the service's
+// onNativeEvent(handle: Long, type: Int, json: ByteArray) on a core
+// thread; see service_android.go.
 
 package main
 
@@ -107,20 +108,21 @@ func Java_org_veil_mobile_VeilVpnService_nativeStart(
 	if inst == nil {
 		return 0
 	}
-	protector := newVPNProtector(env, service)
-	if protector == nil {
+	svc := newVPNService(env, service)
+	if svc == nil {
 		veil_destroy(handle)
-		setLastError("VpnService.protect is unavailable")
+		setLastError("VpnService.protect or onNativeEvent is unavailable")
 		return 0
 	}
 	inst.mu.Lock()
-	inst.directDial = mobile.ProtectedDial(protector.protect)
+	inst.directDial = mobile.ProtectedDial(svc.protectFD)
 	inst.mu.Unlock()
-	keepProtector(C.jlong(handle), protector)
+	keepService(C.jlong(handle), svc)
 
-	if veil_mobile_start_with_tun(handle, tunFd, nil, unsafe.Pointer(nil)) != 0 {
+	cb, user := eventCallback(C.jlong(handle))
+	if veil_mobile_start_with_tun(handle, tunFd, cb, user) != 0 {
 		veil_destroy(handle)
-		releaseProtector(env, C.jlong(handle))
+		releaseService(env, C.jlong(handle))
 		return 0
 	}
 	return C.jlong(handle)
@@ -137,7 +139,7 @@ func Java_org_veil_mobile_VeilVpnService_nativeStop(env *C.JNIEnv, _ C.jobject, 
 		return
 	}
 	veil_destroy(C.uint64_t(handle))
-	releaseProtector(env, handle)
+	releaseService(env, handle)
 }
 
 // Java_org_veil_mobile_VeilVpnService_nativeMetrics returns the
@@ -181,6 +183,29 @@ func Java_org_veil_mobile_VeilVpnService_nativeLogSnapshot(env *C.JNIEnv, _ C.jc
 //export Java_org_veil_mobile_VeilVpnService_nativeLastError
 func Java_org_veil_mobile_VeilVpnService_nativeLastError(env *C.JNIEnv, _ C.jclass) C.jstring {
 	raw := veil_last_error()
+	defer veil_free_string(raw)
+	return C.veil_jni_new_utf(env, raw)
+}
+
+// Java_org_veil_mobile_VeilVpnService_nativeLogMessage: see
+// veil_log_message.
+//
+//export Java_org_veil_mobile_VeilVpnService_nativeLogMessage
+func Java_org_veil_mobile_VeilVpnService_nativeLogMessage(env *C.JNIEnv, _ C.jclass, message C.jstring) {
+	p := C.veil_jni_get_utf(env, message)
+	if p == nil {
+		return
+	}
+	defer C.veil_jni_release_utf(env, message, p)
+	veil_log_message(p)
+}
+
+// Java_org_veil_mobile_VeilVpnService_nativeVersion: see
+// veil_version_string.
+//
+//export Java_org_veil_mobile_VeilVpnService_nativeVersion
+func Java_org_veil_mobile_VeilVpnService_nativeVersion(env *C.JNIEnv, _ C.jclass) C.jstring {
+	raw := veil_version_string()
 	defer veil_free_string(raw)
 	return C.veil_jni_new_utf(env, raw)
 }
