@@ -85,9 +85,11 @@ type instance struct {
 	cfg    *config.ClientConfig
 	logger *slog.Logger
 
+	// The host's event callback. cbMu is held for reading across each
+	// call into it, so dropCallback waits out a call in progress.
 	cb   C.VeilEventCallback
 	user unsafe.Pointer
-	cbMu sync.Mutex
+	cbMu sync.RWMutex
 
 	mu      sync.Mutex
 	cli     *client.Client
@@ -277,8 +279,10 @@ func veil_start(handle C.uint64_t, cb C.VeilEventCallback, user unsafe.Pointer) 
 		inst.mu.Unlock()
 		return fail(C.VEIL_ERR_ALREADY_RUNNING, "start", errRunning)
 	}
+	inst.cbMu.Lock()
 	inst.cb = cb
 	inst.user = user
+	inst.cbMu.Unlock()
 	inst.cli = client.New(inst.cfg, inst.logger,
 		client.ListenerFunc(inst.onEvent))
 	inst.cli.SetDirectDialer(inst.directDial)
@@ -335,7 +339,8 @@ func veil_stop(handle C.uint64_t) C.int {
 
 // veil_destroy — free all resources associated with a handle. The
 // handle MUST NOT be used after this call. Stops the client first
-// if it is still running.
+// if it is still running. Once it returns, the event callback is not
+// called again, so its user_data may be freed.
 //
 //export veil_destroy
 func veil_destroy(handle C.uint64_t) {
@@ -346,6 +351,7 @@ func veil_destroy(handle C.uint64_t) {
 	if inst.running.Load() {
 		veil_stop(handle)
 	}
+	inst.dropCallback()
 	inst.mu.Lock()
 	fd := inst.fdPipe
 	cb := inst.cbPipe
@@ -414,11 +420,9 @@ func veil_version_string() *C.char {
 
 // onEvent dispatches a Go-side event into the C callback if any.
 func (inst *instance) onEvent(e client.Event) {
-	inst.cbMu.Lock()
-	cb := inst.cb
-	user := inst.user
-	inst.cbMu.Unlock()
-	if cb == nil {
+	inst.cbMu.RLock()
+	defer inst.cbMu.RUnlock()
+	if inst.cb == nil {
 		return
 	}
 	payload, err := json.Marshal(e)
@@ -426,11 +430,21 @@ func (inst *instance) onEvent(e client.Event) {
 		return
 	}
 	cstr := C.CString(string(payload))
-	C.veil_invoke_event_cb(cb, C.int(e.Type), cstr, user)
+	C.veil_invoke_event_cb(inst.cb, C.int(e.Type), cstr, inst.user)
 	// We free the payload after the callback returns. Callers that
 	// need to retain the string MUST copy it before the callback
 	// returns; this matches the documented contract.
 	C.free(unsafe.Pointer(cstr))
+}
+
+// dropCallback ends event delivery: it waits out a callback in
+// progress, and none follows. The callback must not destroy its own
+// handle, which would wait on itself.
+func (inst *instance) dropCallback() {
+	inst.cbMu.Lock()
+	inst.cb = nil
+	inst.user = nil
+	inst.cbMu.Unlock()
 }
 
 // main is required for buildmode=c-shared but is never invoked.

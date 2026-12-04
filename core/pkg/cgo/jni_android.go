@@ -119,7 +119,7 @@ func Java_org_veil_mobile_VeilVpnService_nativeStart(
 	inst.mu.Unlock()
 	keepService(C.jlong(handle), svc)
 
-	cb, user := eventCallback(C.jlong(handle))
+	cb, user := svc.eventCallback(C.jlong(handle))
 	if veil_mobile_start_with_tun(handle, tunFd, cb, user) != 0 {
 		veil_destroy(handle)
 		releaseService(env, C.jlong(handle))

@@ -12,9 +12,6 @@ package main
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
-
-typedef void (*VeilEventCallback)(int type, const char* json_payload, void* user_data);
 
 // veil_jni_attach gives the calling thread a JNIEnv. Core calls back on
 // Go threads the JVM has never seen, so such a thread is attached;
@@ -87,15 +84,6 @@ static jmethodID veil_jni_method(JNIEnv* env, jobject service, const char* name,
 
 static jobject veil_jni_new_global(JNIEnv* env, jobject o) { return (*env)->NewGlobalRef(env, o); }
 static void veil_jni_delete_global(JNIEnv* env, jobject o) { (*env)->DeleteGlobalRef(env, o); }
-
-// A session's event callback gets its handle back as user_data.
-extern void veilJNIEvent(int type, char* json, void* user);
-static void veil_jni_on_event(int type, const char* json, void* user) {
-    veilJNIEvent(type, (char*)json, user);
-}
-static VeilEventCallback veil_jni_event_callback(void) { return veil_jni_on_event; }
-static void* veil_jni_handle_user(jlong handle) { return (void*)(intptr_t)handle; }
-static jlong veil_jni_user_handle(void* user) { return (jlong)(intptr_t)user; }
 */
 import "C"
 
@@ -149,14 +137,16 @@ func (s *vpnService) protectFD(fd uintptr) bool {
 	return C.veil_jni_protect(s.vm, s.service, s.protect, C.jint(fd)) == C.JNI_TRUE
 }
 
-// event hands the service one of its session's events.
-func (s *vpnService) event(handle C.jlong, typ C.int, json *C.char) {
+// event hands the service one of its session's events; see routeEvents.
+func (s *vpnService) event(handle C.jlong, typ int, json string) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.service == 0 {
 		return
 	}
-	C.veil_jni_event(s.vm, s.service, s.onEvent, handle, typ, json, C.int(C.strlen(json)))
+	cJSON := C.CString(json)
+	defer C.free(unsafe.Pointer(cJSON))
+	C.veil_jni_event(s.vm, s.service, s.onEvent, handle, C.int(typ), cJSON, C.int(len(json)))
 }
 
 // release drops the service reference; dials still in flight are then
@@ -182,13 +172,9 @@ func keepService(handle C.jlong, s *vpnService) {
 	servicesMu.Unlock()
 }
 
-func serviceOf(handle C.jlong) *vpnService {
-	servicesMu.Lock()
-	defer servicesMu.Unlock()
-	return services[handle]
-}
-
-// releaseService releases and forgets the service of handle, if any.
+// releaseService releases and forgets the service of handle, if any,
+// and its event route. Call it only once veil_destroy has returned for
+// handle, which ends its callbacks.
 func releaseService(env *C.JNIEnv, handle C.jlong) {
 	servicesMu.Lock()
 	s := services[handle]
@@ -197,18 +183,11 @@ func releaseService(env *C.JNIEnv, handle C.jlong) {
 	if s != nil {
 		s.release(env)
 	}
+	unrouteEvents(uint64(handle))
 }
 
-// eventCallback is the VeilEventCallback, with its user_data, that
-// delivers handle's events to the service kept for it.
-func eventCallback(handle C.jlong) (C.VeilEventCallback, unsafe.Pointer) {
-	return C.veil_jni_event_callback(), C.veil_jni_handle_user(handle)
-}
-
-//export veilJNIEvent
-func veilJNIEvent(typ C.int, json *C.char, user unsafe.Pointer) {
-	handle := C.veil_jni_user_handle(user)
-	if s := serviceOf(handle); s != nil {
-		s.event(handle, typ, json)
-	}
+// eventCallback is the callback, with its user_data, to start handle
+// with so its events reach s.
+func (s *vpnService) eventCallback(handle C.jlong) (C.VeilEventCallback, unsafe.Pointer) {
+	return routeEvents(uint64(handle), func(typ int, json string) { s.event(handle, typ, json) })
 }

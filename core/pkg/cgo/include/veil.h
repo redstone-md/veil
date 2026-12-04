@@ -109,6 +109,10 @@ typedef void (*VeilEventCallback)(
  * veil_destroy — release every resource associated with the handle.
  *                Calls veil_stop first if the handle is still
  *                running. The handle MUST NOT be used after this.
+ *                It waits out an event callback in progress, and the
+ *                callback is not called once it returns, so user_data
+ *                may be freed then. A callback MUST NOT destroy its own
+ *                handle.
  */
 VeilHandle veil_create(const char* config_text);
 int        veil_add_direct_rules(VeilHandle handle, const char* rules_json);
