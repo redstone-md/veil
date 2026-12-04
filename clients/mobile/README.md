@@ -131,6 +131,7 @@ tun2socks gVisor netstack (`xjasonlyu/tun2socks/v2/core.CreateStack`,
 MTU 1380 like the tunnel) that reads and writes the TUN fd itself and
 opens each TCP / UDP flow on the live session, or direct when the
 core's router matches it (see [`android/README.md`](android/README.md)).
+While traffic flows it logs the TUN's packet and byte rates every 10 s.
 
   * Android hands over the fd `VpnService.Builder.establish()`
     returns; gVisor's fdbased endpoint drives it.

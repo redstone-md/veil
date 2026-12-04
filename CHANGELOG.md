@@ -41,6 +41,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - `veil_set_traffic_options` (Rust SDK: `Veil::set_traffic_options`)
   sets the user's traffic shaping (mimicry profile) and cover traffic
   (decoy) on a handle, over the profile's own.
+- Mobile: while traffic flows, the session log gets the tunnel's
+  packet and byte rates every 10 s, naming no address.
 
 ### Changed
 

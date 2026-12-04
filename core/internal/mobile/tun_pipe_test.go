@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -319,6 +320,72 @@ func TestUTUNPipeCloseWakesTheReader(t *testing.T) {
 	}
 	if n := utun.closes.Load(); n != 1 {
 		t.Fatalf("device closed %d times, want 1", n)
+	}
+}
+
+// syncBuffer is a log sink safe for the pipe's goroutines.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// TestPipeLogsThroughputWhileTrafficFlows: the session log carries the
+// pipe's rates for device tests to read, and names no address.
+func TestPipeLogsThroughputWhileTrafficFlows(t *testing.T) {
+	interval := throughputInterval
+	throughputInterval = 20 * time.Millisecond
+	t.Cleanup(func() { throughputInterval = interval })
+
+	dials := make(chan directDial, 1)
+	cli := startOfflineClient(t, config.DirectRules{DirectCIDRs: []string{"192.0.2.0/24"}}, dials)
+	apps := newAppStack(t)
+	var out syncBuffer
+	attachUTUN(t, cli, newFakeUTUN(), apps, slog.New(slog.NewTextHandler(&out, nil)))
+
+	conn := apps.dial(t, netip.MustParseAddrPort("192.0.2.9:443"))
+	if _, err := conn.Write([]byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	// The target takes the bytes and hangs up, so the flow ends and
+	// Close need not wait for it.
+	select {
+	case d := <-dials:
+		if _, err := io.ReadFull(d.peer, make([]byte, len("hello"))); err != nil {
+			t.Fatal(err)
+		}
+		_ = d.peer.Close()
+	case <-time.After(5 * time.Second):
+		t.Fatal("the flow never reached the direct dialer")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(out.String(), "tun throughput") {
+		if time.Now().After(deadline) {
+			t.Fatalf("no throughput line:\n%s", out.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	got := out.String()
+	for _, want := range []string{"rx_pkt_s=", "rx_bytes_s=", "tx_pkt_s=", "tx_bytes_s="} {
+		if !strings.Contains(got, want) {
+			t.Errorf("throughput line lacks %s:\n%s", want, got)
+		}
+	}
+	for _, leak := range []string{"10.42.0.2", "192.0.2.9"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("log leaks %q:\n%s", leak, got)
+		}
 	}
 }
 
