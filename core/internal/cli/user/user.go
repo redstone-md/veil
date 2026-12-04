@@ -344,9 +344,9 @@ func showConfigCmd() *cli.Command {
 			&cli.StringFlag{Name: "sni", Usage: "TLS SNI (wss/reality only)"},
 			&cli.StringFlag{Name: "path", Usage: "WSS upgrade path"},
 			&cli.StringFlag{Name: "fingerprint", Usage: "uTLS fingerprint (chrome/firefox/...)"},
-			&cli.StringFlag{Name: "static-key-path", Value: "veil-client.key", Usage: "Where the client should keep its keypair (ignored when --client-key-b64 is set)"},
+			&cli.StringFlag{Name: "static-key-path", Value: "veil-client.key", Usage: "Where the client should keep its keypair, in the YAML (ignored when --client-key-b64 is set; share links never carry it)"},
 			&cli.StringFlag{Name: "client-key-b64", Usage: "Embed the client's Noise XK private key inline in the share link. Use the value printed by `veil user add` for a one-shot handoff that does not need an external key file."},
-			&cli.StringFlag{Name: "socks5-listen", Value: "127.0.0.1:1080", Usage: "Local SOCKS5 bind address"},
+			&cli.StringFlag{Name: "socks5-listen", Value: "127.0.0.1:1080", Usage: "Local SOCKS5 bind address, in the YAML (share links never carry it)"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			id := cmd.Args().First()

@@ -7,11 +7,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  Alert,
   Animated,
   BackHandler,
   Easing,
   FlatList,
   KeyboardAvoidingView,
+  Linking,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -23,11 +26,13 @@ import {
   View,
 } from "react-native";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { CameraView, useCameraPermissions } from "expo-camera";
 
 import * as veil from "./src/veil";
 import { toggleApp, visibleApps } from "./src/excludedApps";
+import { offerImport, pasteFromClipboard, useLinkImport } from "./src/profileImport";
 import {
-  useStore, queryClient, bootPersistedState, commitProfile, dropProfile,
+  useStore, queryClient, bootPersistedState, dropProfile,
   selectProfileId, patchSettings, installedAppsQuery, useMetrics, dropMetrics,
 } from "./src/appStore";
 
@@ -94,6 +99,9 @@ function Root() {
     });
     return off;
   }, []);
+
+  // veil:// links opened from other apps.
+  useLinkImport();
 
   // 1Hz throughput sampler — lives at the root so it doesn't restart
   // when the user switches tabs.
@@ -217,35 +225,17 @@ function ConnectScreen() {
 function ProfilesScreen() {
   const profiles  = useStore((s) => s.profiles);
   const activeId  = useStore((s) => s.activeId);
-  const pasteLink = useStore((s) => s.pasteLink);
-  const setPasteLink = useStore((s) => s.setPasteLink);
-
-  const onImport = async () => {
-    const cfg = pasteLink.trim();
-    if (!cfg) return;
-    await commitProfile({
-      id: String(Date.now()),
-      name: `Server ${profiles.length + 1}`,
-      config: cfg,
-    });
-    setPasteLink("");
-  };
 
   return (
     <ScrollView contentContainerStyle={styles.screen}>
-      <View style={[styles.headerRow, { marginTop: 6 }]}>
-        <View>
-          <Text style={styles.bigTitle}>Profiles</Text>
-          <Text style={styles.sub}>{profiles.length} configured</Text>
-        </View>
-        <Pressable style={styles.addBtn} onPress={onImport}>
-          <Text style={styles.addBtnText}>+</Text>
-        </Pressable>
+      <View style={{ marginTop: 6 }}>
+        <Text style={styles.bigTitle}>Profiles</Text>
+        <Text style={styles.sub}>{profiles.length} configured</Text>
       </View>
 
       <View style={{ marginTop: 14, gap: 10 }}>
         {profiles.length === 0 ? (
-          <Text style={styles.empty}>No servers yet. Paste a veil:// link below to add one.</Text>
+          <Text style={styles.empty}>No servers yet. Paste or scan a veil:// link below to add one.</Text>
         ) : profiles.map((p) => {
           const isActive = p.id === activeId;
           return (
@@ -270,22 +260,59 @@ function ProfilesScreen() {
 
       <Text style={[styles.sectionH, { marginTop: 22 }]}>ADD</Text>
       <View style={[styles.card, { gap: 10 }]}>
-        <Text style={styles.fieldLabel}>Paste a veil:// share link</Text>
-        <TextInput
-          value={pasteLink}
-          onChangeText={setPasteLink}
-          placeholder="veil://..."
-          placeholderTextColor={T.textDim}
-          style={styles.input}
-          autoCorrect={false}
-          autoCapitalize="none"
-          multiline
-        />
-        <Pressable style={styles.primaryBtn} onPress={onImport}>
-          <Text style={styles.primaryBtnText}>Import</Text>
+        <Pressable style={styles.primaryBtn} onPress={pasteFromClipboard}>
+          <Text style={styles.primaryBtnText}>Paste from clipboard</Text>
         </Pressable>
+        <ScanQrButton />
       </View>
     </ScrollView>
+  );
+}
+
+// Asks for the camera on first use, then scans in a full-screen camera.
+function ScanQrButton() {
+  const [permission, requestPermission] = useCameraPermissions();
+  const [scanning, setScanning] = useState(false);
+
+  const onPress = async () => {
+    const { granted } = permission?.granted ? permission : await requestPermission();
+    if (granted) setScanning(true);
+    else Alert.alert("Camera access is off", "Allow Veil to use the camera to scan a QR code.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Open settings", onPress: () => Linking.openSettings() },
+    ]);
+  };
+
+  return (
+    <>
+      <Pressable style={styles.primaryBtn} onPress={onPress}>
+        <Text style={styles.primaryBtnText}>Scan QR code</Text>
+      </Pressable>
+      {scanning && <QrScanner onClose={() => setScanning(false)} />}
+    </>
+  );
+}
+
+// Closes on the first QR code it reads and offers the link in it. The
+// camera reports a code on every frame, so later reports are dropped.
+function QrScanner({ onClose }) {
+  const scanned = useRef(false);
+  const onBarcodeScanned = ({ data }) => {
+    if (scanned.current) return;
+    scanned.current = true;
+    onClose();
+    offerImport(data);
+  };
+  return (
+    <Modal animationType="slide" onRequestClose={onClose}>
+      <View style={styles.scanner}>
+        <CameraView style={styles.scannerCamera} facing="back"
+                    barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={onBarcodeScanned} />
+        <Pressable style={[styles.primaryBtn, { marginTop: 16 }]} onPress={onClose}>
+          <Text style={styles.primaryBtnText}>Cancel</Text>
+        </Pressable>
+      </View>
+    </Modal>
   );
 }
 
@@ -639,7 +666,6 @@ const styles = StyleSheet.create({
   screen: { padding: 20, paddingTop: 16, paddingBottom: 100 },
 
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   headBtn: {
     width: 36, height: 36, borderRadius: 18,
     backgroundColor: T.surface, borderWidth: 1, borderColor: T.border,
@@ -717,11 +743,8 @@ const styles = StyleSheet.create({
   profileName: { color: T.text, fontSize: 14, fontWeight: "600" },
   profileHost: { color: T.textDim, fontSize: 11, fontFamily: FONT_MONO, marginTop: 1 },
 
-  addBtn: {
-    width: 36, height: 36, borderRadius: 18,
-    backgroundColor: T.accent, alignItems: "center", justifyContent: "center",
-  },
-  addBtnText: { color: "#fff", fontSize: 18, fontWeight: "600" },
+  scanner: { flex: 1, backgroundColor: T.bg, padding: 20, paddingTop: 60 },
+  scannerCamera: { flex: 1, borderRadius: 14, overflow: "hidden" },
 
   primaryBtn: {
     backgroundColor: T.accent, borderRadius: 9,
