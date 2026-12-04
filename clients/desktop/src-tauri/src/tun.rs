@@ -233,7 +233,7 @@ pub fn tun_start(app: &AppHandle, args: TunStartArgs) -> Result<(TunStatus, TunS
 
     // 1. Create the Veil — same path as SOCKS5 mode.
     emit(app, 2, "Initializing tunnel core");
-    let v = crate::create_veil(&args.config_text, args.direct_rules.as_ref(), &args.traffic_options)?;
+    let v = crate::create_veil(app, &args.config_text, args.direct_rules.as_ref(), &args.traffic_options)?;
 
     // 2. Compute the bypass route set: server IPs (mandatory — without
     //    them libveil's outbound dial loops through its own TUN) plus
@@ -292,7 +292,7 @@ pub fn tun_start(app: &AppHandle, args: TunStartArgs) -> Result<(TunStatus, TunS
         for cidr in &bypass {
             let _ = del_bypass_route(cidr, &original_gw_str);
         }
-        return Err(format!("libveil: veil_desktop_start_with_wintun returned {rc}"));
+        return Err(format!("wintun start: {}", veil::Error::from_rc(rc)));
     }
 
     // 4. Assign the adapter an IP and install the default route.
