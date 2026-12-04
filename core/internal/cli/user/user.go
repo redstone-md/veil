@@ -387,7 +387,9 @@ func showConfigCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("# user: %s (id=%s, status=%s)\n", u.Name, u.ID, u.Status)
+			// %q: a name may hold a newline, which would end the comment
+			// and break the YAML below.
+			fmt.Printf("# user: %q (id=%s, status=%s)\n", u.Name, u.ID, u.Status)
 			fmt.Printf("# pubkey on file: %s\n", u.PubkeyB64)
 			if inline == "" {
 				fmt.Printf("# NOTE: this config uses an external key file (--static-key-path).\n")
@@ -399,7 +401,10 @@ func showConfigCmd() *cli.Command {
 				fmt.Printf("# inline key: client provisioned in one shot — no key file needed.\n\n")
 			}
 			os.Stdout.Write(out)
-			fmt.Printf("\n# share-link (paste into a client with `veil connect --link` or the desktop's Paste box):\n%s\n", link)
+			// The link goes to stderr so stdout stays a valid YAML file
+			// (`show-config ... > client.yaml`) while the link still shows
+			// in the terminal, ready to copy.
+			fmt.Fprintf(os.Stderr, "\nshare-link (paste into a client with `veil connect --link` or the desktop's Paste box):\n%s\n", link)
 			return nil
 		},
 	}
