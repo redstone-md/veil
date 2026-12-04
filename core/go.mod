@@ -5,9 +5,11 @@ go 1.27
 toolchain go1.27.4
 
 require (
+	github.com/boombuler/barcode v1.1.1
 	github.com/caddyserver/certmagic v0.25.3
 	github.com/coder/websocket v1.8.14
 	github.com/flynn/noise v1.1.0
+	github.com/makiuchi-d/gozxing v0.1.1
 	github.com/quic-go/masque-go v0.3.0
 	github.com/quic-go/quic-go v0.59.1
 	github.com/refraction-networking/utls v1.8.3-0.20261118233537-360383f893fb
@@ -112,6 +114,7 @@ require (
 	golang.org/x/text v0.42.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 	golang.org/x/tools v0.51.0 // indirect
+	golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da // indirect
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261026165753-2ffab32bce7e // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261019180522-ce908d29299b // indirect
