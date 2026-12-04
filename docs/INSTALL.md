@@ -118,16 +118,31 @@ its own systemd unit, behind a different network policy.
 ```bash
 veil admin serve \
   --db /var/lib/veil/users.db \
-  --addr 127.0.0.1:8443
+  --addr 127.0.0.1:8444 \
+  --server-config /etc/veil/server.yaml \
+  --public-host your-vps-public-ip
 ```
 
-The admin endpoint binds to `127.0.0.1` by default. Reach it from
-your laptop with an SSH local-forward:
+`--server-config` and `--public-host` let the panel issue complete
+`veil://` share links. The endpoint serves plain HTTP on `127.0.0.1`;
+put it behind HTTPS before you open it in a browser. The copy
+button relies on a browser API that only works over HTTPS or on
+`localhost`.
+
+If the VPS is on a Tailscale tailnet (HTTPS certificates enabled in
+the tailnet's DNS settings), publish it to the tailnet only:
 
 ```bash
-ssh -L 8443:127.0.0.1:8443 youruser@your-vps
-# then point a browser at https://localhost:8443/  (or http while
-# the embedded TLS story is still pending)
+tailscale serve --bg --https=8443 http://127.0.0.1:8444
+# then open https://<machine>.<tailnet>.ts.net:8443/
+```
+
+Port 443 is usually taken by the Reality transport, hence 8443.
+Without Tailscale, use an SSH local-forward and browse to
+`http://localhost:8444/`:
+
+```bash
+ssh -L 8444:127.0.0.1:8444 youruser@your-vps
 ```
 
 The browser will challenge for HTTP Basic credentials — use the
