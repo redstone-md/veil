@@ -286,9 +286,10 @@ default, which leaves every destination allowed.
 
 A refused stream is closed straight away, so the user's app fails
 fast instead of timing out, and the server logs `stream denied by
-policy` at info level with the user, the target and the matching
-rule, plus the resolved `addr` when a name was refused for where it
-points. The policy also applies to sessions a bridge tunnels to this
+policy` at info level with the user and the matching rule, plus the
+target when it is a name. Addresses, whether given as the target or
+resolved from a name, are logged only at debug level (`denied stream
+destination`). The policy also applies to sessions a bridge tunnels to this
 server ([BRIDGES.md](BRIDGES.md)).
 
 Presets in the lists also steer clients. The server sends the lists,

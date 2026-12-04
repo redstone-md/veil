@@ -66,8 +66,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   raw IP nor a name on any TLD leads it into a denied network; a name with
   any address in a denied network is refused whole. Matching TCP and UDP streams,
   including those of sessions a bridge tunnels in, are closed at once and
-  logged at info level with the user, the target, the matching rule and, for a resolved name, the
-  address. Rule matching ignores any number of trailing dots and IPv6
+  logged at info level with the user, the matching rule and, for a name,
+  the target; addresses go to the debug level only. Rule matching ignores any number of trailing dots and IPv6
   zones, so `test.ru..` cannot slip past `ru`. An unknown preset or a
   malformed network stops the server at startup; both lists are empty by
   default.

@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -177,7 +178,7 @@ func (s *Server) handle(ctx context.Context, st *session.Stream) {
 	}
 
 	if rule, ok := s.deny.Match(st.Target()); ok {
-		logger.Info("stream denied by policy", "rule", rule)
+		s.logDenied(st, rule, netip.Addr{})
 		return
 	}
 
@@ -188,7 +189,7 @@ func (s *Server) handle(ctx context.Context, st *session.Stream) {
 
 	upstream, err := s.dial(ctx, "tcp", st.Target())
 	if err != nil {
-		logDialError(logger, "dial upstream failed", err)
+		s.logDialError(st, logger, "dial upstream failed", err)
 		return
 	}
 	defer upstream.Close()
@@ -219,7 +220,7 @@ func (s *Server) viaUpstream(ctx context.Context, st *session.Stream, logger *sl
 func (s *Server) handleDatagram(ctx context.Context, st *session.Stream, logger *slog.Logger) {
 	nc, err := s.dial(ctx, "udp", st.Target())
 	if err != nil {
-		logDialError(logger, "udp dial failed", err)
+		s.logDialError(st, logger, "udp dial failed", err)
 		return
 	}
 	conn, ok := nc.(*net.UDPConn)
@@ -394,15 +395,35 @@ func dialGuard(allowPrivate bool, deny *route.Rules) func(network, address strin
 	}
 }
 
-// logDialError logs a failed dial: at info naming the address and rule
-// when the deny policy refused it, at debug otherwise (not Warn:
-// destinations are user browsing data).
-func logDialError(logger *slog.Logger, msg string, err error) {
+// logDialError logs a failed dial of st: as a denial when the deny
+// policy refused it, at debug otherwise (not Warn: destinations are
+// user browsing data).
+func (s *Server) logDialError(st *session.Stream, logger *slog.Logger, msg string, err error) {
 	if d, ok := errors.AsType[*deniedError](err); ok {
-		logger.Info("stream denied by policy", "rule", d.rule, "addr", d.addr)
+		s.logDenied(st, d.rule, d.addr)
 		return
 	}
 	logger.Debug(msg, "err", err)
+}
+
+// logDenied logs a stream the deny policy refused, for the operator to
+// see who hit which rule. The info line carries the user (s.logger's),
+// the rule, and the target only when it is a name; addresses, given as
+// the target or resolved from it (addr), go to debug only: destinations
+// are user browsing data, and CONTRIBUTING.md keeps IPs out of info.
+func (s *Server) logDenied(st *session.Stream, rule string, addr netip.Addr) {
+	logger := s.logger.With("stream", st.ID())
+	t := st.Target()
+	if _, err := netip.ParseAddr(strings.TrimRight(t.Host, ".")); t.IP == nil && err != nil {
+		logger.Info("stream denied by policy", "rule", rule, "target", t.String())
+	} else {
+		logger.Info("stream denied by policy", "rule", rule)
+	}
+	if addr.IsValid() {
+		logger.Debug("denied stream destination", "target", t.String(), "addr", addr)
+	} else {
+		logger.Debug("denied stream destination", "target", t.String())
+	}
 }
 
 var cgnat = netip.MustParsePrefix("100.64.0.0/10")

@@ -39,29 +39,54 @@ func (s *logSink) Write(p []byte) (int, error) {
 	return s.buf.Write(p)
 }
 
-// captureLogs routes slog.Default into a sink for the rest of the
-// test. Servers started afterwards log there.
+// captureLogs routes slog.Default, debug level included, into a sink
+// for the rest of the test. Servers started afterwards log there.
 func captureLogs(t *testing.T) *logSink {
 	t.Helper()
 	s := &logSink{}
 	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(s, nil)))
+	slog.SetDefault(slog.New(slog.NewJSONHandler(s, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 	return s
 }
 
-// denial returns the policy-denial record logged for target.
-func (s *logSink) denial(target string) (map[string]any, error) {
+// find returns the first record logged with msg whose attrs include
+// every key/value of match.
+func (s *logSink) find(msg string, match map[string]any) (map[string]any, error) {
 	s.mu.Lock()
 	lines := strings.Split(s.buf.String(), "\n")
 	s.mu.Unlock()
+next:
 	for _, l := range lines {
 		var rec map[string]any
-		if json.Unmarshal([]byte(l), &rec) == nil && rec["msg"] == "stream denied by policy" && rec["target"] == target {
-			return rec, nil
+		if json.Unmarshal([]byte(l), &rec) != nil || rec["msg"] != msg {
+			continue
 		}
+		for k, v := range match {
+			if rec[k] != v {
+				continue next
+			}
+		}
+		return rec, nil
 	}
-	return nil, fmt.Errorf("no denial logged for %s", target)
+	return nil, fmt.Errorf("no %q record with %v", msg, match)
+}
+
+// denial returns the info-level policy-denial record logged for the
+// name target.
+func (s *logSink) denial(target string) (map[string]any, error) {
+	return s.find("stream denied by policy", map[string]any{"target": target})
+}
+
+// denialOf returns the denial of target, of any kind: the info record
+// (which names the target only if it is a name) and the debug record
+// that carries the target and the address it resolved to.
+func (s *logSink) denialOf(target string) (info, debug map[string]any, err error) {
+	if debug, err = s.find("denied stream destination", map[string]any{"target": target}); err != nil {
+		return nil, nil, err
+	}
+	info, err = s.find("stream denied by policy", map[string]any{"stream": debug["stream"], "peer": debug["peer"]})
+	return info, debug, err
 }
 
 // assertRefusedFast opens a SOCKS5 CONNECT to target and expects the
@@ -312,9 +337,9 @@ func TestExitDeniesNetworks(t *testing.T) {
 			targets = append(targets, tcp, udp)
 		}
 		for _, target := range targets {
-			var rec map[string]any
+			var rec, dst map[string]any
 			waitUntil(t, "denial log for "+target, 5*time.Second, func() (err error) {
-				rec, err = logs.denial(target)
+				rec, dst, err = logs.denialOf(target)
 				return err
 			})
 			addr, known := ruleAddr[fmt.Sprint(rec["rule"])]
@@ -322,8 +347,13 @@ func TestExitDeniesNetworks(t *testing.T) {
 				!strings.HasPrefix(fmt.Sprint(rec["peer"]), tc.via) {
 				t.Fatalf("denial record %v: want a loopback rule, user %s…, peer %s…", rec, user, tc.via)
 			}
-			if strings.HasPrefix(target, "localhost") && rec["addr"] != addr {
-				t.Fatalf("denial record %v: want the resolved address %s", rec, addr)
+			// Addresses stay out of the info line; a name stays in it.
+			name := strings.HasPrefix(target, "localhost")
+			if _, has := rec["addr"]; has || (rec["target"] == target) != name {
+				t.Fatalf("denial record %v: want the target only if it is a name, and no address", rec)
+			}
+			if name && dst["addr"] != addr {
+				t.Fatalf("debug record %v: want the resolved address %s", dst, addr)
 			}
 		}
 	}

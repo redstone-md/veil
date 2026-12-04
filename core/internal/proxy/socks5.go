@@ -183,7 +183,10 @@ func (s *SOCKS5Server) handleConnect(ctx context.Context, c net.Conn, target fra
 func (s *SOCKS5Server) connectDirect(ctx context.Context, c net.Conn, target frame.Address, rule string) {
 	up, err := s.router.Dial(ctx, "tcp", target)
 	if err != nil {
-		s.logger.Warn("direct dial", "err", err, "target", target.String(), "rule", rule)
+		// The target, and the error that names it, only at debug:
+		// destinations are user browsing data.
+		s.logger.Warn("direct dial failed", "rule", rule)
+		s.logger.Debug("direct dial failed", "err", err, "target", target.String(), "rule", rule)
 		_ = writeSocksReply(c, socks5RepConnRefused)
 		return
 	}
