@@ -75,6 +75,7 @@ type Client struct {
 	logger     *slog.Logger
 	listener   Listener
 	directDial outbound.DialFunc
+	noSOCKS5   bool
 	router     atomic.Pointer[outbound.Router] // set by Run
 
 	mu      sync.Mutex
@@ -181,6 +182,11 @@ func (c *Client) SetDirectDialer(dial outbound.DialFunc) {
 	c.directDial = dial
 }
 
+// DisableSOCKS5 keeps Run from binding the local SOCKS5 listener, for
+// hosts that carry traffic in-process (the mobile TUN pipes). Call
+// before Run.
+func (c *Client) DisableSOCKS5() { c.noSOCKS5 = true }
+
 // Run brings the client up and blocks until ctx is cancelled or any
 // subsystem terminates.
 func (c *Client) Run(ctx context.Context) error {
@@ -239,8 +245,12 @@ func (c *Client) Run(ctx context.Context) error {
 			c.bytesRx.Add(rx)
 		}
 	})
+	// Without a listener socksErr never fires; the proxy object still
+	// holds the session for SetSession calls.
 	socksErr := make(chan error, 1)
-	go func() { socksErr <- socksProxy.ListenAndServe(ctx, socksAddr) }()
+	if !c.noSOCKS5 {
+		go func() { socksErr <- socksProxy.ListenAndServe(ctx, socksAddr) }()
+	}
 
 	if c.cfg.Decoy.Enabled {
 		c.startDecoy(ctx, staticKP.Public)
@@ -252,7 +262,11 @@ func (c *Client) Run(ctx context.Context) error {
 	go c.trafficTicker(ctx, tickerStop)
 	defer close(tickerStop)
 
-	c.logger.Info("ready", "socks5", socksAddr)
+	if c.noSOCKS5 {
+		c.logger.Info("ready")
+	} else {
+		c.logger.Info("ready", "socks5", socksAddr)
+	}
 
 	// Reconnect loop. Each iteration: race transports, handshake,
 	// install fresh session in the SOCKS5 proxy, run until session
