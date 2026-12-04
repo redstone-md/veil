@@ -11,15 +11,14 @@
 // System.loadLibrary("veil") and forward to the C ABI in
 // core/pkg/cgo/include/veil.h.
 //
-// TUN routing strategy (Phase 4.6 v0):
+// TUN routing:
 //   1. Establish a TUN with a 10.x.x.x intra-tunnel address and
-//      0.0.0.0/0 routes (full-tunnel), excluding the LAN ranges
-//      operators usually want to reach directly.
-//   2. Hand libveil the configuration text plus the TUN fd so the
-//      Go side can run the SOCKS5 proxy on the loopback and
-//      tun2socks on the fd.
-//   3. (Future) replace the SOCKS5 + tun2socks bounce with a
-//      direct VWP/1 TCP/UDP forwarder once libveil ships one.
+//      0.0.0.0/0 and ::/0 routes (full tunnel).
+//   2. Hand libveil the configuration text plus the TUN fd. Its
+//      tun2socks netstack on the fd opens each TCP/UDP flow on the
+//      session in-process (no SOCKS5 listener), or dials it direct
+//      through a socket protect() keeps out of the TUN when the
+//      client's rules say so.
 //
 // A session that cannot start, ends on its own (VEIL_EVENT_STOPPED) or
 // is revoked takes the whole VPN down, so traffic never bypasses the
@@ -251,7 +250,7 @@ class VeilVpnService : VpnService() {
     private fun onNativeEvent(handle: Long, type: Int, json: ByteArray) {
         val event = JSONObject(String(json, Charsets.UTF_8))
         if (type == EVENT_STOPPED) {
-            val reason = event.optString("message").ifBlank { "The session ended" }
+            val reason = event.optString("message")
             main.post { if (sessionHandle == handle) stopSession(reason) }
             return
         }
