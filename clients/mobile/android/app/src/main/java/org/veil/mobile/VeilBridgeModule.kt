@@ -134,10 +134,14 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
         })
     }
 
-    /** Why the tunnel last went down unasked, "" if it has not this run. */
+    /** Why the last tunnel went down unasked, "" if it did not. */
     @ReactMethod
     fun lastDisconnectError(promise: Promise) {
-        promise.resolve(VeilVpnService.lastStopReason)
+        try {
+            promise.resolve(VeilVpnService.lastStopReason(ctx))
+        } catch (e: Exception) {
+            promise.reject("stop_reason", "reading the stop reason failed: ${e.message}", e)
+        }
     }
 
     /**

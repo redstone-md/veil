@@ -89,13 +89,19 @@ class VeilVpnService : VpnService() {
         @Volatile
         var eventSink: ((Map<String, Any?>) -> Unit)? = null
 
-        /** Why the last tunnel went down unasked; "" if none did. */
-        @Volatile
-        var lastStopReason: String = ""
-            private set
-
         /** The session log libveil appends to; it rotates a full one to `<name>.1`. */
         fun logFile(context: Context) = File(context.filesDir, "veil.log")
+
+        /**
+         * Why the last tunnel went down unasked, next to the session log
+         * so a log export has it after this process is gone (iOS keeps
+         * the same file in its App Group). Removed at each start.
+         */
+        fun stopReasonFile(context: Context) = File(context.filesDir, "veil.stop-reason")
+
+        /** Why the last tunnel went down unasked; "" if it did not. */
+        fun lastStopReason(context: Context): String =
+            stopReasonFile(context).takeIf { it.exists() }?.readText().orEmpty()
 
         /** Logs a tunnel lifecycle line to logcat and to the session log. */
         fun journal(message: String) {
@@ -173,6 +179,7 @@ class VeilVpnService : VpnService() {
             return
         }
         journal("starting")
+        stopReasonFile(this).delete()
 
         // 1. open the TUN.
         val builder = Builder()
@@ -278,8 +285,12 @@ class VeilVpnService : VpnService() {
     @Synchronized
     private fun stopSession(reason: String? = null, startId: Int = -1) {
         if (reason != null) {
-            lastStopReason = reason
             journal("stopping: $reason")
+            try {
+                stopReasonFile(this).writeText(reason)
+            } catch (e: Exception) {
+                journal("saving the stop reason failed: ${e.message}")
+            }
         }
         if (running === this) running = null
         if (sessionHandle != 0L) {
