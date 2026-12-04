@@ -41,6 +41,9 @@ const (
 	EventError           EventType = 3
 	EventTraffic         EventType = 4
 	EventTransportSwitch EventType = 5
+	// EventStopped: the session is down for good. Client never emits
+	// it; its host (libveil) does once Run returns on its own.
+	EventStopped EventType = 6
 )
 
 // Event is the structured payload delivered to a Listener. It is

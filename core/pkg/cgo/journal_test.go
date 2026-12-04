@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,6 +35,41 @@ func TestCreateErrorIsKept(t *testing.T) {
 	}
 	if !strings.Contains(journal.Snapshot(), got) {
 		t.Fatalf("journal misses %q:\n%s", got, journal.Snapshot())
+	}
+}
+
+// TestSessionEndingOnItsOwnIsReported: a session whose Run gives up
+// stops running and leaves its reason in veil_last_error, so the host
+// can tear the tunnel down and say why.
+func TestSessionEndingOnItsOwnIsReported(t *testing.T) {
+	server, err := crypto.GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := json.Marshal(&config.ClientConfig{
+		Servers:            []config.ClientServer{{Type: config.TransportQUIC, Addr: "127.0.0.1:1"}},
+		ServerStaticKeyB64: crypto.EncodePublicKey(server.Public),
+		StaticKeyInlineB64: "AAAA", // decodes, but is no key
+		SOCKS5Listen:       "127.0.0.1:0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := create(string(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer drop(h)
+	inst := lookup(h)
+	inst.cli = client.New(inst.cfg, inst.logger, nil)
+	inst.running.Store(true)
+	inst.run(context.Background())
+
+	if inst.running.Load() {
+		t.Fatal("the session still counts as running")
+	}
+	if got := lastError(); !strings.Contains(got, "static key") {
+		t.Fatalf("last error = %q, want the static key failure", got)
 	}
 }
 

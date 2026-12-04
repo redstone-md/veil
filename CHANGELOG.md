@@ -25,6 +25,9 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   the destinations of user traffic. `veil_last_error` tells the host
   why a config was rejected or a session did not start. libveil no
   longer writes its log to stderr.
+- libveil sends `VEIL_EVENT_STOPPED` (6) when a session ends on its own
+  rather than through `veil_stop`, with the reason in its message and
+  in `veil_last_error`, so the host can take its tunnel down.
 - Mobile: a server is added from a `veil://` link opened from another
   app, from the clipboard ("Paste from clipboard", which replaces the
   text field) or from the admin panel's QR code ("Scan QR code"). The
@@ -53,6 +56,16 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   `veil-client.key` when the link has no inline key.
 - Android: a TUN that tun2socks cannot start on no longer exits the
   app; the start fails with the reason.
+- Android: the app says "Protected" only once the server handshake is
+  done, instead of staying on "Connecting…"; it shows the connect stage,
+  core's error text while retrying, and speed, traffic, transport and
+  latency once connected. Disconnect also cancels a connect.
+- Android: a session that fails to start or ends on its own takes the
+  VPN down and shows why, instead of leaving a VPN up that traffic
+  bypasses. Another VPN app taking over shows "VPN was turned off:
+  another VPN app took over".
+- Android: Export log shares the session log, and the libveil version is
+  reported.
 - Desktop: a rejected link or a failed start shows libveil's reason
   instead of a bare "create: invalid config"; veil-rs errors carry
   that text.

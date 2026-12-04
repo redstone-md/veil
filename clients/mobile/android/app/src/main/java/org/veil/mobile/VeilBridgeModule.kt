@@ -8,9 +8,11 @@
 package org.veil.mobile
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.Intent
 import android.net.VpnService
 import android.util.Log
+import androidx.core.content.FileProvider
 import com.facebook.react.bridge.ActivityEventListener
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -20,6 +22,7 @@ import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.WritableNativeMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
+import java.io.File
 
 class VeilBridgeModule(private val ctx: ReactApplicationContext) :
     ReactContextBaseJavaModule(ctx), ActivityEventListener {
@@ -28,11 +31,16 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
         private const val TAG = "VeilBridge"
         private const val REQ_VPN_PREPARE = 4671
         private const val EVENT_NAME = "veil-event"
+        // FileProvider authority, after the package name; see AndroidManifest.xml.
+        private const val LOG_AUTHORITY_SUFFIX = ".logs"
     }
 
     private var pendingStart: PendingStart? = null
 
-    init { ctx.addActivityEventListener(this) }
+    init {
+        ctx.addActivityEventListener(this)
+        VeilVpnService.eventSink = ::emitEvent
+    }
 
     override fun getName(): String = "VeilBridge"
 
@@ -107,7 +115,60 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
 
     @ReactMethod
     fun libraryVersion(promise: Promise) {
-        promise.resolve("""{"version":"unavailable","commit":"","date":""}""")
+        try {
+            promise.resolve(VeilVpnService.nativeVersion())
+        } catch (e: UnsatisfiedLinkError) {
+            promise.resolve("""{"version":"unavailable","commit":"","date":""}""")
+        }
+    }
+
+    /** The session log files as { current, previous }, "" for a missing one. */
+    @ReactMethod
+    fun readLog(promise: Promise) {
+        val current = VeilVpnService.logFile(ctx)
+        val previous = File(current.path + ".1")
+        val read = { f: File -> if (f.exists()) f.readText() else "" }
+        promise.resolve(Arguments.createMap().apply {
+            putString("current", read(current))
+            putString("previous", read(previous))
+        })
+    }
+
+    /** Why the tunnel last went down unasked, "" if it has not this run. */
+    @ReactMethod
+    fun lastDisconnectError(promise: Promise) {
+        promise.resolve(VeilVpnService.lastStopReason)
+    }
+
+    /**
+     * Opens the share sheet with text as a file, veil-log.txt, which the
+     * receiving app reads through the FileProvider. A file, not the
+     * text itself: a log can outgrow what an Intent may carry. Resolves
+     * once the sheet is up; Android does not say when it closes.
+     */
+    @ReactMethod
+    fun shareLogExport(text: String, promise: Promise) {
+        try {
+            val dir = File(ctx.cacheDir, "logs").apply { mkdirs() }
+            val file = File(dir, "veil-log.txt").apply { writeText(text) }
+            val uri = FileProvider.getUriForFile(ctx, ctx.packageName + LOG_AUTHORITY_SUFFIX, file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri("veil-log.txt", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(send, "Export log")
+            val activity = ctx.currentActivity
+            if (activity != null) {
+                activity.startActivity(chooser)
+            } else {
+                ctx.startActivity(chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            promise.resolve(null)
+        } catch (e: Exception) {
+            promise.reject("log_export", "sharing the log failed: ${e.message}", e)
+        }
     }
 
     @ReactMethod
@@ -127,7 +188,9 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
         ctx.startForegroundService(intent)
     }
 
-    fun emitEvent(payload: Map<String, Any?>) {
+    // The service's events, on whichever thread it reports them.
+    private fun emitEvent(payload: Map<String, Any?>) {
+        if (!ctx.hasActiveReactInstance()) return
         val map = WritableNativeMap()
         for ((k, v) in payload) when (v) {
             is Int    -> map.putInt(k, v)

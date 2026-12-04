@@ -30,10 +30,11 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 
 import * as veil from "./src/veil";
 import { toggleApp, visibleApps } from "./src/excludedApps";
+import { isLive, tunnelDetail } from "./src/tunnelStatus";
 import { offerImport, pasteFromClipboard, useLinkImport } from "./src/profileImport";
 import {
-  useStore, queryClient, bootPersistedState, dropProfile,
-  selectProfileId, patchSettings, installedAppsQuery, useMetrics, dropMetrics,
+  useStore, queryClient, bootPersistedState, restoreTunnel, dropProfile,
+  selectProfileId, patchSettings, installedAppsQuery, useMetrics,
 } from "./src/appStore";
 
 // ─── Design tokens ──────────────────────────────────────
@@ -75,27 +76,13 @@ function Root() {
 
   useEffect(() => {
     bootPersistedState();
+    restoreTunnel();
 
     // Native event subscription — runs for the lifetime of the app.
     const off = veil.onEvent((e) => {
       const st = useStore.getState();
-      st.applyEvent(e);
-      switch (e.type) {
-        case veil.EVENT_TYPES.CONNECTED:
-          st.setStatus("connected");
-          st.setStartedAt(Date.now());
-          break;
-        case veil.EVENT_TYPES.DISCONNECTED:
-          st.setStatus(useStore.getState().status === "connecting" ? "error" : "stopped");
-          st.setStartedAt(0);
-          dropMetrics();
-          break;
-        case veil.EVENT_TYPES.ERROR:
-          st.setStatus("error");
-          st.setStartedAt(0);
-          dropMetrics();
-          break;
-      }
+      st.applyTraffic(e);
+      st.dispatchTunnel({ kind: "event", event: e });
     });
     return off;
   }, []);
@@ -108,7 +95,7 @@ function Root() {
   useEffect(() => {
     const t = setInterval(() => {
       const s = useStore.getState();
-      if (s.status !== "connected") return;
+      if (s.tunnel.phase !== "connected") return;
       const dn = Math.max(0, s.bytesRx - s.prevRx);
       s.pushThruSample(dn); // raw bytes/s; ThruChart scales to the window peak
       if (s.startedAt) {
@@ -137,8 +124,7 @@ function Root() {
 function ConnectScreen() {
   // Each select is a separate hook — only the slice that changes
   // re-renders this component. No flash, no over-render.
-  const status     = useStore((s) => s.status);
-  const transport  = useStore((s) => s.transport);
+  const tunnel     = useStore((s) => s.tunnel);
   const session    = useMetrics(sessionDetail);
   const editor     = useStore((s) => s.editor);
   const activeId   = useStore((s) => s.activeId);
@@ -151,30 +137,31 @@ function ConnectScreen() {
   const setTab     = useStore((s) => s.setTab);
   const active     = profiles.find((p) => p.id === activeId);
 
+  const status = tunnel.phase;
   const labels = {
     idle:        ["Disconnected",     "Tap to connect"],
-    stopped:     ["Disconnected",     "Tap to connect"],
-    connecting:  ["Connecting…",      "Probing transports"],
+    connecting:  ["Connecting…",      tunnelDetail(tunnel)],
     connected:   ["Protected",        active ? `${active.name} · ${uptime}` : "All traffic is tunneled"],
-    error:       ["Connection failed","Server unreachable"],
+    error:       ["Connection failed", tunnelDetail(tunnel)],
   };
   const [title, sub] = labels[status] || labels.idle;
   const isUp = status === "connected";
-  const tLabel = transport ? capitalize(transport) : "Auto";
+  const tLabel = tunnel.transport ? capitalize(tunnel.transport) : "Auto";
 
+  // Connect, or disconnect / cancel from any live state.
   const onPress = async () => {
-    if (status === "connecting") return;
     const st = useStore.getState();
-    if (isUp) {
+    if (isLive(tunnel)) {
+      st.dispatchTunnel({ kind: "stop" });
       try { await veil.stop(); } catch {}
       return;
     }
     const cfg = (editor || "").trim();
     if (!cfg) return;
-    st.setStatus("connecting");
+    st.dispatchTunnel({ kind: "start" });
     st.resetCounters();
     try { await veil.start(cfg, settings); }
-    catch (e) { st.setStatus("error"); st.applyEvent({ message: String(e) }); }
+    catch (e) { st.dispatchTunnel({ kind: "fail", message: e instanceof Error ? e.message : String(e) }); }
   };
 
   return (
@@ -550,14 +537,14 @@ function Orb({ status, onPress }) {
       <Pressable
         onPress={onPress}
         style={[styles.orb, {
-          borderColor: status === "idle" || status === "stopped" ? T.borderS : accent,
+          borderColor: status === "idle" ? T.borderS : accent,
           backgroundColor: T.surface,
           shadowColor: isLive ? accent : "transparent",
           shadowOpacity: isLive ? 0.6 : 0,
           shadowRadius: isLive ? 24 : 0,
         }]}
       >
-        <Text style={[styles.orbIcon, { color: status === "idle" || status === "stopped" ? T.textDim : accent }]}>⏻</Text>
+        <Text style={[styles.orbIcon, { color: status === "idle" ? T.textDim : accent }]}>⏻</Text>
       </Pressable>
     </View>
   );

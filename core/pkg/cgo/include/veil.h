@@ -61,7 +61,10 @@ typedef enum {
     VEIL_EVENT_DISCONNECTED     = 2,
     VEIL_EVENT_ERROR            = 3,
     VEIL_EVENT_TRAFFIC          = 4,
-    VEIL_EVENT_TRANSPORT_SWITCH = 5
+    VEIL_EVENT_TRANSPORT_SWITCH = 5,
+    /* The session ended on its own (not through veil_stop) and will
+     * not reconnect; "message" and veil_last_error say why. */
+    VEIL_EVENT_STOPPED          = 6
 } VeilEventType;
 
 /*
@@ -117,6 +120,10 @@ typedef void (*VeilEventCallback)(
  * veil_destroy — release every resource associated with the handle.
  *                Calls veil_stop first if the handle is still
  *                running. The handle MUST NOT be used after this.
+ *                It waits out an event callback in progress, and the
+ *                callback is not called once it returns, so user_data
+ *                may be freed then. A callback MUST NOT destroy its own
+ *                handle.
  */
 VeilHandle veil_create(const char* config_text);
 int        veil_add_direct_rules(VeilHandle handle, const char* rules_json);

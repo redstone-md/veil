@@ -62,7 +62,8 @@ export type VeilEventType =
   | 2 // Disconnected
   | 3 // Error
   | 4 // Traffic
-  | 5; // TransportSwitch
+  | 5 // TransportSwitch
+  | 6; // Stopped: the session ended on its own and will not reconnect
 
 export interface VeilEvent {
   type: VeilEventType;
