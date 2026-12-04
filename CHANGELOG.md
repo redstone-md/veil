@@ -34,6 +34,12 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ### Fixed
 
+- A `veil://` link carries only the server's endpoints and key and the
+  user's inline key. A link that also set the SOCKS listener, a key
+  file path, decoy or mimicry no longer imposes them on the client, and
+  links no longer export them. `veil connect --link` keeps the key in
+  `veil-client.key` when the link has no inline key.
+
 - Android: a TUN that tun2socks cannot start on no longer exits the
   app; the start fails with the reason.
 

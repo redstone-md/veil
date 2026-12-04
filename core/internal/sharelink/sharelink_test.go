@@ -7,6 +7,7 @@ package sharelink_test
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -80,6 +81,50 @@ func TestLinkNeverCarriesRouting(t *testing.T) {
 	}
 	if len(got.Routing.DirectDomains) != 0 || len(got.Routing.DirectCIDRs) != 0 {
 		t.Fatalf("decoded link imposed routing: %+v", got.Routing)
+	}
+}
+
+// TestLinkCarriesOnlyTheServer: the SOCKS listener, the key file and
+// cover traffic are the client's own settings. A link that sets them is
+// read without them, and Encode leaves them out.
+func TestLinkCarriesOnlyTheServer(t *testing.T) {
+	t.Parallel()
+	const server = `"Servers":[{"Type":"quic","Addr":"vps.example.com:443"}],"ServerStaticKeyB64":"AAAA","StaticKeyInlineB64":"BBBB"`
+	for name, tc := range map[string]struct {
+		field, value string
+		unset        func(*config.ClientConfig) bool
+	}{
+		"socks listener": {`"SOCKS5Listen":"0.0.0.0:1080"`, "0.0.0.0:1080", func(c *config.ClientConfig) bool { return c.SOCKS5Listen == "" }},
+		"key file":       {`"StaticKeyPath":"/sdcard/veil.key"`, "/sdcard/veil.key", func(c *config.ClientConfig) bool { return c.StaticKeyPath == "" }},
+		"decoy":          {`"Decoy":{"Enabled":true,"Concurrency":64}`, `"Concurrency":64`, func(c *config.ClientConfig) bool { return c.Decoy == (config.DecoyConfig{}) }},
+		"mimicry":        {`"Mimicry":"video"`, "video", func(c *config.ClientConfig) bool { return c.Mimicry == "" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			body := []byte("{" + server + "," + tc.field + "}")
+			got, err := sharelink.Decode(sharelink.Scheme + base64.RawURLEncoding.EncodeToString(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.unset(got) {
+				t.Fatalf("decoded link set %s: %+v", tc.field, got)
+			}
+			if got.Servers[0].Addr != "vps.example.com:443" || got.ServerStaticKeyB64 != "AAAA" || got.StaticKeyInlineB64 != "BBBB" {
+				t.Fatalf("decoded link lost the server: %+v", got)
+			}
+
+			var local config.ClientConfig
+			if err := json.Unmarshal(body, &local); err != nil {
+				t.Fatal(err)
+			}
+			link, err := sharelink.Encode(&local)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(decodeBody(t, link), tc.value) {
+				t.Fatalf("encoded link carries %s", tc.field)
+			}
+		})
 	}
 }
 
