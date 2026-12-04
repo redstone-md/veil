@@ -12,6 +12,12 @@
 //   metricsJson()     → ask the extension for metrics via
 //                        sendProviderMessage
 //   libraryVersion()  → ditto for version
+//   readLog()         → { current, previous }: the extension's session
+//                       log from the App Group container, read directly
+//                       so it works while the extension is down
+//   lastDisconnectError() → why the system last took the tunnel down
+//   saveLogExport(text) → writes text to a temporary file, resolves
+//                       its file:// URL for the share sheet
 //   addListener / removeListeners → required by NativeEventEmitter
 //
 // Tunnel events are surfaced through NEVPNStatusDidChange
@@ -29,6 +35,9 @@ final class VeilBridge: RCTEventEmitter {
     private static let tunnelDescription = "Veil"
     private static let providerBundleID = "org.veil.mobile.PacketTunnel"
     private static let appGroup = "group.org.veil.mobile"
+    // The session log PacketTunnelProvider keeps in the App Group
+    // container; libveil moves a full one to "<name>.1".
+    private static let logFileName = "veil.log"
     // providerConfiguration keys PacketTunnelProvider reads.
     private static let configKey = "veil_config"
     private static let ruDirectKey = "ru_direct"
@@ -115,7 +124,62 @@ final class VeilBridge: RCTEventEmitter {
         sendProviderMessage("version".data(using: .utf8) ?? Data(), resolve: resolve, reject: reject)
     }
 
+    @objc(readLog:rejecter:)
+    func readLog(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+        guard let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroup) else {
+            reject("no_app_group", "the App Group container is unavailable", nil)
+            return
+        }
+        let current = dir.appendingPathComponent(Self.logFileName)
+        // A missing file reads as "" and a line cut short by a killed
+        // extension decodes lossily rather than failing the export.
+        let read = { (url: URL) in (try? Data(contentsOf: url)).map { String(decoding: $0, as: UTF8.self) } ?? "" }
+        resolve(["current": read(current), "previous": read(current.appendingPathExtension("1"))])
+    }
+
+    /// Looks the tunnel up without creating one, so exporting before
+    /// the first connect does not ask for VPN permission.
+    @objc(lastDisconnectError:rejecter:)
+    func lastDisconnectError(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+        NETunnelProviderManager.loadAllFromPreferences { managers, err in
+            if let err = err {
+                reject("manager_load", err.localizedDescription, err)
+                return
+            }
+            guard let manager = managers?.first(where: Self.isVeilTunnel) else {
+                resolve("")
+                return
+            }
+            manager.connection.fetchLastDisconnectError { error in
+                guard let error = error as NSError? else {
+                    resolve("")
+                    return
+                }
+                resolve("\(error.localizedDescription) (\(error.domain) \(error.code))")
+            }
+        }
+    }
+
+    @objc(saveLogExport:resolver:rejecter:)
+    func saveLogExport(
+        text: String,
+        resolver resolve: @escaping RCTPromiseResolveBlock,
+        rejecter reject: @escaping RCTPromiseRejectBlock
+    ) {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("veil-log.txt")
+        do {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            resolve(url.absoluteString)
+        } catch {
+            reject("log_export", "writing the log export failed: \(error.localizedDescription)", error)
+        }
+    }
+
     // --- internals ---
+
+    private static func isVeilTunnel(_ manager: NETunnelProviderManager) -> Bool {
+        (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerBundleID
+    }
 
     private func sendProviderMessage(
         _ data: Data,
@@ -152,11 +216,7 @@ final class VeilBridge: RCTEventEmitter {
             // Pick the first manager pointing at our extension; if
             // none exists yet, create one. The host app installs at
             // most one Veil tunnel manager.
-            let existing = (managers ?? []).first { mgr in
-                guard let proto = mgr.protocolConfiguration as? NETunnelProviderProtocol else { return false }
-                return proto.providerBundleIdentifier == Self.providerBundleID
-            }
-            if let existing = existing {
+            if let existing = managers?.first(where: Self.isVeilTunnel) {
                 completion(.success(existing))
                 return
             }

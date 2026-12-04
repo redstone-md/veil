@@ -329,6 +329,7 @@ function SettingsMain() {
       </View>
 
       <View style={[styles.settingsGroup, { marginTop: 18 }]}>
+        <ExportLogRow />
         <SettingRow label="Source on GitHub" right={<Text style={styles.chev}>›</Text>} />
         <SettingRow label="Privacy policy"   right={<Text style={styles.chev}>›</Text>} />
       </View>
@@ -352,6 +353,21 @@ function RuDirectRow() {
                      onValueChange={(v) => patchSettings({ ruDirect: v })}
                      trackColor={{ false: T.border, true: T.accent }} thumbColor="#fff" />}
     />
+  );
+}
+
+// Shares the tunnel's session log; a failure, or a platform that has no
+// log yet, shows under the label.
+function ExportLogRow() {
+  const [note, setNote] = useState();
+  const onPress = async () => {
+    try { setNote(await veil.exportLog()); }
+    catch (e) { setNote(e instanceof Error ? e.message : String(e)); }
+  };
+  return (
+    <Pressable onPress={onPress}>
+      <SettingRow label="Export log" sub={note} right={<Text style={styles.chev}>›</Text>} />
+    </Pressable>
   );
 }
 

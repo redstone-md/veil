@@ -12,7 +12,8 @@ clients/mobile/
 ├── src/
 │   ├── veil.js                ← native bridge
 │   ├── store.js               ← profile + settings persistence
-│   └── excludedApps.js        ← Android apps that bypass the VPN
+│   ├── excludedApps.js        ← Android apps that bypass the VPN
+│   └── logExport.js           ← text of the exported session log
 ├── android/                   ← Gradle project: VpnService + JNI bridge
 ├── ios/                       ← Xcode project: app + PacketTunnel extension
 └── scripts/                   ← build libveil from core for each platform
@@ -41,6 +42,7 @@ libveil is always compiled from `core/` rather than checked in.
 ```bash
 cd clients/mobile
 npm ci
+npm test        # JS unit tests (node --test)
 ```
 
 **Android** (Linux or macOS host, Android SDK, JDK 17+, NDK):
@@ -92,6 +94,7 @@ await veil.start(configText, {
 const off = veil.onEvent((e) => { ... });
 const m = JSON.parse(await veil.metricsJson());
 await veil.stop();
+await veil.exportLog();  // share sheet with the session log; Android: "Not available yet"
 ```
 
 On Android this dispatches into `VeilBridgeModule` →

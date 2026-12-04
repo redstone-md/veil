@@ -84,3 +84,16 @@ in for transport-layer forwarding. tun2socks's internal state is
 process-wide, so a `pipeActive` mutex prevents the iOS path and the
 Android FDPipe from coexisting; mobile clients only ever start one
 tunnel per process so this is not a usability limitation.
+
+## Session log
+
+Each start points libveil's session log (`veil_set_log_path`) at
+`veil.log` in the App Group container `group.org.veil.mobile`, so it
+outlives the extension; libveil moves a file past 1 MiB to
+`veil.log.1` when it opens it. Besides core's lines, the extension
+logs its start and stop steps with the stop reason, every core event
+but traffic ticks, and its memory footprint (`phys_footprint`) at
+start and every 10 s, through `veil_log_message`. Settings → Export
+log reads both files from the app (`VeilBridge.readLog`), adds the
+system's last disconnect error and opens the share sheet with the
+result as a text file.

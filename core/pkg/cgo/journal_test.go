@@ -37,6 +37,15 @@ func TestCreateErrorIsKept(t *testing.T) {
 	}
 }
 
+// TestHostLinesJoinTheJournal: a line the host logs lands in the
+// journal next to core's, marked as the host's and redacted like them.
+func TestHostLinesJoinTheJournal(t *testing.T) {
+	logHost("tunnel: start veil://c2VjcmV0")
+	if snap := journal.Snapshot(); !strings.Contains(snap, `msg="tunnel: start veil://<redacted>" from=host`) {
+		t.Fatalf("journal misses the host line:\n%s", snap)
+	}
+}
+
 // TestJournalNeverHoldsKeyOrLink: a session created from a share
 // link, run and failing to reach its server, leaves neither the link
 // nor the private key in the snapshot or the file, even where code
