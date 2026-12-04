@@ -36,6 +36,10 @@ const UDPIdleTimeout = 90 * time.Second
 // DialTimeout caps the time spent connecting to an upstream target.
 const DialTimeout = 15 * time.Second
 
+// minDialAttempt is the least time one address of a resolved target
+// gets when DialTimeout is split between them (net.Dialer's floor).
+const minDialAttempt = 2 * time.Second
+
 // Accountant receives per-direction byte counts for every accepted
 // stream. Implementations MUST be cheap (the Add call lands on the
 // hot path) and MUST be safe for concurrent use.
@@ -306,7 +310,8 @@ func (s *Server) handleDatagram(ctx context.Context, st *session.Stream, logger 
 // policy lists networks, a name is resolved here and refused whole if
 // any of its addresses is denied: left to the dialer, the denied ones
 // would only be skipped and the name reached through the rest. The
-// vetted addresses are then dialed in turn, all within DialTimeout.
+// vetted addresses are then dialed in turn, all within DialTimeout,
+// each given a share of what is left (at least minDialAttempt).
 // The dialer's Control hook checks every address again regardless.
 func (s *Server) dial(ctx context.Context, network string, target frame.Address) (net.Conn, error) {
 	if target.IP != nil || !s.deny.HasNetworks() {
@@ -323,9 +328,15 @@ func (s *Server) dial(ctx context.Context, network string, target frame.Address)
 			return nil, &deniedError{addr: a, rule: rule}
 		}
 	}
+	deadline, _ := ctx.Deadline()
 	var errs []error
-	for _, a := range addrs {
-		c, err := s.dialer.DialContext(ctx, network, netip.AddrPortFrom(a.Unmap(), target.Port).String())
+	for i, a := range addrs {
+		// Split the time left between the addresses still to try, as
+		// net.Dialer does, so one that blackholes can't starve the rest.
+		share := max(time.Until(deadline)/time.Duration(len(addrs)-i), minDialAttempt)
+		attempt, cancelAttempt := context.WithTimeout(ctx, share)
+		c, err := s.dialer.DialContext(attempt, network, netip.AddrPortFrom(a.Unmap(), target.Port).String())
+		cancelAttempt()
 		if err == nil {
 			return c, nil
 		}
