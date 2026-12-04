@@ -36,6 +36,8 @@ export const DEFAULT_SETTINGS = {
   // Russian sites dial from the user's own address (preset:ru), so
   // the exit's IP never reaches them.
   ruDirect: true,
+  // excludedApps (Android): package names that bypass the VPN. Absent
+  // until the first-run prefill writes it, so it has no default here.
 };
 
 // Stored settings over the defaults, so a setting added after the user

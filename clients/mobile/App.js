@@ -5,10 +5,12 @@
 // slices it actually reads, so navigation never re-renders unrelated
 // state and never re-fetches data.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Animated,
+  BackHandler,
   Easing,
+  FlatList,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -20,12 +22,13 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 
 import * as veil from "./src/veil";
+import { toggleApp, visibleApps } from "./src/excludedApps";
 import {
   useStore, queryClient, bootPersistedState, commitProfile, dropProfile,
-  selectProfileId, patchSettings,
+  selectProfileId, patchSettings, installedAppsQuery,
 } from "./src/appStore";
 
 // ─── Design tokens ──────────────────────────────────────
@@ -181,7 +184,7 @@ function ConnectScreen() {
     if (!cfg) return;
     st.setStatus("connecting");
     st.resetCounters();
-    try { await veil.start(cfg, { ruDirect: !!settings.ruDirect }); }
+    try { await veil.start(cfg, { ruDirect: !!settings.ruDirect, excludedApps: settings.excludedApps ?? [] }); }
     catch (e) { st.setStatus("error"); st.applyEvent({ message: String(e) }); }
   };
 
@@ -307,6 +310,11 @@ function ProfilesScreen() {
 
 // ─── Settings screen ─────────────────────────────────────
 function SettingsScreen() {
+  const page = useStore((s) => s.settingsPage);
+  return page === "apps" ? <ExcludedAppsScreen /> : <SettingsMain />;
+}
+
+function SettingsMain() {
   const settings = useStore((s) => s.settings);
 
   return (
@@ -316,6 +324,7 @@ function SettingsScreen() {
 
       <View style={styles.settingsGroup}>
         <RuDirectRow />
+        {Platform.OS === "android" && <ExcludedAppsRow />}
         <SettingRow
           label="Auto-connect" sub="On launch and untrusted Wi-Fi"
           right={<Switch value={!!settings.autoConnect} onValueChange={(v) => patchSettings({ autoConnect: v })}
@@ -371,6 +380,91 @@ function RuDirectRow() {
                      onValueChange={(v) => patchSettings({ ruDirect: v })}
                      trackColor={{ false: T.border, true: T.accent }} thumbColor="#fff" />}
     />
+  );
+}
+
+function ExcludedAppsRow() {
+  const count = useStore((s) => s.settings.excludedApps?.length ?? 0);
+  const setSettingsPage = useStore((s) => s.setSettingsPage);
+  return (
+    <Pressable onPress={() => setSettingsPage("apps")}>
+      <SettingRow label="Apps that bypass the VPN" sub={count ? `${count} selected` : "None"}
+                  right={<Text style={styles.chev}>›</Text>} />
+    </Pressable>
+  );
+}
+
+// Android: the apps that bypass the VPN, a page of the settings tab.
+const NO_APPS = [];
+const closeSettingsPage = () => useStore.getState().setSettingsPage("main");
+const toggleExcludedApp = (packageName) =>
+  patchSettings({ excludedApps: toggleApp(useStore.getState().settings.excludedApps ?? NO_APPS, packageName) });
+
+// Installed apps, each with a switch. The apps selected when the page
+// opened stay on top, so a row does not jump away when toggled.
+function ExcludedAppsScreen() {
+  const selected = useStore((s) => s.settings.excludedApps ?? NO_APPS);
+  const [query, setQuery] = useState("");
+  const [pinned] = useState(() => new Set(selected));
+  const apps = useQuery(installedAppsQuery);
+
+  // The system back gesture returns to the settings list.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      closeSettingsPage();
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
+
+  const empty = apps.isPending ? "Loading apps…"
+    : apps.isError ? "Couldn't read the installed apps."
+    : "No apps match.";
+
+  return (
+    <FlatList
+      contentContainerStyle={styles.screen}
+      keyboardShouldPersistTaps="handled"
+      data={apps.data ? visibleApps(apps.data, query, pinned) : NO_APPS}
+      keyExtractor={(a) => a.packageName}
+      ListHeaderComponent={<ExcludedAppsHeader query={query} onQueryChange={setQuery} />}
+      ListEmptyComponent={<Text style={styles.empty}>{empty}</Text>}
+      renderItem={({ item }) => <ExcludedAppRow app={item} on={selected.includes(item.packageName)} />}
+    />
+  );
+}
+
+function ExcludedAppsHeader({ query, onQueryChange }) {
+  return (
+    <View style={{ marginBottom: 12 }}>
+      <Pressable style={styles.headBtn} onPress={closeSettingsPage}>
+        <Text style={styles.headBtnIcon}>‹</Text>
+      </Pressable>
+      <Text style={[styles.bigTitle, { marginTop: 12 }]}>Apps that bypass the VPN</Text>
+      <Text style={styles.sub}>Takes effect on the next connect</Text>
+      <TextInput
+        value={query}
+        onChangeText={onQueryChange}
+        placeholder="Search"
+        placeholderTextColor={T.textMute}
+        style={[styles.input, styles.search]}
+        autoCorrect={false}
+        autoCapitalize="none"
+      />
+    </View>
+  );
+}
+
+function ExcludedAppRow({ app, on }) {
+  const toggle = () => toggleExcludedApp(app.packageName);
+  return (
+    <Pressable onPress={toggle}>
+      <SettingRow
+        label={app.label} sub={app.packageName}
+        right={<Switch value={on} onValueChange={toggle}
+                       trackColor={{ false: T.border, true: T.accent }} thumbColor="#fff" />}
+      />
+    </Pressable>
   );
 }
 
@@ -631,6 +725,7 @@ const styles = StyleSheet.create({
     fontFamily: FONT_MONO, fontSize: 12,
     textAlignVertical: "top",
   },
+  search: { minHeight: 0, marginTop: 14, textAlignVertical: "center" },
 
   settingsGroup: {
     marginTop: 16, borderRadius: 14,

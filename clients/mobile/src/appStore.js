@@ -6,10 +6,13 @@
 // the AsyncStorage helper in ./store.js so its KV schema stays
 // authoritative.
 
+import { Platform } from "react-native";
 import { create } from "zustand";
 import { QueryClient } from "@tanstack/react-query";
 
 import * as nativeStore from "./store";
+import * as veil from "./veil";
+import { prefillSelection } from "./excludedApps";
 
 export const useStore = create((set, get) => ({
   // tunnel state (driven by native bridge events)
@@ -30,6 +33,9 @@ export const useStore = create((set, get) => ({
   // navigation
   tab: "connect",
   setTab: (tab) => set({ tab }),
+  // page open inside the settings tab: "main" or "apps" (Android)
+  settingsPage: "main",
+  setSettingsPage: (settingsPage) => set({ settingsPage }),
 
   // local profile state (mirrors AsyncStorage; loaded once on boot)
   profiles: [],
@@ -88,6 +94,10 @@ export const queryClient = new QueryClient({
   },
 });
 
+// Android's launchable apps, read by the first-run prefill and the
+// apps screen.
+export const installedAppsQuery = { queryKey: ["installedApps"], queryFn: veil.installedApps };
+
 // ── Persistence facade ──────────────────────────────────────────
 export async function bootPersistedState() {
   const [profiles, activeId, settings] = await Promise.all([
@@ -101,6 +111,15 @@ export async function bootPersistedState() {
     settings,
     editor: profiles.find((p) => p.id === activeId)?.config || "",
   });
+  if (Platform.OS === "android" && !settings.excludedApps) await prefillExcludedApps();
+}
+
+// First run on Android: the installed apps from the built-in Russian
+// list bypass the VPN. Runs once; after that the list is the user's.
+// A failed app query saves nothing, so the next launch tries again.
+async function prefillExcludedApps() {
+  const installed = await queryClient.fetchQuery(installedAppsQuery);
+  await patchSettings({ excludedApps: prefillSelection(installed) });
 }
 
 export async function commitProfile(profile) {

@@ -18,6 +18,15 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ### Added
 
+- Android: an "Apps that bypass the VPN" settings page lists the installed
+  apps with a search; the apps switched on are passed to `start` as
+  `excludedApps` and kept out of the VPN with `addDisallowedApplication`,
+  independently of the Russian-sites setting. On first launch the installed
+  apps from a built-in list of popular Russian apps (Ozon, Wildberries,
+  Sber, T-Bank, VTB, Alfa, Gosuslugi, VK, Yandex, Avito, Mail.ru, MAX and
+  others) are switched on; later launches leave the user's choice alone.
+  Apps are listed through a `<queries>` launcher intent, not
+  `QUERY_ALL_PACKAGES`.
 - Android: a "Russian sites bypass the VPN" setting, on by default, sends
   `preset:ru` to the core, which routes the TUN flows of Russian networks,
   and of Russian names in TLS SNI or HTTP Host, around the tunnel. Direct

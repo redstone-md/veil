@@ -11,7 +11,8 @@ clients/mobile/
 ├── App.js                     ← single-screen UI (status / profile / settings)
 ├── src/
 │   ├── veil.js                ← native bridge
-│   └── store.js               ← profile + settings persistence
+│   ├── store.js               ← profile + settings persistence
+│   └── excludedApps.js        ← Android apps that bypass the VPN
 ├── android/                   ← Gradle project: VpnService + JNI bridge
 ├── ios/                       ← Xcode project: app + PacketTunnel extension
 └── scripts/                   ← build libveil from core for each platform
@@ -82,7 +83,10 @@ shape of `@veil/node`:
 ```js
 import * as veil from "./src/veil";
 
-await veil.start(configText, { ruDirect: true }); // Russian sites bypass the VPN
+await veil.start(configText, {
+  ruDirect: true,                      // Russian sites bypass the VPN
+  excludedApps: ["ru.ozon.app.android"], // Android: these apps bypass it entirely
+});
 const off = veil.onEvent((e) => { ... });
 const m = JSON.parse(await veil.metricsJson());
 await veil.stop();
