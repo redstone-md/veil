@@ -76,6 +76,9 @@ wired:
     { ruDirect })`) as `ru_direct` in the providerConfiguration next to
     `veil_config`; the extension reads it, treats a missing key as on,
     and passes `preset:ru` to `veil_add_direct_rules` before starting.
+    Traffic shaping and cover traffic ride along the same way, as the
+    `veil_set_traffic_options` JSON under `traffic_options` (missing
+    means both off).
 
 The CallbackPipe builds its own gVisor stack via
 `xjasonlyu/tun2socks/v2/core.CreateStack` with our channel.Endpoint

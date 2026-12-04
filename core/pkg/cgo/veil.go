@@ -266,6 +266,28 @@ func veil_add_direct_rules(handle C.uint64_t, rulesJSON *C.char) C.int {
 	return C.VEIL_OK
 }
 
+// veil_set_traffic_options — set the user's traffic shaping and cover
+// traffic on a handle that has not started yet, over the profile's
+// own. options_json is {"mimicry":"browse","decoy":true}; a key left
+// out is off.
+//
+//export veil_set_traffic_options
+func veil_set_traffic_options(handle C.uint64_t, optionsJSON *C.char) C.int {
+	inst := lookup(uint64(handle))
+	if inst == nil {
+		return fail(C.VEIL_ERR_BAD_HANDLE, "traffic options", errBadHandle)
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if inst.running.Load() {
+		return fail(C.VEIL_ERR_ALREADY_RUNNING, "traffic options", errRunning)
+	}
+	if err := setTrafficOptions(inst.cfg, C.GoString(optionsJSON)); err != nil {
+		return fail(C.VEIL_ERR_INVALID_CONFIG, "traffic options", err)
+	}
+	return C.VEIL_OK
+}
+
 // veil_start — bring the client up. The callback (may be NULL)
 // receives JSON-encoded VeilEvent payloads. user_data is passed back
 // unchanged.

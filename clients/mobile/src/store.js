@@ -6,6 +6,8 @@
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
+import { SETTINGS_VERSION, migrateSettings } from "./traffic";
+
 const KEY_PROFILES = "veil:profiles";
 const KEY_ACTIVE = "veil:active_profile";
 const KEY_SETTINGS = "veil:settings";
@@ -29,10 +31,10 @@ export async function saveActiveId(id) {
 }
 
 export const DEFAULT_SETTINGS = {
+  version: SETTINGS_VERSION,
+  // Traffic shaping and cover traffic (see ./traffic.js), both off.
   mimicry: "",
   decoy: false,
-  notifications: true,
-  autoConnect: false,
   // Russian sites dial from the user's own address (preset:ru), so
   // the exit's IP never reaches them.
   ruDirect: true,
@@ -40,11 +42,16 @@ export const DEFAULT_SETTINGS = {
   // until the first-run prefill writes it, so it has no default here.
 };
 
-// Stored settings over the defaults, so a setting added after the user
-// last saved starts at its default.
+// Stored settings, migrated, over the defaults, so a setting added
+// after the user last saved starts at its default. A migration is
+// saved at once, so it runs once.
 export async function loadSettings() {
   const raw = await AsyncStorage.getItem(KEY_SETTINGS);
-  return { ...DEFAULT_SETTINGS, ...(raw ? JSON.parse(raw) : {}) };
+  if (!raw) return DEFAULT_SETTINGS;
+  const stored = JSON.parse(raw);
+  const migrated = migrateSettings(stored);
+  if (migrated !== stored) await saveSettings(migrated);
+  return { ...DEFAULT_SETTINGS, ...migrated };
 }
 
 export async function saveSettings(settings) {

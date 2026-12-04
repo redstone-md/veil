@@ -12,6 +12,7 @@
 
 import { createStore } from "zustand/vanilla";
 import { QueryClient } from "@tanstack/query-core";
+import { SETTINGS_VERSION } from "./traffic.js";
 
 // ── Initial state (extracted verbatim from main.js) ─────────────
 //
@@ -34,8 +35,10 @@ const initial = {
   view: "home",
 
   settings: {
+    version: SETTINGS_VERSION,
     autostart: false,
-    mimicry: "browse",
+    // Traffic shaping and cover traffic (see ./traffic.js), both off.
+    mimicry: "",
     decoy: false,
     notifications: true,
     // System-wide TUN by default — covers every app on the box
