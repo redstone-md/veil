@@ -1135,7 +1135,11 @@ function emptyState(title, sub) {
 //──────────────────────────────────────────────────────────────
 // Modals
 //──────────────────────────────────────────────────────────────
+// closeModal empties the overlay after its fade-out; a modal opened
+// within that time cancels the pending clear so it is not wiped.
+let modalClearTimer;
 function openModal(node) {
+  clearTimeout(modalClearTimer);
   const ov = document.getElementById('overlay');
   ov.innerHTML = '';
   const m = el('div', { class: 'modal', onclick: ev => ev.stopPropagation() });
@@ -1145,7 +1149,7 @@ function openModal(node) {
 }
 function closeModal() {
   document.getElementById('overlay').classList.remove('show');
-  setTimeout(() => { document.getElementById('overlay').innerHTML = ''; }, 200);
+  modalClearTimer = setTimeout(() => { document.getElementById('overlay').innerHTML = ''; }, 200);
 }
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape') closeModal(); });
 
@@ -1256,7 +1260,11 @@ function openShareLink(u) {
     el('div', { class: 'sub' }, 'The server keeps no copy of user private keys, so an existing link cannot be shown again. Issue a new one: this rotates the user\'s key, and every earlier link for this user stops working.'),
     el('div', { class: 'footer' },
       el('button', { class: 'btn', onclick: closeModal }, 'Cancel'),
-      el('button', { class: 'btn primary', onclick: async () => {
+      el('button', { class: 'btn primary', onclick: async ev => {
+        // One rotation at a time: overlapping ones could finish out of
+        // order and show a key the store no longer holds.
+        const btn = ev.currentTarget;
+        btn.disabled = true;
         try {
           const r = await api('/api/users/' + encodeURIComponent(u.id) + '/regen', {
             method: 'POST', body: JSON.stringify({ pubkey_b64: '' }),
@@ -1264,7 +1272,7 @@ function openShareLink(u) {
           closeModal();
           invalidateApi(); refreshAll();
           showIssuedLink(u.name, r);
-        } catch (e) { toast(e.message, 'err'); }
+        } catch (e) { btn.disabled = false; toast(e.message, 'err'); }
       } }, 'Issue new link'),
     ),
   );
@@ -1277,7 +1285,7 @@ function showIssuedLink(name, r) {
     el('h2', null, 'Link for ' + name),
     el('div', { class: 'sub' }, link
       ? 'Shown once. It contains the user\'s private key: send it over a private channel.'
-      : 'Server details unknown (start the admin daemon with --server-config), so only the private key can be shown. Shown once.'),
+      : 'Server address unknown (start the admin daemon with --server-config and --public-host), so only the private key can be shown. Shown once.'),
     el('label', null, link ? 'veil:// link' : 'Client private key (base64)'),
     el('div', { class: 'link-out', id: 'il-out' }, link || r.privkey_b64 || ''),
     el('div', { class: 'footer' },
