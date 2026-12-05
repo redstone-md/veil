@@ -227,7 +227,9 @@ func (c *Client) SetDirectDialer(dial outbound.DialFunc) {
 func (c *Client) DisableSOCKS5() { c.noSOCKS5 = true }
 
 // LimitReceive caps how much its sessions' stream windows may grow in
-// total (session.Options.RecvBudget), for hosts whose memory is tight.
+// total (session.Options.RecvBudget), and one stream's window at half
+// of it so no single flow takes it all, for hosts whose memory is
+// tight.
 // Call before Run.
 func (c *Client) LimitReceive(budget uint32) { c.recvBudget = budget }
 
@@ -393,10 +395,11 @@ func (c *Client) reconnectLoop(
 			shaper = mimicry.New(mp, 0)
 		}
 		sess := session.New(secure, session.Options{
-			Role:       session.RoleClient,
-			Logger:     c.logger,
-			Shaper:     shaper,
-			RecvBudget: c.recvBudget,
+			Role:            session.RoleClient,
+			Logger:          c.logger,
+			Shaper:          shaper,
+			RecvBudget:      c.recvBudget,
+			MaxStreamWindow: c.recvBudget / 2,
 		})
 		// Hot-swap into the SOCKS5 listener so new accepts use the
 		// fresh session immediately.
