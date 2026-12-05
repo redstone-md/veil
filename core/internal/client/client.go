@@ -117,6 +117,22 @@ func (c *Client) PathStats() (transport.PathStats, bool) {
 	return ps.PathStats()
 }
 
+// logSocketBuffers logs the new session's outer TCP buffer sizes. It
+// is an error where the dialer sizes buffers and the kernel refused
+// even transport.SocketBufferFloor. QUIC has no such socket and logs
+// nothing.
+func (c *Client) logSocketBuffers(ctx context.Context) {
+	ps, ok := c.PathStats()
+	if !ok || ps.RecvBuf == 0 {
+		return
+	}
+	level := slog.LevelInfo
+	if transport.SizesSocketBuffers && min(ps.RecvBuf, ps.SendBuf) < transport.SocketBufferFloor {
+		level = slog.LevelError
+	}
+	c.logger.Log(ctx, level, "transport socket buffers", "rcv", ps.RecvBuf, "snd", ps.SendBuf)
+}
+
 // Router returns the router of the client's direct rules, shared by
 // the SOCKS5 proxy and in-process TUN dialers. It is nil until Run
 // builds it; a nil Router sends every flow through the tunnel.
@@ -381,6 +397,7 @@ func (c *Client) reconnectLoop(
 		c.setSession(sess, conn, label)
 		c.logger.Info("transport cipher", "cipher", secure.Cipher().String(),
 			"aes_gcm_mb_s", crypto.AESGCMThroughput())
+		c.logSocketBuffers(ctx)
 
 		runErr := make(chan error, 1)
 		go func() { runErr <- sess.Run() }()

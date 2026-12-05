@@ -352,7 +352,7 @@ func Dial(ctx context.Context, addr string, cfg DialConfig) (transport.Conn, err
 // not supply a custom TLSDial (uTLS). It uses the standard
 // crypto/tls library.
 func tlsDial(ctx context.Context, network, addr, sni string, insecure bool) (net.Conn, error) {
-	d := &net.Dialer{Timeout: dialTimeout}
+	d := transport.NewDialer(dialTimeout)
 	tcp, err := d.DialContext(ctx, network, addr)
 	if err != nil {
 		return nil, fmt.Errorf("wsstr: tcp dial: %w", err)

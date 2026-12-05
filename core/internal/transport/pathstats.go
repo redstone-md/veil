@@ -22,6 +22,8 @@ type PathStats struct {
 	Unsent       uint32 // bytes waiting in the send buffer
 	RetransBytes uint64 // bytes sent again (TCP) or lost (QUIC), in total
 	RecvBytes    uint64 // bytes received, in total
+	RecvBuf      int    // SO_RCVBUF, bytes (Linux reports twice the size set)
+	SendBuf      int    // SO_SNDBUF, bytes
 }
 
 // PathStatser is a Conn that can report its PathStats.

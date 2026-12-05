@@ -70,6 +70,13 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   software AES and one core capped the tunnel; the iOS build now uses a
   copy of Go whose feature detection covers iOS
   (`clients/mobile/scripts/go-ios-cpu-detect.sh`).
+- macOS and iOS: the Reality and WSS connection asks for 4 MiB socket
+  buffers before connecting (halving down to 1 MiB if the kernel
+  refuses). iOS kept the receive window of the Network Extension's
+  socket at a few hundred KB, which capped the tunnel at that window
+  per round trip. The session log gives the buffer sizes each session
+  gets ("transport socket buffers"); Linux, Android and Windows keep
+  their own autotuning.
 - Desktop and mobile: the Traffic shaping and Cover traffic settings
   reach the core; before, they were saved and ignored. Both default to
   off, and settings saved before this start with both off once. The

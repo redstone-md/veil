@@ -15,6 +15,8 @@ import (
 	"time"
 
 	utls "github.com/refraction-networking/utls"
+
+	"github.com/redstone-md/veil/core/internal/transport"
 )
 
 // Fingerprint identifies one of the supported browser ClientHello
@@ -62,7 +64,7 @@ func Dial(ctx context.Context, network, addr string, opt Options) (net.Conn, err
 	if opt.SNI == "" {
 		return nil, errors.New("utlsdial: SNI is required")
 	}
-	d := &net.Dialer{Timeout: dialTimeout}
+	d := transport.NewDialer(dialTimeout)
 	tcp, err := d.DialContext(ctx, network, addr)
 	if err != nil {
 		return nil, fmt.Errorf("utlsdial: tcp: %w", err)

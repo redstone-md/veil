@@ -28,5 +28,7 @@ func tcpPathStats(fd int) (PathStats, bool) {
 		Unsent:       info.Snd_sbbytes,
 		RetransBytes: info.Txretransmitbytes,
 		RecvBytes:    info.Rxbytes,
+		RecvBuf:      socketBuffer(fd, unix.SO_RCVBUF),
+		SendBuf:      socketBuffer(fd, unix.SO_SNDBUF),
 	}, true
 }

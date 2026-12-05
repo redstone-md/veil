@@ -62,7 +62,7 @@ func Dial(ctx context.Context, addr string, cfg DialConfig) (transport.Conn, err
 	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
 
-	d := &net.Dialer{Timeout: dialTimeout}
+	d := transport.NewDialer(dialTimeout)
 	tcp, err := d.DialContext(dialCtx, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("realitytr: tcp dial: %w", err)
