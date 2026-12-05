@@ -1,0 +1,31 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { serverHosts, serverSummary } from "./profiles.js";
+
+const link = (config) => "veil://" + Buffer.from(JSON.stringify(config)).toString("base64url");
+
+const twoTransports = link({
+  Servers: [
+    { Type: "reality", Addr: "95.216.14.70:443" },
+    { Type: "quic", Addr: "95.216.14.70:18443" },
+  ],
+});
+
+test("a link's summary is its first address and its transports in link order", () => {
+  assert.deepEqual(serverSummary(twoTransports), { address: "95.216.14.70:443", transports: ["Reality", "QUIC"] });
+});
+
+test("a YAML config is summarised from its servers list", () => {
+  const yaml = "servers:\n  - type: wss\n    addr: vpn.example.net:443\n";
+  assert.deepEqual(serverSummary(yaml), { address: "vpn.example.net:443", transports: ["WebSocket"] });
+});
+
+test("text that is no config has an empty summary", () => {
+  assert.deepEqual(serverSummary("garbage"), { address: "", transports: [] });
+  assert.deepEqual(serverSummary("veil://%%%"), { address: "", transports: [] });
+});
+
+test("the hosts TUN routes around are each server's host, once", () => {
+  assert.deepEqual(serverHosts(twoTransports), ["95.216.14.70"]);
+});

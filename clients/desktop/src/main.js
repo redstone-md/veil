@@ -27,6 +27,7 @@ getVersion().then((v) => {
 
 import { state, set, subscribeAll, throughput, liveStats, queryClient, cachedInvoke, invalidate } from "./store.js";
 import { migrateSettings } from "./traffic.js";
+import { serverHosts, serverSummary } from "./profiles.js";
 
 const appWindow = getCurrentWindow();
 const STORE_FILE = "veil.store.json";
@@ -372,7 +373,7 @@ function renderProfiles(host) {
   } else {
     for (const p of state.profiles) {
       const isActive = p.id === state.activeId;
-      const transports = extractTransportTypes(p.config);
+      const transports = serverSummary(p.config).transports;
       const row = el("div", { class: "profile-row" + (isActive ? " active" : ""), onclick: () => selectProfile(p.id) },
         el("div", { class: "profile-icon" }, glyph("server", 14)),
         el("div", { class: "profile-meta" },
@@ -380,7 +381,7 @@ function renderProfiles(host) {
             el("span", { class: "profile-name" }, p.name),
             isActive ? el("span", { class: "tag-active" }, "ACTIVE") : null,
           ),
-          el("div", { class: "profile-host" }, extractHostLine(p.config) || "—"),
+          el("div", { class: "profile-host" }, serverSummary(p.config).address || "—"),
         ),
         el("div", { class: "row-pills" },
           ...transports.map((t) => transportPill(t.toUpperCase(), isActive, true)),
@@ -600,7 +601,7 @@ function openPasteLink() {
     onSubmit: async (v) => {
       const cfg = (v.config || "").trim();
       if (!cfg) throw new Error("config is empty");
-      const fallbackName = extractHostLine(cfg) || `Server ${state.profiles.length + 1}`;
+      const fallbackName = serverSummary(cfg).address || `Server ${state.profiles.length + 1}`;
       const name = (v.name || "").trim() || fallbackName;
       const id = String(Date.now());
       set((s) => ({
@@ -616,7 +617,7 @@ function openPasteLink() {
 async function importPaste(text) {
   if (!text) return;
   const id = String(Date.now());
-  const name = extractHostLine(text) || `Server ${state.profiles.length + 1}`;
+  const name = serverSummary(text).address || `Server ${state.profiles.length + 1}`;
   const cfg = text.trim();
   set((s) => ({
     profiles: [...s.profiles, { id, name, config: cfg }],
@@ -695,7 +696,7 @@ async function connect() {
   const traffic = { mimicry: state.settings.mimicry, decoy: state.settings.decoy };
   try {
     if (state.settings.mode === "tun") {
-      const serverIPs = extractServerHosts(cfg);
+      const serverIPs = serverHosts(cfg);
       const bypassCidrs = (state.settings.bypassCidrs || "")
         .split(/\r?\n/).map((l) => l.replace(/#.*$/, "").trim()).filter(Boolean);
       await invoke("tun_start", { args: {
@@ -1149,7 +1150,7 @@ function renderOnboarding(host) {
     const text = ta.value.trim();
     if (!text) { toast("Paste a veil:// link first.", "error"); return; }
     const id = String(Date.now());
-    const name = extractHostLine(text) || "Server 1";
+    const name = serverSummary(text).address || "Server 1";
     set((s) => ({
       profiles: [...s.profiles, { id, name, config: text }],
       activeId: id,
@@ -1369,43 +1370,6 @@ function segmented(options, value, onchange) {
     }, o));
   }
   return wrap;
-}
-
-// ─── extractors ────────────────────────────────────────────────
-
-function extractHostLine(cfg) {
-  if (!cfg) return "";
-  if (cfg.startsWith("veil://")) {
-    try {
-      const obj = decodeShareLink(cfg);
-      return obj.Servers?.[0]?.Addr || "veil:// share link";
-    } catch { return "veil:// share link"; }
-  }
-  const m = cfg.match(/addr:\s*([^\s\n]+)/);
-  return m ? m[1].replace(/['"]/g, "") : "YAML config";
-}
-function extractTransportTypes(cfg) {
-  if (!cfg) return [];
-  if (cfg.startsWith("veil://")) {
-    try { return (decodeShareLink(cfg).Servers || []).map((s) => s.Type); }
-    catch { return ["?"]; }
-  }
-  return [...cfg.matchAll(/type:\s*(\w+)/g)].map((m) => m[1]);
-}
-function extractServerHosts(cfg) {
-  const out = new Set();
-  if (cfg.startsWith("veil://")) {
-    try { for (const s of decodeShareLink(cfg).Servers || []) if (s.Addr) out.add(s.Addr.split(":")[0]); }
-    catch {}
-  } else {
-    for (const m of cfg.matchAll(/addr:\s*([^\s\n]+)/g)) out.add(m[1].split(":")[0].replace(/['"]/g, ""));
-  }
-  return [...out];
-}
-function decodeShareLink(link) {
-  const b64 = link.slice("veil://".length).replace(/-/g, "+").replace(/_/g, "/");
-  const padded = b64 + "==".slice((b64.length % 4) ? -(4 - (b64.length % 4)) : 0);
-  return JSON.parse(atob(padded));
 }
 
 // ─── formatters ────────────────────────────────────────────────
