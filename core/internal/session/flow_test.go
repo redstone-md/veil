@@ -363,3 +363,76 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// TestAbandonedStreamLeavesTheSession: a local reader that gives up
+// mid-transfer (the app closed its connection) takes the stream's
+// queued bytes and the stream itself out of the session, even though
+// the peer, stalled on a full window, never closes its side.
+func TestAbandonedStreamLeavesTheSession(t *testing.T) {
+	t.Parallel()
+	cli, srv, cleanup := newPairedSessions(t)
+	defer cleanup()
+	go func() { _ = srv.Run() }()
+	go func() { _ = cli.Run() }()
+
+	st, err := cli.OpenStream(context.Background(), frame.Address{Host: "bulk", Port: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := srv.AcceptStream(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = peer.Write(make([]byte, 2*session.DefaultStreamRecvBuffer)) }()
+	waitFor(t, func() bool { return cli.RecvQueued() == session.DefaultStreamRecvBuffer })
+
+	if err := st.CloseRead(); err != nil {
+		t.Fatal(err)
+	}
+	if got := cli.RecvQueued(); got != 0 {
+		t.Fatalf("RecvQueued after CloseRead = %d, want 0", got)
+	}
+	if n := cli.StreamCount(); n != 1 {
+		t.Fatalf("streams with the send side still open = %d, want 1", n)
+	}
+	_ = st.Close()
+	if n := cli.StreamCount(); n != 0 {
+		t.Fatalf("streams after both sides closed = %d, want 0", n)
+	}
+}
+
+// TestCloseReadKeepsTheUploadGoing: closing the read side drops what
+// arrives afterwards without treating it as an overrun, and the send
+// side keeps working.
+func TestCloseReadKeepsTheUploadGoing(t *testing.T) {
+	t.Parallel()
+	cli, srv, cleanup := newPairedSessions(t)
+	defer cleanup()
+	go func() { _ = srv.Run() }()
+	go func() { _ = cli.Run() }()
+
+	st, err := cli.OpenStream(context.Background(), frame.Address{Host: "upload", Port: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := srv.AcceptStream(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CloseRead(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.Write([]byte("ignored")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Write([]byte("upload")); err != nil {
+		t.Fatalf("write after CloseRead: %v", err)
+	}
+	got := make([]byte, len("upload"))
+	if _, err := io.ReadFull(peer, got); err != nil || string(got) != "upload" {
+		t.Fatalf("peer read %q, %v", got, err)
+	}
+	if got := cli.RecvQueued(); got != 0 {
+		t.Fatalf("RecvQueued = %d, want data after CloseRead dropped", got)
+	}
+}

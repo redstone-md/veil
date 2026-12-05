@@ -57,6 +57,7 @@ func Pipe(st *session.Stream, c io.ReadWriteCloser, fromConn, toConn Counter) (s
 		received, err = st.CopyTo(c, toConn)
 		if err != nil {
 			_ = c.Close()
+			_ = st.CloseRead()
 			_ = st.Close()
 			return
 		}
@@ -153,6 +154,7 @@ func PipeStreams(a, b *session.Stream, aToB, bToA Counter) (ab, ba int64) {
 func abortStreams(ss ...*session.Stream) {
 	now := time.Now()
 	for _, s := range ss {
+		_ = s.CloseRead()
 		_ = s.Close()
 		_ = s.SetDeadline(now)
 	}

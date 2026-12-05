@@ -51,6 +51,7 @@ type Stream struct {
 	rxGrowth   uint32 // window growth not yet announced
 	rxGrown    uint32 // window growth taken from the session's budget
 	rxGone     bool   // removed from the session: its window grows no more
+	rxDropped  bool   // CloseRead: no reader, received data is discarded
 	// Auto-tuning epoch: start time and bytes consumed since.
 	rxEpoch      time.Time
 	rxEpochBytes uint32
@@ -205,7 +206,7 @@ func (s *Stream) Read(p []byte) (int, error) {
 // queue: io.EOF after a clean peer close, the abort cause otherwise,
 // or nil if more data may still arrive.
 func (s *Stream) rxDoneLocked() error {
-	if s.rxFin {
+	if s.rxFin || s.rxDropped {
 		return io.EOF
 	}
 	return s.rxErr
@@ -483,12 +484,31 @@ func (s *Stream) Close() error {
 
 	err := s.sess.secure.sendFrame(frame.TypeStreamClose, 0, s.id, nil, 0)
 	s.rxMu.Lock()
-	allDone := s.rxFin
+	allDone := s.rxFin || s.rxDropped
 	s.rxMu.Unlock()
 	if allDone {
 		s.sess.removeStream(s.id)
 	}
 	return err
+}
+
+// CloseRead tells the stream its reader is gone, as net.TCPConn's
+// CloseRead does: queued bytes go back to the pool, data the peer
+// still sends is dropped, Reads report io.EOF, and once the send side
+// is closed too the stream leaves the session. A reader that gives up
+// mid-transfer (the app closed its connection) would otherwise leave
+// a full window queued for as long as the peer, stalled on that
+// window, keeps its side open.
+func (s *Stream) CloseRead() error {
+	s.rxMu.Lock()
+	s.rxDropped = true
+	s.rxq.release()
+	s.rxCond.Broadcast()
+	s.rxMu.Unlock()
+	if s.txClosed.Load() {
+		s.sess.removeStream(s.id)
+	}
+	return nil
 }
 
 // deliver queues payload on the stream's receive side and, if fin is
@@ -502,7 +522,7 @@ func (s *Stream) Close() error {
 // allowed to stall the shared dispatcher (head-of-line blocking).
 func (s *Stream) deliver(rec, payload []byte, fin bool) (kept bool) {
 	s.rxMu.Lock()
-	if s.rxErr != nil || (s.rxFin && len(payload) > 0) {
+	if s.rxErr != nil || s.rxDropped || (s.rxFin && len(payload) > 0) {
 		s.rxMu.Unlock()
 		return false
 	}
