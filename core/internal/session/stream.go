@@ -49,6 +49,7 @@ type Stream struct {
 	rxWindow   uint32 // total receive window currently advertised
 	rxConsumed uint32 // bytes consumed since last WINDOW_UPDATE
 	rxGrowth   uint32 // window growth not yet announced
+	rxGrown    uint32 // window growth taken from the session's budget
 	rxGone     bool   // removed from the session: its window grows no more
 	// Auto-tuning epoch: start time and bytes consumed since.
 	rxEpoch      time.Time
@@ -338,6 +339,7 @@ func (s *Stream) consumedLocked(n int) uint32 {
 				grow := s.sess.reserveGrowth(min(s.rxWindow, limit-s.rxWindow))
 				s.rxWindow += grow
 				s.rxGrowth += grow
+				s.rxGrown += grow
 			}
 		}
 		s.rxEpoch = now
@@ -536,15 +538,16 @@ func (s *Stream) deliver(rec, payload []byte, fin bool) (kept bool) {
 	return kept
 }
 
-// releaseWindow hands the stream's receive window back to the
-// session's budget once the stream is gone. A reader still draining it
-// grows it no more: what it took after this would never come back.
-func (s *Stream) releaseWindow() {
+// releaseGrowth hands the stream's window growth back to the session's
+// receive budget once the stream is gone. A reader still draining it
+// takes no more: what it took after this would never come back.
+func (s *Stream) releaseGrowth() {
 	s.rxMu.Lock()
-	n := s.rxWindow
+	n := s.rxGrown
+	s.rxGrown = 0
 	s.rxGone = true
 	s.rxMu.Unlock()
-	s.sess.rxWindows.Add(-int64(n))
+	s.sess.rxGrown.Add(-int64(n))
 }
 
 // addCredit is invoked by Session.handleWindowUpdate when the peer
