@@ -262,6 +262,12 @@ function setMode(mode) {
 
 // ─── connect / disconnect ─────────────────────────────────────
 
+// The tunnel being started or running: the mode it started in (stopping
+// must use the same one, whatever Settings says now) and the start
+// call, which a stop waits out. TUN bring-up runs to the end once
+// begun, so stopping it early would find nothing to stop.
+let session = null;
+
 async function connect() {
   const a = activeProfile();
   if (!a) { toast("Add a server first."); return; }
@@ -299,18 +305,22 @@ async function connect() {
   const directRules = state.settings.ruDirect ? RU_DIRECT_RULES : null;
   // veil_set_traffic_options takes the settings' values as stored.
   const traffic = { mimicry: state.settings.mimicry, decoy: state.settings.decoy };
-  try {
-    if (state.settings.mode === "tun") {
-      await invoke("tun_start", { args: {
+  const mode = state.settings.mode;
+  const started = mode === "tun"
+    ? invoke("tun_start", { args: {
         config_text: cfg, bypass_cidrs: parseNetworks(state.settings.bypassCidrs), server_ips: serverHosts(cfg),
         direct_rules: directRules, traffic_options: traffic,
-      } });
-    } else {
-      await invoke("veil_start", { configText: cfg, directRules, trafficOptions: traffic });
-    }
+      } })
+    : invoke("veil_start", { configText: cfg, directRules, trafficOptions: traffic });
+  session = { mode, started };
+  try {
+    await started;
   } catch (e) {
-    fail(String(e));
     pushLog("connect failed: " + e);
+    // A cancelled attempt has already been stopped; its failure is moot.
+    if (session?.started !== started) return;
+    session = null;
+    fail(String(e));
   }
 }
 
@@ -347,8 +357,7 @@ function openElevationPrompt() {
 async function disconnect() {
   pushLog("disconnect requested");
   try {
-    if (state.settings.mode === "tun") await invoke("tun_stop");
-    else                                await invoke("veil_stop");
+    await stopSession();
     liveStats.transport = "";
     liveStats.message = "";
     set({ status: "stopped", startedAt: 0, directRequired: false });
@@ -357,6 +366,16 @@ async function disconnect() {
     toast("Disconnect failed: " + e);
     pushLog("disconnect failed: " + e);
   }
+}
+
+// Stops the session in the mode it started in, after its start call
+// settles. Leaves the status to the caller.
+async function stopSession() {
+  const s = session;
+  session = null;
+  if (!s) return;
+  await s.started.catch(() => {});
+  await invoke(s.mode === "tun" ? "tun_stop" : "veil_stop");
 }
 
 // ─── log ──────────────────────────────────────────────────────
@@ -465,18 +484,18 @@ listen("veil-event", (msg) => {
       pushLog(`connected via ${e.transport} → ${e.remote}`);
       break;
     case 2:
+      // A failure stays on screen until the user acts on it.
       if (state.status === "connecting") fail(liveStats.message || "The connection closed before it was up.");
-      else set({ status: "stopped", startedAt: 0, directRequired: false });
+      else if (state.status !== "error") set({ status: "stopped", startedAt: 0, directRequired: false });
       pushLog("disconnected");
       break;
     case 3: {
       const message = e.message || "Connection failed";
       fail(message);
       pushLog("error: " + message);
-      // In TUN mode Rust already took the routes down; disconnect()
-      // still releases the instance, and SOCKS5 mode needs it. It
-      // clears the status, so the failure is shown again after it.
-      disconnect().then(() => fail(message));
+      // In TUN mode Rust already took the routes down; stopping still
+      // releases the instance, and SOCKS5 mode needs it.
+      stopSession().catch((err) => pushLog("stop after error failed: " + err));
       break;
     }
     case 4: {
