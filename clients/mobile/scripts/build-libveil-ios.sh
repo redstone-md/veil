@@ -20,6 +20,11 @@ min_ios=16.4
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# Build with a copy of Go whose internal/cpu detects AES and PMULL on iOS;
+# stock Go leaves crypto in software there (see go-ios-cpu-detect.sh).
+goroot=$(bash "$mobile/scripts/go-ios-cpu-detect.sh" "$work")
+go_ios() { GOROOT="$goroot" GOTOOLCHAIN=local "$goroot/bin/go" "$@"; }
+
 # slice <name> <sdk> <clang target>
 slice() {
   local name=$1 sdk=$2 target=$3
@@ -30,7 +35,7 @@ slice() {
   (cd "$core" && CGO_ENABLED=1 GOOS=ios GOARCH=arm64 \
     CC="$(xcrun --sdk "$sdk" --find clang)" \
     CGO_CFLAGS="-O2 $flags" CGO_LDFLAGS="$flags" \
-    go build -trimpath -buildmode=c-archive -ldflags "-s -w" \
+    go_ios build -trimpath -buildmode=c-archive -ldflags "-s -w" \
       -o "$work/$name/libveil.a" ./pkg/cgo)
   rm -f "$work/$name/libveil.h"
 }

@@ -30,7 +30,9 @@ ios/
    static library, because the App Store only accepts dynamic code
    inside frameworks and the extension is libveil's only user. The
    PacketTunnel target links it together with `-lresolv`, Security and
-   CoreFoundation, which the Go runtime needs.
+   CoreFoundation, which the Go runtime needs. It builds with a copy of
+   Go made by `../scripts/go-ios-cpu-detect.sh`: stock Go detects no CPU
+   features on iOS and would run AES-GCM in software.
 
 2. **Pods and app.** `pod install`, then build the `Veil` scheme from
    `Veil.xcworkspace`. The app target depends on PacketTunnel and

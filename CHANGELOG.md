@@ -65,6 +65,11 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ### Fixed
 
+- iOS: AES-GCM (TLS and the AES transport cipher) runs on the CPU's AES
+  instructions. Go detects no CPU features on iOS, so it fell back to
+  software AES and one core capped the tunnel; the iOS build now uses a
+  copy of Go whose feature detection covers iOS
+  (`clients/mobile/scripts/go-ios-cpu-detect.sh`).
 - Desktop and mobile: the Traffic shaping and Cover traffic settings
   reach the core; before, they were saved and ignored. Both default to
   off, and settings saved before this start with both off once. The
