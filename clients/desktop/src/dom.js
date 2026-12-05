@@ -86,8 +86,20 @@ export const textButton = (name, label, onClick) =>
   el("button", { class: "text-btn", onclick: onClick }, name ? icon(name, 18) : null, label);
 
 /** A small outlined or tonal button, for actions at the end of a row. */
-export const smallButton = (label, onClick, { tonal = false, disabled = false } = {}) =>
-  el("button", { class: "small-btn" + (tonal ? " tonal" : ""), onclick: onClick, disabled }, label);
+export const smallButton = (label, onClick, { tonal = false } = {}) =>
+  el("button", { class: "small-btn" + (tonal ? " tonal" : ""), onclick: onClick }, label);
+
+/**
+ * A text field with an Add button; Enter adds too. onAdd gets the
+ * input. code sets it in monospace, for network addresses.
+ */
+export function addField({ id, label, placeholder, code = false, onAdd }) {
+  const input = el("input", {
+    type: "text", class: "box" + (code ? " code" : ""), id, placeholder, spellcheck: "false", "aria-label": label,
+    onkeydown: (ev) => { if (ev.key === "Enter") onAdd(input); },
+  });
+  return el("div", { class: "field-row" }, input, smallButton("Add", () => onAdd(input), { tonal: true }));
+}
 
 /** An icon-only button. */
 export const iconButton = (name, label, onClick) =>

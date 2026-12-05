@@ -32,6 +32,9 @@ test("connected names the transport and offers Disconnect", () => {
   assert.equal(v.progress, false);
   assert.equal(v.action.label, "Disconnect");
   assert.equal(v.action.tonal, true);
+  assert.equal(v.live, true);
+  assert.equal(view("connecting").live, false);
+  assert.equal(view("error").live, false);
 });
 
 test("a failure keeps core's whole message and offers Try again and the log", () => {

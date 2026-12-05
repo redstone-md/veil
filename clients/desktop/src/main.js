@@ -1,7 +1,7 @@
 // Veil desktop: boot, persistence, the actions the views call, core's
 // events, and the window's layout. A wide window shows the connect
 // column beside the Servers, Settings and Log tabs; a narrow one is the
-// phone layout, where the server row and the gear open those as pages.
+// phone layout, where the server row and the app bar open those as pages.
 //
 // State lives in the zustand store (./store.js); every store change
 // re-renders the window on the next frame. Core's traffic events only
@@ -262,10 +262,13 @@ function setMode(mode) {
 // begun, so stopping it early would find nothing to stop.
 let session = null;
 
+// What a session leaves behind in the store once it is over.
+const SESSION_ENDED = { startedAt: 0, directRequired: false };
+
 async function connect() {
-  const a = activeProfile();
-  if (!a) { toast("Add a server first."); return; }
-  const cfg = (a.config || "").trim();
+  const profile = activeProfile();
+  if (!profile) { toast("Add a server first."); return; }
+  const cfg = (profile.config || "").trim();
   if (!cfg) { toast("This server's config is empty."); return; }
   liveStats.message = "";
   liveStats.bytesTx = 0; liveStats.bytesRx = 0;
@@ -320,7 +323,7 @@ async function connect() {
 // pane (beside it when wide; behind it when narrow).
 function fail(message) {
   liveStats.message = message;
-  set({ status: "error", startedAt: 0, directRequired: false, tab: "log", subpage: null });
+  set({ status: "error", ...SESSION_ENDED, tab: "log", subpage: null });
 }
 
 function openElevationPrompt() {
@@ -352,7 +355,7 @@ async function disconnect() {
     await stopSession();
     liveStats.transport = "";
     liveStats.message = "";
-    set({ status: "stopped", startedAt: 0, directRequired: false });
+    set({ status: "stopped", ...SESSION_ENDED });
     pushLog("stopped");
   } catch (e) {
     toast("Disconnect failed: " + e);
@@ -483,7 +486,7 @@ listen("veil-event", (msg) => {
     case 2:
       // A failure stays on screen until the user acts on it.
       if (state.status === "connecting") fail(liveStats.message || "The connection closed before it was up.");
-      else if (state.status !== "error") set({ status: "stopped", startedAt: 0, directRequired: false });
+      else if (state.status !== "error") set({ status: "stopped", ...SESSION_ENDED });
       pushLog("disconnected");
       break;
     case 3: {
