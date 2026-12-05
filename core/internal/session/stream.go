@@ -49,6 +49,7 @@ type Stream struct {
 	rxWindow   uint32 // total receive window currently advertised
 	rxConsumed uint32 // bytes consumed since last WINDOW_UPDATE
 	rxGrowth   uint32 // window growth not yet announced
+	rxGrown    uint32 // window growth taken from the session's budget
 	// Auto-tuning epoch: start time and bytes consumed since.
 	rxEpoch      time.Time
 	rxEpochBytes uint32
@@ -323,7 +324,8 @@ func (s *Stream) ReadFrom(r io.Reader) (int64, error) {
 // Auto-tuning (after quic-go / HTTP/2 BDP estimation): an epoch spans
 // half a window of consumption. If it took under two smoothed RTTs,
 // the window — not the application — is the bottleneck, so the window
-// doubles (up to the session's MaxStreamWindow) and the growth rides
+// doubles (up to the session's MaxStreamWindow, and only by what its
+// RecvBudget has left) and the growth rides
 // in the next update. A slow consumer never trips the condition, so
 // slow streams never pin large buffers.
 func (s *Stream) consumedLocked(n int) uint32 {
@@ -333,9 +335,10 @@ func (s *Stream) consumedLocked(n int) uint32 {
 		now := time.Now()
 		if limit := s.sess.maxWindow; s.rxWindow < limit && !s.rxEpoch.IsZero() {
 			if rtt := s.sess.RTT(); rtt > 0 && now.Sub(s.rxEpoch) < 2*rtt {
-				grow := min(s.rxWindow, limit-s.rxWindow)
+				grow := s.sess.reserveGrowth(min(s.rxWindow, limit-s.rxWindow))
 				s.rxWindow += grow
 				s.rxGrowth += grow
+				s.rxGrown += grow
 			}
 		}
 		s.rxEpoch = now
@@ -532,6 +535,16 @@ func (s *Stream) deliver(rec, payload []byte, fin bool) (kept bool) {
 		s.sess.removeStream(s.id)
 	}
 	return kept
+}
+
+// releaseGrowth hands the stream's window growth back to the session's
+// receive budget once the stream is gone.
+func (s *Stream) releaseGrowth() {
+	s.rxMu.Lock()
+	n := s.rxGrown
+	s.rxGrown = 0
+	s.rxMu.Unlock()
+	s.sess.rxGrown.Add(-int64(n))
 }
 
 // addCredit is invoked by Session.handleWindowUpdate when the peer

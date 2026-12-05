@@ -244,3 +244,38 @@ func TestHandshakeLengthsVary(t *testing.T) {
 		t.Fatal("handshake padding is not randomised")
 	}
 }
+
+// TestWindowGrowthSharesTheSessionBudget: streams grow their windows
+// only out of what the session's receive budget has left, and a stream
+// that goes away hands its growth back.
+func TestWindowGrowthSharesTheSessionBudget(t *testing.T) {
+	s := &Session{maxWindow: MaxStreamRecvBuffer, recvBudget: DefaultStreamRecvBuffer, start: time.Now(), streams: map[uint32]*Stream{}}
+	s.srtt.Store(int64(50 * time.Millisecond))
+	open := func(id uint32) *Stream {
+		st := s.newStream(id, frame.Address{Host: "x", Port: 1}, frame.StreamTypeReliable, DefaultStreamRecvBuffer)
+		s.streams[id] = st
+		return st
+	}
+	// fastHalfWindow consumes half a window well inside two RTTs, which
+	// asks for the window to double.
+	fastHalfWindow := func(st *Stream) {
+		st.rxEpoch = time.Now().Add(-time.Millisecond)
+		st.consumedLocked(int(st.rxWindow / 2))
+	}
+
+	a, b := open(1), open(3)
+	fastHalfWindow(a)
+	if a.rxWindow != 2*DefaultStreamRecvBuffer {
+		t.Fatalf("first stream window = %d, want it doubled out of the budget", a.rxWindow)
+	}
+	fastHalfWindow(b)
+	if b.rxWindow != DefaultStreamRecvBuffer {
+		t.Fatalf("second stream window = %d, want no growth with the budget spent", b.rxWindow)
+	}
+
+	s.removeStream(1)
+	fastHalfWindow(b)
+	if b.rxWindow != 2*DefaultStreamRecvBuffer {
+		t.Fatalf("second stream window = %d, want growth once the first gave its share back", b.rxWindow)
+	}
+}

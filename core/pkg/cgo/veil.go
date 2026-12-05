@@ -105,7 +105,8 @@ type instance struct {
 	// its SOCKS5 listener: a TUN session carries traffic in-process,
 	// and on iOS another app may hold the loopback port. Such a
 	// session also ends if its first handshake takes longer than
-	// handshakeTimeout.
+	// handshakeTimeout. Its streams' windows grow out of
+	// inProcessRecvBudget.
 	inProcess bool
 
 	// What the events have said so far: whether a handshake was made,
@@ -321,6 +322,7 @@ func veil_start(handle C.uint64_t, cb C.VeilEventCallback, user unsafe.Pointer) 
 	inst.cli.SetDirectDialer(inst.directDial)
 	if inst.inProcess {
 		inst.cli.DisableSOCKS5()
+		inst.cli.LimitReceive(inProcessRecvBudget)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	inst.cancel = cancel
@@ -359,6 +361,12 @@ func (inst *instance) run(ctx context.Context) {
 	inst.logger.Error("libveil: session ended", "err", err)
 	inst.onEvent(client.Event{Type: client.EventStopped, Message: reason})
 }
+
+// inProcessRecvBudget is how far a mobile session's stream windows may
+// grow in total past their initial 256 KiB each. At a 50 ms path that
+// is still over 1 Gbit/s across all flows, while data waiting in the
+// iOS extension stays a fraction of its ~50 MB.
+const inProcessRecvBudget = 8 << 20
 
 // handshakeTimeout is how long a mobile session may go without its
 // first handshake. Each attempt races every transport and the slowest

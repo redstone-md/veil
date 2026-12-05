@@ -86,6 +86,8 @@ type Session struct {
 	incoming     chan *Stream
 
 	maxWindow  uint32
+	recvBudget int64        // Options.RecvBudget; 0 = none
+	rxGrown    atomic.Int64 // window growth the live streams hold
 	keepAlive  time.Duration
 	noEarlyPad bool
 	stallFloor time.Duration
@@ -115,6 +117,11 @@ type Options struct {
 	// 0 selects MaxStreamRecvBuffer. Values below
 	// DefaultStreamRecvBuffer disable growth.
 	MaxStreamWindow uint32
+	// RecvBudget caps how far all streams' receive windows together
+	// may auto-tune past their initial size, bounding the data the peer
+	// may have in flight to this side however many streams are busy.
+	// 0 leaves only the per-stream cap.
+	RecvBudget uint32
 	// KeepAlive is the PING interval (RTT measurement + dead-peer
 	// detection). 0 selects DefaultKeepAlive; negative disables
 	// keep-alives entirely (RTT is then never measured and windows
@@ -163,6 +170,7 @@ func New(secure *SecureChannel, opts Options) *Session {
 		incoming:   make(chan *Stream, 64),
 		closed:     make(chan struct{}),
 		maxWindow:  maxWin,
+		recvBudget: int64(opts.RecvBudget),
 		keepAlive:  keepAlive,
 		noEarlyPad: opts.DisableEarlyPadding,
 		stallFloor: cmp.Or(opts.StallTimeout, DefaultStallTimeout),
@@ -539,8 +547,30 @@ func (s *Session) lookup(id uint32) *Stream {
 
 func (s *Session) removeStream(id uint32) {
 	s.streamsMu.Lock()
+	st := s.streams[id]
 	delete(s.streams, id)
 	s.streamsMu.Unlock()
+	if st != nil {
+		st.releaseGrowth()
+	}
+}
+
+// reserveGrowth takes up to want bytes of window growth from the
+// receive budget and returns how much it took.
+func (s *Session) reserveGrowth(want uint32) uint32 {
+	if s.recvBudget == 0 {
+		return want
+	}
+	for {
+		held := s.rxGrown.Load()
+		take := min(int64(want), s.recvBudget-held)
+		if take <= 0 {
+			return 0
+		}
+		if s.rxGrown.CompareAndSwap(held, held+take) {
+			return uint32(take)
+		}
+	}
 }
 
 func (s *Session) allocateOutboundID() uint32 {

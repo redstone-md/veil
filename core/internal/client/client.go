@@ -78,6 +78,7 @@ type Client struct {
 	listener   Listener
 	directDial outbound.DialFunc
 	noSOCKS5   bool
+	recvBudget uint32                          // session.Options.RecvBudget
 	router     atomic.Pointer[outbound.Router] // set by Run
 
 	mu      sync.Mutex
@@ -224,6 +225,11 @@ func (c *Client) SetDirectDialer(dial outbound.DialFunc) {
 // hosts that carry traffic in-process (the mobile TUN pipes). Call
 // before Run.
 func (c *Client) DisableSOCKS5() { c.noSOCKS5 = true }
+
+// LimitReceive caps how much its sessions' stream windows may grow in
+// total (session.Options.RecvBudget), for hosts whose memory is tight.
+// Call before Run.
+func (c *Client) LimitReceive(budget uint32) { c.recvBudget = budget }
 
 // Run brings the client up and blocks until ctx is cancelled or any
 // subsystem terminates.
@@ -387,9 +393,10 @@ func (c *Client) reconnectLoop(
 			shaper = mimicry.New(mp, 0)
 		}
 		sess := session.New(secure, session.Options{
-			Role:   session.RoleClient,
-			Logger: c.logger,
-			Shaper: shaper,
+			Role:       session.RoleClient,
+			Logger:     c.logger,
+			Shaper:     shaper,
+			RecvBudget: c.recvBudget,
 		})
 		// Hot-swap into the SOCKS5 listener so new accepts use the
 		// fresh session immediately.
