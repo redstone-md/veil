@@ -50,11 +50,15 @@ type Stream struct {
 	rxConsumed uint32 // bytes consumed since last WINDOW_UPDATE
 	rxGrowth   uint32 // window growth not yet announced
 	rxGrown    uint32 // window growth taken from the session's budget
+	rxBase     uint32 // initial window: regrowth up to it is not budgeted
+	rxShrink   uint32 // window still to withhold from consumed credit
 	rxGone     bool   // removed from the session: its window grows no more
 	rxDropped  bool   // CloseRead: no reader, received data is discarded
-	// Auto-tuning epoch: start time and bytes consumed since.
+	// Auto-tuning epoch: start time, bytes consumed since, and the
+	// smallest queue a read left behind (0: the reader caught up).
 	rxEpoch      time.Time
 	rxEpochBytes uint32
+	rxEpochLow   uint32
 
 	// Scratch for vectored WriteTo; only touched by the (single)
 	// reader goroutine, kept on the heap-allocated Stream so building
@@ -323,28 +327,41 @@ func (s *Stream) ReadFrom(r io.Reader) (int64, error) {
 // remaining credit is window−unreported ≥ ¾·window, far above
 // minUsefulCredit.
 //
-// Auto-tuning (after quic-go / HTTP/2 BDP estimation): an epoch spans
-// half a window of consumption. If it took under two smoothed RTTs,
-// the window — not the application — is the bottleneck, so the window
-// doubles (up to the session's MaxStreamWindow, and only by what its
-// RecvBudget has left) and the growth rides
-// in the next update. A slow consumer never trips the condition, so
-// slow streams never pin large buffers.
+// Auto-tuning (after quic-go / HTTP/2 BDP estimation) follows the
+// reader. An epoch spans half a window of consumption. If the reader
+// caught up with the queue during it and it took under two smoothed
+// RTTs, the window — not the application — is the bottleneck, so the
+// window doubles (up to the session's MaxStreamWindow, and past its
+// initial size only by what its RecvBudget has left) and the growth
+// rides in the next update. If the queue never fell below half the
+// window, the reader is the bottleneck however fast it reads, and a
+// larger queue only holds memory: the window halves, down to
+// minShrunkWindow, by withholding credit for bytes already consumed,
+// so the peer never holds credit past the smaller window.
 func (s *Stream) consumedLocked(n int) uint32 {
 	s.rxConsumed += uint32(n)
 	s.rxEpochBytes += uint32(n)
+	s.rxEpochLow = min(s.rxEpochLow, uint32(s.rxq.size))
 	if s.rxEpochBytes >= s.rxWindow/2 {
 		now := time.Now()
-		if limit := s.sess.maxWindow; s.rxWindow < limit && !s.rxEpoch.IsZero() && !s.rxGone {
-			if rtt := s.sess.RTT(); rtt > 0 && now.Sub(s.rxEpoch) < 2*rtt {
-				grow := s.sess.reserveGrowth(min(s.rxWindow, limit-s.rxWindow))
-				s.rxWindow += grow
-				s.rxGrowth += grow
-				s.rxGrown += grow
-			}
+		switch {
+		case s.rxEpochLow == 0:
+			s.rxShrink = 0
+			s.growLocked(now)
+		case s.rxEpochLow >= s.rxWindow/2:
+			s.rxShrink = min(s.rxWindow/2, s.rxWindow-min(s.rxWindow, minShrunkWindow))
 		}
 		s.rxEpoch = now
 		s.rxEpochBytes = 0
+		s.rxEpochLow = ^uint32(0)
+	}
+	if w := min(s.rxShrink, s.rxConsumed); w > 0 {
+		back := min(w, s.rxGrown)
+		s.rxShrink -= w
+		s.rxConsumed -= w
+		s.rxWindow -= w
+		s.rxGrown -= back
+		s.sess.rxGrown.Add(-int64(back))
 	}
 	if s.rxConsumed < s.rxWindow/4 && s.rxGrowth == 0 {
 		return 0
@@ -556,6 +573,29 @@ func (s *Stream) deliver(rec, payload []byte, fin bool) (kept bool) {
 		s.sess.removeStream(s.id)
 	}
 	return kept
+}
+
+// minShrunkWindow is the smallest window a reader that falls behind
+// shrinks to: a quarter of the default, so its stream keeps moving.
+const minShrunkWindow = DefaultStreamRecvBuffer / 4
+
+// growLocked doubles the window if the epoch that ended at now took
+// under two smoothed RTTs. Growth up to the initial window is free;
+// past it, it comes out of the session's receive budget.
+func (s *Stream) growLocked(now time.Time) {
+	limit := s.sess.maxWindow
+	if s.rxWindow >= limit || s.rxEpoch.IsZero() || s.rxGone {
+		return
+	}
+	if rtt := s.sess.RTT(); rtt <= 0 || now.Sub(s.rxEpoch) >= 2*rtt {
+		return
+	}
+	want := min(s.rxWindow, limit-s.rxWindow)
+	free := min(want, s.rxBase-min(s.rxWindow, s.rxBase))
+	grow := free + s.sess.reserveGrowth(want-free)
+	s.rxWindow += grow
+	s.rxGrowth += grow
+	s.rxGrown += grow - free
 }
 
 // releaseGrowth hands the stream's window growth back to the session's

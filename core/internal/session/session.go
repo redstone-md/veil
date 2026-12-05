@@ -618,6 +618,8 @@ func (s *Session) newStream(id uint32, target frame.Address, streamType frame.St
 		target:     target,
 		streamType: streamType,
 		rxWindow:   rxWindow,
+		rxBase:     rxWindow,
+		rxEpochLow: ^uint32(0),
 		txCredit:   int64(initialWindow),
 		txInitial:  initialWindow,
 	}
