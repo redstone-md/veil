@@ -71,8 +71,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   app; the start fails with the reason.
 - Android: the app says "Connected" only once the server handshake is
   done, instead of staying on "Connecting…"; it shows the connect stage,
-  core's error text while retrying, and speed, traffic, transport and
-  latency once connected. Disconnect also cancels a connect.
+  core's error text while retrying, and speed, transport and latency
+  once connected. Disconnect also cancels a connect.
 - Android: a session that fails to start or ends on its own takes the
   VPN down and shows why, instead of leaving a VPN up that traffic
   bypasses. Another VPN app taking over shows "VPN was turned off:
