@@ -5,9 +5,10 @@
 # Why: Go's internal/cpu does no feature detection for GOOS=ios.
 # cpu_darwin.go and cpu_arm64_darwin.go are built for "darwin && !ios", and
 # ios gets cpu_arm64_other.go, whose osInit does nothing. ARM64.HasAES and
-# HasPMULL stay false, so crypto/aes and GCM take the software path: about
-# 60 MB/s per core on an iPhone instead of GB/s, which pinned the tunnel at
-# one core. The runtime already provides the sysctlbyname hooks those files
+# HasPMULL stay false, so crypto/aes and GCM take the software path, and on
+# an iPhone the tunnel used a full core at about 7 MB/s. With this patch the
+# session log's aes_gcm_mb_s shows the speed the device actually gets.
+# The runtime already provides the sysctlbyname hooks those files
 # use on ios (runtime/os_darwin.go), so building them for ios is the fix.
 #
 # The shared Go root is never touched. Each edit checks for the exact line
