@@ -44,7 +44,8 @@ export function ExcludedAppsScreen() {
         renderItem={({ item }) => (
           <SwitchRow
             leading={<AppAvatar label={item.label} />}
-            title={item.label} description={item.packageName}
+            title={item.label} titleNumberOfLines={1} titleEllipsizeMode="tail"
+            description={item.packageName} descriptionNumberOfLines={1} descriptionEllipsizeMode="middle"
             value={selected.includes(item.packageName)}
             onValueChange={() => toggleExcludedApp(item.packageName)}
           />

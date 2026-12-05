@@ -19,10 +19,10 @@ export function Subheader({ children }) {
 export function Row({ leading, trailing, style, ...props }) {
   return (
     <List.Item
+      descriptionNumberOfLines={4}
       {...props}
       style={[styles.row, style]}
       titleStyle={styles.title}
-      descriptionNumberOfLines={4}
       left={leading ? (p) => <Slot {...p} content={leading} /> : undefined}
       right={trailing ? (p) => <Slot {...p} content={trailing} /> : undefined}
     />
