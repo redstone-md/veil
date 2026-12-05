@@ -69,6 +69,19 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - libveil: `veil_ne_start`, `veil_ne_ingest_packet` and
   `VeilEmitPacketCallback`, the iOS packet-callback API.
 
+### Changed
+
+- Mobile: a new interface built from Material 3 parts, in light and
+  dark after the system. One screen replaces the tabs: the state in
+  large type (Not connected, Connecting with its stage, Connected with
+  the session time, or Couldn't connect with core's reason and Export
+  log), then speed and latency, the server, and one button. While
+  connected the whole screen turns green. The gear opens Settings and
+  the server row opens Profiles, where a server is chosen, deleted from
+  its menu or added. On Android, "Connect automatically" opens the
+  system's VPN settings for Always-on VPN. Headers no longer slide
+  under the status bar, and the broken icon on Android is gone.
+
 ### Fixed
 
 - iOS: AES-GCM (TLS and the AES transport cipher) runs on the CPU's AES
@@ -95,10 +108,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   `veil-client.key` when the link has no inline key.
 - Android: a TUN that tun2socks cannot start on no longer exits the
   app; the start fails with the reason.
-- Android: the app says "Protected" only once the server handshake is
+- Android: the app says "Connected" only once the server handshake is
   done, instead of staying on "Connecting…"; it shows the connect stage,
-  core's error text while retrying, and speed, traffic, transport and
-  latency once connected. Disconnect also cancels a connect.
+  core's error text while retrying, and speed, transport and latency
+  once connected. Disconnect also cancels a connect.
 - Android: a session that fails to start or ends on its own takes the
   VPN down and shows why, instead of leaving a VPN up that traffic
   bypasses. Another VPN app taking over shows "VPN was turned off:

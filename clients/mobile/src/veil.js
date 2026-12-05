@@ -28,6 +28,9 @@ const emitter = VeilBridge ? new NativeEventEmitter(VeilBridge) : null;
 
 export { EVENT_TYPES } from "./tunnelStatus";
 
+/** The text of a bridge rejection, for the user. */
+export const errorText = (e) => (e instanceof Error ? e.message : String(e));
+
 /**
  * Start a Veil session with the supplied veil:// link, JSON or YAML
  * config text and the user's settings. With ruDirect (on unless false),

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { parseShareLink } from "./shareLink.js";
+import { parseShareLink, serverAddress } from "./shareLink.js";
 
 // A veil:// link as the admin panel builds it (sharelink.Encode in core):
 // the ClientConfig as JSON with Go's field names, base64url without padding.
@@ -83,4 +83,9 @@ test("an old admin-panel link asks for a new one", () => {
   assert.deepEqual(parseShareLink("veil://reality?addr=203.0.113.7:443&sni=www.microsoft.com&pbk=abc"), {
     error: "This is an old-format link; ask for a new one.",
   });
+});
+
+test("a profile is shown by its first server's address, and by none when its config is no link", () => {
+  assert.equal(serverAddress(link), "203.0.113.7:443");
+  assert.equal(serverAddress("Servers:\n  - Type: quic"), "");
 });

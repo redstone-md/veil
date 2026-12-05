@@ -43,6 +43,9 @@ export function parseShareLink(text) {
   return { link: encodeConfig(shared), addresses: shared.Servers.map((s) => field(s, "Addr")) };
 }
 
+/** The first server's host:port in a profile's link, "" if it holds none. */
+export const serverAddress = (config) => parseShareLink(config).addresses?.[0] ?? "";
+
 // What core's ClientConfig.Validate would refuse. The key must be
 // inline: a link never names a key file.
 function configError({ Servers, ServerStaticKeyB64, StaticKeyInlineB64 }) {
