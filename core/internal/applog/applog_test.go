@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSnapshotHoldsLoggedRecords(t *testing.T) {
@@ -258,6 +259,66 @@ func TestCrashLandsInTheNextRunsLog(t *testing.T) {
 	if _, err := os.Stat(path + crashSuffix); !os.IsNotExist(err) {
 		if info, _ := os.Stat(path + crashSuffix); info != nil && info.Size() > 0 {
 			t.Errorf("the crash file still holds the raw crash")
+		}
+	}
+}
+
+// TestCrashReportIsRecordedOnceAndBounded: a report that fills the log
+// past its cap, or is larger than the cap itself (a runtime fatal
+// error dumps every goroutine), is recorded once, cut to a bound, and
+// never stops SetPath from returning.
+func TestCrashReportIsRecordedOnceAndBounded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "veil.log")
+	if err := os.WriteFile(path, []byte(strings.Repeat("x", maxFileBytes-100)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report := "panic: boom\n\ngoroutine 1 [running]:\n" + strings.Repeat("main.f()\n\t/src/main.go:1 +0x1\n", maxFileBytes/16)
+	if err := os.WriteFile(path+crashSuffix, []byte(report), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	j := New(1 << 10)
+	done := make(chan error, 1)
+	go func() { done <- j.SetPath(path) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SetPath never returned")
+	}
+	if err := j.SetPath(""); err != nil {
+		t.Fatal(err)
+	}
+	cur, _ := os.ReadFile(path)
+	old, _ := os.ReadFile(path + ".1")
+	all := string(old) + string(cur)
+	if n := strings.Count(all, "panic: boom"); n != 1 {
+		t.Fatalf("report recorded %d times", n)
+	}
+	if len(cur) > 2*maxCrashBytes {
+		t.Fatalf("report took %d bytes, want it cut near %d", len(cur), maxCrashBytes)
+	}
+}
+
+// TestCrashTraceKeepsOnlyCode: the traceback keeps function names and
+// file:line but not the argument words, which can hold an address
+// passed by value; long base64 runs in the message, which may be a
+// key, go too.
+func TestCrashTraceKeepsOnlyCode(t *testing.T) {
+	const key = "c2VjcmV0LWtleS1ieXRlcy1sb25nLWVub3VnaC10by1jb3VudA=="
+	report := "panic: bad key " + key + "\n\ngoroutine 7 [running]:\n" +
+		"net/netip.Addr.String({{0xffff, 0xcb007107}, 0xc000012345})\n\t/go/src/net/netip/netip.go:812 +0x1d\n" +
+		"created by main.start in goroutine 1\n\t/src/main.go:9 +0x2a\n"
+	got := crashText(report)
+	for _, leak := range []string{key, "0xcb007107", "0xc000012345"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("crash text keeps %q:\n%s", leak, got)
+		}
+	}
+	for _, keep := range []string{"net/netip.Addr.String(...)", "netip.go:812", "created by main.start in goroutine 1", "goroutine 7 [running]:"} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("crash text lost %q:\n%s", keep, got)
 		}
 	}
 }

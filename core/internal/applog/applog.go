@@ -65,14 +65,24 @@ var destinationKeys = map[string]bool{"target": true, "dst": true}
 // error's report, raw, until the next run redacts it into the log.
 const crashSuffix = ".crash"
 
-// crashAddress matches what may name a destination in a crash
-// message: IPv4 and IPv6 addresses and lowercase hostnames, each with
-// an optional port. Go type names (net.TCPConn) are capitalised and
-// survive; so does the traceback, which only names code.
-var crashAddress = regexp.MustCompile(
+// maxCrashBytes bounds how much of a crash report reaches the log: the
+// panic and the crashing goroutine come first, and a runtime fatal
+// error that dumps every goroutine would otherwise flood it.
+const maxCrashBytes = 64 << 10
+
+// crashSecret matches what may name a destination or carry a key in a
+// crash message: IPv4 and IPv6 addresses and lowercase hostnames, each
+// with an optional port, and long base64 runs. Go type names
+// (net.TCPConn) are capitalised and survive.
+var crashSecret = regexp.MustCompile(
 	`\[?(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}\]?(?::\d+)?` +
 		`|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b` +
-		`|\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?\b`)
+		`|\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?\b` +
+		`|[A-Za-z0-9+/_-]{32,}={0,2}`)
+
+// crashArgs matches a traceback frame's argument words, which can hold
+// an address passed by value.
+var crashArgs = regexp.MustCompile(`(?m)^(\S.*)\([0-9a-fx{}, .?]*\)$`)
 
 // New returns a Journal whose ring keeps at most limit bytes of the
 // newest lines.
@@ -224,6 +234,10 @@ func (j *Journal) SetPath(path string) error {
 // openFile opens the file sink at path for appending, first moving a
 // file that has reached maxFileBytes to "<path>.1".
 func (j *Journal) openFile(path string) error {
+	// Read before the crash output below empties the file, and record
+	// only once the sink is whole: recording may rotate the file, which
+	// opens it again.
+	crashed, _ := os.ReadFile(path + crashSuffix)
 	if info, err := os.Stat(path); err == nil && info.Size() >= maxFileBytes {
 		if err := os.Rename(path, path+".1"); err != nil {
 			return fmt.Errorf("session log: move the full file aside: %w", err)
@@ -238,8 +252,6 @@ func (j *Journal) openFile(path string) error {
 		_ = f.Close()
 		return fmt.Errorf("session log: stat: %w", err)
 	}
-	j.path, j.file, j.fileSize, j.fileFailed = path, f, info.Size(), false
-	j.takeCrash()
 	// The runtime writes a crash report raw, past any redaction, so it
 	// goes to a file of its own that no export reads. The runtime keeps
 	// its own duplicate of the descriptor.
@@ -251,33 +263,34 @@ func (j *Journal) openFile(path string) error {
 	}
 	if err != nil {
 		_ = f.Close()
-		j.file = nil
 		return fmt.Errorf("session log: crash output: %w", err)
 	}
-	j.crash = crash
+	j.path, j.file, j.fileSize, j.fileFailed, j.crash = path, f, info.Size(), false, crash
+	if len(crashed) > 0 {
+		j.record(fmt.Sprintf("time=%s level=ERROR msg=%q\n", time.Now().Format(time.RFC3339Nano),
+			"applog: the previous run crashed; its report follows"))
+		j.record(crashText(string(crashed)))
+	}
 	return nil
 }
 
-// takeCrash records the crash report a previous run left next to the
-// file, if any, with destinations in its message redacted, and
-// empties the report so no later run records it again.
-func (j *Journal) takeCrash() {
-	raw, err := os.ReadFile(j.path + crashSuffix)
-	if err != nil || len(raw) == 0 {
-		return
+// crashText is a previous run's crash report as the log keeps it: cut
+// to maxCrashBytes, destinations and long base64 runs redacted from
+// its message, and the traceback reduced to code — function names and
+// file:line, without argument words.
+func crashText(report string) string {
+	if len(report) > maxCrashBytes {
+		report = report[:maxCrashBytes] + "\n[crash report cut]"
 	}
-	report := string(raw)
 	msg, trace := report, ""
 	if i := strings.Index(report, "\ngoroutine "); i >= 0 {
 		msg, trace = report[:i], report[i:]
 	}
-	msg = crashAddress.ReplaceAllString(msg, redacted)
-	j.record(fmt.Sprintf("time=%s level=ERROR msg=%q\n", time.Now().Format(time.RFC3339Nano),
-		"applog: the previous run crashed; its report follows"))
-	j.record(msg + trace)
-	if !strings.HasSuffix(trace, "\n") {
-		j.record("\n")
+	text := crashSecret.ReplaceAllString(msg, redacted) + crashArgs.ReplaceAllString(trace, "$1(...)")
+	if !strings.HasSuffix(text, "\n") {
+		text += "\n"
 	}
+	return text
 }
 
 // closeFile closes the file sink and stops it, crash output included.
