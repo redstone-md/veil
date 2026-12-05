@@ -3,7 +3,7 @@
 // so this one is drawn here. It only shows the state; the list row it
 // sits in takes the press and carries the switch role.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useState } from "react";
 import { Animated, Easing, StyleSheet, View } from "react-native";
 import { Icon, useTheme } from "react-native-paper";
 
@@ -14,7 +14,7 @@ const OFF_SCALE = 16 / THUMB;
 
 export function Switch({ value, disabled = false }) {
   const { colors } = useTheme();
-  const progress = useRef(new Animated.Value(value ? 1 : 0)).current;
+  const [progress] = useState(() => new Animated.Value(value ? 1 : 0));
 
   // Animated runs outside React: start the slide when value changes.
   useEffect(() => {
