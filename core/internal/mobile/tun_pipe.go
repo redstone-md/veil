@@ -37,8 +37,10 @@ import (
 
 	"github.com/xjasonlyu/tun2socks/v2/core"
 	"github.com/xjasonlyu/tun2socks/v2/core/device"
+	"github.com/xjasonlyu/tun2socks/v2/core/option"
 	"github.com/xjasonlyu/tun2socks/v2/tunnel"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 
 	"github.com/redstone-md/veil/core/internal/client"
 )
@@ -49,6 +51,15 @@ import (
 // same value: a netstack expecting larger packets would send the TUN
 // segments it cannot carry.
 const MTU = 1380
+
+// flowBuffer is the most a flow's TCP endpoint in the netstack buffers
+// each way: data from the session waiting for the app to take it, and
+// the app's data waiting for the session. gVisor's defaults (1 MiB,
+// growing to 4 MiB) are sized for a network path; the app is on this
+// device, a few milliseconds away, where 256 KiB still carries several
+// hundred Mbit/s per flow. A speed test's dozen flows at the defaults
+// would outgrow the iOS extension's ~50 MB.
+const flowBuffer = 256 << 10
 
 // pipeActive guards the per-process tun2socks state. Only one pipe
 // may run at a time.
@@ -120,6 +131,10 @@ func attachDevice(dev device.Device, cli *client.Client, logger *slog.Logger) (*
 	stk, err := core.CreateStack(&core.Config{
 		LinkEndpoint:     once,
 		TransportHandler: tunnel.T(),
+		Options: []option.Option{
+			option.WithTCPSendBufferSizeRange(tcp.MinBufferSize, flowBuffer, flowBuffer),
+			option.WithTCPReceiveBufferSizeRange(tcp.MinBufferSize, flowBuffer, flowBuffer),
+		},
 	})
 	if err != nil {
 		pipeActive.Store(false)

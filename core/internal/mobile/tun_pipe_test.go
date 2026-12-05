@@ -483,3 +483,57 @@ func TestFDPipeClosesItsDeviceOnce(t *testing.T) {
 		t.Fatalf("device closed %d times, want 1", n)
 	}
 }
+
+// TestPipeBoundsEachFlowsBuffers: the netstack holds at most
+// flowBuffer of a flow's data each way, however fast the far end
+// sends and however slowly the app reads: every flow's buffers are the
+// extension's memory, and iOS kills it at about 50 MB.
+func TestPipeBoundsEachFlowsBuffers(t *testing.T) {
+	const flows = 4
+	dials := make(chan directDial, flows)
+	cli := startOfflineClient(t, config.DirectRules{DirectCIDRs: []string{"192.0.2.0/24"}}, dials)
+	apps := newAppStack(t)
+	pipe := attachUTUN(t, cli, newFakeUTUN(), apps, nil)
+
+	for i := range flows {
+		conn := apps.dial(t, netip.AddrPortFrom(netip.MustParseAddr("192.0.2.9"), uint16(1000+i)))
+		if _, err := conn.Write([]byte("GET")); err != nil {
+			t.Fatal(err)
+		}
+		d := <-dials
+		go func() {
+			chunk := make([]byte, 64<<10)
+			for {
+				if _, err := d.peer.Write(chunk); err != nil {
+					return
+				}
+			}
+		}()
+		go func() {
+			buf := make([]byte, 16<<10)
+			for {
+				if _, err := conn.Read(buf); err != nil {
+					return
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		}()
+	}
+	time.Sleep(time.Second)
+
+	seen := 0
+	for _, te := range pipe.stk.RegisteredEndpoints() {
+		ep, ok := te.(tcpip.Endpoint)
+		if !ok {
+			continue
+		}
+		seen++
+		opts := ep.SocketOptions()
+		if snd, rcv := opts.GetSendBufferSize(), opts.GetReceiveBufferSize(); snd > flowBuffer || rcv > flowBuffer {
+			t.Errorf("a flow buffers %d B to the app and %d B from it, want at most %d each", snd, rcv, flowBuffer)
+		}
+	}
+	if seen < flows {
+		t.Fatalf("found %d of the %d flows in the netstack", seen, flows)
+	}
+}
