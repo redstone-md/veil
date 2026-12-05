@@ -2,11 +2,11 @@
 // applies, and the log export.
 
 import { Linking, Platform, ScrollView, StyleSheet } from "react-native";
-import { SegmentedButtons } from "react-native-paper";
 import { nativeApplicationVersion } from "expo-application";
 
 import { patchSettings, useMetrics, useStore } from "../appStore";
 import { Row, Subheader, SwitchRow } from "../ui/list";
+import { SegmentedButtons } from "../ui/SegmentedButtons";
 import { useLogExport } from "../ui/useLogExport";
 import { SubScreen } from "../ui/SubScreen";
 
@@ -48,9 +48,9 @@ export function SettingsScreen() {
              description="Hides the VPN's traffic pattern from blockers. Slightly slower." />
         <SegmentedButtons
           style={styles.segments}
+          options={SHAPING}
           value={mimicry}
           onValueChange={(v) => patchSettings({ mimicry: v })}
-          buttons={SHAPING.map((s) => ({ ...s, showSelectedCheck: true, labelStyle: styles.segmentLabel }))}
         />
 
         <Subheader>About</Subheader>
@@ -97,5 +97,4 @@ function ExportLogRow() {
 
 const styles = StyleSheet.create({
   segments: { marginHorizontal: 16, marginTop: 4, marginBottom: 8 },
-  segmentLabel: { fontSize: 14 },
 });
