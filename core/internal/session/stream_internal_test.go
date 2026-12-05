@@ -274,6 +274,10 @@ func TestWindowGrowthSharesTheSessionBudget(t *testing.T) {
 	}
 
 	s.removeStream(1)
+	fastHalfWindow(a) // a reader draining what the removed stream still holds
+	if a.rxWindow != 2*DefaultStreamRecvBuffer {
+		t.Fatalf("removed stream window = %d, want no growth after removal", a.rxWindow)
+	}
 	fastHalfWindow(b)
 	if b.rxWindow != 2*DefaultStreamRecvBuffer {
 		t.Fatalf("second stream window = %d, want growth once the first gave its share back", b.rxWindow)

@@ -50,6 +50,7 @@ type Stream struct {
 	rxConsumed uint32 // bytes consumed since last WINDOW_UPDATE
 	rxGrowth   uint32 // window growth not yet announced
 	rxGrown    uint32 // window growth taken from the session's budget
+	rxGone     bool   // removed from the session: its window grows no more
 	// Auto-tuning epoch: start time and bytes consumed since.
 	rxEpoch      time.Time
 	rxEpochBytes uint32
@@ -333,7 +334,7 @@ func (s *Stream) consumedLocked(n int) uint32 {
 	s.rxEpochBytes += uint32(n)
 	if s.rxEpochBytes >= s.rxWindow/2 {
 		now := time.Now()
-		if limit := s.sess.maxWindow; s.rxWindow < limit && !s.rxEpoch.IsZero() {
+		if limit := s.sess.maxWindow; s.rxWindow < limit && !s.rxEpoch.IsZero() && !s.rxGone {
 			if rtt := s.sess.RTT(); rtt > 0 && now.Sub(s.rxEpoch) < 2*rtt {
 				grow := s.sess.reserveGrowth(min(s.rxWindow, limit-s.rxWindow))
 				s.rxWindow += grow
@@ -538,11 +539,13 @@ func (s *Stream) deliver(rec, payload []byte, fin bool) (kept bool) {
 }
 
 // releaseGrowth hands the stream's window growth back to the session's
-// receive budget once the stream is gone.
+// receive budget once the stream is gone. A reader still draining it
+// takes no more: what it took after this would never come back.
 func (s *Stream) releaseGrowth() {
 	s.rxMu.Lock()
 	n := s.rxGrown
 	s.rxGrown = 0
+	s.rxGone = true
 	s.rxMu.Unlock()
 	s.sess.rxGrown.Add(-int64(n))
 }
