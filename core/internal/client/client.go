@@ -379,7 +379,8 @@ func (c *Client) reconnectLoop(
 		// fresh session immediately.
 		socksProxy.SetSession(sess)
 		c.setSession(sess, conn, label)
-		c.logger.Info("transport cipher", "cipher", secure.Cipher().String())
+		c.logger.Info("transport cipher", "cipher", secure.Cipher().String(),
+			"aes_gcm_mb_s", crypto.AESGCMThroughput())
 
 		runErr := make(chan error, 1)
 		go func() { runErr <- sess.Run() }()

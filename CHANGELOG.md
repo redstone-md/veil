@@ -46,6 +46,9 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   Go GC and memory figures, and the transport path's RTT, windows and
   retransmissions (TCP_CONNECTION_INFO, TCP_INFO or quic-go), naming
   no address.
+- The session log's "transport cipher" line gives the device's AES-GCM
+  speed (`aes_gcm_mb_s`), measured once per process, which shows
+  whether crypto runs in hardware.
 
 ### Changed
 
