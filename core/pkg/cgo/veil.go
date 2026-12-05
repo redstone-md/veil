@@ -363,10 +363,12 @@ func (inst *instance) run(ctx context.Context) {
 }
 
 // inProcessRecvBudget is how far a mobile session's stream windows may
-// grow in total past their initial 256 KiB each. At a 50 ms path that
-// is still over 1 Gbit/s across all flows, while data waiting in the
-// iOS extension stays a fraction of its ~50 MB.
-const inProcessRecvBudget = 8 << 20
+// grow in total past their initial 256 KiB each, and one stream gets
+// at most half of it: 2 MiB, about 300 Mbit/s for a single flow at a
+// 50 ms path. A speed test's dozens of flows need little growth on top
+// of their initial windows, and with 8 MiB the queues held the Go heap
+// at the iOS extension's memory limit.
+const inProcessRecvBudget = 4 << 20
 
 // handshakeTimeout is how long a mobile session may go without its
 // first handshake. Each attempt races every transport and the slowest
