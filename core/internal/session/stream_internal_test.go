@@ -245,25 +245,36 @@ func TestHandshakeLengthsVary(t *testing.T) {
 	}
 }
 
-// TestWindowGrowthSharesTheSessionBudget: streams grow their windows
-// only out of what the session's receive budget has left, and a stream
-// that goes away hands its growth back.
-func TestWindowGrowthSharesTheSessionBudget(t *testing.T) {
-	s := &Session{maxWindow: MaxStreamRecvBuffer, recvBudget: DefaultStreamRecvBuffer, start: time.Now(), streams: map[uint32]*Stream{}}
+// budgetSession is a session whose streams' windows share budget,
+// with an RTT that makes a quick drain ask for growth.
+func budgetSession(budget uint32) *Session {
+	s := &Session{maxWindow: MaxStreamRecvBuffer, recvBudget: int64(budget), start: time.Now(), streams: map[uint32]*Stream{}}
 	s.srtt.Store(int64(50 * time.Millisecond))
-	open := func(id uint32) *Stream {
-		st := s.newStream(id, frame.Address{Host: "x", Port: 1}, frame.StreamTypeReliable, DefaultStreamRecvBuffer)
-		s.streams[id] = st
-		return st
-	}
-	// fastHalfWindow consumes half a window well inside two RTTs, which
-	// asks for the window to double.
-	fastHalfWindow := func(st *Stream) {
-		st.rxEpoch = time.Now().Add(-time.Millisecond)
-		st.consumedLocked(int(st.rxWindow / 2))
-	}
+	return s
+}
 
-	a, b := open(1), open(3)
+// openTracked adds a stream to s as OpenStream would, with the window
+// OpenStream would give it.
+func openTracked(s *Session, id uint32) *Stream {
+	st := s.newStream(id, frame.Address{Host: "x", Port: 1}, frame.StreamTypeReliable, s.openWindow())
+	s.track(st)
+	return st
+}
+
+// fastHalfWindow consumes half of st's window well inside two RTTs,
+// which asks for the window to double.
+func fastHalfWindow(st *Stream) {
+	st.rxEpoch = time.Now().Add(-time.Millisecond)
+	st.consumedLocked(int(st.rxWindow / 2))
+}
+
+// TestWindowGrowthSharesTheSessionBudget: every stream's window counts
+// against the session's receive budget, windows grow only out of what
+// it has left, and a stream that goes away hands its window back.
+func TestWindowGrowthSharesTheSessionBudget(t *testing.T) {
+	s := budgetSession(3 * DefaultStreamRecvBuffer)
+	a, b := openTracked(s, 1), openTracked(s, 3)
+
 	fastHalfWindow(a)
 	if a.rxWindow != 2*DefaultStreamRecvBuffer {
 		t.Fatalf("first stream window = %d, want it doubled out of the budget", a.rxWindow)
@@ -280,6 +291,24 @@ func TestWindowGrowthSharesTheSessionBudget(t *testing.T) {
 	}
 	fastHalfWindow(b)
 	if b.rxWindow != 2*DefaultStreamRecvBuffer {
-		t.Fatalf("second stream window = %d, want growth once the first gave its share back", b.rxWindow)
+		t.Fatalf("second stream window = %d, want growth once the first gave its window back", b.rxWindow)
+	}
+}
+
+// TestStreamsOpenSmallerWhenTheBudgetRunsShort: once the open streams
+// hold the budget, a new stream starts with a small window instead of
+// adding the full default past the budget.
+func TestStreamsOpenSmallerWhenTheBudgetRunsShort(t *testing.T) {
+	s := budgetSession(2*DefaultStreamRecvBuffer + minOpenWindow/2)
+	for id := uint32(1); id <= 3; id += 2 {
+		if st := openTracked(s, id); st.rxWindow != DefaultStreamRecvBuffer {
+			t.Fatalf("stream %d window = %d, want the default while the budget lasts", id, st.rxWindow)
+		}
+	}
+	if st := openTracked(s, 5); st.rxWindow != minOpenWindow {
+		t.Fatalf("window with the budget spent = %d, want %d", st.rxWindow, minOpenWindow)
+	}
+	if got := (&Session{}).openWindow(); got != DefaultStreamRecvBuffer {
+		t.Fatalf("window with no budget = %d, want the default", got)
 	}
 }

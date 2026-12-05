@@ -105,7 +105,7 @@ type instance struct {
 	// its SOCKS5 listener: a TUN session carries traffic in-process,
 	// and on iOS another app may hold the loopback port. Such a
 	// session also ends if its first handshake takes longer than
-	// handshakeTimeout. Its streams' windows grow out of
+	// handshakeTimeout. Its streams' windows share
 	// inProcessRecvBudget.
 	inProcess bool
 
@@ -362,11 +362,12 @@ func (inst *instance) run(ctx context.Context) {
 	inst.onEvent(client.Event{Type: client.EventStopped, Message: reason})
 }
 
-// inProcessRecvBudget is how far a mobile session's stream windows may
-// grow in total past their initial 256 KiB each. At a 50 ms path that
-// is still over 1 Gbit/s across all flows, while data waiting in the
-// iOS extension stays a fraction of its ~50 MB.
-const inProcessRecvBudget = 8 << 20
+// inProcessRecvBudget caps a mobile session's stream windows together.
+// At a 50 ms path that is still about 1 Gbit/s across all flows, while
+// data waiting in the iOS extension stays a fraction of its ~50 MB: a
+// speed test opens dozens of flows, and with each one's own window
+// counted on top, 8 MiB of growth alone let the queues reach 12 MiB.
+const inProcessRecvBudget = 6 << 20
 
 // handshakeTimeout is how long a mobile session may go without its
 // first handshake. Each attempt races every transport and the slowest

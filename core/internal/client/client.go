@@ -226,8 +226,8 @@ func (c *Client) SetDirectDialer(dial outbound.DialFunc) {
 // before Run.
 func (c *Client) DisableSOCKS5() { c.noSOCKS5 = true }
 
-// LimitReceive caps how much its sessions' stream windows may grow in
-// total (session.Options.RecvBudget), for hosts whose memory is tight.
+// LimitReceive caps its sessions' stream receive windows together
+// (session.Options.RecvBudget), for hosts whose memory is tight.
 // Call before Run.
 func (c *Client) LimitReceive(budget uint32) { c.recvBudget = budget }
 

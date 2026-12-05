@@ -87,7 +87,7 @@ type Session struct {
 
 	maxWindow  uint32
 	recvBudget int64        // Options.RecvBudget; 0 = none
-	rxGrown    atomic.Int64 // window growth the live streams hold
+	rxWindows  atomic.Int64 // receive windows of the live streams, summed
 	keepAlive  time.Duration
 	noEarlyPad bool
 	stallFloor time.Duration
@@ -117,10 +117,12 @@ type Options struct {
 	// 0 selects MaxStreamRecvBuffer. Values below
 	// DefaultStreamRecvBuffer disable growth.
 	MaxStreamWindow uint32
-	// RecvBudget caps how far all streams' receive windows together
-	// may auto-tune past their initial size, bounding the data the peer
-	// may have in flight to this side however many streams are busy.
-	// 0 leaves only the per-stream cap.
+	// RecvBudget caps all streams' receive windows together, bounding
+	// the data the peer may have in flight to this side however many
+	// streams are busy: windows grow only out of what it has left, and
+	// streams this side opens start below DefaultStreamRecvBuffer
+	// (down to minOpenWindow) once it runs short. 0 leaves only the
+	// per-stream cap.
 	RecvBudget uint32
 	// KeepAlive is the PING interval (RTT measurement + dead-peer
 	// detection). 0 selects DefaultKeepAlive; negative disables
@@ -423,7 +425,7 @@ func (s *Session) handleStreamOpen(f *frame.Frame) error {
 		s.streamsMu.Unlock()
 		return fmt.Errorf("duplicate stream id %d", f.StreamID)
 	}
-	s.streams[f.StreamID] = st
+	s.track(st)
 	s.streamsMu.Unlock()
 
 	select {
@@ -459,7 +461,23 @@ func (s *Session) OpenStream(ctx context.Context, target frame.Address) (*Stream
 // streams carry len-prefixed UDP datagrams that the remote forward
 // server relays via net.DialUDP.
 func (s *Session) OpenStreamWithType(ctx context.Context, target frame.Address, streamType frame.StreamType) (*Stream, error) {
-	return s.OpenStreamFull(ctx, target, streamType, DefaultStreamRecvBuffer)
+	return s.OpenStreamFull(ctx, target, streamType, s.openWindow())
+}
+
+// minOpenWindow is the smallest window a stream opens with when the
+// receive budget runs short: enough to start a flow, which grows from
+// there as the budget frees.
+const minOpenWindow = 64 << 10
+
+// openWindow is the receive window a stream this side opens starts
+// with: DefaultStreamRecvBuffer, or what the receive budget has left
+// down to minOpenWindow.
+func (s *Session) openWindow() uint32 {
+	if s.recvBudget == 0 {
+		return DefaultStreamRecvBuffer
+	}
+	left := s.recvBudget - s.rxWindows.Load()
+	return uint32(min(max(left, minOpenWindow), DefaultStreamRecvBuffer))
 }
 
 // OpenStreamFull is the variant that lets the caller (or test) pick
@@ -490,7 +508,7 @@ func (s *Session) OpenStreamFull(ctx context.Context, target frame.Address, stre
 	st := s.newStream(id, target, streamType, initialWindow)
 
 	s.streamsMu.Lock()
-	s.streams[id] = st
+	s.track(st)
 	s.streamsMu.Unlock()
 
 	if err := s.secure.sendFrame(frame.TypeStreamOpen, 0, id, openPayload, 0); err != nil {
@@ -551,8 +569,15 @@ func (s *Session) removeStream(id uint32) {
 	delete(s.streams, id)
 	s.streamsMu.Unlock()
 	if st != nil {
-		st.releaseGrowth()
+		st.releaseWindow()
 	}
+}
+
+// track registers st and counts its receive window against the
+// budget. The caller holds streamsMu.
+func (s *Session) track(st *Stream) {
+	s.streams[st.id] = st
+	s.rxWindows.Add(int64(st.rxWindow))
 }
 
 // reserveGrowth takes up to want bytes of window growth from the
@@ -562,12 +587,12 @@ func (s *Session) reserveGrowth(want uint32) uint32 {
 		return want
 	}
 	for {
-		held := s.rxGrown.Load()
+		held := s.rxWindows.Load()
 		take := min(int64(want), s.recvBudget-held)
 		if take <= 0 {
 			return 0
 		}
-		if s.rxGrown.CompareAndSwap(held, held+take) {
+		if s.rxWindows.CompareAndSwap(held, held+take) {
 			return uint32(take)
 		}
 	}
