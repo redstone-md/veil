@@ -63,11 +63,21 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   Eyeballs style: the next transport starts 250 ms after the previous
   one, or at once when an attempt fails, and the first to connect
   carries the session.
+- The desktop app is rebuilt in the mobile app's design. A wide window
+  keeps the connection on the left, in a pane that turns green while
+  connected, with servers, settings and the session log in tabs beside
+  it; below 720 px wide it becomes the phone layout. It uses the
+  system's font and follows the system's light or dark theme, and the
+  window has the system's own title bar. Networks that bypass the VPN
+  are a list you add to and remove from, checked as you type them.
 
 ### Removed
 
 - libveil: `veil_ne_start`, `veil_ne_ingest_packet` and
   `VeilEmitPacketCallback`, the iOS packet-callback API.
+- Desktop: the transport choice and Show notifications settings. The
+  transport choice only changed a label, and nothing sent
+  notifications.
 
 ### Changed
 
