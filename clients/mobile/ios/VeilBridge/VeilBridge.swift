@@ -174,16 +174,10 @@ final class VeilBridge: RCTEventEmitter {
         resolve(["current": read(current), "previous": read(current.appendingPathExtension("1"))])
     }
 
-    /// Looks the tunnel up without creating one, so exporting before
-    /// the first connect does not ask for VPN permission.
     @objc(lastDisconnectError:rejecter:)
     func lastDisconnectError(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
-        NETunnelProviderManager.loadAllFromPreferences { managers, err in
-            if let err = err {
-                reject("manager_load", err.localizedDescription, err)
-                return
-            }
-            guard let manager = managers?.first(where: Self.isVeilTunnel) else {
+        Self.findManager(reject: reject) { manager in
+            guard let manager = manager else {
                 resolve("")
                 return
             }
@@ -208,6 +202,23 @@ final class VeilBridge: RCTEventEmitter {
 
     // --- internals ---
 
+    /// Calls found with the saved Veil tunnel manager, or nil if there
+    /// is none, without creating one: creating it asks for VPN
+    /// permission, which the app asks for only on the first connect,
+    /// not when it reads metrics at launch or exports the log.
+    private static func findManager(
+        reject: @escaping RCTPromiseRejectBlock,
+        _ found: @escaping (NETunnelProviderManager?) -> Void
+    ) {
+        NETunnelProviderManager.loadAllFromPreferences { managers, err in
+            if let err = err {
+                reject("manager_load", err.localizedDescription, err)
+                return
+            }
+            found(managers?.first(where: isVeilTunnel))
+        }
+    }
+
     private static func isVeilTunnel(_ manager: NETunnelProviderManager) -> Bool {
         (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == providerBundleID
     }
@@ -217,23 +228,22 @@ final class VeilBridge: RCTEventEmitter {
         resolve: @escaping RCTPromiseResolveBlock,
         reject: @escaping RCTPromiseRejectBlock
     ) {
-        loadOrCreateManager { result in
-            switch result {
-            case .failure(let err):
-                reject("manager_load", err.localizedDescription, err)
-            case .success(let manager):
-                guard let session = manager.connection as? NETunnelProviderSession else {
-                    reject("no_session", "manager.connection is not NETunnelProviderSession", nil)
-                    return
+        Self.findManager(reject: reject) { manager in
+            guard let manager = manager else {
+                resolve(#"{"running":false}"#)
+                return
+            }
+            guard let session = manager.connection as? NETunnelProviderSession else {
+                reject("no_session", "manager.connection is not NETunnelProviderSession", nil)
+                return
+            }
+            do {
+                try session.sendProviderMessage(data) { reply in
+                    let s = reply.flatMap { String(data: $0, encoding: .utf8) }
+                    resolve(s ?? #"{"running":false}"#)
                 }
-                do {
-                    try session.sendProviderMessage(data) { reply in
-                        let s = reply.flatMap { String(data: $0, encoding: .utf8) }
-                        resolve(s ?? #"{"running":false}"#)
-                    }
-                } catch {
-                    reject("provider_msg", error.localizedDescription, error)
-                }
+            } catch {
+                reject("provider_msg", error.localizedDescription, error)
             }
         }
     }
