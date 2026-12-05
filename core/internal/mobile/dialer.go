@@ -132,7 +132,7 @@ func (c *streamConn) Write(p []byte) (int, error) {
 // Close ends the flow in both directions; tun2socks calls it once
 // it is done with the connection, read or not.
 func (c *streamConn) Close() error {
-	_ = c.Stream.CloseRead()
+	_ = c.CloseRead()
 	return c.Stream.Close()
 }
 
