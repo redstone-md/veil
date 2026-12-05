@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -124,6 +125,7 @@ func TestFileFailureIsNotedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = j.file.Close() // the file goes away under the journal
+	t.Cleanup(func() { _ = j.SetPath("") }) // releases the crash output's copy
 	log := j.Logger(slog.LevelInfo)
 	log.Info("first")
 	log.Info("second")
@@ -191,5 +193,40 @@ func TestJournalRedactsSecretsLinksAndDestinations(t *testing.T) {
 				t.Errorf("%s leaks %q:\n%s", name, leak, out)
 			}
 		}
+	}
+}
+
+// crashLogEnv names the log file a re-run of this test binary logs to
+// before it panics.
+const crashLogEnv = "VEIL_APPLOG_CRASH_LOG"
+
+// TestPanicLandsInTheFile: a process that dies of a Go panic leaves the
+// panic and its traceback in the session log, after the last line.
+func TestPanicLandsInTheFile(t *testing.T) {
+	if path := os.Getenv(crashLogEnv); path != "" {
+		j := New(1 << 10)
+		if err := j.SetPath(path); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		j.Logger(slog.LevelInfo).Info("last line before the crash")
+		panic("session reader: index out of range")
+	}
+
+	path := filepath.Join(t.TempDir(), "veil.log")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestPanicLandsInTheFile$")
+	cmd.Env = append(os.Environ(), crashLogEnv+"="+path)
+	if err := cmd.Run(); err == nil {
+		t.Fatal("the crashing process exited cleanly")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	last := strings.Index(got, "last line before the crash")
+	crash := strings.Index(got, "panic: session reader: index out of range")
+	if last < 0 || crash < last || !strings.Contains(got[crash:], "goroutine ") {
+		t.Fatalf("the log misses the crash after the last line:\n%s", got)
 	}
 }

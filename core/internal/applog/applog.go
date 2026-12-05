@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -178,8 +179,9 @@ func (j *Journal) writeFile(text string) {
 }
 
 // SetPath appends every following line to the file at path as well,
-// creating it if missing and keeping what earlier runs wrote there.
-// An empty path closes the file and stops the file sink.
+// creating it if missing and keeping what earlier runs wrote there,
+// and makes it the process's crash output. An empty path closes the
+// file and stops both.
 func (j *Journal) SetPath(path string) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -211,12 +213,21 @@ func (j *Journal) openFile(path string) error {
 		_ = f.Close()
 		return fmt.Errorf("session log: stat: %w", err)
 	}
+	// A fatal error of the process (a Go panic or runtime throw, not a
+	// kill by the OS) writes its traceback here too, after the last
+	// line logged, where an exported log shows it. The runtime keeps its
+	// own duplicate of the descriptor.
+	if err := debug.SetCrashOutput(f, debug.CrashOptions{}); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("session log: crash output: %w", err)
+	}
 	j.path, j.file, j.fileSize, j.fileFailed = path, f, info.Size(), false
 	return nil
 }
 
-// closeFile closes the file sink and stops it.
+// closeFile closes the file sink and stops it, crash output included.
 func (j *Journal) closeFile() error {
+	_ = debug.SetCrashOutput(nil, debug.CrashOptions{})
 	err := j.file.Close()
 	j.file = nil
 	if err != nil {
