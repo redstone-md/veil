@@ -56,10 +56,10 @@ const MTU = 1380
 // each way: data from the session waiting for the app to take it, and
 // the app's data waiting for the session. gVisor's defaults (1 MiB,
 // growing to 4 MiB) are sized for a network path; the app is on this
-// device, a few milliseconds away, where 256 KiB still carries several
-// hundred Mbit/s per flow. A speed test's dozen flows at the defaults
-// would outgrow the iOS extension's ~50 MB.
-const flowBuffer = 256 << 10
+// device, a few milliseconds away, where 128 KiB still carries several
+// hundred Mbit/s per flow. A speed test runs dozens of flows at once,
+// and even 256 KiB each held half of the iOS extension's ~50 MB.
+const flowBuffer = 128 << 10
 
 // pipeActive guards the per-process tun2socks state. Only one pipe
 // may run at a time.
