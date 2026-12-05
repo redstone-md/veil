@@ -8,6 +8,7 @@ package mobile
 import (
 	"math"
 	"runtime"
+	"runtime/metrics"
 	"time"
 
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
@@ -59,7 +60,9 @@ type pipeSample struct {
 	gcs        uint32
 	gcPause    time.Duration
 	heapAlloc  uint64
+	heapLive   uint64 // heap the last collection found in use
 	heapSys    uint64
+	released   uint64 // heap returned to the OS
 	sys        uint64
 	goroutines int
 	rxQueued   int64 // session bytes received, not yet taken by the netstack
@@ -69,6 +72,8 @@ func (p *FDPipe) sample() pipeSample {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	cpu, cpuOK := processCPU()
+	live := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	metrics.Read(live)
 	var rxQueued int64
 	if sess := p.cli.Session(); sess != nil {
 		rxQueued = sess.RecvQueued()
@@ -81,7 +86,9 @@ func (p *FDPipe) sample() pipeSample {
 		gcs:        ms.NumGC,
 		gcPause:    time.Duration(ms.PauseTotalNs),
 		heapAlloc:  ms.HeapAlloc,
+		heapLive:   live[0].Value.Uint64(),
 		heapSys:    ms.HeapSys,
+		released:   ms.HeapReleased,
 		sys:        ms.Sys,
 		goroutines: runtime.NumGoroutine(),
 		rxQueued:   rxQueued,
@@ -125,11 +132,16 @@ func memoryMoved(a, b pipeSample) bool {
 	return apart(int64(a.heapAlloc), int64(b.heapAlloc)) || apart(a.rxQueued, b.rxQueued)
 }
 
-// memoryAttrs are the memory figures of one sample.
+// memoryAttrs are the memory figures of one sample: the heap now,
+// what of it the last collection found live, what Go holds from the OS
+// and has handed back, and the collections so far.
 func memoryAttrs(s pipeSample) []any {
 	return []any{
 		"heap_mib", mib(s.heapAlloc),
+		"live_mib", mib(s.heapLive),
 		"heap_sys_mib", mib(s.heapSys),
+		"released_mib", mib(s.released),
+		"gcs", s.gcs,
 		"sys_mib", mib(s.sys),
 		"goroutines", s.goroutines,
 		"rx_queued_mib", mib(uint64(max(s.rxQueued, 0))),
