@@ -52,7 +52,7 @@ const DefaultConnections = 2
 const waitForSession = 5 * time.Second
 
 // Dialer produces one transport connection to the exit; satisfied by
-// *transport.FallbackDialer (racing multi-transport dial).
+// *transport.FallbackDialer (staggered multi-transport dial).
 type Dialer interface {
 	Dial(ctx context.Context) (transport.Conn, string, error)
 }

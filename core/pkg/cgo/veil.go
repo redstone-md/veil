@@ -371,8 +371,10 @@ func (inst *instance) run(ctx context.Context) {
 const inProcessRecvBudget = 4 << 20
 
 // handshakeTimeout is how long a mobile session may go without its
-// first handshake. Each attempt races every transport and the slowest
-// gives up within 20 s, so this spans at least two full attempts.
+// first handshake. Each attempt starts the link's transports
+// transport.AttemptDelay apart and the last gives up within 20 s of
+// its start, about 21 s for four, so this spans at least two full
+// attempts.
 // Mobile hosts take their tunnel down on the STOPPED that follows
 // rather than keep one that carries nothing.
 var handshakeTimeout = 45 * time.Second

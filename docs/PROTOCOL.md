@@ -581,6 +581,17 @@ when not needed.
 
 ## 9. Transport adapters
 
+When a client knows several adapters for one server, it SHOULD try
+them in its configured order, in the manner of Happy Eyeballs
+([RFC 8305](https://www.rfc-editor.org/rfc/rfc8305) section 5): start
+the first at once, start each next one after a connection attempt
+delay or as soon as an attempt fails, keep the first connection to
+finish its adapter handshake, and abandon the rest. The session stays
+on that adapter until it ends. The reference client waits 250 ms, the
+RFC's recommendation. A TLS-Reality handshake (TCP, then TLS 1.3) takes
+one round trip more than QUIC, so Reality listed first still wins on
+paths with a round-trip time below that delay.
+
 ### 9.1 QUIC adapter
 
 - Underlying: UDP. ALPN: `h3`.

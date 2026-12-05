@@ -55,6 +55,13 @@ and Reality for clients on networks where active TLS probing is a
 concern. Add WSS as a fall-back if you want to handle networks
 that strip UDP.
 
+Clients try the transports in the order `server.yaml` lists them, and
+the share links from `veil admin` keep that order. The first one starts
+at once and each next one 250 ms later, or as soon as an attempt fails,
+so the first transport carries the session whenever it is reachable.
+List Reality first: it is faster than QUIC, though its handshake takes
+one round trip more.
+
 A minimal `server.yaml` for a Reality-fronted server pointing at
 `www.microsoft.com`:
 
@@ -200,7 +207,10 @@ veil user show-config \
   <user-id>
 ```
 
-Paste the output into `client.yaml` on the client machine.
+Paste the output into `client.yaml` on the client machine. A
+`client.yaml` may list several entries under `servers:`; the client
+tries them in that order, as described in step 2a, so put the one you
+prefer first. A single entry pins the client to that transport.
 
 ### 3d. Connect
 
