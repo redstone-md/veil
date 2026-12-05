@@ -57,6 +57,6 @@ function updateRow(app) {
       support: `${u.current} → ${u.latest}, signature verified`,
       trail: smallButton("Restart and update", app.applyUpdate, { tonal: true }) });
   }
-  return listItem({ lead: "info", headline: "Version", support: app.version(),
+  return listItem({ lead: "info", headline: "Version", support: state.appVersion,
     trail: smallButton("Check", () => app.checkUpdate()) });
 }

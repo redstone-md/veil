@@ -34,7 +34,7 @@ export function renderConnect(host, app, { narrow }) {
     headline: profile ? profile.name : "No server yet",
     support: profile ? summary.address : "Add one to connect",
     trail: narrow ? icon("chevron_right") : null,
-    onClick: narrow ? () => app.openNarrow("servers") : undefined,
+    onClick: narrow ? () => app.openTab("servers") : undefined,
   });
 
   const { action } = view;
@@ -44,7 +44,7 @@ export function renderConnect(host, app, { narrow }) {
   }, action.icon ? icon(action.icon) : null, action.label);
 
   append(host,
-    narrow ? el("header", { class: "app-bar" }, el("h1", null, "Veil"), iconButton("settings", "Settings", () => app.openNarrow("settings"))) : null,
+    narrow ? el("header", { class: "app-bar" }, el("h1", null, "Veil"), iconButton("settings", "Settings", () => app.openTab("settings"))) : null,
     el("div", { class: "state", "aria-live": "polite" }, el("h1", null, view.title), detail),
     el("div", { class: "spacer" }),
     state.status === "connected" ? trio() : null,

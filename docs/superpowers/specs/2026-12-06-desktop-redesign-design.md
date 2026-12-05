@@ -25,7 +25,7 @@ when connected); the desktop takes the same language.
 - No change to connection logic, the Tauri commands, the store's data or
   the events from core.
 - No framework change: the client stays vanilla JS over the zustand
-  store and query-core it already uses.
+  store it already uses.
 - Not a release: the work lands on main without a tag.
 - Failure even if it works: purple glows, orbs, mono caps labels,
   decorative tiles, a chart, or any setting that does nothing.

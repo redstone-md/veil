@@ -58,7 +58,7 @@ export function openModal(opts) {
   (node.querySelector("input, textarea") || node.querySelector(".dialog-actions .strong")).focus();
 }
 
-export function closeModal() {
+function closeModal() {
   openDialog?.remove();
   openDialog = null;
 }

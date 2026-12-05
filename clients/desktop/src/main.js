@@ -38,7 +38,6 @@ const narrowQuery = window.matchMedia("(max-width: 719px)");
 
 const root = document.getElementById("app");
 let store = null;
-let appVersion = "";
 
 // ─── boot and persistence ─────────────────────────────────────
 
@@ -92,7 +91,7 @@ const TABS = [
   { id: "settings", label: "Settings", render: renderSettings },
   { id: "log", label: "Log", render: renderLog },
 ];
-const SUBPAGES = { networks: { title: "Networks that bypass the VPN", back: "settings", render: renderNetworks } };
+const SUBPAGES = { networks: { label: "Networks that bypass the VPN", render: renderNetworks } };
 
 // Builds the window from state. What the user is in the middle of
 // survives it: the page's scroll position, text typed into a field with
@@ -103,19 +102,13 @@ function render() {
   const typed = [...root.querySelectorAll("input[id]")].map((n) => [n.id, n.value]);
   const focused = focusKey(document.activeElement);
 
+  // Wide shows both; narrow shows the pane only while a page is open.
   const narrow = narrowQuery.matches;
-  const win = el("div", { class: `window ${state.status}${narrow ? " narrow" : ""}` });
   const connect = el("section", { class: "connect" });
-  if (!narrow) {
-    renderConnect(connect, app, { narrow });
-    win.append(connect, widePane());
-  } else if (state.narrowPage) {
-    win.append(narrowPage(state.narrowPage));
-  } else {
-    renderConnect(connect, app, { narrow });
-    win.append(connect);
-  }
-  root.replaceChildren(win);
+  renderConnect(connect, app, { narrow });
+  root.replaceChildren(el("div", { class: `window ${state.status}${narrow ? " narrow" : ""}` },
+    !narrow || !state.pageOpen ? connect : null,
+    !narrow || state.pageOpen ? pane(narrow) : null));
 
   const page = root.querySelector("[data-page]");
   if (page && keep && page.dataset.page === keep.page) page.scrollTop = keep.top;
@@ -138,36 +131,30 @@ function pageBody(id, render) {
   return body;
 }
 
-function widePane() {
+// The right pane: the current tab under the tab bar, or a page under a
+// back bar (a subpage, or in a narrow window the tab itself).
+function pane(narrow) {
   const sub = SUBPAGES[state.subpage];
-  if (sub) {
+  const tab = TABS.find((t) => t.id === state.tab);
+  if (sub || narrow) {
+    const [id, page, back] = sub ? [state.subpage, sub, () => openSubpage(null)] : [tab.id, tab, closePage];
     return el("section", { class: "pane" },
-      el("div", { class: "sub-bar" }, iconButton("arrow_back", "Back", () => openSubpage(null)), el("h2", null, sub.title)),
-      pageBody(state.subpage, sub.render));
+      el("div", { class: "sub-bar" }, iconButton("arrow_back", "Back", back), el("h2", null, page.label)),
+      pageBody(id, page.render));
   }
   return el("section", { class: "pane" },
     el("nav", { class: "tabs", role: "tablist" }, TABS.map((t) => el("button", {
-      class: t.id === state.tab ? "on" : "", role: "tab", "aria-selected": String(t.id === state.tab),
+      class: t.id === tab.id ? "on" : "", role: "tab", "aria-selected": String(t.id === tab.id),
       onclick: () => openTab(t.id),
     }, t.label))),
-    pageBody(state.tab, TABS.find((t) => t.id === state.tab).render));
+    pageBody(tab.id, tab.render));
 }
 
-// A narrow window's page: a tab's content, or a subpage, under a back bar.
-function narrowPage(id) {
-  const sub = SUBPAGES[state.subpage];
-  const tab = TABS.find((t) => t.id === id);
-  const [title, render, back] = sub
-    ? [sub.title, sub.render, () => openSubpage(null)]
-    : [tab.label, tab.render, () => openNarrow(null)];
-  return el("section", { class: "pane" },
-    el("div", { class: "sub-bar" }, iconButton("arrow_back", "Back", back), el("h2", null, title)),
-    pageBody(sub ? state.subpage : id, render));
-}
-
-function openTab(tab) { set({ tab, subpage: null }); }
+// openTab picks the pane's tab; in a narrow window the tab opens as a
+// page over the connect column until closePage.
+function openTab(tab) { set({ tab, subpage: null, pageOpen: narrowQuery.matches }); }
 function openSubpage(subpage) { set({ subpage }); }
-function openNarrow(narrowPage) { set({ narrowPage, subpage: null, ...(narrowPage ? { tab: narrowPage } : {}) }); }
+function closePage() { set({ pageOpen: false, subpage: null }); }
 
 // ─── servers ──────────────────────────────────────────────────
 
@@ -299,9 +286,7 @@ async function connect() {
           set({ status: "idle" });
           return openElevationPrompt();
         }
-        liveStats.message = "All apps needs administrator rights. Run Veil as administrator, or choose Only proxy apps in Settings.";
-        set({ status: "error" });
-        return;
+        return fail("All apps needs administrator rights. Run Veil as administrator, or choose Only proxy apps in Settings.");
       }
     } catch (e) {
       pushLog("elevation probe failed: " + e);
@@ -331,11 +316,11 @@ async function connect() {
   }
 }
 
-// A failed connect shows core's text in the column and, in a wide
-// window, the log beside it.
+// A failed connect shows core's text in the column and the log in the
+// pane (beside it when wide; behind it when narrow).
 function fail(message) {
   liveStats.message = message;
-  set({ status: "error", startedAt: 0, directRequired: false, ...(narrowQuery.matches ? {} : { tab: "log", subpage: null }) });
+  set({ status: "error", startedAt: 0, directRequired: false, tab: "log", subpage: null });
 }
 
 function openElevationPrompt() {
@@ -551,11 +536,11 @@ const app = {
   activeProfile, selectProfile, addServer, pasteServer, openAddServer, editProfile, deleteProfile,
   connect, disconnect, exportLog, copyLog,
   patchSettings, setAutostart, setMode,
-  checkUpdate, applyUpdate, version: () => appVersion,
-  openTab, openSubpage, openNarrow,
+  checkUpdate, applyUpdate,
+  openTab, openSubpage,
   openExternal: (url) => openUrl(url).catch((e) => toast("Couldn't open the link: " + e)),
 };
 
-getVersion().then((v) => { appVersion = v; scheduleRender(); }).catch(() => {});
+getVersion().then((appVersion) => set({ appVersion })).catch(() => {});
 bootStore();
 setTimeout(maybeAutoCheckUpdate, 8000);
