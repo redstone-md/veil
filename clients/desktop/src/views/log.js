@@ -7,10 +7,7 @@ import { state } from "../store.js";
 
 export function renderLog(host, app) {
   const lines = state.log.length
-    ? state.log.map((line) => {
-        const m = line.match(/^(\S+)\s+(.*)$/);
-        return el("div", null, el("time", null, m ? m[1] : ""), m ? m[2] : line);
-      })
+    ? state.log.map((e) => el("div", null, el("time", null, e.time), e.text))
     : [el("div", { class: "muted" }, "Nothing yet. Connect to start the log.")];
   const log = el("div", { class: "log", tabindex: "0", "aria-label": "Session log" }, lines);
 

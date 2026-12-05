@@ -39,6 +39,7 @@ const initial = {
     ruDirect: true,
   },
 
+  // The Log tab's lines, { time, text }, oldest first.
   log: [],
   update: null,
   appVersion: "",
@@ -80,7 +81,7 @@ export const state = new Proxy({}, {
 });
 
 // `set(patch)` — explicit functional/object setter for nested updates
-// (e.g. `set(s => ({ settings: { ...s.settings, mimicry: "off" } }))`).
+// (e.g. `set(s => ({ settings: { ...s.settings, mimicry: "video" } }))`).
 // Bails early when the patch wouldn't change anything, so callers
 // can write idempotently without scheduling a useless render.
 export function set(patch) {

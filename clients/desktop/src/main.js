@@ -13,7 +13,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { Store } from "@tauri-apps/plugin-store";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { readText } from "@tauri-apps/plugin-clipboard-manager";
+import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 
 import { state, set, subscribeAll, throughput, liveStats } from "./store.js";
 import { migrateSettings } from "./traffic.js";
@@ -372,9 +372,10 @@ async function stopSession() {
 
 // ─── log ──────────────────────────────────────────────────────
 
-function pushLog(line) {
-  const ts = new Date().toLocaleTimeString();
-  set((s) => ({ log: [...s.log, `${ts} ${line}`].slice(-200) }));
+// Adds a line to the Log tab, keeping the last 200.
+function pushLog(text) {
+  const entry = { time: new Date().toLocaleTimeString(), text };
+  set((s) => ({ log: [...s.log, entry].slice(-200) }));
 }
 
 // Saves the session log where the user picks; the host shows the dialog.
@@ -387,8 +388,12 @@ async function exportLog() {
 }
 
 async function copyLog() {
-  try { await navigator.clipboard.writeText(state.log.join("\n")); toast("Copied."); }
-  catch (_) { toast("Couldn't copy."); }
+  try {
+    await writeText(state.log.map((e) => `${e.time} ${e.text}`).join("\n"));
+    toast("Copied.");
+  } catch (e) {
+    toast("Couldn't copy: " + e);
+  }
 }
 
 // ─── updates ──────────────────────────────────────────────────
@@ -541,6 +546,6 @@ const app = {
   openExternal: (url) => openUrl(url).catch((e) => toast("Couldn't open the link: " + e)),
 };
 
-getVersion().then((appVersion) => set({ appVersion })).catch(() => {});
+getVersion().then((appVersion) => set({ appVersion })).catch((e) => pushLog("app version unknown: " + e));
 bootStore();
 setTimeout(maybeAutoCheckUpdate, 8000);
