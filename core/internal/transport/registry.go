@@ -247,6 +247,9 @@ func (f *FallbackDialer) Dial(ctx context.Context) (Conn, string, error) {
 			f.logger.Warn("transport dial failed",
 				"transport", r.label, "addr", r.addr, "err", r.err)
 			lastErr = r.err
+			if ctx.Err() != nil {
+				continue // the ctx case returns; start nothing new
+			}
 			if started < len(f.options) {
 				startNext()
 			} else if pending == 0 {
