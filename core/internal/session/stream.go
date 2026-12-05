@@ -49,9 +49,16 @@ type Stream struct {
 	rxWindow   uint32 // total receive window currently advertised
 	rxConsumed uint32 // bytes consumed since last WINDOW_UPDATE
 	rxGrowth   uint32 // window growth not yet announced
-	// Auto-tuning epoch: start time and bytes consumed since.
+	rxGrown    uint32 // window growth taken from the session's budget
+	rxBase     uint32 // initial window: regrowth up to it is not budgeted
+	rxShrink   uint32 // window still to withhold from consumed credit
+	rxGone     bool   // removed from the session: its window grows no more
+	rxDropped  bool   // CloseRead: no reader, received data is discarded
+	// Auto-tuning epoch: start time, bytes consumed since, and the
+	// smallest queue a read left behind (0: the reader caught up).
 	rxEpoch      time.Time
 	rxEpochBytes uint32
+	rxEpochLow   uint32
 
 	// Scratch for vectored WriteTo; only touched by the (single)
 	// reader goroutine, kept on the heap-allocated Stream so building
@@ -203,7 +210,7 @@ func (s *Stream) Read(p []byte) (int, error) {
 // queue: io.EOF after a clean peer close, the abort cause otherwise,
 // or nil if more data may still arrive.
 func (s *Stream) rxDoneLocked() error {
-	if s.rxFin {
+	if s.rxFin || s.rxDropped {
 		return io.EOF
 	}
 	return s.rxErr
@@ -320,26 +327,41 @@ func (s *Stream) ReadFrom(r io.Reader) (int64, error) {
 // remaining credit is window−unreported ≥ ¾·window, far above
 // minUsefulCredit.
 //
-// Auto-tuning (after quic-go / HTTP/2 BDP estimation): an epoch spans
-// half a window of consumption. If it took under two smoothed RTTs,
-// the window — not the application — is the bottleneck, so the window
-// doubles (up to the session's MaxStreamWindow) and the growth rides
-// in the next update. A slow consumer never trips the condition, so
-// slow streams never pin large buffers.
+// Auto-tuning (after quic-go / HTTP/2 BDP estimation) follows the
+// reader. An epoch spans half a window of consumption. If the reader
+// caught up with the queue during it and it took under two smoothed
+// RTTs, the window — not the application — is the bottleneck, so the
+// window doubles (up to the session's MaxStreamWindow, and past its
+// initial size only by what its RecvBudget has left) and the growth
+// rides in the next update. If the queue never fell below half the
+// window, the reader is the bottleneck however fast it reads, and a
+// larger queue only holds memory: the window halves, down to
+// minShrunkWindow, by withholding credit for bytes already consumed,
+// so the peer never holds credit past the smaller window.
 func (s *Stream) consumedLocked(n int) uint32 {
 	s.rxConsumed += uint32(n)
 	s.rxEpochBytes += uint32(n)
+	s.rxEpochLow = min(s.rxEpochLow, uint32(s.rxq.size))
 	if s.rxEpochBytes >= s.rxWindow/2 {
 		now := time.Now()
-		if limit := s.sess.maxWindow; s.rxWindow < limit && !s.rxEpoch.IsZero() {
-			if rtt := s.sess.RTT(); rtt > 0 && now.Sub(s.rxEpoch) < 2*rtt {
-				grow := min(s.rxWindow, limit-s.rxWindow)
-				s.rxWindow += grow
-				s.rxGrowth += grow
-			}
+		switch {
+		case s.rxEpochLow == 0:
+			s.rxShrink = 0
+			s.growLocked(now)
+		case s.rxEpochLow >= s.rxWindow/2:
+			s.rxShrink = min(s.rxWindow/2, s.rxWindow-min(s.rxWindow, minShrunkWindow))
 		}
 		s.rxEpoch = now
 		s.rxEpochBytes = 0
+		s.rxEpochLow = ^uint32(0)
+	}
+	if w := min(s.rxShrink, s.rxConsumed); w > 0 {
+		back := min(w, s.rxGrown)
+		s.rxShrink -= w
+		s.rxConsumed -= w
+		s.rxWindow -= w
+		s.rxGrown -= back
+		s.sess.rxGrown.Add(-int64(back))
 	}
 	if s.rxConsumed < s.rxWindow/4 && s.rxGrowth == 0 {
 		return 0
@@ -479,12 +501,31 @@ func (s *Stream) Close() error {
 
 	err := s.sess.secure.sendFrame(frame.TypeStreamClose, 0, s.id, nil, 0)
 	s.rxMu.Lock()
-	allDone := s.rxFin
+	allDone := s.rxFin || s.rxDropped
 	s.rxMu.Unlock()
 	if allDone {
 		s.sess.removeStream(s.id)
 	}
 	return err
+}
+
+// CloseRead tells the stream its reader is gone, as net.TCPConn's
+// CloseRead does: queued bytes go back to the pool, data the peer
+// still sends is dropped, Reads report io.EOF, and once the send side
+// is closed too the stream leaves the session. A reader that gives up
+// mid-transfer (the app closed its connection) would otherwise leave
+// a full window queued for as long as the peer, stalled on that
+// window, keeps its side open.
+func (s *Stream) CloseRead() error {
+	s.rxMu.Lock()
+	s.rxDropped = true
+	s.rxq.release()
+	s.rxCond.Broadcast()
+	s.rxMu.Unlock()
+	if s.txClosed.Load() {
+		s.sess.removeStream(s.id)
+	}
+	return nil
 }
 
 // deliver queues payload on the stream's receive side and, if fin is
@@ -498,7 +539,7 @@ func (s *Stream) Close() error {
 // allowed to stall the shared dispatcher (head-of-line blocking).
 func (s *Stream) deliver(rec, payload []byte, fin bool) (kept bool) {
 	s.rxMu.Lock()
-	if s.rxErr != nil || (s.rxFin && len(payload) > 0) {
+	if s.rxErr != nil || s.rxDropped || (s.rxFin && len(payload) > 0) {
 		s.rxMu.Unlock()
 		return false
 	}
@@ -532,6 +573,41 @@ func (s *Stream) deliver(rec, payload []byte, fin bool) (kept bool) {
 		s.sess.removeStream(s.id)
 	}
 	return kept
+}
+
+// minShrunkWindow is the smallest window a reader that falls behind
+// shrinks to: a quarter of the default, so its stream keeps moving.
+const minShrunkWindow = DefaultStreamRecvBuffer / 4
+
+// growLocked doubles the window if the epoch that ended at now took
+// under two smoothed RTTs. Growth up to the initial window is free;
+// past it, it comes out of the session's receive budget.
+func (s *Stream) growLocked(now time.Time) {
+	limit := s.sess.maxWindow
+	if s.rxWindow >= limit || s.rxEpoch.IsZero() || s.rxGone {
+		return
+	}
+	if rtt := s.sess.RTT(); rtt <= 0 || now.Sub(s.rxEpoch) >= 2*rtt {
+		return
+	}
+	want := min(s.rxWindow, limit-s.rxWindow)
+	free := min(want, s.rxBase-min(s.rxWindow, s.rxBase))
+	grow := free + s.sess.reserveGrowth(want-free)
+	s.rxWindow += grow
+	s.rxGrowth += grow
+	s.rxGrown += grow - free
+}
+
+// releaseGrowth hands the stream's window growth back to the session's
+// receive budget once the stream is gone. A reader still draining it
+// takes no more: what it took after this would never come back.
+func (s *Stream) releaseGrowth() {
+	s.rxMu.Lock()
+	n := s.rxGrown
+	s.rxGrown = 0
+	s.rxGone = true
+	s.rxMu.Unlock()
+	s.sess.rxGrown.Add(-int64(n))
 }
 
 // addCredit is invoked by Session.handleWindowUpdate when the peer

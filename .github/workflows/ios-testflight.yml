@@ -1,7 +1,8 @@
 name: iOS TestFlight
 
-# Manual only: builds the Veil iOS app, signs it through Xcode cloud signing
-# with an App Store Connect API key (Admin role), and uploads the build to
+# Manual only: builds the Veil iOS app unsigned, signs it through Xcode cloud
+# signing with an App Store Connect API key (Admin role), checks the app and
+# its tunnel extension kept their entitlements, and uploads the build to
 # App Store Connect / TestFlight. Nothing is submitted for App Review here.
 on:
   workflow_dispatch:
@@ -56,7 +57,10 @@ jobs:
           test -n "$ASC_KEY_ID" -a -n "$ASC_ISSUER_ID" -a -n "$ASC_KEY_P8"
           mkdir -p "$RUNNER_TEMP/asc"
           printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey.p8"
-          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          # One options file per destination: "export" writes the IPA the
+          # entitlements check reads, "upload" sends it to App Store Connect.
+          for destination in export upload; do
+            cat > "$RUNNER_TEMP/ExportOptions-$destination.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -64,7 +68,7 @@ jobs:
             <key>method</key>
             <string>app-store-connect</string>
             <key>destination</key>
-            <string>upload</string>
+            <string>${destination}</string>
             <key>teamID</key>
             <string>${DEVELOPMENT_TEAM}</string>
             <key>signingStyle</key>
@@ -76,8 +80,16 @@ jobs:
           </dict>
           </plist>
           EOF
+          done
 
-      - name: archive (cloud signing)
+      # The archive is built unsigned and then signed ad hoc, so no signing
+      # identity is needed on the runner. An automatically signed archive
+      # makes Xcode issue a new Apple Development certificate on every fresh
+      # runner, and the team's certificate limit ran out. The ad hoc
+      # signature only carries each bundle's entitlements into the export,
+      # which signs for the App Store with the cloud-managed distribution
+      # certificate.
+      - name: archive (unsigned)
         working-directory: clients/mobile/ios
         run: |
           set -euo pipefail
@@ -87,21 +99,73 @@ jobs:
             -configuration Release \
             -destination "generic/platform=iOS" \
             -archivePath "$RUNNER_TEMP/Veil.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" \
+            CODE_SIGNING_ALLOWED=NO \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
 
-      - name: export and upload to App Store Connect
+      - name: sign the archive ad hoc with its entitlements
+        working-directory: clients/mobile/ios
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/Veil.xcarchive/Products/Applications/Veil.app"
+          # Inside out: embedded code first, then the extension, then the app.
+          find "$app" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0 |
+            xargs -0 -I{} codesign --force --sign - {}
+          shopt -s nullglob
+          plugins=("$app"/PlugIns/*.appex)
+          if [ "${#plugins[@]}" -ne 1 ]; then
+            echo "expected one app extension, found ${#plugins[@]}" >&2
+            exit 1
+          fi
+          codesign --force --sign - --generate-entitlement-der \
+            --entitlements PacketTunnelProvider/PacketTunnel.entitlements "${plugins[0]}"
+          codesign --force --sign - --generate-entitlement-der \
+            --entitlements Veil/Veil.entitlements "$app"
+
+      - name: export with cloud signing
         working-directory: clients/mobile/ios
         run: |
           set -euo pipefail
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/Veil.xcarchive" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions-export.plist" \
             -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      # Without these the app installs and the tunnel never starts.
+      - name: check the signed app and extension keep their entitlements
+        run: |
+          set -euo pipefail
+          ipa=("$RUNNER_TEMP"/export/*.ipa)
+          rm -rf "$RUNNER_TEMP/ipa" && mkdir "$RUNNER_TEMP/ipa"
+          unzip -q "${ipa[0]}" -d "$RUNNER_TEMP/ipa"
+          app="$RUNNER_TEMP/ipa/Payload/Veil.app"
+          for bundle in "$app" "$app"/PlugIns/*.appex; do
+            ents=$(codesign -d --entitlements - --xml "$bundle" 2>/dev/null)
+            for want in packet-tunnel-provider group.org.veil.mobile; do
+              if ! grep -q "<string>$want</string>" <<<"$ents"; then
+                echo "$(basename "$bundle") is signed without $want" >&2
+                exit 1
+              fi
+            done
+            if [ "$(plutil -extract get-task-allow raw -o - - <<<"$ents" 2>/dev/null)" = true ]; then
+              echo "$(basename "$bundle") is signed for development" >&2
+              exit 1
+            fi
+            echo "$(basename "$bundle"): entitlements ok"
+          done
+
+      - name: upload to App Store Connect
+        working-directory: clients/mobile/ios
+        run: |
+          set -euo pipefail
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Veil.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions-upload.plist" \
+            -exportPath "$RUNNER_TEMP/upload" \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
             -authenticationKeyID "$ASC_KEY_ID" \

@@ -64,7 +64,7 @@ typedef enum {
     VEIL_EVENT_TRANSPORT_SWITCH = 5,
     /* The session ended on its own (not through veil_stop) and will
      * not reconnect; "message" and veil_last_error say why. A mobile
-     * session (veil_mobile_start_with_tun, veil_ne_start) also ends
+     * session (veil_mobile_start_with_tun) also ends
      * this way when it gets no handshake within 45 s. */
     VEIL_EVENT_STOPPED          = 6
 } VeilEventType;
@@ -181,49 +181,31 @@ void        veil_free_string(char* s);
 /*
  * Mobile / TUN integration.
  *
- * The mobile clients (clients/mobile/) have to bridge an OS-supplied
- * packet tunnel to the Veil session. Two integration shapes are
- * provided since the two mobile platforms expose tunnels very
- * differently.
- *
- * --- Android (file-descriptor model) ---
+ * The mobile clients (clients/mobile/) bridge an OS-supplied packet
+ * tunnel to the Veil session by handing libveil its file descriptor.
  *
  * veil_mobile_start_with_tun — like veil_start, plus a TUN file
- *   descriptor that libveil owns for the lifetime of the session.
- *   libveil drives a tun2socks pipe between the fd and its internal
- *   SOCKS5 listener so packets the OS writes to the TUN flow through
- *   the Veil session and back. Returns the same error codes as
+ *   descriptor. libveil reads and writes the fd itself through an
+ *   in-process tun2socks netstack, carrying each flow over the Veil
+ *   session, or direct when the rules from veil_add_direct_rules (or
+ *   the server's) match it by IP, TLS SNI or HTTP Host. Set the TUN's
+ *   MTU to 1380, the netstack's. Returns the same error codes as
  *   veil_start; on success the handle behaves identically to a
- *   handle returned by veil_start.
+ *   handle returned by veil_start. While traffic flows, the log gets
+ *   a line every 10 s with the TUN's packet and byte rates, CPU, GC
+ *   and memory figures and the transport path's RTT and windows.
  *
- * --- iOS (callback model) ---
- *
- * NEPacketTunnelProvider does not give the host a TUN fd; it gives
- * read/write callbacks on a NEPacketTunnelFlow. Three calls bridge
- * that into libveil:
- *
- *   veil_ne_start         — start the session and register a callback
- *                           libveil calls when it has a packet to
- *                           deliver to the OS. Flows the direct
- *                           rules match (veil_add_direct_rules, or
- *                           required by the server) are routed by IP,
- *                           TLS SNI or HTTP Host and dialed from a
- *                           plain socket of the provider process,
- *                           which iOS keeps out of the tunnel.
- *   veil_ne_ingest_packet — push one IP packet from the OS into the
- *                           libveil tun2socks pipe.
- *   veil_ne_emit_callback — function-pointer signature libveil invokes
- *                           when it produces a packet for the OS.
- *
- * Both shapes are no-ops for the SOCKS5-only desktop / CLI flows;
- * they exist only for the mobile bring-up.
+ *   Android: the fd VpnService.Builder.establish returns. libveil
+ *     owns it for the lifetime of the session and closes it on
+ *     veil_destroy; when the start fails it stays the caller's. Direct
+ *     flows need the protected dial the JNI entry point installs;
+ *     without one they take the tunnel.
+ *   iOS: the utun socket behind the NEPacketTunnelProvider, found by
+ *     its UTUN_OPT_IFNAME. It stays the system's: libveil works on a
+ *     duplicate. Direct flows leave through plain sockets of the
+ *     provider process, which iOS keeps out of the tunnel.
  */
-typedef void (*VeilEmitPacketCallback)(const uint8_t* data, int len, int family, void* user_data);
-
 int  veil_mobile_start_with_tun(VeilHandle handle, int tun_fd, VeilEventCallback cb, void* user_data);
-
-int  veil_ne_start(VeilHandle handle, VeilEventCallback cb, VeilEmitPacketCallback emit, void* user_data);
-int  veil_ne_ingest_packet(VeilHandle handle, const uint8_t* data, int len, int family);
 
 /*
  * Windows desktop: open a Wintun adapter named adapter_name and

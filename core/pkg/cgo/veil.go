@@ -105,7 +105,8 @@ type instance struct {
 	// its SOCKS5 listener: a TUN session carries traffic in-process,
 	// and on iOS another app may hold the loopback port. Such a
 	// session also ends if its first handshake takes longer than
-	// handshakeTimeout.
+	// handshakeTimeout. Its streams' windows grow out of
+	// inProcessRecvBudget.
 	inProcess bool
 
 	// What the events have said so far: whether a handshake was made,
@@ -113,16 +114,14 @@ type instance struct {
 	handshaken atomic.Bool
 	retryErr   atomic.Pointer[string]
 
-	// Mobile-only: TUN pipes attached via veil_mobile_start_with_tun
-	// (Android, fdPipe) or veil_ne_start (iOS, cbPipe). Both are nil
-	// for desktop / CLI sessions.
+	// Mobile-only: the TUN pipe attached via veil_mobile_start_with_tun
+	// (Android and iOS). nil for desktop / CLI sessions.
 	//
 	// wintun is attached on Windows desktop sessions via
 	// veil_desktop_start_with_wintun; nil on every other path. Has
 	// type interface{} so this struct stays buildable on non-Windows
 	// platforms (the concrete type lives in mobile/wintun_windows.go).
 	fdPipe *mobile.FDPipe
-	cbPipe *mobile.CallbackPipe
 	wintun interface{ Close() }
 }
 
@@ -323,6 +322,7 @@ func veil_start(handle C.uint64_t, cb C.VeilEventCallback, user unsafe.Pointer) 
 	inst.cli.SetDirectDialer(inst.directDial)
 	if inst.inProcess {
 		inst.cli.DisableSOCKS5()
+		inst.cli.LimitReceive(inProcessRecvBudget)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	inst.cancel = cancel
@@ -361,6 +361,14 @@ func (inst *instance) run(ctx context.Context) {
 	inst.logger.Error("libveil: session ended", "err", err)
 	inst.onEvent(client.Event{Type: client.EventStopped, Message: reason})
 }
+
+// inProcessRecvBudget is how far a mobile session's stream windows may
+// grow in total past their initial 256 KiB each, and one stream gets
+// at most half of it: 2 MiB, about 300 Mbit/s for a single flow at a
+// 50 ms path. A speed test's dozens of flows need little growth on top
+// of their initial windows, and with 8 MiB the queues held the Go heap
+// at the iOS extension's memory limit.
+const inProcessRecvBudget = 4 << 20
 
 // handshakeTimeout is how long a mobile session may go without its
 // first handshake. Each attempt races every transport and the slowest
@@ -431,17 +439,12 @@ func veil_destroy(handle C.uint64_t) {
 	inst.dropCallback()
 	inst.mu.Lock()
 	fd := inst.fdPipe
-	cb := inst.cbPipe
 	wt := inst.wintun
 	inst.fdPipe = nil
-	inst.cbPipe = nil
 	inst.wintun = nil
 	inst.mu.Unlock()
 	if fd != nil {
 		fd.Close()
-	}
-	if cb != nil {
-		cb.Close()
 	}
 	if wt != nil {
 		wt.Close()

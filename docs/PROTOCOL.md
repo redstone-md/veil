@@ -412,10 +412,15 @@ Reference-implementation behaviour (normative where marked):
   an empty receive buffer the sender still holds at least three
   quarters of the window as credit.
 - **Auto-tuning.** If a receiver consumed half its window in less
-  than two smoothed RTTs, the window — not the application — is the
+  than two smoothed RTTs and its application caught up with the
+  queue meanwhile, the window — not the application — is the
   bottleneck: the receiver doubles its window (up to 16 MiB by
-  default) and adds the growth to the next WINDOW_UPDATE. Slow
-  consumers never trigger growth, so they never pin large buffers.
+  default) and adds the growth to the next WINDOW_UPDATE. If instead
+  the queue never fell below half the window, the application is the
+  bottleneck: the receiver halves its window (down to 64 KiB) by
+  withholding credit for bytes it has already consumed, so the
+  sender never holds credit past the smaller window. Slow consumers
+  never trigger growth, so they never pin large buffers.
 - **Lazy buffers.** The window is a credit limit, not an allocation;
   receive memory is held only for bytes actually queued.
 - **Overrun (normative).** A receiver whose peer sends past the

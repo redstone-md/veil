@@ -15,9 +15,8 @@
 //     the in-process gVisor netstack and ultimately dials the
 //     SOCKS5 listener for each TCP / UDP flow,
 //
-//   - packets the netstack produces are emitted via the same
-//     callback shape we already use for iOS — the callback here
-//     turns around and writes them back to the Wintun adapter.
+//   - packets the netstack produces are emitted through a callback
+//     that writes them back to the Wintun adapter.
 //
 // Bundling: wintun.dll must sit next to the loading binary (the
 // desktop client's veil-desktop.exe) or on PATH. The wireguard-go

@@ -41,9 +41,42 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - `veil_set_traffic_options` (Rust SDK: `Veil::set_traffic_options`)
   sets the user's traffic shaping (mimicry profile) and cover traffic
   (decoy) on a handle, over the profile's own.
+- Mobile: while traffic flows, the session log gets one line every
+  10 s with the tunnel's packet and byte rates, the process's CPU use,
+  Go GC and memory figures, and the transport path's RTT, windows and
+  retransmissions (TCP_CONNECTION_INFO, TCP_INFO or quic-go), naming
+  no address.
+- The session log's "transport cipher" line gives the device's AES-GCM
+  speed (`aes_gcm_mb_s`), measured once per process, which shows
+  whether crypto runs in hardware.
+
+### Changed
+
+- iOS: libveil reads and writes the packet tunnel's utun socket itself,
+  as WireGuard for iOS does, instead of taking every packet through a
+  Swift callback; `veil_mobile_start_with_tun` serves iOS as well as
+  Android. On both, the netstack's MTU is the tunnel's 1380 instead of
+  1500.
+
+### Removed
+
+- libveil: `veil_ne_start`, `veil_ne_ingest_packet` and
+  `VeilEmitPacketCallback`, the iOS packet-callback API.
 
 ### Fixed
 
+- iOS: AES-GCM (TLS and the AES transport cipher) runs on the CPU's AES
+  instructions. Go detects no CPU features on iOS, so it fell back to
+  software AES and one core capped the tunnel; the iOS build now uses a
+  copy of Go whose feature detection covers iOS
+  (`clients/mobile/scripts/go-ios-cpu-detect.sh`).
+- macOS and iOS: the Reality and WSS connection asks for 4 MiB socket
+  buffers before connecting (halving down to 1 MiB if the kernel
+  refuses). iOS kept the receive window of the Network Extension's
+  socket at a few hundred KB, which capped the tunnel at that window
+  per round trip. The session log gives the buffer sizes each session
+  gets ("transport socket buffers"); Linux, Android and Windows keep
+  their own autotuning.
 - Desktop and mobile: the Traffic shaping and Cover traffic settings
   reach the core; before, they were saved and ignored. Both default to
   off, and settings saved before this start with both off once. The

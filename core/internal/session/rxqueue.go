@@ -5,7 +5,11 @@
 
 package session
 
-import "github.com/redstone-md/veil/core/internal/bufpool"
+import (
+	"sync/atomic"
+
+	"github.com/redstone-md/veil/core/internal/bufpool"
+)
 
 // rxChunk is one queued slice of received stream data. buf is the
 // pooled allocation that backs data and goes back to bufpool once
@@ -40,12 +44,24 @@ type rxQueue struct {
 	chunks []rxChunk
 	head   int
 	size   int // unread bytes across all chunks
+
+	// held, when set, is the session's count of unread bytes across
+	// all its streams' queues; the queue keeps its share in it.
+	held *atomic.Int64
+}
+
+// grow adds d (negative to shrink) to the unread byte count.
+func (q *rxQueue) grow(d int) {
+	q.size += d
+	if q.held != nil {
+		q.held.Add(int64(d))
+	}
 }
 
 // push queues payload (which aliases rec). Returns true when the
 // queue took ownership of rec.
 func (q *rxQueue) push(rec, payload []byte) bool {
-	q.size += len(payload)
+	q.grow(len(payload))
 	if rec != nil && len(payload)*2 >= cap(rec) {
 		q.chunks = append(q.chunks, rxChunk{buf: rec, data: payload})
 		return true
@@ -75,7 +91,7 @@ func (q *rxQueue) read(p []byte) int {
 			q.drop()
 		}
 	}
-	q.size -= n
+	q.grow(-n)
 	return n
 }
 
@@ -83,7 +99,7 @@ func (q *rxQueue) read(p []byte) int {
 // buffer. Must only be called when size > 0.
 func (q *rxQueue) pop() rxChunk {
 	c := q.chunks[q.head]
-	q.size -= len(c.data)
+	q.grow(-len(c.data))
 	q.drop()
 	return c
 }
@@ -114,5 +130,5 @@ func (q *rxQueue) release() {
 	}
 	q.chunks = nil
 	q.head = 0
-	q.size = 0
+	q.grow(-q.size)
 }

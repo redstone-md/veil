@@ -78,6 +78,7 @@ type Client struct {
 	listener   Listener
 	directDial outbound.DialFunc
 	noSOCKS5   bool
+	recvBudget uint32                          // session.Options.RecvBudget
 	router     atomic.Pointer[outbound.Router] // set by Run
 
 	mu      sync.Mutex
@@ -89,7 +90,8 @@ type Client struct {
 
 	// Live connection state for metrics / the in-process TUN dialer.
 	sess       atomic.Pointer[session.Session]
-	sessReady  chan struct{} // closed+replaced each time a session comes up
+	conn       atomic.Pointer[transport.Conn] // the live session's transport
+	sessReady  chan struct{}                  // closed+replaced each time a session comes up
 	readyMu    sync.Mutex
 	transport  atomic.Pointer[string]
 	remote     atomic.Pointer[string]
@@ -101,6 +103,36 @@ type Client struct {
 
 // Session returns the live session, or nil while (re)connecting.
 func (c *Client) Session() *session.Session { return c.sess.Load() }
+
+// PathStats reports the path of the live session's transport; false
+// while reconnecting or when the transport cannot tell.
+func (c *Client) PathStats() (transport.PathStats, bool) {
+	conn := c.conn.Load()
+	if conn == nil {
+		return transport.PathStats{}, false
+	}
+	ps, ok := (*conn).(transport.PathStatser)
+	if !ok {
+		return transport.PathStats{}, false
+	}
+	return ps.PathStats()
+}
+
+// logSocketBuffers logs the new session's outer TCP buffer sizes. It
+// is an error where the dialer sizes buffers and the kernel refused
+// even transport.SocketBufferFloor. QUIC has no such socket and logs
+// nothing.
+func (c *Client) logSocketBuffers(ctx context.Context) {
+	ps, ok := c.PathStats()
+	if !ok || ps.RecvBuf == 0 {
+		return
+	}
+	level := slog.LevelInfo
+	if transport.SizesSocketBuffers && min(ps.RecvBuf, ps.SendBuf) < transport.SocketBufferFloor {
+		level = slog.LevelError
+	}
+	c.logger.Log(ctx, level, "transport socket buffers", "rcv", ps.RecvBuf, "snd", ps.SendBuf)
+}
 
 // Router returns the router of the client's direct rules, shared by
 // the SOCKS5 proxy and in-process TUN dialers. It is nil until Run
@@ -140,13 +172,18 @@ func (c *Client) WaitSession(ctx context.Context) (*session.Session, error) {
 	}
 }
 
-func (c *Client) setSession(s *session.Session, transport, remote string) {
+// setSession publishes the live session s, carried by conn over the
+// transport named label; a nil s says there is none.
+func (c *Client) setSession(s *session.Session, conn transport.Conn, label string) {
 	c.sess.Store(s)
 	if s == nil {
+		c.conn.Store(nil)
 		c.since.Store(0)
 		return
 	}
-	c.transport.Store(&transport)
+	remote := conn.RemoteAddr().String()
+	c.conn.Store(&conn)
+	c.transport.Store(&label)
 	c.remote.Store(&remote)
 	c.since.Store(time.Now().UnixNano())
 	c.readyMu.Lock()
@@ -188,6 +225,13 @@ func (c *Client) SetDirectDialer(dial outbound.DialFunc) {
 // hosts that carry traffic in-process (the mobile TUN pipes). Call
 // before Run.
 func (c *Client) DisableSOCKS5() { c.noSOCKS5 = true }
+
+// LimitReceive caps how much its sessions' stream windows may grow in
+// total (session.Options.RecvBudget), and one stream's window at half
+// of it so no single flow takes it all, for hosts whose memory is
+// tight.
+// Call before Run.
+func (c *Client) LimitReceive(budget uint32) { c.recvBudget = budget }
 
 // Run brings the client up and blocks until ctx is cancelled or any
 // subsystem terminates.
@@ -351,22 +395,26 @@ func (c *Client) reconnectLoop(
 			shaper = mimicry.New(mp, 0)
 		}
 		sess := session.New(secure, session.Options{
-			Role:   session.RoleClient,
-			Logger: c.logger,
-			Shaper: shaper,
+			Role:            session.RoleClient,
+			Logger:          c.logger,
+			Shaper:          shaper,
+			RecvBudget:      c.recvBudget,
+			MaxStreamWindow: c.recvBudget / 2,
 		})
 		// Hot-swap into the SOCKS5 listener so new accepts use the
 		// fresh session immediately.
 		socksProxy.SetSession(sess)
-		c.setSession(sess, label, conn.RemoteAddr().String())
-		c.logger.Info("transport cipher", "cipher", secure.Cipher().String())
+		c.setSession(sess, conn, label)
+		c.logger.Info("transport cipher", "cipher", secure.Cipher().String(),
+			"aes_gcm_mb_s", crypto.AESGCMThroughput())
+		c.logSocketBuffers(ctx)
 
 		runErr := make(chan error, 1)
 		go func() { runErr <- sess.Run() }()
 
 		select {
 		case err := <-runErr:
-			c.setSession(nil, "", "")
+			c.setSession(nil, nil, "")
 			c.reconnects.Add(1)
 			_ = sess.Close()
 			_ = conn.Close()
@@ -398,7 +446,7 @@ func (c *Client) reconnectLoop(
 			backoff = nextBackoff(backoff, maxBackoff)
 			continue
 		case err := <-socksErr:
-			c.setSession(nil, "", "")
+			c.setSession(nil, nil, "")
 			_ = sess.Close()
 			_ = conn.Close()
 			if err != nil {
@@ -406,7 +454,7 @@ func (c *Client) reconnectLoop(
 			}
 			return nil
 		case <-ctx.Done():
-			c.setSession(nil, "", "")
+			c.setSession(nil, nil, "")
 			_ = sess.Close()
 			_ = conn.Close()
 			c.emit(Event{Type: EventDisconnected, Transport: label})

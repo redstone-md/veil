@@ -62,7 +62,7 @@ func Dial(ctx context.Context, addr string, cfg DialConfig) (transport.Conn, err
 	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
 
-	d := &net.Dialer{Timeout: dialTimeout}
+	d := transport.NewDialer(dialTimeout)
 	tcp, err := d.DialContext(dialCtx, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("realitytr: tcp dial: %w", err)
@@ -143,6 +143,11 @@ func (c *realityClientConn) Write(p []byte) (int, error) {
 
 func (c *realityClientConn) RemoteAddr() net.Addr { return c.raw.RemoteAddr() }
 func (c *realityClientConn) LocalAddr() net.Addr  { return c.raw.LocalAddr() }
+
+// PathStats reports the TCP socket the session rides on.
+func (c *realityClientConn) PathStats() (transport.PathStats, bool) {
+	return transport.TCPPathStats(c.raw)
+}
 
 // Dialer adapts the package-level Dial function into the
 // transport.Dialer interface.

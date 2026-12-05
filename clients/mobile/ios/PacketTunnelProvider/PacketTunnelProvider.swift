@@ -11,6 +11,10 @@
 // header `Veil-Bridging-Header.h` re-exports the C symbols so
 // Swift can call them directly.
 //
+// Packets do not go through packetFlow: once the network settings are
+// applied, the extension finds the tunnel's utun socket and libveil
+// reads and writes it directly, as WireGuard for iOS does.
+//
 // The tunnel reports "connected" to the system only once core
 // reports the server handshake. A session that ends on its own
 // (VEIL_EVENT_STOPPED) fails a start still waiting for it or cancels
@@ -24,7 +28,9 @@
 // Every start points libveil's session log at veil.log in the App
 // Group container, so it outlives this process and the app can export
 // it. Besides core's own lines it gets the tunnel's lifecycle steps,
-// stop reasons, core events and the memory footprint every 10 s.
+// stop reasons, core events and the memory footprint: every 10 s, and
+// within a second of each 1 MiB step, so a climb to the system's limit
+// shows before the process is killed.
 
 import NetworkExtension
 import os.log
@@ -96,6 +102,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         )
         settings.ipv4Settings?.includedRoutes = [NEIPv4Route.default()]
         settings.dnsSettings = NEDNSSettings(servers: ["1.1.1.1", "9.9.9.9"])
+        // libveil's netstack MTU (mobile.MTU in core/internal/mobile).
         settings.mtu = 1380
 
         setTunnelNetworkSettings(settings) { [weak self] error in
@@ -113,27 +120,46 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private func startSession(configText: String, ruDirect: Bool, trafficOptions: String) {
+        guard let tunFD = Self.utunFileDescriptor() else {
+            end(VeilError.noTunnelSocket.localizedDescription)
+            return
+        }
         do {
             session = try VeilSession.start(
                 configText: configText,
                 directRules: ruDirect ? .russia : nil,
                 trafficOptions: trafficOptions,
+                tunFD: tunFD,
                 onEvent: { [weak self] kind, json in
                     self?.queue.async { self?.handle(kind: kind, json: json) }
-                },
-                onEmit: { [weak self] data, proto in
-                    // libveil produced an outbound IP packet;
-                    // hand it to NEPacketTunnelFlow which will
-                    // surface it to the OS.
-                    self?.packetFlow.writePackets([data], withProtocols: [proto])
                 }
             )
         } catch {
             end(error.localizedDescription)
             return
         }
-        startReadingPackets()
         VeilSession.log("tunnel: core started, waiting for the handshake")
+    }
+
+    /// The file descriptor of this tunnel's utun socket: the open
+    /// descriptor whose UTUN_OPT_IFNAME, an option of the
+    /// com.apple.net.utun_control socket, names a utun interface.
+    /// WireGuard for iOS reads the name the same way. The iOS SDK lacks
+    /// both constants: SYSPROTO_CONTROL (<sys/kern_control.h>) and
+    /// UTUN_OPT_IFNAME (<net/if_utun.h>) are 2.
+    private static func utunFileDescriptor() -> Int32? {
+        var name = [CChar](repeating: 0, count: Int(IFNAMSIZ))
+        return name.withUnsafeMutableBufferPointer { buffer -> Int32? in
+            guard let base = buffer.baseAddress else { return nil }
+            for fd: Int32 in 0...1024 {
+                var length = socklen_t(buffer.count)
+                if getsockopt(fd, 2 /* SYSPROTO_CONTROL */, 2 /* UTUN_OPT_IFNAME */, base, &length) == 0,
+                   String(cString: base).hasPrefix("utun") {
+                    return fd
+                }
+            }
+            return nil
+        }
     }
 
     override func stopTunnel(
@@ -165,20 +191,6 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             default:        reply = nil
             }
             completionHandler?(reply.map { Data($0.utf8) })
-        }
-    }
-
-    private func startReadingPackets() {
-        // The packet flow is: read IP packets from packetFlow,
-        // hand them to libveil's TUN-side ingestion entry point
-        // (to be added in core/pkg/cgo/ne_ios.go), and write back
-        // any packets libveil produces. Phase 4.6 v0 lands the
-        // skeleton; the actual packetFlow ↔ libveil pump connects
-        // up alongside the iOS-specific cgo entry point.
-        packetFlow.readPackets { [weak self] packets, protocols in
-            guard let self = self else { return }
-            self.session?.writePackets(packets, protocols: protocols)
-            self.startReadingPackets()
         }
     }
 
@@ -294,11 +306,24 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    /// Logs the memory footprint now and every 10 s until stopMemoryLog.
+    /// Samples the memory footprint every second until stopMemoryLog and
+    /// logs it at the first sample, every 10 s, and whenever it has moved
+    /// 1 MiB from the last figure logged.
     private func startMemoryLog() {
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-        timer.schedule(deadline: .now(), repeating: .seconds(10))
-        timer.setEventHandler { Self.logMemoryFootprint() }
+        timer.schedule(deadline: .now(), repeating: .seconds(1))
+        var logged: (bytes: UInt64, at: Date)?
+        timer.setEventHandler {
+            guard let bytes = Self.memoryFootprint() else { return }
+            let now = Date()
+            if let last = logged,
+               now.timeIntervalSince(last.at) < 10,
+               (bytes > last.bytes ? bytes - last.bytes : last.bytes - bytes) < 1_048_576 {
+                return
+            }
+            logged = (bytes, now)
+            VeilSession.log(String(format: "memory: phys_footprint %.1f MiB", Double(bytes) / 1_048_576))
+        }
         timer.resume()
         memoryTimer = timer
     }
@@ -308,9 +333,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         memoryTimer = nil
     }
 
-    /// The extension's physical footprint: the figure iOS holds against
-    /// the extension's memory limit (about 50 MB) before killing it.
-    private static func logMemoryFootprint() {
+    /// The extension's physical footprint in bytes: the figure iOS holds
+    /// against the extension's memory limit (about 50 MB) before killing
+    /// it. Nil, with the failure logged, when the kernel will not say.
+    private static func memoryFootprint() -> UInt64? {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
         let kr = withUnsafeMutablePointer(to: &info) {
@@ -320,9 +346,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         guard kr == KERN_SUCCESS else {
             VeilSession.log("memory: task_info failed (\(kr))")
-            return
+            return nil
         }
-        VeilSession.log(String(format: "memory: phys_footprint %.1f MiB", Double(info.phys_footprint) / 1_048_576))
+        return info.phys_footprint
     }
 }
 
