@@ -273,7 +273,8 @@ A complete frame MUST NOT exceed 32 KiB after AEAD overhead.
 |-----|----------------|---------------------------------------------------------------|
 | 0   | END_STREAM     | This frame closes its stream (only valid for STREAM_DATA)     |
 | 1   | COMPRESSED     | Payload is zstd-compressed (per-stream opt-in)                |
-| 2–7 | Reserved       | MUST be zero on send, MUST be ignored on receive              |
+| 2   | STOP_SENDING   | The sender reads the stream no more (only valid for STREAM_CLOSE, see §6.2) |
+| 3–7 | Reserved       | MUST be zero on send, MUST be ignored on receive              |
 
 ---
 
@@ -385,8 +386,19 @@ session-level frames (PING, CONTROL, etc.).
         CLOSED
 ```
 
-Either side MAY send STREAM_CLOSE at any time, which transitions
-the stream to CLOSED for both sides.
+Either side MAY send STREAM_CLOSE at any time. It ends the sender's
+direction, as END_STREAM does; the reference implementation sends it
+for a half-close and keeps reading.
+
+A side that stops reading as well while the peer is still sending
+(its application closed the connection mid-transfer) sets
+STOP_SENDING on its STREAM_CLOSE, or sends a second STREAM_CLOSE with
+it once its own direction is already closed. The receiver then stops
+sending on the stream: pending writes fail, and the stream is CLOSED
+for both sides. Without it the peer's writer would wait for window
+credit that never comes until the session ends. A receiver that
+predates the flag ignores it (§4.1) and treats the frame as a plain
+STREAM_CLOSE.
 
 ### 6.3 Flow control
 

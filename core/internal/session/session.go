@@ -403,6 +403,9 @@ func (s *Session) dispatch(f *frame.Frame, buf []byte) (kept bool, err error) {
 	case frame.TypeStreamClose:
 		if st := s.lookup(f.StreamID); st != nil {
 			st.deliver(nil, nil, true)
+			if f.Flags&frame.FlagStopSending != 0 {
+				st.stopSending()
+			}
 		}
 		return false, nil
 	case frame.TypePing:

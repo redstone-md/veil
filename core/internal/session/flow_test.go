@@ -436,3 +436,52 @@ func TestCloseReadKeepsTheUploadGoing(t *testing.T) {
 		t.Fatalf("RecvQueued = %d, want data after CloseRead dropped", got)
 	}
 }
+
+// TestAbandonedStreamStopsThePeer: once this side neither reads nor
+// sends on a stream, the peer's writer, stalled on the window this
+// side will never refill, fails instead of waiting for the session to
+// end, and the peer drops the stream — in whichever order the local
+// side closed its two directions.
+func TestAbandonedStreamStopsThePeer(t *testing.T) {
+	for _, readFirst := range []bool{true, false} {
+		t.Run(map[bool]string{true: "read side first", false: "send side first"}[readFirst], func(t *testing.T) {
+			t.Parallel()
+			cli, srv, cleanup := newPairedSessions(t)
+			defer cleanup()
+			go func() { _ = srv.Run() }()
+			go func() { _ = cli.Run() }()
+
+			st, err := cli.OpenStream(context.Background(), frame.Address{Host: "bulk", Port: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer, err := srv.AcceptStream(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrote := make(chan error, 1)
+			go func() {
+				_, err := peer.Write(make([]byte, 4*session.DefaultStreamRecvBuffer))
+				wrote <- err
+			}()
+			waitFor(t, func() bool { return cli.RecvQueued() == session.DefaultStreamRecvBuffer })
+
+			if readFirst {
+				_ = st.CloseRead()
+				_ = st.Close()
+			} else {
+				_ = st.Close()
+				_ = st.CloseRead()
+			}
+			select {
+			case err := <-wrote:
+				if !errors.Is(err, session.ErrStreamClosed) {
+					t.Fatalf("peer write = %v, want ErrStreamClosed", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the peer's writer still waits for credit")
+			}
+			waitFor(t, func() bool { return srv.StreamCount() == 0 })
+		})
+	}
+}

@@ -499,10 +499,15 @@ func (s *Stream) Close() error {
 	s.txCreditCond.Broadcast()
 	s.txMu.Unlock()
 
-	err := s.sess.secure.sendFrame(frame.TypeStreamClose, 0, s.id, nil, 0)
 	s.rxMu.Lock()
 	allDone := s.rxFin || s.rxDropped
+	stop := s.rxDropped && !s.rxFin && s.rxErr == nil
 	s.rxMu.Unlock()
+	var flags uint8
+	if stop {
+		flags = frame.FlagStopSending
+	}
+	err := s.sess.secure.sendFrame(frame.TypeStreamClose, flags, s.id, nil, 0)
 	if allDone {
 		s.sess.removeStream(s.id)
 	}
@@ -516,16 +521,33 @@ func (s *Stream) Close() error {
 // mid-transfer (the app closed its connection) would otherwise leave
 // a full window queued for as long as the peer, stalled on that
 // window, keeps its side open.
+//
+// Once both sides are closed while the peer is still sending, the
+// STREAM_CLOSE carries FlagStopSending, so the peer stops too rather
+// than wait for credit until the session ends.
 func (s *Stream) CloseRead() error {
 	s.rxMu.Lock()
+	stop := !s.rxFin && !s.rxDropped && s.rxErr == nil
 	s.rxDropped = true
 	s.rxq.release()
 	s.rxCond.Broadcast()
 	s.rxMu.Unlock()
 	if s.txClosed.Load() {
+		if stop {
+			_ = s.sess.secure.sendFrame(frame.TypeStreamClose, frame.FlagStopSending, s.id, nil, 0)
+		}
 		s.sess.removeStream(s.id)
 	}
 	return nil
+}
+
+// stopSending is the peer's FlagStopSending: it reads the stream no
+// more, so writes fail with ErrStreamClosed instead of waiting for
+// credit that will never come, and the stream, whose peer has closed
+// both directions, leaves the session. Called by the dispatcher.
+func (s *Stream) stopSending() {
+	s.abortLocalTx()
+	s.sess.removeStream(s.id)
 }
 
 // deliver queues payload on the stream's receive side and, if fin is
