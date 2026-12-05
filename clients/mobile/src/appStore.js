@@ -1,8 +1,8 @@
 // Veil mobile — Zustand store + TanStack QueryClient.
 //
-// One global store for UI state; tab/screen components subscribe to
-// the slices they need so navigating between tabs doesn't trigger
-// re-renders of unrelated state. Persistence is funneled through
+// One global store for UI state; screens subscribe to the slices they
+// need so navigating between screens doesn't trigger re-renders of
+// unrelated state. Persistence is funneled through
 // the AsyncStorage helper in ./store.js so its KV schema stays
 // authoritative.
 
@@ -15,25 +15,22 @@ import * as veil from "./veil";
 import { prefillSelection } from "./excludedApps";
 import { idleTunnel, isLive, reduceTunnel } from "./tunnelStatus";
 
+// The screen each screen's back arrow returns to; "connect" has none.
+const PARENT_SCREEN = { settings: "connect", profiles: "connect", apps: "settings" };
+
 export const useStore = create((set, get) => ({
   // tunnel status; see ./tunnelStatus.js for what moves it
   tunnel: idleTunnel,
-  bytesTx: 0,
-  bytesRx: 0,
-  startedAt: 0,
 
-  // throughput rolling buffer (30 samples, ~1s each)
-  thru: new Array(30).fill(0),
-  prevTx: 0,
-  prevRx: 0,
-  uptime: "—",
-
-  // navigation
-  tab: "connect",
-  setTab: (tab) => set({ tab }),
-  // page open inside the settings tab: "main" or "apps" (Android)
-  settingsPage: "main",
-  setSettingsPage: (settingsPage) => set({ settingsPage }),
+  // navigation: "connect", "settings", "profiles" or "apps" (Android)
+  screen: "connect",
+  openScreen: (screen) => set({ screen }),
+  // Returns false on the connect screen, which has nowhere to go back to.
+  goBack() {
+    const parent = PARENT_SCREEN[get().screen];
+    if (parent) set({ screen: parent });
+    return !!parent;
+  },
 
   // local profile state (mirrors AsyncStorage; loaded once on boot)
   profiles: [],
@@ -45,33 +42,20 @@ export const useStore = create((set, get) => ({
   // settings (mirrors AsyncStorage)
   settings: nativeStore.DEFAULT_SETTINGS,
 
-  // Applies a tunnelStatus action. Uptime counts from the move into
-  // connected; leaving the live phases forgets the session's metrics.
+  // Applies a tunnelStatus action. Leaving the live phases forgets the
+  // session's metrics.
   dispatchTunnel(action) {
     const prev = get().tunnel;
     const tunnel = reduceTunnel(prev, action);
     if (tunnel === prev) return;
-    const up = tunnel.phase === "connected";
-    set({ tunnel, startedAt: up ? (prev.phase === "connected" ? get().startedAt : Date.now()) : 0 });
+    set({ tunnel });
     if (isLive(prev) && !isLive(tunnel)) dropMetrics();
   },
-  // A veil-event's byte counters (TRAFFIC carries them).
-  applyTraffic(e) {
-    const patch = {};
-    if (typeof e.bytes_tx === "number") patch.bytesTx = e.bytes_tx;
-    if (typeof e.bytes_rx === "number") patch.bytesRx = e.bytes_rx;
-    set(patch);
-  },
-  resetCounters: () =>
-    set({ bytesTx: 0, bytesRx: 0, prevTx: 0, prevRx: 0, thru: new Array(30).fill(0) }),
-  pushThruSample: (delta) =>
-    set((s) => ({ thru: [...s.thru.slice(1), delta], prevRx: s.bytesRx, prevTx: s.bytesTx })),
-  setUptime: (uptime) => set({ uptime }),
 }));
 
 // ── QueryClient ─────────────────────────────────────────────────
-// Used wherever asynchronous reads benefit from caching across tab
-// switches. Generous defaults: tab nav reads from cache instantly.
+// Used wherever asynchronous reads benefit from caching across screen
+// switches. Generous defaults: navigation reads from cache instantly.
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -92,24 +76,31 @@ const metricsKey = ["metrics"];
 
 const readMetrics = async () => JSON.parse((await veil.metricsJson()) || "{}");
 
-// libveil's metrics JSON (see veil_get_metrics), polled once a second
-// while a session is up or coming up. Each poll also reaches the
-// tunnel status, in case core's CONNECTED event was missed.
-// Returns select(metrics), or undefined while no session is live.
+// libveil's metrics JSON (see veil_get_metrics). Each read also reaches
+// the tunnel status, in case core's CONNECTED event was missed.
+const metricsQuery = {
+  queryKey: metricsKey,
+  queryFn: async () => {
+    const metrics = await readMetrics();
+    useStore.getState().dispatchTunnel({ kind: "metrics", metrics });
+    return metrics;
+  },
+  staleTime: 0,
+};
+
+const useLive = () => useStore((s) => isLive(s.tunnel));
+
+// Polls the metrics once a second while a session is up or coming up,
+// whichever screen is open. Mounted once, at the root; never re-renders it.
+export function useMetricsPoll() {
+  useQuery({ ...metricsQuery, enabled: useLive(), refetchInterval: 1000, notifyOnChangeProps: [] });
+}
+
+// select(metrics) from the latest poll, or undefined while no session
+// is live.
 export function useMetrics(select) {
-  const live = useStore((s) => isLive(s.tunnel));
-  const { data } = useQuery({
-    queryKey: metricsKey,
-    queryFn: async () => {
-      const metrics = await readMetrics();
-      useStore.getState().dispatchTunnel({ kind: "metrics", metrics });
-      return metrics;
-    },
-    enabled: live,
-    refetchInterval: 1000,
-    staleTime: 0,
-    select,
-  });
+  const live = useLive();
+  const { data } = useQuery({ ...metricsQuery, enabled: live, select });
   return live ? data : undefined;
 }
 
