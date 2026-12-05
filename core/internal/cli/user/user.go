@@ -383,9 +383,13 @@ func showConfigCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			link, err := sharelink.Encode(&cfg)
-			if err != nil {
-				return err
+			// A link is a one-shot handoff: libveil and the apps take only
+			// one that carries the key inline.
+			var link string
+			if inline != "" {
+				if link, err = sharelink.Encode(&cfg); err != nil {
+					return err
+				}
 			}
 			// %q: a name may hold a newline, which would end the comment
 			// and break the YAML below.
@@ -404,7 +408,9 @@ func showConfigCmd() *cli.Command {
 			// The link goes to stderr so stdout stays a valid YAML file
 			// (`show-config ... > client.yaml`) while the link still shows
 			// in the terminal, ready to copy.
-			fmt.Fprintf(os.Stderr, "\nshare-link (paste into a client with `veil connect --link` or the desktop's Paste box):\n%s\n", link)
+			if link != "" {
+				fmt.Fprintf(os.Stderr, "\nshare-link (paste into a client with `veil connect --link` or the desktop's Paste box):\n%s\n", link)
+			}
 			return nil
 		},
 	}
