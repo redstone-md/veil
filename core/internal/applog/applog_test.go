@@ -125,7 +125,8 @@ func TestFileFailureIsNotedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = j.file.Close() // the file goes away under the journal
-	t.Cleanup(func() { _ = j.SetPath("") }) // releases the crash output's copy
+	// SetPath("") releases the crash output's copy of the file.
+	t.Cleanup(func() { _ = j.SetPath("") })
 	log := j.Logger(slog.LevelInfo)
 	log.Info("first")
 	log.Info("second")
