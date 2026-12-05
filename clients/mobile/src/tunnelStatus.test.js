@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { EVENT_TYPES, idleTunnel, reduceTunnel, tunnelDetail } from "./tunnelStatus.js";
+import { EVENT_TYPES, connectView, idleTunnel, reduceTunnel, tunnelDetail } from "./tunnelStatus.js";
+import { ICONS } from "./ui/icons.js";
 
 const run = (...actions) => actions.reduce(reduceTunnel, idleTunnel);
 const event = (e) => ({ kind: "event", event: e });
@@ -9,7 +10,7 @@ const event = (e) => ({ kind: "event", event: e });
 test("connected only once core reports the handshake", () => {
   const connecting = run({ kind: "start" }, event({ type: EVENT_TYPES.TRANSPORT_SWITCH, transport: "quic" }));
   assert.equal(connecting.phase, "connecting");
-  assert.equal(tunnelDetail(connecting), "Handshake over quic");
+  assert.equal(tunnelDetail(connecting), "Handshake over QUIC");
 
   const up = reduceTunnel(connecting, event({ type: EVENT_TYPES.CONNECTED, transport: "quic", remote: "203.0.113.7:443" }));
   assert.equal(up.phase, "connected");
@@ -22,7 +23,7 @@ test("a failed attempt keeps connecting and shows core's error, since core retri
   assert.equal(tunnelDetail(retrying), "Retrying: handshake: EOF");
 
   const next = reduceTunnel(retrying, event({ type: EVENT_TYPES.TRANSPORT_SWITCH, transport: "wss" }));
-  assert.equal(tunnelDetail(next), "Handshake over wss");
+  assert.equal(tunnelDetail(next), "Handshake over WebSocket");
 });
 
 test("a dropped session goes back to connecting while core reconnects", () => {
@@ -102,7 +103,7 @@ test("iOS: a relayed batch shows the stage, and only core's handshake connects",
     event({ type: EVENT_TYPES.TRAFFIC, bytes_tx: 120, bytes_rx: 300 }),
   );
   assert.equal(connecting.phase, "connecting");
-  assert.equal(tunnelDetail(connecting), "Handshake over quic");
+  assert.equal(tunnelDetail(connecting), "Handshake over QUIC");
 
   const up = reduceTunnel(connecting, event({ type: EVENT_TYPES.CONNECTED, transport: "quic", remote: "203.0.113.7:443" }));
   assert.equal(up.phase, "connected");
@@ -119,6 +120,38 @@ test("iOS: a session that ends on its own fails with core's text, relayed and th
   );
   assert.equal(failed.phase, "error");
   assert.equal(tunnelDetail(failed), reason);
+});
+
+test("idle offers to connect, or to add a server when there is none", () => {
+  assert.deepEqual(connectView(idleTunnel, { hasServer: true }), {
+    title: "Not connected", detail: "", action: { label: "Connect", intent: "connect", icon: ICONS.connect, tonal: false },
+  });
+  assert.deepEqual(connectView(idleTunnel, { hasServer: false }).action,
+    { label: "Add a server", intent: "addServer", icon: ICONS.addServer, tonal: false });
+});
+
+test("connecting shows the stage and offers to cancel", () => {
+  const retrying = run({ kind: "start" }, event({ type: EVENT_TYPES.ERROR, message: "handshake: EOF" }));
+  assert.deepEqual(connectView(retrying, { hasServer: true }), {
+    title: "Connecting", detail: "Retrying: handshake: EOF", action: { label: "Cancel", intent: "stop", icon: undefined, tonal: true },
+  });
+});
+
+test("connected names the transport, when core said which, and offers to disconnect", () => {
+  const up = run({ kind: "start" }, event({ type: EVENT_TYPES.CONNECTED, transport: "quic" }));
+  assert.deepEqual(connectView(up, { hasServer: true }), {
+    title: "Connected", detail: "Over QUIC", action: { label: "Disconnect", intent: "stop", icon: undefined, tonal: true },
+  });
+  const restored = reduceTunnel(idleTunnel, { kind: "restore", metrics: { connected: true } });
+  assert.equal(connectView(restored, { hasServer: true }).detail, "");
+});
+
+test("a failure shows core's text and offers to try again", () => {
+  const failed = run({ kind: "start" }, { kind: "fail", message: "user denied VPN consent dialog" });
+  assert.deepEqual(connectView(failed, { hasServer: true }), {
+    title: "Couldn't connect", detail: "user denied VPN consent dialog",
+    action: { label: "Try again", intent: "connect", icon: ICONS.retry, tonal: false },
+  });
 });
 
 test("a start with no handshake in time fails with core's text", () => {
