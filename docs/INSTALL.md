@@ -207,7 +207,10 @@ veil user show-config \
   <user-id>
 ```
 
-Paste the output into `client.yaml` on the client machine.
+Paste the output into `client.yaml` on the client machine. A
+`client.yaml` may list several entries under `servers:`; the client
+tries them in that order, as described in step 2a, so put the one you
+prefer first. A single entry pins the client to that transport.
 
 ### 3d. Connect
 

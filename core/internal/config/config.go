@@ -262,7 +262,9 @@ func (s *ClientServer) InsecureSkipVerify() bool {
 // ClientConfig describes a client connecting to one or more servers.
 type ClientConfig struct {
 	// Servers lists every reachable server endpoint, in preference
-	// order. The first endpoint that completes a handshake wins.
+	// order. The client starts them one after another, a short delay
+	// apart (see transport.FallbackDialer), and the first endpoint
+	// that completes a handshake wins.
 	Servers []ClientServer `yaml:"servers"`
 
 	// ServerStaticKeyB64 is the server's known long-term Noise XK
