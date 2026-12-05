@@ -45,7 +45,8 @@ function ConnectField() {
       </Appbar.Header>
 
       <ScrollView style={styles.state} contentContainerStyle={styles.stateContent}>
-        <Text style={[styles.headline, { color: colors.onSurface }]} maxFontSizeMultiplier={1.2} accessibilityRole="header">
+        {/* Display type at 57 is past any scaled body size; larger would break "Connecting" mid-word. */}
+        <Text style={[styles.headline, { color: colors.onSurface }]} maxFontSizeMultiplier={1} accessibilityRole="header">
           {view.title}
         </Text>
         {phase === "connected" && <Elapsed />}
