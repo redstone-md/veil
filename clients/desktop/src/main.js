@@ -1364,6 +1364,7 @@ function segmented(options, value, onchange) {
   for (const o of options) {
     wrap.append(el("button", {
       class: "seg-item" + (o === value ? " on" : ""),
+      "aria-pressed": String(o === value),
       onclick: () => { onchange(o); render(); },
     }, o));
   }
