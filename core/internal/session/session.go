@@ -235,6 +235,10 @@ func (s *Session) StreamCount() int {
 	return len(s.streams)
 }
 
+// RecvGrown is how far the streams' receive windows have grown past
+// their initial size together: what they hold of Options.RecvBudget.
+func (s *Session) RecvGrown() int64 { return s.rxGrown.Load() }
+
 // RecvQueued is how many received stream bytes wait, across all
 // streams, for their readers: the session's receive memory.
 func (s *Session) RecvQueued() int64 { return s.rxHeld.Load() }

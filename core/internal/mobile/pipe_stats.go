@@ -66,6 +66,7 @@ type pipeSample struct {
 	sys        uint64
 	goroutines int
 	rxQueued   int64 // session bytes received, not yet taken by the netstack
+	rxGrown    int64 // session window growth past the initial windows
 	streams    int   // session streams open
 }
 
@@ -75,10 +76,10 @@ func (p *FDPipe) sample() pipeSample {
 	cpu, cpuOK := processCPU()
 	live := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
 	metrics.Read(live)
-	var rxQueued int64
+	var rxQueued, rxGrown int64
 	var streams int
 	if sess := p.cli.Session(); sess != nil {
-		rxQueued, streams = sess.RecvQueued(), sess.StreamCount()
+		rxQueued, rxGrown, streams = sess.RecvQueued(), sess.RecvGrown(), sess.StreamCount()
 	}
 	return pipeSample{
 		at:         time.Now(),
@@ -94,6 +95,7 @@ func (p *FDPipe) sample() pipeSample {
 		sys:        ms.Sys,
 		goroutines: runtime.NumGoroutine(),
 		rxQueued:   rxQueued,
+		rxGrown:    rxGrown,
 		streams:    streams,
 	}
 }
@@ -148,6 +150,7 @@ func memoryAttrs(s pipeSample) []any {
 		"sys_mib", mib(s.sys),
 		"goroutines", s.goroutines,
 		"rx_queued_mib", mib(uint64(max(s.rxQueued, 0))),
+		"rx_grown_mib", mib(uint64(max(s.rxGrown, 0))),
 		"streams", s.streams,
 	}
 }
