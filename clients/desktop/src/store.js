@@ -30,9 +30,13 @@ const initial = {
 
   profiles: [],
   activeId: null,
-  configEditor: "",
 
-  view: "home",
+  // The wide window's right pane: servers | settings | log, and a page
+  // opened from it (networks), which replaces the tabs until Back.
+  tab: "servers",
+  subpage: null,
+  // A narrow window shows the connect column, or this tab as a page.
+  narrowPage: null,
 
   settings: {
     version: SETTINGS_VERSION,
@@ -40,14 +44,10 @@ const initial = {
     // Traffic shaping and cover traffic (see ./traffic.js), both off.
     mimicry: "",
     decoy: false,
-    notifications: true,
-    // System-wide TUN by default — covers every app on the box
-    // without per-app proxy configuration. SOCKS5 stays available in
-    // Settings as the no-admin escape hatch (per-app proxy on
-    // 127.0.0.1:1080); the openElevationPrompt flow surfaces a
-    // "Use SOCKS5 instead" button when the user declines UAC.
+    // "tun" (All apps) by default; "socks5" (Only proxy apps, on
+    // 127.0.0.1:1080) needs no administrator rights, and the elevation
+    // prompt offers it when the user declines UAC.
     mode: "tun",
-    transport: "auto",
     bypassCidrs: "",
     // Russian sites dial from the user's own address (preset:ru), so
     // their IP blocklists never see the exit node's.
@@ -56,23 +56,14 @@ const initial = {
 
   log: [],
   update: null,
-  toast: null,
-  modal: null,
 };
 
-// Throughput buffers live outside the reactive store — they update
-// every second while connected and would otherwise trigger a render
-// each tick. The home view reads these directly and patches DOM
-// in place, so no subscriber needs to know.
-//
-// Sampling is event-driven (one sample per Traffic event from the
-// 250 ms Rust poller). `lastTs` / `lastRx` / `lastTx` track the prior
-// snapshot so each event computes a true bytes-per-second rate.
+// Throughput lives outside the reactive store: it changes on every
+// traffic event (250 ms) and would otherwise re-render the window each
+// time. The connect column patches its numbers in place instead.
+// lastTs / lastRx / lastTx are the previous event's snapshot, so each
+// event computes a bytes-per-second rate.
 export const throughput = {
-  down: new Array(60).fill(0),
-  up:   new Array(60).fill(0),
-  prevTx: 0,
-  prevRx: 0,
   lastTs: 0,
   lastRx: 0,
   lastTx: 0,
@@ -80,19 +71,15 @@ export const throughput = {
   lastRateTx: 0,
 };
 
-// Volatile per-event stats from the native bridge. The Tauri event
-// listener fires many times per second when traffic is flowing —
-// putting these in the Zustand store would schedule a render each
-// tick. Instead the home view reads them on its first paint and the
-// 1Hz sampler updates the relevant DOM nodes in place.
+// Per-event values from core, outside the store for the same reason.
+// The connect column reads them when it renders.
 export const liveStats = {
-  remote: "",
   transport: "",
   bytesTx: 0,
   bytesRx: 0,
   message: "",
-  // Latest TUN bring-up progress event ({ step, total, label }) — the
-  // home view's status sub-line reads it while status === "connecting".
+  // Latest TUN bring-up step ({ step, total, label }), shown while
+  // connecting.
   tunProgress: null,
   // Latest session detail from the metrics poller:
   // { connected, cipher, rtt_ms, streams, reconnects, uptime_s }.

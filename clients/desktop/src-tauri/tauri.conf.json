@@ -13,13 +13,13 @@
     "windows": [
       {
         "title": "Veil",
-        "width": 860,
-        "height": 600,
-        "minWidth": 720,
-        "minHeight": 540,
+        "width": 960,
+        "height": 640,
+        "minWidth": 360,
+        "minHeight": 560,
         "resizable": true,
         "fullscreen": false,
-        "decorations": false,
+        "decorations": true,
         "transparent": false,
         "shadow": true
       }

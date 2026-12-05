@@ -675,6 +675,7 @@ pub fn run() {
         // frontend can reload the new binary after install completes.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             veil_start,
             veil_stop,
