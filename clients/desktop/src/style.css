@@ -55,7 +55,7 @@ button:disabled { cursor: default; }
   display: flex; flex-direction: column; min-height: 0;
   width: 360px; flex: none; margin: 12px 0 12px 12px; border-radius: 24px;
   background: var(--pane); color: var(--on-surface);
-  overflow-y: auto; transition: background-color 240ms ease;
+  overflow: hidden; transition: background-color 240ms ease;
 }
 .narrow .connect { --pane: var(--surface); width: auto; flex: 1; margin: 0; border-radius: 0; }
 .connected .connect {
@@ -85,7 +85,8 @@ button:disabled { cursor: default; }
 
 .app-bar { display: flex; align-items: center; justify-content: space-between; height: 56px; padding: 0 4px 0 24px; flex: none; }
 .app-bar h1 { font: 400 22px/28px var(--font); }
-.state { padding: 28px 24px 0; }
+/* Only the state scrolls, so a long error never pushes the button out. */
+.state { padding: 28px 24px 0; min-height: 0; overflow-y: auto; flex: 0 1 auto; }
 .narrow .state { padding-top: 16px; }
 .state h1 { font: 600 48px/52px var(--font); letter-spacing: -1.2px; text-wrap: balance; overflow-wrap: anywhere; }
 .timer { margin-top: 6px; font: 400 64px/68px var(--font); letter-spacing: -2px; }
@@ -95,7 +96,8 @@ button:disabled { cursor: default; }
 .progress { position: relative; margin-top: 20px; height: 4px; border-radius: 2px; overflow: hidden; background: var(--secondary-container); }
 .progress span { position: absolute; top: 0; bottom: 0; width: 40%; border-radius: 2px; background: var(--primary); animation: indeterminate 1.4s ease-in-out infinite; }
 @keyframes indeterminate { from { left: -40%; } to { left: 100%; } }
-.spacer { flex: 1; min-height: 16px; }
+.spacer { flex: 1 1 16px; min-height: 0; }
+.trio, .server { flex: none; }
 .trio { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0 24px; padding: 14px 0; border-top: 1px solid var(--outline-variant); }
 .trio b { display: block; font: 600 20px/26px var(--font); }
 .trio span { font-size: 13px; line-height: 18px; color: var(--on-surface-variant); }
