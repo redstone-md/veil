@@ -344,9 +344,9 @@ func (b *syncBuffer) String() string {
 // TestPipeLogsThroughputWhileTrafficFlows: the session log carries the
 // pipe's rates for device tests to read, and names no address.
 func TestPipeLogsThroughputWhileTrafficFlows(t *testing.T) {
-	interval := throughputInterval
-	throughputInterval = 20 * time.Millisecond
-	t.Cleanup(func() { throughputInterval = interval })
+	interval, every := throughputInterval, sampleInterval
+	throughputInterval, sampleInterval = 20*time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() { throughputInterval, sampleInterval = interval, every })
 
 	dials := make(chan directDial, 1)
 	cli := startOfflineClient(t, config.DirectRules{DirectCIDRs: []string{"192.0.2.0/24"}}, dials)

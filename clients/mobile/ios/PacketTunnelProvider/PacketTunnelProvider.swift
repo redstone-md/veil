@@ -28,7 +28,9 @@
 // Every start points libveil's session log at veil.log in the App
 // Group container, so it outlives this process and the app can export
 // it. Besides core's own lines it gets the tunnel's lifecycle steps,
-// stop reasons, core events and the memory footprint every 10 s.
+// stop reasons, core events and the memory footprint: every 10 s, and
+// within a second of each 1 MiB step, so a climb to the system's limit
+// shows before the process is killed.
 
 import NetworkExtension
 import os.log
@@ -304,11 +306,24 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    /// Logs the memory footprint now and every 10 s until stopMemoryLog.
+    /// Samples the memory footprint every second until stopMemoryLog and
+    /// logs it at the first sample, every 10 s, and whenever it has moved
+    /// 1 MiB from the last figure logged.
     private func startMemoryLog() {
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-        timer.schedule(deadline: .now(), repeating: .seconds(10))
-        timer.setEventHandler { Self.logMemoryFootprint() }
+        timer.schedule(deadline: .now(), repeating: .seconds(1))
+        var logged: (bytes: UInt64, at: Date)?
+        timer.setEventHandler {
+            guard let bytes = Self.memoryFootprint() else { return }
+            let now = Date()
+            if let last = logged,
+               now.timeIntervalSince(last.at) < 10,
+               (bytes > last.bytes ? bytes - last.bytes : last.bytes - bytes) < 1_048_576 {
+                return
+            }
+            logged = (bytes, now)
+            VeilSession.log(String(format: "memory: phys_footprint %.1f MiB", Double(bytes) / 1_048_576))
+        }
         timer.resume()
         memoryTimer = timer
     }
@@ -318,9 +333,10 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         memoryTimer = nil
     }
 
-    /// The extension's physical footprint: the figure iOS holds against
-    /// the extension's memory limit (about 50 MB) before killing it.
-    private static func logMemoryFootprint() {
+    /// The extension's physical footprint in bytes: the figure iOS holds
+    /// against the extension's memory limit (about 50 MB) before killing
+    /// it. Nil, with the failure logged, when the kernel will not say.
+    private static func memoryFootprint() -> UInt64? {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
         let kr = withUnsafeMutablePointer(to: &info) {
@@ -330,9 +346,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         guard kr == KERN_SUCCESS else {
             VeilSession.log("memory: task_info failed (\(kr))")
-            return
+            return nil
         }
-        VeilSession.log(String(format: "memory: phys_footprint %.1f MiB", Double(info.phys_footprint) / 1_048_576))
+        return info.phys_footprint
     }
 }
 

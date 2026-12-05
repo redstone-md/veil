@@ -16,8 +16,17 @@ import (
 )
 
 // throughputInterval is how often a pipe logs its rates while traffic
-// flows.
-var throughputInterval = 10 * time.Second
+// flows. Between those lines it samples every sampleInterval and logs
+// its memory whenever that has moved memoryStep since the last line,
+// so a climb to the extension's memory limit shows before the kill.
+var (
+	throughputInterval = 10 * time.Second
+	sampleInterval     = time.Second
+)
+
+// memoryStep is the change in Go heap or queued receive data that
+// earns a memory line between throughput lines.
+const memoryStep = 1 << 20
 
 // tunCounters are a netstack's totals across its NICs. rx is what the
 // OS handed the TUN (the apps' uploads), tx what the netstack wrote
@@ -80,25 +89,50 @@ func (p *FDPipe) sample() pipeSample {
 }
 
 // logThroughput logs where the pipe's time goes every
-// throughputInterval in which traffic flowed, until Close. The line
-// names no address.
+// throughputInterval in which traffic flowed, and its memory in between
+// when it jumps, until Close. No line names an address.
 func (p *FDPipe) logThroughput() {
 	defer p.wg.Done()
-	ticker := time.NewTicker(throughputInterval)
+	ticker := time.NewTicker(sampleInterval)
 	defer ticker.Stop()
 	last := p.sample()
+	logged := last
 	for {
 		select {
 		case <-p.done:
 			return
 		case <-ticker.C:
 			cur := p.sample()
-			if cur.tun.rxBytes != last.tun.rxBytes || cur.tun.txBytes != last.tun.txBytes {
-				path, pathOK := p.cli.PathStats()
-				p.logger.Info("mobile: tun throughput", throughputAttrs(last, cur, path, pathOK)...)
+			switch {
+			case cur.at.Sub(last.at) >= throughputInterval:
+				if cur.tun.rxBytes != last.tun.rxBytes || cur.tun.txBytes != last.tun.txBytes {
+					path, pathOK := p.cli.PathStats()
+					p.logger.Info("mobile: tun throughput", throughputAttrs(last, cur, path, pathOK)...)
+				}
+				last, logged = cur, cur
+			case memoryMoved(logged, cur):
+				p.logger.Info("mobile: memory", memoryAttrs(cur)...)
+				logged = cur
 			}
-			last = cur
 		}
+	}
+}
+
+// memoryMoved reports whether the Go heap or the queued receive data
+// differs by memoryStep or more between two samples.
+func memoryMoved(a, b pipeSample) bool {
+	apart := func(x, y int64) bool { return max(x-y, y-x) >= memoryStep }
+	return apart(int64(a.heapAlloc), int64(b.heapAlloc)) || apart(a.rxQueued, b.rxQueued)
+}
+
+// memoryAttrs are the memory figures of one sample.
+func memoryAttrs(s pipeSample) []any {
+	return []any{
+		"heap_mib", mib(s.heapAlloc),
+		"heap_sys_mib", mib(s.heapSys),
+		"sys_mib", mib(s.sys),
+		"goroutines", s.goroutines,
+		"rx_queued_mib", mib(uint64(max(s.rxQueued, 0))),
 	}
 }
 
@@ -122,12 +156,8 @@ func throughputAttrs(prev, cur pipeSample, path transport.PathStats, pathOK bool
 		"procs", runtime.GOMAXPROCS(0),
 		"gc", cur.gcs-prev.gcs,
 		"gc_pause_ms", tenths(float64(cur.gcPause-prev.gcPause)/float64(time.Millisecond)),
-		"heap_mib", mib(cur.heapAlloc),
-		"heap_sys_mib", mib(cur.heapSys),
-		"sys_mib", mib(cur.sys),
-		"goroutines", cur.goroutines,
-		"rx_queued_mib", mib(uint64(max(cur.rxQueued, 0))),
 	)
+	attrs = append(attrs, memoryAttrs(cur)...)
 	if pathOK {
 		attrs = append(attrs,
 			"srtt_ms", path.SRTT.Milliseconds(),

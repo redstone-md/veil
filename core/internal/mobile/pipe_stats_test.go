@@ -73,3 +73,22 @@ func TestThroughputAttrsShowWhereTheTimeGoes(t *testing.T) {
 		}
 	}
 }
+
+// TestMemoryMovedOnAStep: a memory line is due once the heap or the
+// queued receive data has moved a MiB either way, not on jitter.
+func TestMemoryMovedOnAStep(t *testing.T) {
+	base := pipeSample{heapAlloc: 10 << 20, rxQueued: 2 << 20}
+	for _, c := range []struct {
+		name string
+		cur  pipeSample
+		want bool
+	}{
+		{"jitter", pipeSample{heapAlloc: 10<<20 + 512<<10, rxQueued: 2<<20 - 512<<10}, false},
+		{"heap up", pipeSample{heapAlloc: 11 << 20, rxQueued: 2 << 20}, true},
+		{"queue down", pipeSample{heapAlloc: 10 << 20, rxQueued: 1 << 20}, true},
+	} {
+		if got := memoryMoved(base, c.cur); got != c.want {
+			t.Errorf("%s: memoryMoved = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
