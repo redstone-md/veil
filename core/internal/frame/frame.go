@@ -45,6 +45,9 @@ const (
 const (
 	FlagEndStream  uint8 = 1 << 0
 	FlagCompressed uint8 = 1 << 1
+	// FlagStopSending on STREAM_CLOSE: the sender reads the stream no
+	// more either, so the receiver should stop sending on it.
+	FlagStopSending uint8 = 1 << 2
 )
 
 // Frame is the in-memory representation of a single VWP/1 frame.

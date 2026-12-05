@@ -68,6 +68,18 @@ func (q *quicConn) Close() error {
 func (q *quicConn) LocalAddr() net.Addr  { return q.conn.LocalAddr() }
 func (q *quicConn) RemoteAddr() net.Addr { return q.conn.RemoteAddr() }
 
+// PathStats reports quic-go's view of the path; it does not expose its
+// congestion window.
+func (q *quicConn) PathStats() (transport.PathStats, bool) {
+	s := q.conn.ConnectionStats()
+	return transport.PathStats{
+		SRTT:         s.SmoothedRTT,
+		RTTVar:       s.MeanDeviation,
+		RetransBytes: s.BytesLost,
+		RecvBytes:    s.BytesReceived,
+	}, true
+}
+
 // Listener accepts inbound QUIC connections.
 type Listener struct {
 	ln      *quic.Listener

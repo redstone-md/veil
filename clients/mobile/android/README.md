@@ -52,12 +52,27 @@ place. The Kotlin `nativeStart` calls into
 forwards to `veil_create` + `veil_mobile_start_with_tun` — taking
 ownership of the TUN fd handed in by `VpnService.Builder.establish()`.
 
-The TUN forwarder runs through
-[`xjasonlyu/tun2socks/v2/engine`](https://github.com/xjasonlyu/tun2socks)
-inside `core/internal/mobile/tun_pipe.go`. The engine takes the TUN
-fd `VpnService.Builder.establish()` returns and opens each TCP / UDP
-flow on the live session. UDP timeout, MTU and the engine log level
-are at their sensible defaults; see `tun_pipe.go` for the knobs.
+The TUN forwarder is a [`xjasonlyu/tun2socks`](https://github.com/xjasonlyu/tun2socks)
+netstack built in `core/internal/mobile/tun_pipe.go` on the TUN fd
+`VpnService.Builder.establish()` returns; it opens each TCP / UDP flow
+on the live session. A start failure comes back as an error (the
+reason through `nativeLastError`), never as an exit of the app.
+tun2socks warnings go to the core's session log with flow addresses
+masked; `nativeSetLogPath` and `nativeLogSnapshot` reach that log.
+
+The session's core events reach `VeilVpnService.onNativeEvent` on a
+core thread, and the bridge forwards them to JS as `veil-event`. A
+session that fails to start, ends on its own (`VEIL_EVENT_STOPPED`) or
+is revoked by another VPN app takes the whole VPN down (TUN closed,
+service stopped) and sends JS a STOPPED event with the reason, so
+traffic never bypasses the node behind a VPN that looks up. Core ends
+a session that gets no handshake in 45 s (`handshakeTimeout` in
+`core/pkg/cgo/veil.go`) with its last retry error, as on iOS. The
+reason is also kept in `files/veil.stop-reason` (removed at each
+start), so the log export has it after the process is gone. The
+service sets the session log to `files/veil.log` at every start and
+writes its lifecycle steps there; Settings → Export log shares it
+through a `FileProvider`.
 
 ## Russian sites bypass the VPN
 

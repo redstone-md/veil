@@ -110,6 +110,74 @@ func TestWindowAutoTuneStaysForSlowConsumer(t *testing.T) {
 	}
 }
 
+// readBehind queues queued bytes on st, then reads and consumes n of
+// them quickly, as a reader that has fallen behind the peer would.
+func readBehind(st *Stream, queued, n int) uint32 {
+	st.deliver(nil, make([]byte, queued), false)
+	st.rxEpoch = time.Now().Add(-time.Millisecond)
+	st.rxq.read(make([]byte, n))
+	return st.consumedLocked(n)
+}
+
+// TestWindowShrinksWhileTheReaderIsBehind: a reader that drained half
+// a window without ever catching up holds the credit back, however
+// fast it read, so the queue stops growing past what it can take.
+func TestWindowShrinksWhileTheReaderIsBehind(t *testing.T) {
+	st := newTestStream(50*time.Millisecond, DefaultStreamRecvBuffer)
+	if emit := readBehind(st, DefaultStreamRecvBuffer, DefaultStreamRecvBuffer/2); emit != 0 {
+		t.Fatalf("emit = %d, want the consumed credit withheld", emit)
+	}
+	if st.rxWindow != DefaultStreamRecvBuffer/2 {
+		t.Fatalf("window = %d, want halved", st.rxWindow)
+	}
+	if uint32(st.rxq.size) > st.rxWindow {
+		t.Fatalf("queue %d past the window %d: a compliant peer would be aborted", st.rxq.size, st.rxWindow)
+	}
+}
+
+// TestWindowHoldsWithAPartialBacklog: a reader neither caught up nor
+// far behind keeps its window as it is.
+func TestWindowHoldsWithAPartialBacklog(t *testing.T) {
+	st := newTestStream(50*time.Millisecond, DefaultStreamRecvBuffer)
+	emit := readBehind(st, DefaultStreamRecvBuffer*3/4, DefaultStreamRecvBuffer/2)
+	if st.rxWindow != DefaultStreamRecvBuffer || emit != DefaultStreamRecvBuffer/2 {
+		t.Fatalf("window = %d, emit = %d; want both unchanged", st.rxWindow, emit)
+	}
+}
+
+// TestShrunkWindowsGiveGrowthBackAndRegrowFree: shrinking returns
+// growth to the session's budget, and growing back up to the initial
+// window takes none of it.
+func TestShrunkWindowsGiveGrowthBackAndRegrowFree(t *testing.T) {
+	s := &Session{maxWindow: MaxStreamRecvBuffer, recvBudget: DefaultStreamRecvBuffer, start: time.Now(), streams: map[uint32]*Stream{}}
+	s.srtt.Store(int64(50 * time.Millisecond))
+	open := func(id uint32) *Stream {
+		st := s.newStream(id, frame.Address{Host: "x", Port: 1}, frame.StreamTypeReliable, DefaultStreamRecvBuffer)
+		s.streams[id] = st
+		return st
+	}
+
+	grown := open(1)
+	grown.rxEpoch = time.Now().Add(-time.Millisecond)
+	grown.consumedLocked(DefaultStreamRecvBuffer / 2)
+	if grown.rxWindow != 2*DefaultStreamRecvBuffer || s.rxGrown.Load() != DefaultStreamRecvBuffer {
+		t.Fatalf("window = %d, budget held = %d; want it doubled out of the budget", grown.rxWindow, s.rxGrown.Load())
+	}
+	readBehind(grown, 2*DefaultStreamRecvBuffer, DefaultStreamRecvBuffer)
+	if grown.rxWindow != DefaultStreamRecvBuffer || s.rxGrown.Load() != 0 {
+		t.Fatalf("window = %d, budget held = %d; want it halved and the growth given back", grown.rxWindow, s.rxGrown.Load())
+	}
+
+	shrunk := open(3)
+	readBehind(shrunk, DefaultStreamRecvBuffer, DefaultStreamRecvBuffer/2)
+	shrunk.rxq.read(make([]byte, DefaultStreamRecvBuffer/2)) // the reader catches up
+	shrunk.rxEpoch = time.Now().Add(-time.Millisecond)
+	shrunk.consumedLocked(DefaultStreamRecvBuffer / 2)
+	if shrunk.rxWindow != DefaultStreamRecvBuffer || s.rxGrown.Load() != 0 {
+		t.Fatalf("window = %d, budget held = %d; want it back at the initial size for free", shrunk.rxWindow, s.rxGrown.Load())
+	}
+}
+
 func TestWindowAutoTuneCapped(t *testing.T) {
 	st := newTestStream(time.Second, MaxStreamRecvBuffer-1000)
 	st.rxEpoch = time.Now()
@@ -242,5 +310,44 @@ func TestHandshakeLengthsVary(t *testing.T) {
 	}
 	if len(seen) < 2 {
 		t.Fatal("handshake padding is not randomised")
+	}
+}
+
+// TestWindowGrowthSharesTheSessionBudget: streams grow their windows
+// only out of what the session's receive budget has left, and a stream
+// that goes away hands its growth back.
+func TestWindowGrowthSharesTheSessionBudget(t *testing.T) {
+	s := &Session{maxWindow: MaxStreamRecvBuffer, recvBudget: DefaultStreamRecvBuffer, start: time.Now(), streams: map[uint32]*Stream{}}
+	s.srtt.Store(int64(50 * time.Millisecond))
+	open := func(id uint32) *Stream {
+		st := s.newStream(id, frame.Address{Host: "x", Port: 1}, frame.StreamTypeReliable, DefaultStreamRecvBuffer)
+		s.streams[id] = st
+		return st
+	}
+	// fastHalfWindow consumes half a window well inside two RTTs, which
+	// asks for the window to double.
+	fastHalfWindow := func(st *Stream) {
+		st.rxEpoch = time.Now().Add(-time.Millisecond)
+		st.consumedLocked(int(st.rxWindow / 2))
+	}
+
+	a, b := open(1), open(3)
+	fastHalfWindow(a)
+	if a.rxWindow != 2*DefaultStreamRecvBuffer {
+		t.Fatalf("first stream window = %d, want it doubled out of the budget", a.rxWindow)
+	}
+	fastHalfWindow(b)
+	if b.rxWindow != DefaultStreamRecvBuffer {
+		t.Fatalf("second stream window = %d, want no growth with the budget spent", b.rxWindow)
+	}
+
+	s.removeStream(1)
+	fastHalfWindow(a) // a reader draining what the removed stream still holds
+	if a.rxWindow != 2*DefaultStreamRecvBuffer {
+		t.Fatalf("removed stream window = %d, want no growth after removal", a.rxWindow)
+	}
+	fastHalfWindow(b)
+	if b.rxWindow != 2*DefaultStreamRecvBuffer {
+		t.Fatalf("second stream window = %d, want growth once the first gave its share back", b.rxWindow)
 	}
 }

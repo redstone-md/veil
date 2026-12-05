@@ -129,8 +129,15 @@ func (c *streamConn) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// Close ends the flow in both directions; tun2socks calls it once
+// it is done with the connection, read or not.
+func (c *streamConn) Close() error {
+	_ = c.CloseRead()
+	return c.Stream.Close()
+}
+
 // CloseWrite half-closes (STREAM_CLOSE); reads keep draining.
-func (c *streamConn) CloseWrite() error { return c.Close() } // Stream.Close is a half-close
+func (c *streamConn) CloseWrite() error { return c.Stream.Close() }
 
 func (c *streamConn) LocalAddr() net.Addr { return veilAddr }
 func (c *streamConn) RemoteAddr() net.Addr {
@@ -179,7 +186,10 @@ func (c *datagramConn) WriteTo(p []byte, _ net.Addr) (int, error) {
 	return len(p), nil
 }
 
-func (c *datagramConn) Close() error                       { return c.st.Close() }
+func (c *datagramConn) Close() error {
+	_ = c.st.CloseRead()
+	return c.st.Close()
+}
 func (c *datagramConn) LocalAddr() net.Addr                { return &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)} }
 func (c *datagramConn) SetDeadline(t time.Time) error      { return c.st.SetDeadline(t) }
 func (c *datagramConn) SetReadDeadline(t time.Time) error  { return c.st.SetReadDeadline(t) }

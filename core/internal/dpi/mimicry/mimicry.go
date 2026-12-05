@@ -26,6 +26,15 @@ const (
 	ProfileSearch    Profile = "search"
 )
 
+// Known reports whether p is one of the profiles above.
+func (p Profile) Known() bool {
+	switch p {
+	case ProfileNone, ProfileBrowse, ProfileVideo, ProfileMessaging, ProfileSearch:
+		return true
+	}
+	return false
+}
+
 // Shaper applies one profile to an outgoing frame stream.
 //
 // PadTarget(currentLen) returns the target plaintext length the

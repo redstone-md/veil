@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/redstone-md/veil/core/internal/applog"
 	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/crypto"
 	"github.com/redstone-md/veil/core/internal/dpi/decoy"
@@ -41,18 +42,22 @@ const (
 	EventError           EventType = 3
 	EventTraffic         EventType = 4
 	EventTransportSwitch EventType = 5
+	// EventStopped: the session is down for good. Client never emits
+	// it; its host (libveil) does once Run returns on its own.
+	EventStopped EventType = 6
 )
 
 // Event is the structured payload delivered to a Listener. It is
 // JSON-marshallable so the C-API and SDKs can pass it across FFI as
 // a single string.
 type Event struct {
-	Type      EventType `json:"type"`
-	Message   string    `json:"message,omitempty"`
-	Transport string    `json:"transport,omitempty"`
-	Remote    string    `json:"remote,omitempty"`
-	BytesTx   int64     `json:"bytes_tx,omitempty"`
-	BytesRx   int64     `json:"bytes_rx,omitempty"`
+	Type EventType `json:"type"`
+	// Message: an error's text, without the addresses it names.
+	Message   string `json:"message,omitempty"`
+	Transport string `json:"transport,omitempty"`
+	Remote    string `json:"remote,omitempty"`
+	BytesTx   int64  `json:"bytes_tx,omitempty"`
+	BytesRx   int64  `json:"bytes_rx,omitempty"`
 }
 
 // Listener receives runtime events.
@@ -72,6 +77,8 @@ type Client struct {
 	logger     *slog.Logger
 	listener   Listener
 	directDial outbound.DialFunc
+	noSOCKS5   bool
+	recvBudget uint32                          // session.Options.RecvBudget
 	router     atomic.Pointer[outbound.Router] // set by Run
 
 	mu      sync.Mutex
@@ -83,7 +90,8 @@ type Client struct {
 
 	// Live connection state for metrics / the in-process TUN dialer.
 	sess       atomic.Pointer[session.Session]
-	sessReady  chan struct{} // closed+replaced each time a session comes up
+	conn       atomic.Pointer[transport.Conn] // the live session's transport
+	sessReady  chan struct{}                  // closed+replaced each time a session comes up
 	readyMu    sync.Mutex
 	transport  atomic.Pointer[string]
 	remote     atomic.Pointer[string]
@@ -95,6 +103,36 @@ type Client struct {
 
 // Session returns the live session, or nil while (re)connecting.
 func (c *Client) Session() *session.Session { return c.sess.Load() }
+
+// PathStats reports the path of the live session's transport; false
+// while reconnecting or when the transport cannot tell.
+func (c *Client) PathStats() (transport.PathStats, bool) {
+	conn := c.conn.Load()
+	if conn == nil {
+		return transport.PathStats{}, false
+	}
+	ps, ok := (*conn).(transport.PathStatser)
+	if !ok {
+		return transport.PathStats{}, false
+	}
+	return ps.PathStats()
+}
+
+// logSocketBuffers logs the new session's outer TCP buffer sizes. It
+// is an error where the dialer sizes buffers and the kernel refused
+// even transport.SocketBufferFloor. QUIC has no such socket and logs
+// nothing.
+func (c *Client) logSocketBuffers(ctx context.Context) {
+	ps, ok := c.PathStats()
+	if !ok || ps.RecvBuf == 0 {
+		return
+	}
+	level := slog.LevelInfo
+	if transport.SizesSocketBuffers && min(ps.RecvBuf, ps.SendBuf) < transport.SocketBufferFloor {
+		level = slog.LevelError
+	}
+	c.logger.Log(ctx, level, "transport socket buffers", "rcv", ps.RecvBuf, "snd", ps.SendBuf)
+}
 
 // Router returns the router of the client's direct rules, shared by
 // the SOCKS5 proxy and in-process TUN dialers. It is nil until Run
@@ -134,13 +172,18 @@ func (c *Client) WaitSession(ctx context.Context) (*session.Session, error) {
 	}
 }
 
-func (c *Client) setSession(s *session.Session, transport, remote string) {
+// setSession publishes the live session s, carried by conn over the
+// transport named label; a nil s says there is none.
+func (c *Client) setSession(s *session.Session, conn transport.Conn, label string) {
 	c.sess.Store(s)
 	if s == nil {
+		c.conn.Store(nil)
 		c.since.Store(0)
 		return
 	}
-	c.transport.Store(&transport)
+	remote := conn.RemoteAddr().String()
+	c.conn.Store(&conn)
+	c.transport.Store(&label)
 	c.remote.Store(&remote)
 	c.since.Store(time.Now().UnixNano())
 	c.readyMu.Lock()
@@ -177,6 +220,18 @@ func New(cfg *config.ClientConfig, logger *slog.Logger, listener Listener) *Clie
 func (c *Client) SetDirectDialer(dial outbound.DialFunc) {
 	c.directDial = dial
 }
+
+// DisableSOCKS5 keeps Run from binding the local SOCKS5 listener, for
+// hosts that carry traffic in-process (the mobile TUN pipes). Call
+// before Run.
+func (c *Client) DisableSOCKS5() { c.noSOCKS5 = true }
+
+// LimitReceive caps how much its sessions' stream windows may grow in
+// total (session.Options.RecvBudget), and one stream's window at half
+// of it so no single flow takes it all, for hosts whose memory is
+// tight.
+// Call before Run.
+func (c *Client) LimitReceive(budget uint32) { c.recvBudget = budget }
 
 // Run brings the client up and blocks until ctx is cancelled or any
 // subsystem terminates.
@@ -236,8 +291,12 @@ func (c *Client) Run(ctx context.Context) error {
 			c.bytesRx.Add(rx)
 		}
 	})
+	// Without a listener socksErr never fires; the proxy object still
+	// holds the session for SetSession calls.
 	socksErr := make(chan error, 1)
-	go func() { socksErr <- socksProxy.ListenAndServe(ctx, socksAddr) }()
+	if !c.noSOCKS5 {
+		go func() { socksErr <- socksProxy.ListenAndServe(ctx, socksAddr) }()
+	}
 
 	if c.cfg.Decoy.Enabled {
 		c.startDecoy(ctx, staticKP.Public)
@@ -249,7 +308,11 @@ func (c *Client) Run(ctx context.Context) error {
 	go c.trafficTicker(ctx, tickerStop)
 	defer close(tickerStop)
 
-	c.logger.Info("ready", "socks5", socksAddr)
+	if c.noSOCKS5 {
+		c.logger.Info("ready")
+	} else {
+		c.logger.Info("ready", "socks5", socksAddr)
+	}
 
 	// Reconnect loop. Each iteration: race transports, handshake,
 	// install fresh session in the SOCKS5 proxy, run until session
@@ -285,7 +348,7 @@ func (c *Client) reconnectLoop(
 		if err != nil {
 			c.logger.Warn("reconnect: transport dial failed",
 				"err", err, "backoff", backoff, "attempt", attempt)
-			c.emit(Event{Type: EventError, Message: "transport dial: " + err.Error()})
+			c.emitError(fmt.Errorf("transport dial: %w", err))
 			if !sleepBackoff(ctx, backoff) {
 				return nil
 			}
@@ -299,12 +362,16 @@ func (c *Client) reconnectLoop(
 		c.logger.Info("transport connected",
 			"transport", label, "remote", conn.RemoteAddr().String(), "attempt", attempt)
 
+		// The handshake's reads have no deadline of their own: closing
+		// conn once ctx ends is what stops a server that never answers.
+		stopClosing := context.AfterFunc(ctx, func() { _ = conn.Close() })
 		established, err := session.HandshakeAsInitiator(conn, *staticKP, serverPub)
+		stopClosing()
 		if err != nil {
 			c.logger.Warn("reconnect: handshake failed",
 				"err", err, "backoff", backoff)
 			_ = conn.Close()
-			c.emit(Event{Type: EventError, Message: "handshake: " + err.Error()})
+			c.emitError(fmt.Errorf("handshake: %w", err))
 			if !sleepBackoff(ctx, backoff) {
 				return nil
 			}
@@ -332,22 +399,26 @@ func (c *Client) reconnectLoop(
 			shaper = mimicry.New(mp, 0)
 		}
 		sess := session.New(secure, session.Options{
-			Role:   session.RoleClient,
-			Logger: c.logger,
-			Shaper: shaper,
+			Role:            session.RoleClient,
+			Logger:          c.logger,
+			Shaper:          shaper,
+			RecvBudget:      c.recvBudget,
+			MaxStreamWindow: c.recvBudget / 2,
 		})
 		// Hot-swap into the SOCKS5 listener so new accepts use the
 		// fresh session immediately.
 		socksProxy.SetSession(sess)
-		c.setSession(sess, label, conn.RemoteAddr().String())
-		c.logger.Info("transport cipher", "cipher", secure.Cipher().String())
+		c.setSession(sess, conn, label)
+		c.logger.Info("transport cipher", "cipher", secure.Cipher().String(),
+			"aes_gcm_mb_s", crypto.AESGCMThroughput())
+		c.logSocketBuffers(ctx)
 
 		runErr := make(chan error, 1)
 		go func() { runErr <- sess.Run() }()
 
 		select {
 		case err := <-runErr:
-			c.setSession(nil, "", "")
+			c.setSession(nil, nil, "")
 			c.reconnects.Add(1)
 			_ = sess.Close()
 			_ = conn.Close()
@@ -379,7 +450,7 @@ func (c *Client) reconnectLoop(
 			backoff = nextBackoff(backoff, maxBackoff)
 			continue
 		case err := <-socksErr:
-			c.setSession(nil, "", "")
+			c.setSession(nil, nil, "")
 			_ = sess.Close()
 			_ = conn.Close()
 			if err != nil {
@@ -387,7 +458,7 @@ func (c *Client) reconnectLoop(
 			}
 			return nil
 		case <-ctx.Done():
-			c.setSession(nil, "", "")
+			c.setSession(nil, nil, "")
 			_ = sess.Close()
 			_ = conn.Close()
 			c.emit(Event{Type: EventDisconnected, Transport: label})
@@ -536,8 +607,14 @@ func (c *Client) emit(e Event) {
 
 func (c *Client) fail(stage string, err error) error {
 	wrapped := fmt.Errorf("%s: %w", stage, err)
-	c.emit(Event{Type: EventError, Message: wrapped.Error()})
+	c.emitError(wrapped)
 	return wrapped
+}
+
+// emitError reports err as an EventError. Its Message, which hosts
+// show and log, names no address (applog.ErrorText).
+func (c *Client) emitError(err error) {
+	c.emit(Event{Type: EventError, Message: applog.ErrorText(err)})
 }
 
 func (c *Client) trafficTicker(ctx context.Context, stop chan struct{}) {

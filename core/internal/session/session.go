@@ -86,6 +86,8 @@ type Session struct {
 	incoming     chan *Stream
 
 	maxWindow  uint32
+	recvBudget int64        // Options.RecvBudget; 0 = none
+	rxGrown    atomic.Int64 // window growth the live streams hold
 	keepAlive  time.Duration
 	noEarlyPad bool
 	stallFloor time.Duration
@@ -93,6 +95,7 @@ type Session struct {
 	srtt       atomic.Int64 // smoothed RTT in ns (0 = no sample yet)
 	lastRecv   atomic.Int64 // ns since start of the last received record
 	bytesIn    atomic.Int64 // record bytes received
+	rxHeld     atomic.Int64 // received stream bytes not yet read, all streams
 
 	closeOnce sync.Once
 	closeErr  error
@@ -114,6 +117,11 @@ type Options struct {
 	// 0 selects MaxStreamRecvBuffer. Values below
 	// DefaultStreamRecvBuffer disable growth.
 	MaxStreamWindow uint32
+	// RecvBudget caps how far all streams' receive windows together
+	// may auto-tune past their initial size, bounding the data the peer
+	// may have in flight to this side however many streams are busy.
+	// 0 leaves only the per-stream cap.
+	RecvBudget uint32
 	// KeepAlive is the PING interval (RTT measurement + dead-peer
 	// detection). 0 selects DefaultKeepAlive; negative disables
 	// keep-alives entirely (RTT is then never measured and windows
@@ -162,6 +170,7 @@ func New(secure *SecureChannel, opts Options) *Session {
 		incoming:   make(chan *Stream, 64),
 		closed:     make(chan struct{}),
 		maxWindow:  maxWin,
+		recvBudget: int64(opts.RecvBudget),
 		keepAlive:  keepAlive,
 		noEarlyPad: opts.DisableEarlyPadding,
 		stallFloor: cmp.Or(opts.StallTimeout, DefaultStallTimeout),
@@ -218,6 +227,21 @@ func (s *Session) Run() error {
 // RTT returns the smoothed round-trip time measured by keep-alive
 // PINGs, or 0 before the first sample.
 func (s *Session) RTT() time.Duration { return time.Duration(s.srtt.Load()) }
+
+// StreamCount is how many streams the session has open.
+func (s *Session) StreamCount() int {
+	s.streamsMu.Lock()
+	defer s.streamsMu.Unlock()
+	return len(s.streams)
+}
+
+// RecvGrown is how far the streams' receive windows have grown past
+// their initial size together: what they hold of Options.RecvBudget.
+func (s *Session) RecvGrown() int64 { return s.rxGrown.Load() }
+
+// RecvQueued is how many received stream bytes wait, across all
+// streams, for their readers: the session's receive memory.
+func (s *Session) RecvQueued() int64 { return s.rxHeld.Load() }
 
 // Cipher reports the negotiated transport AEAD.
 func (s *Session) Cipher() crypto.TransportCipher { return s.secure.Cipher() }
@@ -379,6 +403,9 @@ func (s *Session) dispatch(f *frame.Frame, buf []byte) (kept bool, err error) {
 	case frame.TypeStreamClose:
 		if st := s.lookup(f.StreamID); st != nil {
 			st.deliver(nil, nil, true)
+			if f.Flags&frame.FlagStopSending != 0 {
+				st.stopSending()
+			}
 		}
 		return false, nil
 	case frame.TypePing:
@@ -534,8 +561,30 @@ func (s *Session) lookup(id uint32) *Stream {
 
 func (s *Session) removeStream(id uint32) {
 	s.streamsMu.Lock()
+	st := s.streams[id]
 	delete(s.streams, id)
 	s.streamsMu.Unlock()
+	if st != nil {
+		st.releaseGrowth()
+	}
+}
+
+// reserveGrowth takes up to want bytes of window growth from the
+// receive budget and returns how much it took.
+func (s *Session) reserveGrowth(want uint32) uint32 {
+	if s.recvBudget == 0 {
+		return want
+	}
+	for {
+		held := s.rxGrown.Load()
+		take := min(int64(want), s.recvBudget-held)
+		if take <= 0 {
+			return 0
+		}
+		if s.rxGrown.CompareAndSwap(held, held+take) {
+			return uint32(take)
+		}
+	}
 }
 
 func (s *Session) allocateOutboundID() uint32 {
@@ -576,9 +625,12 @@ func (s *Session) newStream(id uint32, target frame.Address, streamType frame.St
 		target:     target,
 		streamType: streamType,
 		rxWindow:   rxWindow,
+		rxBase:     rxWindow,
+		rxEpochLow: ^uint32(0),
 		txCredit:   int64(initialWindow),
 		txInitial:  initialWindow,
 	}
+	st.rxq.held = &s.rxHeld
 	st.rxCond.L = &st.rxMu
 	st.txCreditCond.L = &st.txMu
 	return st

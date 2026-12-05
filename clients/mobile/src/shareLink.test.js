@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { parseShareLink, serverAddress } from "./shareLink.js";
+
+// A veil:// link as the admin panel builds it (sharelink.Encode in core):
+// the ClientConfig as JSON with Go's field names, base64url without padding.
+const linkFor = (config) => `veil://${Buffer.from(JSON.stringify(config)).toString("base64url")}`;
+
+const config = {
+  Servers: [{ Type: "reality", Addr: "203.0.113.7:443", SNI: "www.microsoft.com", Fingerprint: "rotate" }],
+  ServerStaticKeyB64: "c2VydmVyLXB1YmxpYy1rZXk=",
+  StaticKeyInlineB64: "Y2xpZW50LXByaXZhdGUta2V5",
+};
+const link = linkFor(config);
+
+const parsed = { link, addresses: ["203.0.113.7:443"] };
+
+test("a link from the admin panel becomes a profile", () => {
+  assert.deepEqual(parseShareLink(link), parsed);
+});
+
+test("every server of a link is listed for the user to confirm", () => {
+  const twoServers = { ...config, Servers: [...config.Servers, { Type: "quic", Addr: "203.0.113.8:8443" }] };
+  assert.deepEqual(parseShareLink(linkFor(twoServers)).addresses, ["203.0.113.7:443", "203.0.113.8:8443"]);
+});
+
+test("the client's own settings in a link are dropped, as core drops them", () => {
+  const imposing = {
+    ...config,
+    SOCKS5Listen: "0.0.0.0:1080",
+    StaticKeyPath: "/sdcard/veil.key",
+    Decoy: { Enabled: true, Concurrency: 64 },
+    Mimicry: "video",
+    Routing: { DirectCIDRs: ["0.0.0.0/0"] },
+  };
+  assert.deepEqual(parseShareLink(linkFor(imposing)), parsed);
+});
+
+test("text outside ASCII in a link is stored as it came", () => {
+  const unicode = { ...config, Servers: [{ ...config.Servers[0], SNI: "пример.рф" }] };
+  assert.equal(parseShareLink(linkFor(unicode)).link, linkFor(unicode));
+});
+
+test("a link whose fields repeat in another case is refused", () => {
+  // Go reads keys ignoring case, so the prompt could show one server
+  // while core dials the other.
+  const spoofed = { ...config, servers: [{ Type: "quic", Addr: "198.51.100.1:443" }] };
+  const nested = { ...config, Servers: [{ ...config.Servers[0], addr: "198.51.100.1:443" }] };
+  for (const forged of [spoofed, nested]) {
+    assert.deepEqual(parseShareLink(linkFor(forged)), {
+      error: "This link is damaged: it names a field twice. Issue a new link in the admin panel.",
+    });
+  }
+});
+
+test("a link pasted along with the message it came in is found", () => {
+  assert.deepEqual(parseShareLink(`Your Veil server:\n${link}\nDo not share it.`), parsed);
+});
+
+test("punctuation around a link in a sentence is not part of it", () => {
+  assert.deepEqual(parseShareLink(`Here it is (${link}).`), parsed);
+});
+
+test("text without a link says what is expected", () => {
+  assert.deepEqual(parseShareLink("hello"), { error: "No veil:// link found." });
+});
+
+test("a link cut short in copying is reported as incomplete", () => {
+  assert.deepEqual(parseShareLink(link.slice(0, 40)), {
+    error: "This link is incomplete or damaged. Copy the whole link again.",
+  });
+});
+
+test("a link without the user's private key is refused", () => {
+  const { StaticKeyInlineB64, ...keyless } = config;
+  assert.deepEqual(parseShareLink(linkFor(keyless)), {
+    error: "This link has no private key. Issue a new link in the admin panel.",
+  });
+});
+
+test("an old admin-panel link asks for a new one", () => {
+  assert.deepEqual(parseShareLink("veil://reality?addr=203.0.113.7:443&sni=www.microsoft.com&pbk=abc"), {
+    error: "This is an old-format link; ask for a new one.",
+  });
+});
+
+test("a profile is shown by its first server's address, and by none when its config is no link", () => {
+  assert.equal(serverAddress(link), "203.0.113.7:443");
+  assert.equal(serverAddress("Servers:\n  - Type: quic"), "");
+});

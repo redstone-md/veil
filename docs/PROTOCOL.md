@@ -273,7 +273,8 @@ A complete frame MUST NOT exceed 32 KiB after AEAD overhead.
 |-----|----------------|---------------------------------------------------------------|
 | 0   | END_STREAM     | This frame closes its stream (only valid for STREAM_DATA)     |
 | 1   | COMPRESSED     | Payload is zstd-compressed (per-stream opt-in)                |
-| 2–7 | Reserved       | MUST be zero on send, MUST be ignored on receive              |
+| 2   | STOP_SENDING   | The sender reads the stream no more (only valid for STREAM_CLOSE, see §6.2) |
+| 3–7 | Reserved       | MUST be zero on send, MUST be ignored on receive              |
 
 ---
 
@@ -385,8 +386,19 @@ session-level frames (PING, CONTROL, etc.).
         CLOSED
 ```
 
-Either side MAY send STREAM_CLOSE at any time, which transitions
-the stream to CLOSED for both sides.
+Either side MAY send STREAM_CLOSE at any time. It ends the sender's
+direction, as END_STREAM does; the reference implementation sends it
+for a half-close and keeps reading.
+
+A side that stops reading as well while the peer is still sending
+(its application closed the connection mid-transfer) sets
+STOP_SENDING on its STREAM_CLOSE, or sends a second STREAM_CLOSE with
+it once its own direction is already closed. The receiver then stops
+sending on the stream: pending writes fail, and the stream is CLOSED
+for both sides. Without it the peer's writer would wait for window
+credit that never comes until the session ends. A receiver that
+predates the flag ignores it (§4.1) and treats the frame as a plain
+STREAM_CLOSE.
 
 ### 6.3 Flow control
 
@@ -412,10 +424,15 @@ Reference-implementation behaviour (normative where marked):
   an empty receive buffer the sender still holds at least three
   quarters of the window as credit.
 - **Auto-tuning.** If a receiver consumed half its window in less
-  than two smoothed RTTs, the window — not the application — is the
+  than two smoothed RTTs and its application caught up with the
+  queue meanwhile, the window — not the application — is the
   bottleneck: the receiver doubles its window (up to 16 MiB by
-  default) and adds the growth to the next WINDOW_UPDATE. Slow
-  consumers never trigger growth, so they never pin large buffers.
+  default) and adds the growth to the next WINDOW_UPDATE. If instead
+  the queue never fell below half the window, the application is the
+  bottleneck: the receiver halves its window (down to 64 KiB) by
+  withholding credit for bytes it has already consumed, so the
+  sender never holds credit past the smaller window. Slow consumers
+  never trigger growth, so they never pin large buffers.
 - **Lazy buffers.** The window is a credit limit, not an allocation;
   receive memory is held only for bytes actually queued.
 - **Overrun (normative).** A receiver whose peer sends past the
@@ -575,6 +592,17 @@ when not needed.
 ---
 
 ## 9. Transport adapters
+
+When a client knows several adapters for one server, it SHOULD try
+them in its configured order, in the manner of Happy Eyeballs
+([RFC 8305](https://www.rfc-editor.org/rfc/rfc8305) section 5): start
+the first at once, start each next one after a connection attempt
+delay or as soon as an attempt fails, keep the first connection to
+finish its adapter handshake, and abandon the rest. The session stays
+on that adapter until it ends. The reference client waits 250 ms, the
+RFC's recommendation. A TLS-Reality handshake (TCP, then TLS 1.3) takes
+one round trip more than QUIC, so Reality listed first still wins on
+paths with a round-trip time below that delay.
 
 ### 9.1 QUIC adapter
 

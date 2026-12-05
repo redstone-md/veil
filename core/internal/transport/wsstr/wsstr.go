@@ -52,6 +52,7 @@ const idleTimeout = 90 * time.Second
 type wssConn struct {
 	netConn net.Conn
 	wsConn  *websocket.Conn
+	tlsConn net.Conn // the TLS connection the upgrade went over
 	closer  func() error
 
 	closeOnce sync.Once
@@ -74,6 +75,14 @@ func (c *wssConn) Close() error {
 
 func (c *wssConn) LocalAddr() net.Addr  { return c.netConn.LocalAddr() }
 func (c *wssConn) RemoteAddr() net.Addr { return c.netConn.RemoteAddr() }
+
+// PathStats reports the TCP socket under the session's TLS connection.
+func (c *wssConn) PathStats() (transport.PathStats, bool) {
+	if c.tlsConn == nil {
+		return transport.PathStats{}, false
+	}
+	return transport.TCPPathStats(c.tlsConn)
+}
 
 // Listener accepts inbound WSS connections.
 type Listener struct {
@@ -283,14 +292,22 @@ func Dial(ctx context.Context, addr string, cfg DialConfig) (transport.Conn, err
 		userAgent = utlsdial.UserAgent(utls.HelloChrome_Auto)
 	}
 
+	// The client dials once; the transport hands the connection over
+	// before Dial returns.
+	var tlsConn net.Conn
 	httpClient := &http.Client{
 		Transport: &http.Transport{
 			ForceAttemptHTTP2: false,
 			DialTLSContext: func(ctx context.Context, network, dialAddr string) (net.Conn, error) {
+				var conn net.Conn
+				var err error
 				if cfg.TLSDial != nil {
-					return cfg.TLSDial(ctx, network, dialAddr, sni)
+					conn, err = cfg.TLSDial(ctx, network, dialAddr, sni)
+				} else {
+					conn, err = tlsDial(ctx, network, dialAddr, sni, cfg.InsecureSkipVerify)
 				}
-				return tlsDial(ctx, network, dialAddr, sni, cfg.InsecureSkipVerify)
+				tlsConn = conn
+				return conn, err
 			},
 		},
 	}
@@ -323,6 +340,7 @@ func Dial(ctx context.Context, addr string, cfg DialConfig) (transport.Conn, err
 	return &wssConn{
 		netConn: &addrOverrideConn{Conn: netConn, remote: tcpRemote},
 		wsConn:  c,
+		tlsConn: tlsConn,
 		closer: func() error {
 			_ = c.Close(websocket.StatusNormalClosure, "")
 			return nil
@@ -334,7 +352,7 @@ func Dial(ctx context.Context, addr string, cfg DialConfig) (transport.Conn, err
 // not supply a custom TLSDial (uTLS). It uses the standard
 // crypto/tls library.
 func tlsDial(ctx context.Context, network, addr, sni string, insecure bool) (net.Conn, error) {
-	d := &net.Dialer{Timeout: dialTimeout}
+	d := transport.NewDialer(dialTimeout)
 	tcp, err := d.DialContext(ctx, network, addr)
 	if err != nil {
 		return nil, fmt.Errorf("wsstr: tcp dial: %w", err)

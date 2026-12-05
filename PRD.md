@@ -27,8 +27,9 @@ Concretely:
 
 - **Multiple wire transports** chosen at runtime — QUIC, WebSocket-over-TLS,
   TLS-Reality (auth-tag-bearing TLS 1.3 indistinguishable from legitimate
-  CDN traffic), HTTP/3 MASQUE. The client races them all and picks the
-  fastest handshake; if one is blocked, the others win without a timeout.
+  CDN traffic), HTTP/3 MASQUE. The client tries them in the link's order,
+  Happy Eyeballs style, starting the next one 250 ms later or as soon as
+  one fails, so a blocked transport costs a quarter second, not a timeout.
 - **uTLS browser fingerprint mimicry** so the on-the-wire ClientHello is
   bit-identical to a real Chrome / Firefox / Safari hello.
 - **Statistical traffic mimicry** (packet padding + inter-arrival jitter

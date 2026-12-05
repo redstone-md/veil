@@ -3,6 +3,7 @@
     "name": "Veil",
     "slug": "veil-mobile",
     "version": "0.0.1",
+    "scheme": "veil",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "ios": {
@@ -20,11 +21,21 @@
         "android.permission.INTERNET",
         "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.FOREGROUND_SERVICE",
-        "android.permission.POST_NOTIFICATIONS"
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.CAMERA"
       ]
     },
     "plugins": [
-      "expo-status-bar"
+      "expo-status-bar",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Veil uses the camera to scan the QR code of a server link.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      "expo-font"
     ]
   }
 }

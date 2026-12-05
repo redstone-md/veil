@@ -1,8 +1,8 @@
 // Veil mobile — Zustand store + TanStack QueryClient.
 //
-// One global store for UI state; tab/screen components subscribe to
-// the slices they need so navigating between tabs doesn't trigger
-// re-renders of unrelated state. Persistence is funneled through
+// One global store for UI state; screens subscribe to the slices they
+// need so navigating between screens doesn't trigger re-renders of
+// unrelated state. Persistence is funneled through
 // the AsyncStorage helper in ./store.js so its KV schema stays
 // authoritative.
 
@@ -13,64 +13,49 @@ import { QueryClient, useQuery } from "@tanstack/react-query";
 import * as nativeStore from "./store";
 import * as veil from "./veil";
 import { prefillSelection } from "./excludedApps";
+import { idleTunnel, isLive, reduceTunnel } from "./tunnelStatus";
+
+// The screen each screen's back arrow returns to; "connect" has none.
+const PARENT_SCREEN = { settings: "connect", profiles: "connect", apps: "settings" };
 
 export const useStore = create((set, get) => ({
-  // tunnel state (driven by native bridge events)
-  status: "idle",
-  transport: "",
-  remote: "",
-  bytesTx: 0,
-  bytesRx: 0,
-  message: "",
-  startedAt: 0,
+  // tunnel status; see ./tunnelStatus.js for what moves it
+  tunnel: idleTunnel,
 
-  // throughput rolling buffer (30 samples, ~1s each)
-  thru: new Array(30).fill(0),
-  prevTx: 0,
-  prevRx: 0,
-  uptime: "—",
-
-  // navigation
-  tab: "connect",
-  setTab: (tab) => set({ tab }),
-  // page open inside the settings tab: "main" or "apps" (Android)
-  settingsPage: "main",
-  setSettingsPage: (settingsPage) => set({ settingsPage }),
+  // navigation: "connect", "settings", "profiles" or "apps" (Android)
+  screen: "connect",
+  openScreen: (screen) => set({ screen }),
+  // Returns false on the connect screen, which has nowhere to go back to.
+  goBack() {
+    const parent = PARENT_SCREEN[get().screen];
+    if (parent) set({ screen: parent });
+    return !!parent;
+  },
 
   // local profile state (mirrors AsyncStorage; loaded once on boot)
   profiles: [],
   activeId: null,
   editor: "",
-  pasteLink: "",
 
   setEditor:    (v) => set({ editor: v }),
-  setPasteLink: (v) => set({ pasteLink: v }),
 
   // settings (mirrors AsyncStorage)
   settings: nativeStore.DEFAULT_SETTINGS,
 
-  // event handler — called by native bridge listener
-  applyEvent(e) {
-    const patch = {};
-    if (e.transport) patch.transport = e.transport;
-    if (e.remote) patch.remote = e.remote;
-    if (typeof e.bytes_tx === "number") patch.bytesTx = e.bytes_tx;
-    if (typeof e.bytes_rx === "number") patch.bytesRx = e.bytes_rx;
-    if (e.message) patch.message = e.message;
-    set(patch);
+  // Applies a tunnelStatus action. Leaving the live phases forgets the
+  // session's metrics.
+  dispatchTunnel(action) {
+    const prev = get().tunnel;
+    const tunnel = reduceTunnel(prev, action);
+    if (tunnel === prev) return;
+    set({ tunnel });
+    if (isLive(prev) && !isLive(tunnel)) dropMetrics();
   },
-  setStatus: (status) => set({ status }),
-  setStartedAt: (startedAt) => set({ startedAt }),
-  resetCounters: () =>
-    set({ bytesTx: 0, bytesRx: 0, prevTx: 0, prevRx: 0, thru: new Array(30).fill(0) }),
-  pushThruSample: (delta) =>
-    set((s) => ({ thru: [...s.thru.slice(1), delta], prevRx: s.bytesRx, prevTx: s.bytesTx })),
-  setUptime: (uptime) => set({ uptime }),
 }));
 
 // ── QueryClient ─────────────────────────────────────────────────
-// Used wherever asynchronous reads benefit from caching across tab
-// switches. Generous defaults: tab nav reads from cache instantly.
+// Used wherever asynchronous reads benefit from caching across screen
+// switches. Generous defaults: navigation reads from cache instantly.
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -89,21 +74,33 @@ export const installedAppsQuery = { queryKey: ["installedApps"], queryFn: veil.i
 
 const metricsKey = ["metrics"];
 
-// libveil's metrics JSON (see veil_get_metrics), polled once a second
-// while a session is up or coming up: the Android service emits no
-// CONNECTED event, and whether the server requires direct routing has
-// to show regardless. Returns select(metrics), or undefined while no
-// session is live.
+const readMetrics = async () => JSON.parse((await veil.metricsJson()) || "{}");
+
+// libveil's metrics JSON (see veil_get_metrics). Each read also reaches
+// the tunnel status, in case core's CONNECTED event was missed.
+const metricsQuery = {
+  queryKey: metricsKey,
+  queryFn: async () => {
+    const metrics = await readMetrics();
+    useStore.getState().dispatchTunnel({ kind: "metrics", metrics });
+    return metrics;
+  },
+  staleTime: 0,
+};
+
+const useLive = () => useStore((s) => isLive(s.tunnel));
+
+// Polls the metrics once a second while a session is up or coming up,
+// whichever screen is open. Mounted once, at the root; never re-renders it.
+export function useMetricsPoll() {
+  useQuery({ ...metricsQuery, enabled: useLive(), refetchInterval: 1000, notifyOnChangeProps: [] });
+}
+
+// select(metrics) from the latest poll, or undefined while no session
+// is live.
 export function useMetrics(select) {
-  const live = useStore((s) => s.status === "connecting" || s.status === "connected");
-  const { data } = useQuery({
-    queryKey: metricsKey,
-    queryFn: async () => JSON.parse((await veil.metricsJson()) || "{}"),
-    enabled: live,
-    refetchInterval: 1000,
-    staleTime: 0,
-    select,
-  });
+  const live = useLive();
+  const { data } = useQuery({ ...metricsQuery, enabled: live, select });
   return live ? data : undefined;
 }
 
@@ -112,7 +109,12 @@ export function useMetrics(select) {
 export const dropMetrics = () => queryClient.removeQueries({ queryKey: metricsKey });
 
 // ── Persistence facade ──────────────────────────────────────────
-export async function bootPersistedState() {
+let booting;
+// Loads the stored profiles and settings into the store, once; every
+// call returns the same promise, so a caller can wait for them.
+export const bootPersistedState = () => (booting ??= loadPersistedState());
+
+async function loadPersistedState() {
   const [profiles, activeId, settings] = await Promise.all([
     nativeStore.loadProfiles(),
     nativeStore.loadActiveId(),
@@ -126,6 +128,17 @@ export async function bootPersistedState() {
   });
   if (Platform.OS === "android" && !settings.excludedApps) await prefillExcludedApps();
 }
+
+// The tunnel outlives the app's JS: as the store loads, pick up one
+// still up. No answer (no tunnel to ask on iOS) leaves the status idle.
+async function restoreTunnel() {
+  try {
+    useStore.getState().dispatchTunnel({ kind: "restore", metrics: await readMetrics() });
+  } catch (e) {
+    console.info("Veil: no running tunnel to pick up:", e);
+  }
+}
+restoreTunnel();
 
 // First run on Android: the installed apps from the built-in Russian
 // list bypass the VPN. Runs once; after that the list is the user's.

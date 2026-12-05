@@ -8,11 +8,17 @@ implementations.
 
 ```
 clients/mobile/
-├── App.js                     ← single-screen UI (status / profile / settings)
+├── App.js                     ← providers, back handling, screen switch
 ├── src/
+│   ├── screens/               ← connect, settings, profiles, bypassed apps
+│   ├── ui/                    ← Material 3 theme, icons, list rows, switch
 │   ├── veil.js                ← native bridge
+│   ├── appStore.js            ← UI state, navigation, metrics polling
 │   ├── store.js               ← profile + settings persistence
-│   └── excludedApps.js        ← Android apps that bypass the VPN
+│   ├── tunnelStatus.js        ← what the status shows, from core and host reports
+│   ├── format.js              ← session time, rates and latency as shown
+│   ├── excludedApps.js        ← Android apps that bypass the VPN
+│   └── logExport.js           ← text of the exported session log
 ├── android/                   ← Gradle project: VpnService + JNI bridge
 ├── ios/                       ← Xcode project: app + PacketTunnel extension
 └── scripts/                   ← build libveil from core for each platform
@@ -41,6 +47,7 @@ libveil is always compiled from `core/` rather than checked in.
 ```bash
 cd clients/mobile
 npm ci
+npm test        # JS unit tests (node --test)
 ```
 
 **Android** (Linux or macOS host, Android SDK, JDK 17+, NDK):
@@ -86,10 +93,13 @@ import * as veil from "./src/veil";
 await veil.start(configText, {
   ruDirect: true,                      // Russian sites bypass the VPN
   excludedApps: ["ru.ozon.app.android"], // Android: these apps bypass it entirely
+  mimicry: "browse",                   // traffic shaping: "", "browse", "video", "msg"
+  decoy: false,                        // cover traffic while idle
 });
 const off = veil.onEvent((e) => { ... });
 const m = JSON.parse(await veil.metricsJson());
 await veil.stop();
+await veil.exportLog();  // share sheet with the session log
 ```
 
 On Android this dispatches into `VeilBridgeModule` →
@@ -105,38 +115,41 @@ the UI can be killed without dropping the connection.
 Phase 4.6 — the JS surface, profile + settings persistence, and the
 platform-side tunnel paths are wired end-to-end:
 
-* `core/pkg/cgo/mobile.go` exposes `veil_mobile_start_with_tun`
-  (Android, fd model) and `veil_ne_start` /
-  `veil_ne_ingest_packet` / emit-callback (iOS, callback model).
+* `core/pkg/cgo/mobile.go` exposes `veil_mobile_start_with_tun`,
+  which takes the platform's TUN file descriptor on both.
 * `core/pkg/cgo/jni_android.go` provides the JNI symbols the Kotlin
   `VeilVpnService.nativeStart` / `nativeStop` external functions
   bind to.
-* `clients/mobile/ios/PacketTunnelProvider/VeilSession.swift` runs
-  the packetFlow ↔ libveil pump using the new ingest + emit-callback
-  API.
+* `clients/mobile/ios/PacketTunnelProvider/` finds the tunnel's utun
+  socket and hands it to libveil through `VeilSession.swift`.
 * `clients/mobile/ios/VeilBridge/` is the host-app React Native
   module wrapping `NETunnelProviderManager` (install / start / stop
-  / sendProviderMessage for metrics + version) and surfacing
-  NEVPNStatusDidChange notifications onto the JS event channel.
+  / sendProviderMessage for metrics + version). While the tunnel is
+  up or coming up it drains core's events from the extension once a
+  second onto the JS event channel, and reports STOPPED with the
+  extension's reason when the tunnel goes down unasked.
 
-**Android** and **iOS** are both end-to-end functional through
-`core/internal/mobile/tun_pipe.go`:
+**Android** and **iOS** are both end-to-end functional through the
+same pipe, `core/internal/mobile/tun_pipe.go` (FDPipe). It builds a
+tun2socks gVisor netstack (`xjasonlyu/tun2socks/v2/core.CreateStack`,
+MTU 1380 like the tunnel) that reads and writes the TUN fd itself and
+opens each TCP / UDP flow on the live session, or direct when the
+core's router matches it (see [`android/README.md`](android/README.md)).
+While traffic flows it logs one `mobile: tun throughput` line every
+10 s: the TUN's packet and byte rates, CPU as a share of one core, GC
+runs and pause, heap and process memory, goroutines and, for the
+session's transport, smoothed RTT, congestion and receive windows,
+unsent and retransmitted bytes.
 
-  * Android (FDPipe) wires `xjasonlyu/tun2socks/v2/engine` against
-    the TUN fd `VpnService.Builder.establish()` returns. The engine
-    builds an internal gVisor netstack pinned to that fd and opens
-    each TCP / UDP flow on the live session, or direct when the core's
-    router matches it (see [`android/README.md`](android/README.md)).
+  * Android hands over the fd `VpnService.Builder.establish()`
+    returns; gVisor's fdbased endpoint drives it.
 
-  * iOS (CallbackPipe) builds its own gVisor netstack via
-    `xjasonlyu/tun2socks/v2/core.CreateStack` with a
-    `channel.Endpoint` as the LinkEndpoint, since
-    NEPacketTunnelFlow exposes read/write callbacks rather than a
-    fd. Ingest() injects packets into the netstack; an outbound
-    goroutine pulls produced packets and emits them through the
-    Swift-registered callback into `packetFlow.writePackets`.
+  * iOS hands over the utun socket behind its NEPacketTunnelProvider,
+    as WireGuard for iOS does; wireguard-go's utun device drives a
+    duplicate of it, adding and stripping utun's 4-byte address
+    family header. No packet passes through Swift.
 
-tun2socks's internal state (`tunnel.T()`, `engine._defaultStack`)
-is process-wide, so a package-level mutex prevents the two pipes
-from coexisting. Mobile clients only ever run one tunnel per
-process, so the constraint is not a usability limitation.
+tun2socks's internal state (`tunnel.T()`) is process-wide, so a
+package-level flag keeps two pipes from coexisting. Mobile clients
+only ever run one tunnel per process, so the constraint is not a
+usability limitation.

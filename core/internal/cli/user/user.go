@@ -344,9 +344,9 @@ func showConfigCmd() *cli.Command {
 			&cli.StringFlag{Name: "sni", Usage: "TLS SNI (wss/reality only)"},
 			&cli.StringFlag{Name: "path", Usage: "WSS upgrade path"},
 			&cli.StringFlag{Name: "fingerprint", Usage: "uTLS fingerprint (chrome/firefox/...)"},
-			&cli.StringFlag{Name: "static-key-path", Value: "veil-client.key", Usage: "Where the client should keep its keypair (ignored when --client-key-b64 is set)"},
+			&cli.StringFlag{Name: "static-key-path", Value: "veil-client.key", Usage: "Where the client should keep its keypair, in the YAML (ignored when --client-key-b64 is set; share links never carry it)"},
 			&cli.StringFlag{Name: "client-key-b64", Usage: "Embed the client's Noise XK private key inline in the share link. Use the value printed by `veil user add` for a one-shot handoff that does not need an external key file."},
-			&cli.StringFlag{Name: "socks5-listen", Value: "127.0.0.1:1080", Usage: "Local SOCKS5 bind address"},
+			&cli.StringFlag{Name: "socks5-listen", Value: "127.0.0.1:1080", Usage: "Local SOCKS5 bind address, in the YAML (share links never carry it)"},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			id := cmd.Args().First()
@@ -383,9 +383,13 @@ func showConfigCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			link, err := sharelink.Encode(&cfg)
-			if err != nil {
-				return err
+			// A link is a one-shot handoff: libveil and the apps take only
+			// one that carries the key inline.
+			var link string
+			if inline != "" {
+				if link, err = sharelink.Encode(&cfg); err != nil {
+					return err
+				}
 			}
 			// %q: a name may hold a newline, which would end the comment
 			// and break the YAML below.
@@ -404,7 +408,9 @@ func showConfigCmd() *cli.Command {
 			// The link goes to stderr so stdout stays a valid YAML file
 			// (`show-config ... > client.yaml`) while the link still shows
 			// in the terminal, ready to copy.
-			fmt.Fprintf(os.Stderr, "\nshare-link (paste into a client with `veil connect --link` or the desktop's Paste box):\n%s\n", link)
+			if link != "" {
+				fmt.Fprintf(os.Stderr, "\nshare-link (paste into a client with `veil connect --link` or the desktop's Paste box):\n%s\n", link)
+			}
 			return nil
 		},
 	}

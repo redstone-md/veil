@@ -158,3 +158,63 @@ func TestPipeQuotaStops(t *testing.T) {
 		t.Fatal("relay did not stop")
 	}
 }
+
+// TestPipeEndsWhenTheClientAbandonsTheStream: a client that stops
+// reading and sending mid-download (its app closed the connection)
+// ends the node's relay and its upstream connection, instead of
+// leaving them stalled on the client's full window until the session
+// ends.
+func TestPipeEndsWhenTheClientAbandonsTheStream(t *testing.T) {
+	cli, srv := pair(t)
+	src, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	upstreamGone := make(chan struct{})
+	go func() {
+		c, err := src.Accept()
+		if err != nil {
+			return
+		}
+		defer close(upstreamGone)
+		defer c.Close()
+		buf := make([]byte, 32*1024)
+		for {
+			if _, err := c.Write(buf); err != nil {
+				return
+			}
+		}
+	}()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		st, err := srv.AcceptStream(context.Background())
+		if err != nil {
+			return
+		}
+		c, err := net.Dial("tcp", src.Addr().String())
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		relay.Pipe(st, c, nil, nil)
+	}()
+
+	st, err := cli.OpenStream(context.Background(), frame.Address{Host: "src", Port: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(st, make([]byte, 64<<10)); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.CloseRead()
+	_ = st.Close()
+	for name, ch := range map[string]chan struct{}{"relay": done, "upstream connection": upstreamGone} {
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("the node's %s outlived the abandoned stream", name)
+		}
+	}
+}

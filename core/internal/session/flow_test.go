@@ -316,3 +316,172 @@ func BenchmarkSessionThroughput(b *testing.B) {
 	b.StopTimer()
 	_ = stCli.Close()
 }
+
+// TestRecvQueuedCountsUnreadBytes: what the peer sent and no reader
+// has taken yet shows in RecvQueued, across streams, until it is read.
+func TestRecvQueuedCountsUnreadBytes(t *testing.T) {
+	t.Parallel()
+	cli, srv, cleanup := newPairedSessions(t)
+	defer cleanup()
+	go func() { _ = srv.Run() }()
+	go func() { _ = cli.Run() }()
+
+	const each = 20 * 1024
+	var streams []*session.Stream
+	for range 2 {
+		st, err := cli.OpenStream(context.Background(), frame.Address{Host: "echo", Port: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		streams = append(streams, st)
+		peer, err := srv.AcceptStream(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := peer.Write(make([]byte, each)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, func() bool { return cli.RecvQueued() == 2*each })
+
+	if _, err := io.ReadFull(streams[0], make([]byte, each)); err != nil {
+		t.Fatal(err)
+	}
+	if got := cli.RecvQueued(); got != each {
+		t.Fatalf("RecvQueued after reading one stream = %d, want %d", got, each)
+	}
+}
+
+// waitFor polls cond until it holds or a few seconds pass.
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition never held")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestAbandonedStreamLeavesTheSession: a local reader that gives up
+// mid-transfer (the app closed its connection) takes the stream's
+// queued bytes and the stream itself out of the session, even though
+// the peer, stalled on a full window, never closes its side.
+func TestAbandonedStreamLeavesTheSession(t *testing.T) {
+	t.Parallel()
+	cli, srv, cleanup := newPairedSessions(t)
+	defer cleanup()
+	go func() { _ = srv.Run() }()
+	go func() { _ = cli.Run() }()
+
+	st, err := cli.OpenStream(context.Background(), frame.Address{Host: "bulk", Port: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := srv.AcceptStream(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = peer.Write(make([]byte, 2*session.DefaultStreamRecvBuffer)) }()
+	waitFor(t, func() bool { return cli.RecvQueued() == session.DefaultStreamRecvBuffer })
+
+	if err := st.CloseRead(); err != nil {
+		t.Fatal(err)
+	}
+	if got := cli.RecvQueued(); got != 0 {
+		t.Fatalf("RecvQueued after CloseRead = %d, want 0", got)
+	}
+	if n := cli.StreamCount(); n != 1 {
+		t.Fatalf("streams with the send side still open = %d, want 1", n)
+	}
+	_ = st.Close()
+	if n := cli.StreamCount(); n != 0 {
+		t.Fatalf("streams after both sides closed = %d, want 0", n)
+	}
+}
+
+// TestCloseReadKeepsTheUploadGoing: closing the read side drops what
+// arrives afterwards without treating it as an overrun, and the send
+// side keeps working.
+func TestCloseReadKeepsTheUploadGoing(t *testing.T) {
+	t.Parallel()
+	cli, srv, cleanup := newPairedSessions(t)
+	defer cleanup()
+	go func() { _ = srv.Run() }()
+	go func() { _ = cli.Run() }()
+
+	st, err := cli.OpenStream(context.Background(), frame.Address{Host: "upload", Port: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := srv.AcceptStream(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CloseRead(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.Write([]byte("ignored")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Write([]byte("upload")); err != nil {
+		t.Fatalf("write after CloseRead: %v", err)
+	}
+	got := make([]byte, len("upload"))
+	if _, err := io.ReadFull(peer, got); err != nil || string(got) != "upload" {
+		t.Fatalf("peer read %q, %v", got, err)
+	}
+	if got := cli.RecvQueued(); got != 0 {
+		t.Fatalf("RecvQueued = %d, want data after CloseRead dropped", got)
+	}
+}
+
+// TestAbandonedStreamStopsThePeer: once this side neither reads nor
+// sends on a stream, the peer's writer, stalled on the window this
+// side will never refill, fails instead of waiting for the session to
+// end, and the peer drops the stream — in whichever order the local
+// side closed its two directions.
+func TestAbandonedStreamStopsThePeer(t *testing.T) {
+	for _, readFirst := range []bool{true, false} {
+		t.Run(map[bool]string{true: "read side first", false: "send side first"}[readFirst], func(t *testing.T) {
+			t.Parallel()
+			cli, srv, cleanup := newPairedSessions(t)
+			defer cleanup()
+			go func() { _ = srv.Run() }()
+			go func() { _ = cli.Run() }()
+
+			st, err := cli.OpenStream(context.Background(), frame.Address{Host: "bulk", Port: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer, err := srv.AcceptStream(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrote := make(chan error, 1)
+			go func() {
+				_, err := peer.Write(make([]byte, 4*session.DefaultStreamRecvBuffer))
+				wrote <- err
+			}()
+			waitFor(t, func() bool { return cli.RecvQueued() == session.DefaultStreamRecvBuffer })
+
+			if readFirst {
+				_ = st.CloseRead()
+				_ = st.Close()
+			} else {
+				_ = st.Close()
+				_ = st.CloseRead()
+			}
+			select {
+			case err := <-wrote:
+				if !errors.Is(err, session.ErrStreamClosed) {
+					t.Fatalf("peer write = %v, want ErrStreamClosed", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the peer's writer still waits for credit")
+			}
+			waitFor(t, func() bool { return srv.StreamCount() == 0 })
+		})
+	}
+}

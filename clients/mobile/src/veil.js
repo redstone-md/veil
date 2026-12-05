@@ -12,7 +12,9 @@
 // React Native UI and any future Node-side tooling can share JS
 // helpers without forking on platform.
 
-import { NativeEventEmitter, NativeModules, Platform } from "react-native";
+import { NativeEventEmitter, NativeModules, Platform, Share } from "react-native";
+
+import { composeLogExport } from "./logExport";
 
 const { VeilBridge } = NativeModules;
 
@@ -24,25 +26,28 @@ if (!VeilBridge) {
 
 const emitter = VeilBridge ? new NativeEventEmitter(VeilBridge) : null;
 
-export const EVENT_TYPES = {
-  CONNECTED: 1,
-  DISCONNECTED: 2,
-  ERROR: 3,
-  TRAFFIC: 4,
-  TRANSPORT_SWITCH: 5,
-};
+export { EVENT_TYPES } from "./tunnelStatus";
+
+/** The text of a bridge rejection, for the user. */
+export const errorText = (e) => (e instanceof Error ? e.message : String(e));
 
 /**
- * Start a Veil session with the supplied JSON or YAML config text.
- * With ruDirect (on unless false), the core sends Russian sites (preset:ru, by domain and
- * network) around the tunnel. On Android, the apps named in excludedApps
- * (package names) bypass the VPN entirely; iOS ignores the list.
+ * Start a Veil session with the supplied veil:// link, JSON or YAML
+ * config text and the user's settings. With ruDirect (on unless false),
+ * the core sends Russian sites (preset:ru, by domain and network)
+ * around the tunnel. mimicry and decoy, as settings store them, reach
+ * core as traffic options (veil_set_traffic_options), over the
+ * profile's own. On Android, the apps
+ * named in excludedApps (package names) bypass the VPN entirely; iOS
+ * ignores the list.
  * Returns a Promise that resolves once the native side has accepted the
  * request; runtime state surfaces through onEvent().
  */
-export async function start(configText, { ruDirect = true, excludedApps = [] } = {}) {
+export async function start(configText, { ruDirect = true, excludedApps = [], mimicry = "", decoy = false } = {}) {
   if (!VeilBridge) throw new Error("Veil native bridge not available");
-  return VeilBridge.start(configText, { ruDirect, excludedApps });
+  return VeilBridge.start(configText, {
+    ruDirect, excludedApps, trafficOptions: JSON.stringify({ mimicry, decoy }),
+  });
 }
 
 /**
@@ -68,6 +73,26 @@ export async function metricsJson() {
 export async function libraryVersion() {
   if (!VeilBridge) return JSON.stringify({ version: "unavailable" });
   return VeilBridge.libraryVersion();
+}
+
+/**
+ * Opens the system share sheet with the tunnel's session log (current
+ * and rotated-out file) and the last reason the tunnel went down, as
+ * one text file. Resolves once the sheet closes (iOS) or opens
+ * (Android), or with "Not available yet" where the native side cannot
+ * read the log.
+ */
+export async function exportLog() {
+  if (!VeilBridge?.readLog) return "Not available yet";
+  const [{ previous, current }, disconnectError] = await Promise.all([
+    VeilBridge.readLog(),
+    VeilBridge.lastDisconnectError(),
+  ]);
+  const text = composeLogExport({ previous, current, disconnectError, exportedAt: new Date() });
+  // React Native's Share drops `url` on Android, so the bridge shares
+  // the file there itself.
+  if (Platform.OS === "android") return VeilBridge.shareLogExport(text);
+  await Share.share({ url: await VeilBridge.saveLogExport(text) });
 }
 
 /**

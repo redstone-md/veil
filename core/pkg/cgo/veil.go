@@ -15,8 +15,9 @@
 // ABI does not drift with cgo's auto-generated declarations).
 //
 // Memory rules:
-//   - Strings returned by veil_get_metrics / veil_version_string MUST
-//     be released by the caller via veil_free_string.
+//   - Strings returned by veil_get_metrics, veil_version_string,
+//     veil_log_snapshot and veil_last_error MUST be released by the
+//     caller via veil_free_string.
 //   - The opaque VeilHandle is an integer; it is safe to copy.
 //   - Event-callback pointers must remain valid for the lifetime of
 //     the started handle.
@@ -45,7 +46,8 @@ typedef enum {
     VEIL_EVENT_DISCONNECTED = 2,
     VEIL_EVENT_ERROR = 3,
     VEIL_EVENT_TRAFFIC = 4,
-    VEIL_EVENT_TRANSPORT_SWITCH = 5
+    VEIL_EVENT_TRANSPORT_SWITCH = 5,
+    VEIL_EVENT_STOPPED = 6
 } VeilEventType;
 
 typedef void (*VeilEventCallback)(int type, const char* json_payload, void* user_data);
@@ -62,10 +64,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
-	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"gopkg.in/yaml.v3"
@@ -83,9 +86,11 @@ type instance struct {
 	cfg    *config.ClientConfig
 	logger *slog.Logger
 
+	// The host's event callback. cbMu is held for reading across each
+	// call into it, so dropCallback waits out a call in progress.
 	cb   C.VeilEventCallback
 	user unsafe.Pointer
-	cbMu sync.Mutex
+	cbMu sync.RWMutex
 
 	mu      sync.Mutex
 	cli     *client.Client
@@ -96,16 +101,27 @@ type instance struct {
 	// direct flows (a TUN session's socket kept out of its own TUN).
 	directDial outbound.DialFunc
 
-	// Mobile-only: TUN pipes attached via veil_mobile_start_with_tun
-	// (Android, fdPipe) or veil_ne_start (iOS, cbPipe). Both are nil
-	// for desktop / CLI sessions.
+	// inProcess, when set before veil_start, runs the client without
+	// its SOCKS5 listener: a TUN session carries traffic in-process,
+	// and on iOS another app may hold the loopback port. Such a
+	// session also ends if its first handshake takes longer than
+	// handshakeTimeout. Its streams' windows grow out of
+	// inProcessRecvBudget.
+	inProcess bool
+
+	// What the events have said so far: whether a handshake was made,
+	// and the latest retry error.
+	handshaken atomic.Bool
+	retryErr   atomic.Pointer[string]
+
+	// Mobile-only: the TUN pipe attached via veil_mobile_start_with_tun
+	// (Android and iOS). nil for desktop / CLI sessions.
 	//
 	// wintun is attached on Windows desktop sessions via
 	// veil_desktop_start_with_wintun; nil on every other path. Has
 	// type interface{} so this struct stays buildable on non-Windows
 	// platforms (the concrete type lives in mobile/wintun_windows.go).
 	fdPipe *mobile.FDPipe
-	cbPipe *mobile.CallbackPipe
 	wintun interface{ Close() }
 }
 
@@ -171,20 +187,71 @@ func loadConfig(payload string) (*config.ClientConfig, error) {
 	return &c, c.Validate()
 }
 
-// veil_create — parse the supplied config (JSON or YAML) and return
-// an opaque handle. Returns 0 on failure.
+// veil_create — parse the supplied config (JSON, YAML or veil://
+// link) and return an opaque handle. Returns 0 on failure;
+// veil_last_error then says why.
 //
 //export veil_create
 func veil_create(cfgPtr *C.char) C.uint64_t {
-	cfg, err := loadConfig(C.GoString(cfgPtr))
+	h, _ := create(C.GoString(cfgPtr))
+	return C.uint64_t(h)
+}
+
+// create backs veil_create. It clears the last error, records a
+// rejection as the new one, and has the journal redact the inline
+// private key of an accepted config.
+func create(payload string) (uint64, error) {
+	clearLastError()
+	cfg, err := loadConfig(payload)
 	if err != nil {
-		return 0
+		err = fmt.Errorf("invalid config: %w", err)
+		fail(C.VEIL_ERR_INVALID_CONFIG, "create", err)
+		return 0, err
 	}
-	inst := &instance{
-		cfg:    cfg,
-		logger: slog.New(slog.NewTextHandler(os.Stderr, nil)),
+	journal.Redact(cfg.StaticKeyInlineB64)
+	logger.Info("libveil: config loaded", "version", buildinfo.Version, "servers", len(cfg.Servers))
+	return newHandle(&instance{cfg: cfg, logger: logger}), nil
+}
+
+// veil_set_log_path — also append the journal to the file at path,
+// keeping earlier runs; empty or NULL stops the file sink.
+//
+//export veil_set_log_path
+func veil_set_log_path(path *C.char) C.int {
+	if err := journal.SetPath(C.GoString(path)); err != nil {
+		return fail(C.VEIL_ERR_INTERNAL, "log path", err)
 	}
-	return C.uint64_t(newHandle(inst))
+	return C.VEIL_OK
+}
+
+// veil_log_message — add one line of the host's own to the journal,
+// such as a tunnel lifecycle step, at info level.
+//
+//export veil_log_message
+func veil_log_message(message *C.char) {
+	logHost(C.GoString(message))
+}
+
+// logHost backs veil_log_message; from=host tells its lines from core's.
+func logHost(message string) {
+	logger.Info(message, "from", "host")
+}
+
+// veil_log_snapshot — the in-memory journal, oldest line first.
+// Caller MUST free with veil_free_string.
+//
+//export veil_log_snapshot
+func veil_log_snapshot() *C.char {
+	return C.CString(journal.Snapshot())
+}
+
+// veil_last_error — why the last failing create, direct-rules, start or
+// log-path call failed; "" if none since the last veil_create. Caller
+// MUST free with veil_free_string.
+//
+//export veil_last_error
+func veil_last_error() *C.char {
+	return C.CString(lastError())
 }
 
 // veil_add_direct_rules — add the user's own direct-routing rules to a
@@ -196,15 +263,37 @@ func veil_create(cfgPtr *C.char) C.uint64_t {
 func veil_add_direct_rules(handle C.uint64_t, rulesJSON *C.char) C.int {
 	inst := lookup(uint64(handle))
 	if inst == nil {
-		return C.VEIL_ERR_BAD_HANDLE
+		return fail(C.VEIL_ERR_BAD_HANDLE, "direct rules", errBadHandle)
 	}
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	if inst.running.Load() {
-		return C.VEIL_ERR_ALREADY_RUNNING
+		return fail(C.VEIL_ERR_ALREADY_RUNNING, "direct rules", errRunning)
 	}
 	if err := addDirectRules(inst.cfg, C.GoString(rulesJSON)); err != nil {
-		return C.VEIL_ERR_INVALID_CONFIG
+		return fail(C.VEIL_ERR_INVALID_CONFIG, "direct rules", err)
+	}
+	return C.VEIL_OK
+}
+
+// veil_set_traffic_options — set the user's traffic shaping and cover
+// traffic on a handle that has not started yet, over the profile's
+// own. options_json is {"mimicry":"browse","decoy":true}; a key left
+// out is off.
+//
+//export veil_set_traffic_options
+func veil_set_traffic_options(handle C.uint64_t, optionsJSON *C.char) C.int {
+	inst := lookup(uint64(handle))
+	if inst == nil {
+		return fail(C.VEIL_ERR_BAD_HANDLE, "traffic options", errBadHandle)
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if inst.running.Load() {
+		return fail(C.VEIL_ERR_ALREADY_RUNNING, "traffic options", errRunning)
+	}
+	if err := setTrafficOptions(inst.cfg, C.GoString(optionsJSON)); err != nil {
+		return fail(C.VEIL_ERR_INVALID_CONFIG, "traffic options", err)
 	}
 	return C.VEIL_OK
 }
@@ -217,28 +306,98 @@ func veil_add_direct_rules(handle C.uint64_t, rulesJSON *C.char) C.int {
 func veil_start(handle C.uint64_t, cb C.VeilEventCallback, user unsafe.Pointer) C.int {
 	inst := lookup(uint64(handle))
 	if inst == nil {
-		return C.VEIL_ERR_BAD_HANDLE
+		return fail(C.VEIL_ERR_BAD_HANDLE, "start", errBadHandle)
 	}
 	inst.mu.Lock()
 	if inst.running.Load() {
 		inst.mu.Unlock()
-		return C.VEIL_ERR_ALREADY_RUNNING
+		return fail(C.VEIL_ERR_ALREADY_RUNNING, "start", errRunning)
 	}
+	inst.cbMu.Lock()
 	inst.cb = cb
 	inst.user = user
+	inst.cbMu.Unlock()
 	inst.cli = client.New(inst.cfg, inst.logger,
 		client.ListenerFunc(inst.onEvent))
 	inst.cli.SetDirectDialer(inst.directDial)
+	if inst.inProcess {
+		inst.cli.DisableSOCKS5()
+		inst.cli.LimitReceive(inProcessRecvBudget)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	inst.cancel = cancel
+	inst.handshaken.Store(false)
+	inst.retryErr.Store(nil)
 	inst.running.Store(true)
 	inst.mu.Unlock()
 
-	go func() {
-		defer inst.running.Store(false)
-		_ = inst.cli.Run(ctx)
-	}()
+	go inst.run(ctx)
 	return C.VEIL_OK
+}
+
+// run drives the started client until it ends. Unless ctx was
+// cancelled (veil_stop), the session ended on its own and will not
+// come back: the reason becomes the last error and the host gets
+// VEIL_EVENT_STOPPED, so it can take its tunnel down.
+func (inst *instance) run(ctx context.Context) {
+	runCtx := ctx
+	if inst.inProcess {
+		var stop context.CancelFunc
+		runCtx, stop = inst.handshakeDeadline(ctx)
+		defer stop()
+	}
+	err := inst.cli.Run(runCtx)
+	inst.running.Store(false)
+	if ctx.Err() != nil {
+		return
+	}
+	if cause := context.Cause(runCtx); cause != nil {
+		err = cause
+	}
+	if err == nil {
+		err = errors.New("session ended")
+	}
+	reason := setLastError(err)
+	inst.logger.Error("libveil: session ended", "err", err)
+	inst.onEvent(client.Event{Type: client.EventStopped, Message: reason})
+}
+
+// inProcessRecvBudget is how far a mobile session's stream windows may
+// grow in total past their initial 256 KiB each, and one stream gets
+// at most half of it: 2 MiB, about 300 Mbit/s for a single flow at a
+// 50 ms path. A speed test's dozens of flows need little growth on top
+// of their initial windows, and with 8 MiB the queues held the Go heap
+// at the iOS extension's memory limit.
+const inProcessRecvBudget = 4 << 20
+
+// handshakeTimeout is how long a mobile session may go without its
+// first handshake. Each attempt starts the link's transports
+// transport.AttemptDelay apart and the last gives up within 20 s of
+// its start, about 21 s for four, so this spans at least two full
+// attempts.
+// Mobile hosts take their tunnel down on the STOPPED that follows
+// rather than keep one that carries nothing.
+var handshakeTimeout = 45 * time.Second
+
+// handshakeDeadline is ctx, cancelled with a cause naming the latest
+// retry error if no handshake is made within handshakeTimeout. stop
+// releases it.
+func (inst *instance) handshakeDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	timer := time.AfterFunc(handshakeTimeout, func() {
+		if inst.handshaken.Load() {
+			return
+		}
+		why := "the server did not answer"
+		if p := inst.retryErr.Load(); p != nil {
+			why = *p
+		}
+		cancel(fmt.Errorf("no handshake with the server in %s: %s", handshakeTimeout, why))
+	})
+	return ctx, func() {
+		timer.Stop()
+		cancel(nil)
+	}
 }
 
 // veil_stop — request a graceful shutdown of a running client.
@@ -267,7 +426,8 @@ func veil_stop(handle C.uint64_t) C.int {
 
 // veil_destroy — free all resources associated with a handle. The
 // handle MUST NOT be used after this call. Stops the client first
-// if it is still running.
+// if it is still running. Once it returns, the event callback is not
+// called again, so its user_data may be freed.
 //
 //export veil_destroy
 func veil_destroy(handle C.uint64_t) {
@@ -278,19 +438,15 @@ func veil_destroy(handle C.uint64_t) {
 	if inst.running.Load() {
 		veil_stop(handle)
 	}
+	inst.dropCallback()
 	inst.mu.Lock()
 	fd := inst.fdPipe
-	cb := inst.cbPipe
 	wt := inst.wintun
 	inst.fdPipe = nil
-	inst.cbPipe = nil
 	inst.wintun = nil
 	inst.mu.Unlock()
 	if fd != nil {
 		fd.Close()
-	}
-	if cb != nil {
-		cb.Close()
 	}
 	if wt != nil {
 		wt.Close()
@@ -344,13 +500,18 @@ func veil_version_string() *C.char {
 	return C.CString(string(b))
 }
 
-// onEvent dispatches a Go-side event into the C callback if any.
+// onEvent notes what e says about the handshake and dispatches it
+// into the C callback if any.
 func (inst *instance) onEvent(e client.Event) {
-	inst.cbMu.Lock()
-	cb := inst.cb
-	user := inst.user
-	inst.cbMu.Unlock()
-	if cb == nil {
+	switch e.Type {
+	case client.EventConnected:
+		inst.handshaken.Store(true)
+	case client.EventError:
+		inst.retryErr.Store(&e.Message)
+	}
+	inst.cbMu.RLock()
+	defer inst.cbMu.RUnlock()
+	if inst.cb == nil {
 		return
 	}
 	payload, err := json.Marshal(e)
@@ -358,15 +519,22 @@ func (inst *instance) onEvent(e client.Event) {
 		return
 	}
 	cstr := C.CString(string(payload))
-	C.veil_invoke_event_cb(cb, C.int(e.Type), cstr, user)
+	C.veil_invoke_event_cb(inst.cb, C.int(e.Type), cstr, inst.user)
 	// We free the payload after the callback returns. Callers that
 	// need to retain the string MUST copy it before the callback
 	// returns; this matches the documented contract.
 	C.free(unsafe.Pointer(cstr))
 }
 
+// dropCallback ends event delivery: it waits out a callback in
+// progress, and none follows. The callback must not destroy its own
+// handle, which would wait on itself.
+func (inst *instance) dropCallback() {
+	inst.cbMu.Lock()
+	inst.cb = nil
+	inst.user = nil
+	inst.cbMu.Unlock()
+}
+
 // main is required for buildmode=c-shared but is never invoked.
 func main() {}
-
-// keep imports referenced even if some paths above shake out.
-var _ = errors.New
