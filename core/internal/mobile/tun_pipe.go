@@ -83,6 +83,9 @@ type FDPipe struct {
 // caller's. On Apple platforms fd is the packet tunnel's utun socket
 // and always stays the caller's: the pipe works on a duplicate.
 //
+// On iOS it also puts Go's memory under the extension's limit
+// (memlimit_ios.go).
+//
 // The pipe opens a session stream for every new TCP / UDP flow
 // tun2socks lifts off the TUN, except those the client's router sends
 // direct (outbound.Router.DialTUN): its direct rules and the rules its
@@ -107,6 +110,7 @@ func AttachFD(fd int, cli *client.Client, logger *slog.Logger) (*FDPipe, error) 
 	}
 
 	logger.Info("mobile: starting tun2socks on the tun fd", "tun_fd", fd)
+	limitProcessMemory()
 	dev, err := openTUN(fd)
 	if err != nil {
 		pipeActive.Store(false)
