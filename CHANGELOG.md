@@ -79,10 +79,19 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   connected the whole screen turns green. The gear opens Settings and
   the server row opens Profiles, where a server is chosen, deleted from
   its menu or added. On Android, "Connect automatically" opens the
-  system's VPN settings for Always-on VPN. Headers no longer slide
+  system's VPN settings for Always-on VPN, which reconnects with the
+  server and settings of the last connect. Headers no longer slide
   under the status bar, and the broken icon on Android is gone.
 
 ### Fixed
+
+- `veil user show-config` prints a share link only with
+  `--client-key-b64`: a link without the user's key is one libveil and
+  the apps refuse.
+- iOS: the app no longer asks for VPN permission at launch, only on the
+  first connect.
+- A mobile session whose server connects but never completes the
+  handshake now ends at the 45-second limit instead of hanging.
 
 - iOS: AES-GCM (TLS and the AES transport cipher) runs on the CPU's AES
   instructions. Go detects no CPU features on iOS, so it fell back to
