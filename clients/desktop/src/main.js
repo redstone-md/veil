@@ -13,6 +13,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { Store } from "@tauri-apps/plugin-store";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { readText } from "@tauri-apps/plugin-clipboard-manager";
 
 import { state, set, subscribeAll, throughput, liveStats } from "./store.js";
 import { migrateSettings } from "./traffic.js";
@@ -190,9 +191,15 @@ async function addServer(text, name = "") {
 }
 
 async function pasteServer() {
-  let text = "";
-  try { text = await navigator.clipboard.readText(); } catch (_) {}
-  const link = text.match(/veil:\/\/\S+/)?.[0];
+  let text;
+  try {
+    text = await readText();
+  } catch (e) {
+    toast("Couldn't read the clipboard. Use Enter a link or config.");
+    pushLog("clipboard read failed: " + e);
+    return;
+  }
+  const link = (text || "").match(/veil:\/\/\S+/)?.[0];
   if (!link) { toast("No veil:// link in the clipboard."); return; }
   await addServer(link);
 }
