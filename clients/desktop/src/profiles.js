@@ -32,8 +32,11 @@ export function serverSummary(config) {
 
 /** Every server's host, once each: TUN mode routes them around the tunnel. */
 export function serverHosts(config) {
-  return [...new Set(servers(config).map((s) => s.addr.split(":")[0]).filter(Boolean))];
+  return [...new Set(servers(config).map((s) => hostOf(s.addr)).filter(Boolean))];
 }
+
+// "host:port" or "[v6]:port" without the port and brackets.
+const hostOf = (addr) => addr.replace(/:\d+$/, "").replace(/^\[(.*)\]$/, "$1");
 
 function decodeShareLink(link) {
   const b64 = link.slice("veil://".length).replace(/-/g, "+").replace(/_/g, "/");
