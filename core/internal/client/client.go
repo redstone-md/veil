@@ -362,7 +362,11 @@ func (c *Client) reconnectLoop(
 		c.logger.Info("transport connected",
 			"transport", label, "remote", conn.RemoteAddr().String(), "attempt", attempt)
 
+		// The handshake's reads have no deadline of their own: closing
+		// conn once ctx ends is what stops a server that never answers.
+		stopClosing := context.AfterFunc(ctx, func() { _ = conn.Close() })
 		established, err := session.HandshakeAsInitiator(conn, *staticKP, serverPub)
+		stopClosing()
 		if err != nil {
 			c.logger.Warn("reconnect: handshake failed",
 				"err", err, "backoff", backoff)
