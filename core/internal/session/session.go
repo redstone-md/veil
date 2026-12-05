@@ -230,6 +230,13 @@ func (s *Session) Run() error {
 // PINGs, or 0 before the first sample.
 func (s *Session) RTT() time.Duration { return time.Duration(s.srtt.Load()) }
 
+// StreamCount is how many streams the session has open.
+func (s *Session) StreamCount() int {
+	s.streamsMu.Lock()
+	defer s.streamsMu.Unlock()
+	return len(s.streams)
+}
+
 // RecvQueued is how many received stream bytes wait, across all
 // streams, for their readers: the session's receive memory.
 func (s *Session) RecvQueued() int64 { return s.rxHeld.Load() }
