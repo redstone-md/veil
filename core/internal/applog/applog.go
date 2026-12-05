@@ -279,14 +279,16 @@ func (j *Journal) openFile(path string) error {
 // its message, and the traceback reduced to code — function names and
 // file:line, without argument words.
 func crashText(report string) string {
-	if len(report) > maxCrashBytes {
-		report = report[:maxCrashBytes] + "\n[crash report cut]"
-	}
 	msg, trace := report, ""
 	if i := strings.Index(report, "\ngoroutine "); i >= 0 {
 		msg, trace = report[:i], report[i:]
 	}
+	// Redact whole lines first, then cut at a line end: a cut line
+	// would no longer match what redacts it.
 	text := crashSecret.ReplaceAllString(msg, redacted) + crashArgs.ReplaceAllString(trace, "$1(...)")
+	if len(text) > maxCrashBytes {
+		text = text[:strings.LastIndexByte(text[:maxCrashBytes], '\n')+1] + "[crash report cut]"
+	}
 	if !strings.HasSuffix(text, "\n") {
 		text += "\n"
 	}

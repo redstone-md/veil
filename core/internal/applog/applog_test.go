@@ -322,3 +322,15 @@ func TestCrashTraceKeepsOnlyCode(t *testing.T) {
 		}
 	}
 }
+
+// TestCutCrashKeepsNoArguments: cutting a long report never leaves a
+// frame whose argument words escaped redaction.
+func TestCutCrashKeepsNoArguments(t *testing.T) {
+	frame := "net/netip.Addr.String({{0xffff, 0xcb007107}, 0xc000012345})\n\t/go/src/net/netip/netip.go:812 +0x1d\n"
+	for pad := range 40 {
+		report := "panic: boom" + strings.Repeat(" ", pad) + "\n\ngoroutine 1 [running]:\n" + strings.Repeat(frame, maxCrashBytes/len(frame)+2)
+		if got := crashText(report); strings.Contains(got, "0xcb007107") || len(got) > maxCrashBytes+32 {
+			t.Fatalf("pad %d: cut report leaks arguments or overruns (%d bytes)", pad, len(got))
+		}
+	}
+}
