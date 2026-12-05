@@ -135,16 +135,33 @@ func (f *FanInListener) Close() error {
 	return first
 }
 
-// FallbackDialer races every configured backend in parallel and
-// returns the first connection that finishes handshake; the rest
-// are cancelled and torn down. Once a winner is picked it is held
-// for the lifetime of the session — no mid-flight transport
-// switching, since that would interrupt long-lived flows
-// (game sessions, video calls) for marginal latency wins.
+// AttemptDelay is how long FallbackDialer.Dial gives a started backend
+// before it starts the next one: the "Connection Attempt Delay" of
+// Happy Eyeballs (RFC 8305 section 5), which recommends 250 ms.
 //
-// The name is preserved for source compatibility with earlier
-// callers; semantically this is a race, not a sequential fallback.
-// If every backend errors, the last error is wrapped and returned.
+// A later backend still has to finish its own handshake, so the first
+// one wins as long as its handshake is shorter than AttemptDelay plus
+// the later one's. Reality (TCP, then TLS 1.3: 2 RTT) against QUIC
+// (1 RTT) therefore keeps winning up to an RTT of about AttemptDelay,
+// which covers mobile and cross-border paths (50-150 ms) with room for
+// jitter. A longer delay would only slow the switch away from a
+// blocked transport that hangs instead of failing.
+const AttemptDelay = 250 * time.Millisecond
+
+// FallbackDialer tries its backends Happy Eyeballs style, in the order
+// they were added, which is the order of the config's servers list
+// (and of a share link). The first backend starts at once; each next
+// one starts AttemptDelay after the previous, or at once when an
+// attempt fails. The first to finish its handshake wins
+// and the rest are cancelled and torn down. So the first-listed
+// transport carries the session whenever it is healthy, and a blocked
+// one costs only AttemptDelay.
+//
+// Once a winner is picked it is held for the lifetime of the session:
+// no mid-flight transport switching, since that would interrupt
+// long-lived flows (game sessions, video calls) for marginal latency
+// wins. If every backend errors, the last error is wrapped and
+// returned.
 type FallbackDialer struct {
 	logger  *slog.Logger
 	options []dialerOption
@@ -164,15 +181,13 @@ func NewFallback(logger *slog.Logger) *FallbackDialer {
 	return &FallbackDialer{logger: logger}
 }
 
-// Add registers a backend. The order in which backends are added is
-// no longer significant — Dial races them all in parallel — but
-// Add is kept as the construction API so the rest of the codebase
-// (and any third-party wrappers) keep compiling unchanged.
+// Add registers a backend. Backends are tried in the order they are
+// added, so add the preferred transport first.
 func (f *FallbackDialer) Add(label, addr string, d Dialer) {
 	f.options = append(f.options, dialerOption{label: label, addr: addr, dialer: d})
 }
 
-// dialResult carries the outcome of one racing dial attempt.
+// dialResult carries the outcome of one dial attempt.
 type dialResult struct {
 	conn  Conn
 	label string
@@ -180,68 +195,74 @@ type dialResult struct {
 	err   error
 }
 
-// Dial races every configured backend and returns the first that
-// finishes handshake. Losing backends are cancelled via the shared
-// context; any connection they produce after the race is closed by
-// the drain goroutine.
+// Dial runs the staggered race described on FallbackDialer and
+// returns the winning connection and its backend label. Losing
+// attempts are cancelled via the shared context; any connection they
+// produce after the race is closed by the drain goroutine.
 func (f *FallbackDialer) Dial(ctx context.Context) (Conn, string, error) {
 	if len(f.options) == 0 {
 		return nil, "", errors.New("transport: no backends configured")
 	}
 
 	raceCtx, cancel := context.WithCancel(ctx)
+	defer cancel() // stops the attempts still running once Dial returns
 	results := make(chan dialResult, len(f.options))
 
-	for _, opt := range f.options {
-		opt := opt // capture
+	stagger := time.NewTimer(AttemptDelay)
+	defer stagger.Stop()
+	started, pending := 0, 0
+	// startNext launches the next backend and restarts the delay
+	// that the one after it waits for.
+	startNext := func() {
+		opt := f.options[started]
+		started++
+		pending++
+		stagger.Reset(AttemptDelay)
 		f.logger.Info("transport dial", "transport", opt.label, "addr", opt.addr)
 		go func() {
 			conn, err := opt.dialer.Dial(raceCtx, opt.addr)
 			results <- dialResult{conn: conn, label: opt.label, addr: opt.addr, err: err}
 		}()
 	}
+	startNext()
 
-	var (
-		winner   *dialResult
-		lastErr  error
-		finished int
-		total    = len(f.options)
-	)
-	for finished < total {
+	var lastErr error
+	for {
+		// A nil channel never fires: with nothing left to start, only
+		// results and ctx matter.
+		var next <-chan time.Time
+		if started < len(f.options) {
+			next = stagger.C
+		}
 		select {
+		case <-next:
+			startNext()
 		case r := <-results:
-			finished++
-			if r.err != nil {
-				f.logger.Warn("transport dial failed",
-					"transport", r.label, "addr", r.addr, "err", r.err)
-				lastErr = r.err
-				continue
+			pending--
+			if r.err == nil {
+				f.logger.Info("transport race won", "transport", r.label, "addr", r.addr)
+				go drainAndClose(results, pending)
+				return r.conn, r.label, nil
 			}
-			if winner == nil {
-				w := r
-				winner = &w
-				cancel() // signal the laggards to abort
-				f.logger.Info("transport race won",
-					"transport", winner.label, "addr", winner.addr)
-				// keep draining the rest in the background so any
-				// late-arriving connections get closed cleanly
-				go drainAndClose(results, total-finished)
-				return winner.conn, winner.label, nil
+			f.logger.Warn("transport dial failed",
+				"transport", r.label, "addr", r.addr, "err", r.err)
+			lastErr = r.err
+			if started < len(f.options) {
+				startNext()
+			} else if pending == 0 {
+				return nil, "", fmt.Errorf("all transports failed: %w", lastErr)
 			}
 		case <-ctx.Done():
-			cancel()
-			go drainAndClose(results, total-finished)
+			go drainAndClose(results, pending)
 			return nil, "", ctx.Err()
 		}
 	}
-	cancel() // unused; satisfies the linter
-	return nil, "", fmt.Errorf("all transports failed: %w", lastErr)
 }
 
 // drainAndClose receives the remaining race results and closes any
 // connection that arrives after the race is already settled.
 func drainAndClose(ch <-chan dialResult, expected int) {
-	for i := 0; i < expected; i++ {
+	for range expected {
 		r := <-ch
 		if r.conn != nil {
 			_ = r.conn.Close()

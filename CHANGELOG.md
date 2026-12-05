@@ -57,6 +57,12 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   Swift callback; `veil_mobile_start_with_tun` serves iOS as well as
   Android. On both, the netstack's MTU is the tunnel's 1380 instead of
   1500.
+- The client no longer starts every transport at once and keeps the
+  quickest handshake, which made QUIC (one round trip) beat the faster
+  Reality almost every time. It now tries them in link order, Happy
+  Eyeballs style: the next transport starts 250 ms after the previous
+  one, or at once when an attempt fails, and the first to connect
+  carries the session.
 
 ### Removed
 
