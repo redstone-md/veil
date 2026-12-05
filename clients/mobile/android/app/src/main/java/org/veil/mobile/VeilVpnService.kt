@@ -41,6 +41,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.annotation.Keep
 import java.io.File
+import org.json.JSONArray
 import org.json.JSONObject
 
 class VeilVpnService : VpnService() {
@@ -138,20 +139,38 @@ class VeilVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> startSession(
-                intent.getStringExtra(EXTRA_CONFIG),
-                intent.getBooleanExtra(EXTRA_RU_DIRECT, true),
-                intent.getStringExtra(EXTRA_TRAFFIC_OPTIONS) ?: TRAFFIC_OFF,
-                intent.getStringArrayListExtra(EXTRA_EXCLUDED_APPS).orEmpty(),
-            )
+            ACTION_START -> {
+                val request = StartRequest(
+                    intent.getStringExtra(EXTRA_CONFIG).orEmpty(),
+                    intent.getBooleanExtra(EXTRA_RU_DIRECT, true),
+                    intent.getStringExtra(EXTRA_TRAFFIC_OPTIONS) ?: TRAFFIC_OFF,
+                    intent.getStringArrayListExtra(EXTRA_EXCLUDED_APPS).orEmpty(),
+                )
+                request.save(this)
+                startSession(request)
+            }
             // stopSelf(startId): a START queued behind this STOP keeps the service.
             ACTION_STOP  -> stopSession(startId = startId)
+            // Always-on VPN starts the service with SERVICE_INTERFACE and
+            // no extras, and a sticky restart passes no intent: both
+            // reconnect with what the app last asked for.
+            VpnService.SERVICE_INTERFACE, null -> {
+                val request = StartRequest.load(this)
+                if (request == null) {
+                    // Foreground first, for the reason startSession gives.
+                    runCatching { startForeground(NOTIF_ID, buildNotification()) }
+                    stopSession("No server to connect to: open Veil and connect once")
+                } else {
+                    startSession(request)
+                }
+            }
             else -> Log.w(TAG, "ignoring unknown action: ${intent?.action}")
         }
         return START_STICKY
     }
 
-    private fun startSession(configText: String?, ruDirect: Boolean, trafficOptions: String, excludedApps: List<String>) {
+    private fun startSession(request: StartRequest) {
+        val (configText, ruDirect, trafficOptions, excludedApps) = request
         // Foreground first: the bridge started this service with
         // startForegroundService, and Android kills an app whose such
         // service stops without having called startForeground, which
@@ -163,7 +182,7 @@ class VeilVpnService : VpnService() {
             stopSession("Android refused the VPN service: ${e.message}")
             return
         }
-        if (configText.isNullOrBlank()) {
+        if (configText.isBlank()) {
             stopSession("No server config to start with")
             return
         }
@@ -358,4 +377,51 @@ class VeilVpnService : VpnService() {
     private external fun nativeStop(handle: Long)
 
     private external fun nativeMetrics(handle: Long): String?
+}
+
+/**
+ * What the app last asked the service to start with: the profile's
+ * config and the routing and traffic settings. Kept in the app's
+ * private files (backups are off), so Always-on VPN and a sticky
+ * restart can reconnect while the app is not running.
+ */
+internal data class StartRequest(
+    val config: String,
+    val ruDirect: Boolean,
+    val trafficOptions: String,
+    val excludedApps: List<String>,
+) {
+    fun save(context: Context) {
+        try {
+            file(context).writeText(
+                JSONObject()
+                    .put("config", config)
+                    .put("ruDirect", ruDirect)
+                    .put("trafficOptions", trafficOptions)
+                    .put("excludedApps", JSONArray(excludedApps))
+                    .toString()
+            )
+        } catch (e: Exception) {
+            VeilVpnService.journal("saving the start request failed: ${e.message}")
+        }
+    }
+
+    companion object {
+        private fun file(context: Context) = File(context.filesDir, "veil.last-start.json")
+
+        /** The last saved request, or null if there is none or it does not parse. */
+        fun load(context: Context): StartRequest? = try {
+            val json = JSONObject(file(context).takeIf { it.exists() }?.readText() ?: return null)
+            val apps = json.optJSONArray("excludedApps") ?: JSONArray()
+            StartRequest(
+                json.getString("config"),
+                json.optBoolean("ruDirect", true),
+                json.optString("trafficOptions", VeilVpnService.TRAFFIC_OFF),
+                List(apps.length()) { apps.getString(it) },
+            )
+        } catch (e: Exception) {
+            VeilVpnService.journal("reading the saved start request failed: ${e.message}")
+            null
+        }
+    }
 }
