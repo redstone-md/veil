@@ -2,7 +2,7 @@
 // uses, and the ways to add another.
 
 import { useState } from "react";
-import { ScrollView, StyleSheet } from "react-native";
+import { ScrollView, StyleSheet, View } from "react-native";
 import { IconButton, Menu, RadioButton, Text, useTheme } from "react-native-paper";
 
 import { dropProfile, selectProfileId, useStore } from "../appStore";
@@ -33,6 +33,8 @@ export function ProfilesScreen() {
   );
 }
 
+// The row selects the server. Screen readers reach Delete as an action
+// on the row, since an accessible row hides the buttons inside it.
 function ProfileRow({ profile, selected }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const select = () => selectProfileId(profile.id);
@@ -47,7 +49,13 @@ function ProfileRow({ profile, selected }) {
       onPress={select}
       accessibilityRole="radio"
       accessibilityState={{ checked: selected }}
-      leading={<RadioButton.Android value={profile.id} status={selected ? "checked" : "unchecked"} onPress={select} />}
+      accessibilityActions={[{ name: "delete", label: "Delete" }]}
+      onAccessibilityAction={({ nativeEvent }) => nativeEvent.actionName === "delete" && remove()}
+      leading={
+        <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+          <RadioButton.Android value={profile.id} status={selected ? "checked" : "unchecked"} />
+        </View>
+      }
       trailing={
         <Menu
           visible={menuOpen}
