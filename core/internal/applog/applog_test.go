@@ -201,9 +201,15 @@ func TestJournalRedactsSecretsLinksAndDestinations(t *testing.T) {
 // before it panics.
 const crashLogEnv = "VEIL_APPLOG_CRASH_LOG"
 
-// TestPanicLandsInTheFile: a process that dies of a Go panic leaves the
-// panic and its traceback in the session log, after the last line.
-func TestPanicLandsInTheFile(t *testing.T) {
+// crashMessage is what the re-run panics with: a destination and a
+// share link, which the log must never hold.
+const crashMessage = "dial example.com:443 via 203.0.113.7:443 failed for veil://eyJzZXJ2ZXJzIjpbXX0"
+
+// TestCrashLandsInTheNextRunsLog: a process that dies of a Go panic
+// leaves the panic and its traceback for the next run, which adds them
+// to the log after the last line, with destinations and share links
+// redacted as in any other line.
+func TestCrashLandsInTheNextRunsLog(t *testing.T) {
 	if path := os.Getenv(crashLogEnv); path != "" {
 		j := New(1 << 10)
 		if err := j.SetPath(path); err != nil {
@@ -211,14 +217,25 @@ func TestPanicLandsInTheFile(t *testing.T) {
 			os.Exit(2)
 		}
 		j.Logger(slog.LevelInfo).Info("last line before the crash")
-		panic("session reader: index out of range")
+		panic(crashMessage)
 	}
 
 	path := filepath.Join(t.TempDir(), "veil.log")
-	cmd := exec.Command(os.Args[0], "-test.run=^TestPanicLandsInTheFile$")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCrashLandsInTheNextRunsLog$")
 	cmd.Env = append(os.Environ(), crashLogEnv+"="+path)
 	if err := cmd.Run(); err == nil {
 		t.Fatal("the crashing process exited cleanly")
+	}
+	if data, _ := os.ReadFile(path); strings.Contains(string(data), "panic:") {
+		t.Fatalf("the raw crash went straight into the exported log:\n%s", data)
+	}
+
+	j := New(1 << 10)
+	if err := j.SetPath(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.SetPath(""); err != nil {
+		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -226,8 +243,21 @@ func TestPanicLandsInTheFile(t *testing.T) {
 	}
 	got := string(data)
 	last := strings.Index(got, "last line before the crash")
-	crash := strings.Index(got, "panic: session reader: index out of range")
+	crash := strings.Index(got, "panic: dial")
 	if last < 0 || crash < last || !strings.Contains(got[crash:], "goroutine ") {
 		t.Fatalf("the log misses the crash after the last line:\n%s", got)
+	}
+	for _, leak := range []string{"example.com", "203.0.113.7", "eyJzZXJ2ZXJzIjpbXX0"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("the log leaks %q:\n%s", leak, got)
+		}
+	}
+	if !strings.Contains(got, "applog_test.go") {
+		t.Errorf("the traceback lost its code locations:\n%s", got)
+	}
+	if _, err := os.Stat(path + crashSuffix); !os.IsNotExist(err) {
+		if info, _ := os.Stat(path + crashSuffix); info != nil && info.Size() > 0 {
+			t.Errorf("the crash file still holds the raw crash")
+		}
 	}
 }

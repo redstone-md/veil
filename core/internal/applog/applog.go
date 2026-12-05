@@ -43,6 +43,9 @@ type Journal struct {
 	file       *os.File
 	fileSize   int64
 	fileFailed bool
+	// crash is "<path>.crash", the process's crash output while the
+	// file sink is open.
+	crash *os.File
 
 	secrets []string
 }
@@ -57,6 +60,19 @@ var shareLink = regexp.MustCompile(`veil://[^\s"]+`)
 // destinationKeys are the attribute keys under which core logs the
 // destinations of user traffic.
 var destinationKeys = map[string]bool{"target": true, "dst": true}
+
+// crashSuffix names the file next to the log that takes a fatal
+// error's report, raw, until the next run redacts it into the log.
+const crashSuffix = ".crash"
+
+// crashAddress matches what may name a destination in a crash
+// message: IPv4 and IPv6 addresses and lowercase hostnames, each with
+// an optional port. Go type names (net.TCPConn) are capitalised and
+// survive; so does the traceback, which only names code.
+var crashAddress = regexp.MustCompile(
+	`\[?(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}\]?(?::\d+)?` +
+		`|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b` +
+		`|\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?\b`)
 
 // New returns a Journal whose ring keeps at most limit bytes of the
 // newest lines.
@@ -136,7 +152,14 @@ func (j *Journal) Write(p []byte) (int, error) {
 	n := len(p)
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	text := shareLink.ReplaceAllString(string(p), "veil://"+redacted)
+	j.record(string(p))
+	return n, nil
+}
+
+// record adds text, with share links and secrets redacted, to the
+// ring and the file. The caller holds j.mu.
+func (j *Journal) record(text string) {
+	text = shareLink.ReplaceAllString(text, "veil://"+redacted)
 	for _, s := range j.secrets {
 		text = strings.ReplaceAll(text, s, redacted)
 	}
@@ -144,7 +167,6 @@ func (j *Journal) Write(p []byte) (int, error) {
 	if j.file != nil {
 		j.writeFile(text)
 	}
-	return n, nil
 }
 
 // keep adds text's lines to the ring, dropping the oldest past limit.
@@ -179,9 +201,12 @@ func (j *Journal) writeFile(text string) {
 }
 
 // SetPath appends every following line to the file at path as well,
-// creating it if missing and keeping what earlier runs wrote there,
-// and makes it the process's crash output. An empty path closes the
-// file and stops both.
+// creating it if missing and keeping what earlier runs wrote there.
+// A fatal error of the process (a Go panic or runtime throw, not a
+// kill by the OS) writes its report to "<path>.crash"; the next
+// SetPath adds that report to the file, redacted, after the last line
+// the crashed run logged. An empty path closes the file and stops
+// both.
 func (j *Journal) SetPath(path string) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -213,21 +238,55 @@ func (j *Journal) openFile(path string) error {
 		_ = f.Close()
 		return fmt.Errorf("session log: stat: %w", err)
 	}
-	// A fatal error of the process (a Go panic or runtime throw, not a
-	// kill by the OS) writes its traceback here too, after the last
-	// line logged, where an exported log shows it. The runtime keeps its
-	// own duplicate of the descriptor.
-	if err := debug.SetCrashOutput(f, debug.CrashOptions{}); err != nil {
+	j.path, j.file, j.fileSize, j.fileFailed = path, f, info.Size(), false
+	j.takeCrash()
+	// The runtime writes a crash report raw, past any redaction, so it
+	// goes to a file of its own that no export reads. The runtime keeps
+	// its own duplicate of the descriptor.
+	crash, err := os.OpenFile(path+crashSuffix, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err == nil {
+		if err = debug.SetCrashOutput(crash, debug.CrashOptions{}); err != nil {
+			_ = crash.Close()
+		}
+	}
+	if err != nil {
 		_ = f.Close()
+		j.file = nil
 		return fmt.Errorf("session log: crash output: %w", err)
 	}
-	j.path, j.file, j.fileSize, j.fileFailed = path, f, info.Size(), false
+	j.crash = crash
 	return nil
+}
+
+// takeCrash records the crash report a previous run left next to the
+// file, if any, with destinations in its message redacted, and
+// empties the report so no later run records it again.
+func (j *Journal) takeCrash() {
+	raw, err := os.ReadFile(j.path + crashSuffix)
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	report := string(raw)
+	msg, trace := report, ""
+	if i := strings.Index(report, "\ngoroutine "); i >= 0 {
+		msg, trace = report[:i], report[i:]
+	}
+	msg = crashAddress.ReplaceAllString(msg, redacted)
+	j.record(fmt.Sprintf("time=%s level=ERROR msg=%q\n", time.Now().Format(time.RFC3339Nano),
+		"applog: the previous run crashed; its report follows"))
+	j.record(msg + trace)
+	if !strings.HasSuffix(trace, "\n") {
+		j.record("\n")
+	}
 }
 
 // closeFile closes the file sink and stops it, crash output included.
 func (j *Journal) closeFile() error {
 	_ = debug.SetCrashOutput(nil, debug.CrashOptions{})
+	if j.crash != nil {
+		_ = j.crash.Close()
+		j.crash = nil
+	}
 	err := j.file.Close()
 	j.file = nil
 	if err != nil {
