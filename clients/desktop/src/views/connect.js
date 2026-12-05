@@ -11,6 +11,14 @@ import { liveStats, state, throughput } from "../store.js";
 
 const elapsed = () => (state.startedAt ? Math.floor((Date.now() - state.startedAt) / 1000) : 0);
 
+// The session's live numbers by element id, for the render and each tick.
+const liveValues = () => ({
+  timer: formatElapsed(elapsed()),
+  "rate-down": formatRate(throughput.lastRateRx),
+  "rate-up": formatRate(throughput.lastRateTx),
+  latency: formatLatency(liveStats.session?.rtt_ms),
+});
+
 /** Fills host with the column; app carries the actions (see main.js). */
 export function renderConnect(host, app, { narrow }) {
   const profile = app.activeProfile();
@@ -22,8 +30,9 @@ export function renderConnect(host, app, { narrow }) {
     hasServer: Boolean(profile),
   });
 
+  const live = view.live ? liveValues() : null;
   const detail = [];
-  if (state.status === "connected") detail.push(el("div", { class: "timer", id: "timer" }, formatElapsed(elapsed())));
+  if (live) detail.push(el("div", { class: "timer", id: "timer" }, live.timer));
   if (view.detail) detail.push(el("p", { class: state.status === "error" ? "core" : "stage", id: "stage" }, view.detail));
   if (view.progress) detail.push(el("div", { class: "progress", role: "progressbar", "aria-label": "Connecting" }, el("span")));
   if (view.exportLog) detail.push(textButton("description", "Export log", app.exportLog));
@@ -44,31 +53,29 @@ export function renderConnect(host, app, { narrow }) {
   }, action.icon ? icon(action.icon) : null, action.label);
 
   append(host,
-    narrow ? el("header", { class: "app-bar" }, el("h1", null, "Veil"), iconButton("settings", "Settings", () => app.openTab("settings"))) : null,
+    narrow ? el("header", { class: "app-bar" }, el("h1", null, "Veil"), el("div", null,
+      iconButton("description", "Log", () => app.openTab("log")),
+      iconButton("settings", "Settings", () => app.openTab("settings")))) : null,
     el("div", { class: "state", "aria-live": "polite" }, el("h1", null, view.title), detail),
     el("div", { class: "spacer" }),
-    state.status === "connected" ? trio() : null,
+    live ? sessionStats(live) : null,
     el("div", { class: "server" }, server),
     el("div", { class: "action" }, button),
   );
 }
 
-function trio() {
-  const cell = (id, value, label) => el("div", null, el("b", { id }, value), el("span", null, label));
-  return el("div", { class: "trio" },
-    cell("rate-down", formatRate(throughput.lastRateRx), "Download"),
-    cell("rate-up", formatRate(throughput.lastRateTx), "Upload"),
-    cell("latency", formatLatency(liveStats.session?.rtt_ms), "Latency"));
+function sessionStats(live) {
+  const cell = (id, label) => el("div", null, el("b", { id }, live[id]), el("span", null, label));
+  return el("div", { class: "session-stats" }, cell("rate-down", "Download"), cell("rate-up", "Upload"), cell("latency", "Latency"));
 }
 
 /** Updates the timer and the session's numbers in place, without a render. */
 export function patchLive() {
   if (state.status !== "connected") return;
-  const set = (id, text) => { const n = document.getElementById(id); if (n) n.textContent = text; };
-  set("timer", formatElapsed(elapsed()));
-  set("rate-down", formatRate(throughput.lastRateRx));
-  set("rate-up", formatRate(throughput.lastRateTx));
-  set("latency", formatLatency(liveStats.session?.rtt_ms));
+  for (const [id, text] of Object.entries(liveValues())) {
+    const node = document.getElementById(id);
+    if (node) node.textContent = text;
+  }
 }
 
 /** While connecting, shows the TUN bring-up step without a render. */

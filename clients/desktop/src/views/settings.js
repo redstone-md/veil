@@ -29,7 +29,7 @@ export function renderSettings(host, app) {
       support: state.directRequired ? "This server requires it" : "Takes effect on next connect",
       trail: switchControl(s.ruDirect || state.directRequired, (v) => app.patchSettings({ ruDirect: v }),
         "Russian sites bypass the VPN", state.directRequired) }),
-    listItem({ lead: "lan", headline: "What goes through the VPN", support: "Changes on next connect" }),
+    listItem({ lead: "lan", headline: "What goes through the VPN", support: "Change it while disconnected" }),
     segmented(MODES, s.mode, app.setMode, "What goes through the VPN"),
     el("p", { class: "note" }, "All apps needs administrator rights. Proxy apps use SOCKS5 at 127.0.0.1:1080."),
     s.mode === "tun" ? listItem({
@@ -54,7 +54,7 @@ function updateRow(app) {
   const u = state.update;
   if (u?.update_available) {
     return listItem({ lead: "upgrade", headline: "Update available",
-      support: `${u.current} → ${u.latest}, signature verified`,
+      support: `${u.current} → ${u.latest}`,
       trail: smallButton("Restart and update", app.applyUpdate, { tonal: true }) });
   }
   return listItem({ lead: "info", headline: "Version", support: state.appVersion,

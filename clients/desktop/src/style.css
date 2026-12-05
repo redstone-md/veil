@@ -44,7 +44,7 @@ button { border: 0; background: none; cursor: pointer; }
 button:disabled { cursor: default; }
 :focus-visible { outline: 2px solid var(--on-surface); outline-offset: 2px; }
 .i { flex: none; }
-.code, .box.code, textarea { font-family: var(--mono); font-size: 13px; }
+.code, .box.code { font-family: var(--mono); font-size: 13px; }
 
 /* ── Layout ─────────────────────────────────────────────────── */
 
@@ -85,6 +85,7 @@ button:disabled { cursor: default; }
 
 .app-bar { display: flex; align-items: center; justify-content: space-between; height: 56px; padding: 0 4px 0 24px; flex: none; }
 .app-bar h1 { font: 400 22px/28px var(--font); }
+.app-bar > div { display: flex; }
 /* Only the state scrolls, so a long error never pushes the button out. */
 .state { padding: 28px 24px 0; min-height: 0; overflow-y: auto; flex: 0 1 auto; }
 .narrow .state { padding-top: 16px; }
@@ -97,10 +98,10 @@ button:disabled { cursor: default; }
 .progress span { position: absolute; top: 0; bottom: 0; width: 40%; border-radius: 2px; background: var(--primary); animation: indeterminate 1.4s ease-in-out infinite; }
 @keyframes indeterminate { from { left: -40%; } to { left: 100%; } }
 .spacer { flex: 1 1 16px; min-height: 0; }
-.trio, .server { flex: none; }
-.trio { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0 24px; padding: 14px 0; border-top: 1px solid var(--outline-variant); }
-.trio b { display: block; font: 600 20px/26px var(--font); }
-.trio span { font-size: 13px; line-height: 18px; color: var(--on-surface-variant); }
+.session-stats, .server { flex: none; }
+.session-stats { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0 24px; padding: 14px 0; border-top: 1px solid var(--outline-variant); }
+.session-stats b { display: block; font: 600 20px/26px var(--font); }
+.session-stats span { font-size: 13px; line-height: 18px; color: var(--on-surface-variant); }
 .server { margin: 0 24px; border-top: 1px solid var(--outline-variant); }
 .server .item { padding-left: 0; padding-right: 0; border-radius: 0; }
 .server .item > .i:first-child { margin-left: 0; }

@@ -19,7 +19,7 @@ under a failed connect, saves both as one file.
 The window follows the mobile app's design. Wide, the connect column
 sits on the left and the Servers, Settings and Log tabs on the right;
 below 720 px it is the phone layout, where the server row and the
-gear open those as pages.
+app bar's log and gear buttons open those as pages.
 
 The Tauri host links libveil at runtime via the SDK's dynamic-load
 path; the desktop bundle MUST ship `libveil.{so,dylib,dll}`
