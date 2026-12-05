@@ -93,6 +93,7 @@ type Session struct {
 	srtt       atomic.Int64 // smoothed RTT in ns (0 = no sample yet)
 	lastRecv   atomic.Int64 // ns since start of the last received record
 	bytesIn    atomic.Int64 // record bytes received
+	rxHeld     atomic.Int64 // received stream bytes not yet read, all streams
 
 	closeOnce sync.Once
 	closeErr  error
@@ -218,6 +219,10 @@ func (s *Session) Run() error {
 // RTT returns the smoothed round-trip time measured by keep-alive
 // PINGs, or 0 before the first sample.
 func (s *Session) RTT() time.Duration { return time.Duration(s.srtt.Load()) }
+
+// RecvQueued is how many received stream bytes wait, across all
+// streams, for their readers: the session's receive memory.
+func (s *Session) RecvQueued() int64 { return s.rxHeld.Load() }
 
 // Cipher reports the negotiated transport AEAD.
 func (s *Session) Cipher() crypto.TransportCipher { return s.secure.Cipher() }
@@ -579,6 +584,7 @@ func (s *Session) newStream(id uint32, target frame.Address, streamType frame.St
 		txCredit:   int64(initialWindow),
 		txInitial:  initialWindow,
 	}
+	st.rxq.held = &s.rxHeld
 	st.rxCond.L = &st.rxMu
 	st.txCreditCond.L = &st.txMu
 	return st

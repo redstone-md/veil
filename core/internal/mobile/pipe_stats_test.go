@@ -39,7 +39,7 @@ func TestThroughputAttrsShowWhereTheTimeGoes(t *testing.T) {
 		cpu: 7 * time.Second, cpuOK: true,
 		gcs: 5, gcPause: 3500 * time.Microsecond,
 		heapAlloc: 12 << 20, heapSys: 20 << 20, sys: 31 << 19,
-		goroutines: 42,
+		goroutines: 42, rxQueued: 3 << 20,
 	}
 	path := transport.PathStats{
 		SRTT: 48 * time.Millisecond, RTTVar: 6 * time.Millisecond,
@@ -51,7 +51,7 @@ func TestThroughputAttrsShowWhereTheTimeGoes(t *testing.T) {
 	want := map[string]string{
 		"rx_pkt_s": "100", "rx_bytes_s": "10000", "tx_pkt_s": "500", "tx_bytes_s": "7500000",
 		"cpu_pct": "50", "gc": "2", "gc_pause_ms": "2.5",
-		"heap_mib": "12", "heap_sys_mib": "20", "sys_mib": "15.5", "goroutines": "42",
+		"heap_mib": "12", "heap_sys_mib": "20", "sys_mib": "15.5", "goroutines": "42", "rx_queued_mib": "3",
 		"srtt_ms": "48", "rttvar_ms": "6", "cwnd": "64000", "snd_wnd": "131072",
 		"rcv_wnd": "262144", "unsent": "100", "retrans": "4096", "path_rx": "9000000",
 	}

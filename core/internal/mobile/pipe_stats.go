@@ -53,12 +53,17 @@ type pipeSample struct {
 	heapSys    uint64
 	sys        uint64
 	goroutines int
+	rxQueued   int64 // session bytes received, not yet taken by the netstack
 }
 
 func (p *FDPipe) sample() pipeSample {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	cpu, cpuOK := processCPU()
+	var rxQueued int64
+	if sess := p.cli.Session(); sess != nil {
+		rxQueued = sess.RecvQueued()
+	}
 	return pipeSample{
 		at:         time.Now(),
 		tun:        countersOf(p.stk),
@@ -70,6 +75,7 @@ func (p *FDPipe) sample() pipeSample {
 		heapSys:    ms.HeapSys,
 		sys:        ms.Sys,
 		goroutines: runtime.NumGoroutine(),
+		rxQueued:   rxQueued,
 	}
 }
 
@@ -120,6 +126,7 @@ func throughputAttrs(prev, cur pipeSample, path transport.PathStats, pathOK bool
 		"heap_sys_mib", mib(cur.heapSys),
 		"sys_mib", mib(cur.sys),
 		"goroutines", cur.goroutines,
+		"rx_queued_mib", mib(uint64(max(cur.rxQueued, 0))),
 	)
 	if pathOK {
 		attrs = append(attrs,

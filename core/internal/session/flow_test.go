@@ -316,3 +316,50 @@ func BenchmarkSessionThroughput(b *testing.B) {
 	b.StopTimer()
 	_ = stCli.Close()
 }
+
+// TestRecvQueuedCountsUnreadBytes: what the peer sent and no reader
+// has taken yet shows in RecvQueued, across streams, until it is read.
+func TestRecvQueuedCountsUnreadBytes(t *testing.T) {
+	t.Parallel()
+	cli, srv, cleanup := newPairedSessions(t)
+	defer cleanup()
+	go func() { _ = srv.Run() }()
+	go func() { _ = cli.Run() }()
+
+	const each = 20 * 1024
+	var streams []*session.Stream
+	for range 2 {
+		st, err := cli.OpenStream(context.Background(), frame.Address{Host: "echo", Port: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		streams = append(streams, st)
+		peer, err := srv.AcceptStream(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := peer.Write(make([]byte, each)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, func() bool { return cli.RecvQueued() == 2*each })
+
+	if _, err := io.ReadFull(streams[0], make([]byte, each)); err != nil {
+		t.Fatal(err)
+	}
+	if got := cli.RecvQueued(); got != each {
+		t.Fatalf("RecvQueued after reading one stream = %d, want %d", got, each)
+	}
+}
+
+// waitFor polls cond until it holds or a few seconds pass.
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition never held")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
