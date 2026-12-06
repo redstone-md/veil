@@ -27,7 +27,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   the Nodes page shows each node's health, version and last poll. The
   interface comes in light and dark with a phone layout, and loads
   nothing from other hosts. Sign-ins are managed with
-  `veil panel admin create` and `admin passwd`. The panel takes its
+  `veil panel admin create` and `admin passwd`, and each address gets
+  5 sign-in attempts a minute. The panel takes its
   certificate from Let's Encrypt (`--acme-email`) or from files
   (`--tls-cert`, `--tls-key`), or makes a self-signed one that nodes
   pin, and `--ui-listen` keeps the interface on a local address. Users'
