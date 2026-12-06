@@ -1,0 +1,462 @@
+package panel
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/redstone-md/veil/core/internal/buildinfo"
+	"github.com/redstone-md/veil/core/internal/crypto"
+	"github.com/redstone-md/veil/core/internal/panel/store"
+	"github.com/redstone-md/veil/core/internal/panelsync"
+	"github.com/redstone-md/veil/core/internal/users"
+)
+
+const (
+	onlineWithin   = 30 * time.Second
+	joinTokenTTL   = 24 * time.Hour
+	sampleInterval = 5 * time.Second
+	rateSeriesLen  = 24 // 2 minutes at sampleInterval
+	maxAPIBody     = 1 << 20
+	joinCommand    = "veil serve --config /etc/veil/server.yaml --join "
+)
+
+// apiHandler serves the operator JSON API. Anything that is not a known
+// route and method answers 404 with an empty body; every route but login and
+// version needs a session.
+//
+// CSRF: every POST, PATCH and DELETE must declare Content-Type
+// application/json. A cross-site form cannot send that without a CORS
+// preflight, and the session cookie is SameSite=Strict, so together they keep
+// other sites from driving the API with the operator's session.
+func (p *Panel) apiHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/login", p.handleLogin)
+	mux.HandleFunc("POST /api/logout", p.handleLogout)
+	mux.HandleFunc("GET /api/version", p.handleVersion)
+	mux.HandleFunc("GET /api/overview", p.handleOverview)
+	mux.HandleFunc("GET /api/users", p.handleListUsers)
+	mux.HandleFunc("POST /api/users", p.handleCreateUser)
+	mux.HandleFunc("PATCH /api/users/{id}", p.handlePatchUser)
+	mux.HandleFunc("POST /api/users/{id}/reset-key", p.handleResetKey)
+	mux.HandleFunc("DELETE /api/users/{id}", p.handleDeleteUser)
+	mux.HandleFunc("GET /api/users/{id}/link", p.handleUserLink)
+	mux.HandleFunc("GET /api/nodes", p.handleListNodes)
+	mux.HandleFunc("POST /api/nodes", p.handleCreateNode)
+	mux.HandleFunc("DELETE /api/nodes/{id}", p.handleDeleteNode)
+
+	public := map[string]bool{"POST /api/login": true, "GET /api/version": true}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Handler only matches; mux.ServeHTTP below re-matches and fills in the path values.
+		_, pattern := mux.Handler(r)
+		switch {
+		case pattern == "": // unknown path, or a known path with the wrong method
+			w.WriteHeader(http.StatusNotFound)
+		case !public[pattern] && !p.hasSession(r):
+			w.WriteHeader(http.StatusUnauthorized)
+		case r.Method != http.MethodGet && !isJSON(r):
+			writeError(w, http.StatusUnsupportedMediaType, "requests must be sent as application/json")
+		default:
+			mux.ServeHTTP(w, r)
+		}
+	})
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// fail logs err and answers 500 without leaking it.
+func (p *Panel) fail(w http.ResponseWriter, op string, err error) {
+	p.logger().Error(op, "err", err)
+	writeError(w, http.StatusInternalServerError, "internal error")
+}
+
+// storeOK reports whether err is nil; otherwise it has answered the request:
+// 404 (empty) for an unknown ID, 500 for anything else.
+func (p *Panel) storeOK(w http.ResponseWriter, op string, err error) bool {
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, store.ErrNotFound):
+		w.WriteHeader(http.StatusNotFound)
+	default:
+		p.fail(w, op, err)
+	}
+	return false
+}
+
+// readJSON decodes a size-limited JSON request body into v, answering 400 on
+// failure.
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxAPIBody)
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, "request body is not valid JSON")
+		return false
+	}
+	return true
+}
+
+func (p *Panel) handleVersion(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
+		"version": buildinfo.Version, "commit": buildinfo.Commit, "date": buildinfo.Date,
+	})
+}
+
+// --- users ---
+
+type userView struct {
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	CreatedAt   int64             `json:"created_at"`
+	ExpiresAt   *int64            `json:"expires_at,omitempty"`
+	QuotaBytes  *int64            `json:"quota_bytes,omitempty"`
+	UsedBytes   int64             `json:"used_bytes"`
+	LastSeen    *int64            `json:"last_seen,omitempty"`
+	Status      users.Status      `json:"status"`
+	UsageByNode []store.NodeBytes `json:"usage_by_node"`
+}
+
+func unixPtr(t *time.Time) *int64 {
+	if t == nil {
+		return nil
+	}
+	s := t.Unix()
+	return &s
+}
+
+func toUserView(u store.User, usage []store.NodeBytes) userView {
+	if usage == nil {
+		usage = []store.NodeBytes{}
+	}
+	return userView{
+		ID: u.ID, Name: u.Name, CreatedAt: u.CreatedAt.Unix(), ExpiresAt: unixPtr(u.ExpiresAt),
+		QuotaBytes: u.Quota, UsedBytes: u.Used, LastSeen: unixPtr(u.LastSeen),
+		Status: u.Status, UsageByNode: usage,
+	}
+}
+
+// currentUsage is this month's per-node usage, keyed by user.
+func (p *Panel) currentUsage(ctx context.Context) (map[string][]store.NodeBytes, error) {
+	return p.Store.UsageByNode(ctx, p.now().UTC().Format("2006-01"))
+}
+
+// writeUser answers with u and its per-node usage.
+func (p *Panel) writeUser(w http.ResponseWriter, r *http.Request, status int, u store.User) {
+	usage, err := p.currentUsage(r.Context())
+	if err != nil {
+		p.fail(w, "usage by node", err)
+		return
+	}
+	writeJSON(w, status, toUserView(u, usage[u.ID]))
+}
+
+func (p *Panel) handleListUsers(w http.ResponseWriter, r *http.Request) {
+	list, err := p.Store.ListUsers(r.Context())
+	if err != nil {
+		p.fail(w, "list users", err)
+		return
+	}
+	usage, err := p.currentUsage(r.Context())
+	if err != nil {
+		p.fail(w, "usage by node", err)
+		return
+	}
+	out := make([]userView, 0, len(list))
+	for _, u := range list {
+		out = append(out, toUserView(u, usage[u.ID]))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// newKeyPair returns a fresh client key pair: the public half as base64 and
+// the private half sealed for storage.
+func (p *Panel) newKeyPair() (pubB64 string, privSealed []byte, err error) {
+	kp, err := crypto.GenerateKeypair()
+	if err != nil {
+		return "", nil, err
+	}
+	sealed, err := Seal(p.Secret, kp.Private)
+	if err != nil {
+		return "", nil, err
+	}
+	return base64.StdEncoding.EncodeToString(kp.Public), sealed, nil
+}
+
+func validQuota(q *int64) bool { return q == nil || *q >= 0 }
+
+func (p *Panel) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name       string `json:"name"`
+		QuotaBytes *int64 `json:"quota_bytes"`
+		ExpiresAt  *int64 `json:"expires_at"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Name == "" {
+		writeError(w, http.StatusBadRequest, "name is required")
+		return
+	}
+	if !validQuota(req.QuotaBytes) {
+		writeError(w, http.StatusBadRequest, "quota_bytes cannot be negative")
+		return
+	}
+	pub, sealed, err := p.newKeyPair()
+	if err != nil {
+		p.fail(w, "generate user key", err)
+		return
+	}
+	u := store.User{Name: req.Name, PubkeyB64: pub, PrivkeySealed: sealed, Quota: req.QuotaBytes}
+	if req.ExpiresAt != nil {
+		t := time.Unix(*req.ExpiresAt, 0)
+		u.ExpiresAt = &t
+	}
+	u, err = p.Store.CreateUser(r.Context(), u)
+	if errors.Is(err, store.ErrDuplicateName) {
+		writeError(w, http.StatusConflict, "a user with this name already exists")
+		return
+	}
+	if err != nil {
+		p.fail(w, "create user", err)
+		return
+	}
+	p.writeUser(w, r, http.StatusCreated, u)
+}
+
+func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Status      *users.Status `json:"status"`
+		QuotaBytes  *int64        `json:"quota_bytes"`
+		ClearQuota  bool          `json:"clear_quota"`
+		ExpiresAt   *int64        `json:"expires_at"`
+		ClearExpiry bool          `json:"clear_expiry"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Status != nil && *req.Status != users.StatusActive && *req.Status != users.StatusRevoked {
+		writeError(w, http.StatusBadRequest, `status must be "active" or "revoked"`)
+		return
+	}
+	if !validQuota(req.QuotaBytes) {
+		writeError(w, http.StatusBadRequest, "quota_bytes cannot be negative")
+		return
+	}
+	u, err := p.Store.UpdateUser(r.Context(), r.PathValue("id"), func(u *store.User) error {
+		if req.Status != nil {
+			u.Status = *req.Status
+		}
+		switch {
+		case req.ClearQuota:
+			u.Quota = nil
+		case req.QuotaBytes != nil:
+			u.Quota = req.QuotaBytes
+		}
+		switch {
+		case req.ClearExpiry:
+			u.ExpiresAt = nil
+		case req.ExpiresAt != nil:
+			t := time.Unix(*req.ExpiresAt, 0)
+			u.ExpiresAt = &t
+		}
+		return nil
+	})
+	if !p.storeOK(w, "update user", err) {
+		return
+	}
+	p.writeUser(w, r, http.StatusOK, u)
+}
+
+func (p *Panel) handleResetKey(w http.ResponseWriter, r *http.Request) {
+	pub, sealed, err := p.newKeyPair()
+	if err != nil {
+		p.fail(w, "generate user key", err)
+		return
+	}
+	u, err := p.Store.UpdateUser(r.Context(), r.PathValue("id"), func(u *store.User) error {
+		u.PubkeyB64, u.PrivkeySealed = pub, sealed
+		return nil
+	})
+	if !p.storeOK(w, "reset user key", err) {
+		return
+	}
+	p.writeUser(w, r, http.StatusOK, u)
+}
+
+func (p *Panel) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
+	if p.storeOK(w, "delete user", p.Store.DeleteUser(r.Context(), r.PathValue("id"))) {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// --- nodes ---
+
+type nodeView struct {
+	ID         string              `json:"id"`
+	Name       string              `json:"name"`
+	CreatedAt  int64               `json:"created_at"`
+	LastPoll   *int64              `json:"last_poll,omitempty"`
+	Online     bool                `json:"online"`
+	RemoteAddr string              `json:"remote_addr"`
+	Info       *panelsync.NodeInfo `json:"info,omitempty"`
+	RateBps    float64             `json:"rate_bps"`
+	UsedMonth  int64               `json:"used_month"`
+}
+
+// online reports whether the node polled recently.
+func (p *Panel) online(n store.Node) bool {
+	return n.LastPoll != nil && p.now().Sub(*n.LastPoll) <= onlineWithin
+}
+
+func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
+	nodes, err := p.Store.ListNodes(r.Context())
+	if err != nil {
+		p.fail(w, "list nodes", err)
+		return
+	}
+	out := make([]nodeView, 0, len(nodes))
+	for _, n := range nodes {
+		out = append(out, nodeView{
+			ID: n.ID, Name: n.Name, CreatedAt: n.CreatedAt.Unix(), LastPoll: unixPtr(n.LastPoll),
+			Online: p.online(n), RemoteAddr: n.RemoteAddr, Info: n.Info,
+			RateBps: n.RateBps, UsedMonth: n.UsedMonth,
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (p *Panel) handleCreateNode(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Name == "" {
+		writeError(w, http.StatusBadRequest, "name is required")
+		return
+	}
+	secret, err := p.Store.CreateJoinToken(r.Context(), req.Name, joinTokenTTL)
+	if err != nil {
+		p.fail(w, "create join token", err)
+		return
+	}
+	token := panelsync.JoinToken{URL: p.PublicURL, PinSHA256: p.PinSHA256, Secret: secret}.Encode()
+	writeJSON(w, http.StatusCreated, struct {
+		Token     string `json:"token"`
+		Command   string `json:"command"`
+		ExpiresAt int64  `json:"expires_at"`
+	}{token, joinCommand + token, p.now().Add(joinTokenTTL).Unix()})
+}
+
+func (p *Panel) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
+	if p.storeOK(w, "delete node", p.Store.DeleteNode(r.Context(), r.PathValue("id"))) {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// --- overview ---
+
+type ratePoint struct {
+	T   int64   `json:"t"`
+	Bps float64 `json:"bps"`
+}
+
+// rateRing keeps the last rateSeriesLen samples of the fleet's throughput. The
+// zero value is ready to use.
+type rateRing struct {
+	mu  sync.Mutex
+	pts []ratePoint
+}
+
+func (r *rateRing) add(pt ratePoint) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pts = append(r.pts, pt)
+	if extra := len(r.pts) - rateSeriesLen; extra > 0 {
+		r.pts = r.pts[extra:]
+	}
+}
+
+func (r *rateRing) snapshot() []ratePoint {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]ratePoint{}, r.pts...)
+}
+
+// fleetRate sums the throughput of the online nodes.
+func (p *Panel) fleetRate(nodes []store.Node) (online int, bps float64) {
+	for _, n := range nodes {
+		if p.online(n) {
+			online++
+			bps += n.RateBps
+		}
+	}
+	return online, bps
+}
+
+// RunSampler records the fleet's throughput every sampleInterval, for the
+// overview's rate chart, until ctx is done.
+func (p *Panel) RunSampler(ctx context.Context) {
+	ticker := time.NewTicker(sampleInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			nodes, err := p.Store.ListNodes(ctx)
+			if err != nil {
+				if ctx.Err() == nil {
+					p.logger().Error("rate sampler", "err", err)
+				}
+				continue
+			}
+			_, bps := p.fleetRate(nodes)
+			p.rates.add(ratePoint{T: p.now().Unix(), Bps: bps})
+		}
+	}
+}
+
+func (p *Panel) handleOverview(w http.ResponseWriter, r *http.Request) {
+	list, err := p.Store.ListUsers(r.Context())
+	if err != nil {
+		p.fail(w, "list users", err)
+		return
+	}
+	nodes, err := p.Store.ListNodes(r.Context())
+	if err != nil {
+		p.fail(w, "list nodes", err)
+		return
+	}
+	ov := struct {
+		UsersTotal     int         `json:"users_total"`
+		UsersActive    int         `json:"users_active"`
+		UsersWithQuota int         `json:"users_with_quota"`
+		UsersAtQuota   int         `json:"users_at_quota"`
+		BytesUsedMonth int64       `json:"bytes_used_month"`
+		NodesTotal     int         `json:"nodes_total"`
+		NodesOnline    int         `json:"nodes_online"`
+		RateBps        float64     `json:"rate_bps"`
+		RateSeries     []ratePoint `json:"rate_series"`
+	}{UsersTotal: len(list), NodesTotal: len(nodes), RateSeries: p.rates.snapshot()}
+	for _, u := range list {
+		if u.Status == users.StatusActive {
+			ov.UsersActive++
+		}
+		if u.Quota != nil {
+			ov.UsersWithQuota++
+			if u.Used >= *u.Quota {
+				ov.UsersAtQuota++
+			}
+		}
+		ov.BytesUsedMonth += u.Used
+	}
+	ov.NodesOnline, ov.RateBps = p.fleetRate(nodes)
+	writeJSON(w, http.StatusOK, ov)
+}

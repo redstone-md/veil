@@ -1,0 +1,403 @@
+package panel
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdh"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/redstone-md/veil/core/internal/panel/store"
+	"github.com/redstone-md/veil/core/internal/panelsync"
+	"github.com/redstone-md/veil/core/internal/sharelink"
+)
+
+type apiFixture struct {
+	p      *Panel
+	h      http.Handler
+	now    time.Time
+	cookie *http.Cookie
+}
+
+func newAPIFixture(t *testing.T) *apiFixture {
+	t.Helper()
+	s, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if err := s.CreateAdmin(context.Background(), "root", "hunter2"); err != nil {
+		t.Fatal(err)
+	}
+	f := &apiFixture{now: time.Now()}
+	f.p = &Panel{
+		Store:  s,
+		Secret: bytes.Repeat([]byte{7}, secretSize),
+		Now:    func() time.Time { return f.now },
+	}
+	f.h = f.p.apiHandler()
+	return f
+}
+
+// call sends a JSON request, with the session cookie when signed in.
+func (f *apiFixture) call(method, path string, body any) *httptest.ResponseRecorder {
+	var rd bytes.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = *bytes.NewReader(b)
+	}
+	req := httptest.NewRequest(method, path, &rd)
+	req.Header.Set("Content-Type", "application/json")
+	if f.cookie != nil {
+		req.AddCookie(f.cookie)
+	}
+	rec := httptest.NewRecorder()
+	f.h.ServeHTTP(rec, req)
+	return rec
+}
+
+func (f *apiFixture) login(t *testing.T) {
+	t.Helper()
+	rec := f.call("POST", "/api/login", map[string]string{"username": "root", "password": "hunter2"})
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("login status %d", rec.Code)
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == sessionCookie {
+			f.cookie = c
+			return
+		}
+	}
+	t.Fatal("login set no session cookie")
+}
+
+// addNode joins a node through the store and has it poll with info, so it is
+// online at the fixture's clock.
+func (f *apiFixture) addNode(t *testing.T, name string, info panelsync.NodeInfo, rate float64) store.Node {
+	t.Helper()
+	ctx := context.Background()
+	secret, err := f.p.Store.CreateJoinToken(ctx, name, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _, err := f.p.Store.RedeemJoinToken(ctx, secret, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.p.Store.RecordPoll(ctx, n.ID, panelsync.PollRequest{Info: info}, "203.0.113.5:40000", f.now); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func realityNode() panelsync.NodeInfo {
+	return panelsync.NodeInfo{
+		PublicHost:      "nl1.example",
+		StaticPubkeyB64: "c2VydmVyLXN0YXRpYy1rZXk=",
+		Transports:      []panelsync.Transport{{Type: "reality", Addr: ":443", SNI: "example.com"}},
+	}
+}
+
+func mustDecode(t *testing.T, rec *httptest.ResponseRecorder, want int, out any) {
+	t.Helper()
+	decode(t, rec, want, out)
+}
+
+func TestAPIRequiresSession(t *testing.T) {
+	f := newAPIFixture(t)
+	for _, c := range []struct{ method, path string }{
+		{"POST", "/api/logout"},
+		{"GET", "/api/overview"},
+		{"GET", "/api/users"},
+		{"POST", "/api/users"},
+		{"PATCH", "/api/users/x"},
+		{"POST", "/api/users/x/reset-key"},
+		{"DELETE", "/api/users/x"},
+		{"GET", "/api/users/x/link"},
+		{"GET", "/api/nodes"},
+		{"POST", "/api/nodes"},
+		{"DELETE", "/api/nodes/x"},
+	} {
+		rec := f.call(c.method, c.path, nil)
+		if rec.Code != http.StatusUnauthorized || rec.Body.Len() != 0 {
+			t.Errorf("%s %s: status %d body %q, want empty 401", c.method, c.path, rec.Code, rec.Body)
+		}
+	}
+	if rec := f.call("GET", "/api/version", nil); rec.Code != http.StatusOK {
+		t.Errorf("version without session: %d", rec.Code)
+	}
+}
+
+func TestLoginCookieAttributes(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	c := f.cookie
+	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/" || c.MaxAge != 12*3600 {
+		t.Errorf("cookie attributes: %+v", c)
+	}
+	rec := f.call("POST", "/api/logout", nil)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("logout: %d", rec.Code)
+	}
+	if rec := f.call("GET", "/api/users", nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("session survived logout: %d", rec.Code)
+	}
+}
+
+func TestSessionExpires(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	f.now = f.now.Add(11 * time.Hour)
+	if rec := f.call("GET", "/api/users", nil); rec.Code != http.StatusOK {
+		t.Fatalf("live session rejected: %d", rec.Code)
+	}
+	f.now = f.now.Add(2 * time.Hour)
+	if rec := f.call("GET", "/api/users", nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("expired session accepted: %d", rec.Code)
+	}
+}
+
+func TestBadLogin401(t *testing.T) {
+	failedLoginDelay = 0
+	t.Cleanup(func() { failedLoginDelay = time.Second })
+	f := newAPIFixture(t)
+	rec := f.call("POST", "/api/login", map[string]string{"username": "root", "password": "nope"})
+	if rec.Code != http.StatusUnauthorized || rec.Body.Len() != 0 {
+		t.Errorf("status %d body %q", rec.Code, rec.Body)
+	}
+}
+
+func TestMutationNeedsJSONContentType(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	for _, c := range []struct{ method, path string }{
+		{"POST", "/api/users"}, {"DELETE", "/api/users/x"}, {"POST", "/api/users/x/reset-key"},
+	} {
+		req := httptest.NewRequest(c.method, c.path, strings.NewReader(`{"name":"a"}`))
+		req.Header.Set("Content-Type", "text/plain")
+		req.AddCookie(f.cookie)
+		rec := httptest.NewRecorder()
+		f.h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnsupportedMediaType || !strings.Contains(rec.Body.String(), `"error"`) {
+			t.Errorf("%s %s: status %d body %q, want 415 with error", c.method, c.path, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestPatchRejectsUnknownStatus(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	var u userView
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "alice"}), http.StatusCreated, &u)
+	rec := f.call("PATCH", "/api/users/"+u.ID, map[string]any{"status": "quota_exceeded"})
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"error"`) {
+		t.Errorf("status %d body %q", rec.Code, rec.Body)
+	}
+	mustDecode(t, f.call("PATCH", "/api/users/"+u.ID, map[string]any{"status": "revoked", "quota_bytes": 100}), http.StatusOK, &u)
+	if u.Status != "revoked" || u.QuotaBytes == nil || *u.QuotaBytes != 100 {
+		t.Errorf("patched user: %+v", u)
+	}
+	var cleared userView
+	mustDecode(t, f.call("PATCH", "/api/users/"+u.ID, map[string]any{"clear_quota": true}), http.StatusOK, &cleared)
+	if cleared.QuotaBytes != nil {
+		t.Errorf("quota not cleared: %+v", cleared)
+	}
+	if rec := f.call("PATCH", "/api/users/nope", map[string]any{"status": "active"}); rec.Code != http.StatusNotFound || rec.Body.Len() != 0 {
+		t.Errorf("unknown id: %d %q", rec.Code, rec.Body)
+	}
+}
+
+func TestDuplicateUserName409(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "alice"}), http.StatusCreated, nil)
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "alice"}), http.StatusConflict, nil)
+}
+
+func TestCreateUserThenLinkForNode(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	node := f.addNode(t, "nl1", realityNode(), 0)
+
+	var u userView
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "alice"}), http.StatusCreated, &u)
+	if strings.Contains(f.call("GET", "/api/users", nil).Body.String(), "priv") {
+		t.Error("user list leaks key material")
+	}
+
+	var res struct {
+		NodeID string `json:"node_id"`
+		Link   string `json:"link"`
+		QRPNG  []byte `json:"qr_png"`
+	}
+	for _, path := range []string{"/api/users/" + u.ID + "/link?node=" + node.ID, "/api/users/" + u.ID + "/link"} {
+		mustDecode(t, f.call("GET", path, nil), http.StatusOK, &res)
+		if res.NodeID != node.ID || !bytes.HasPrefix(res.QRPNG, []byte("\x89PNG")) {
+			t.Fatalf("%s: node %q, qr %d bytes", path, res.NodeID, len(res.QRPNG))
+		}
+	}
+	cfg, err := sharelink.Decode(res.Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Servers) != 1 || cfg.Servers[0].Addr != "nl1.example:443" || cfg.Servers[0].SNI != "example.com" {
+		t.Errorf("servers: %+v", cfg.Servers)
+	}
+	priv, err := base64.StdEncoding.DecodeString(cfg.StaticKeyInlineB64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdh.X25519().NewPrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := f.p.Store.GetUser(context.Background(), u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()); got != stored.PubkeyB64 {
+		t.Errorf("link private key does not match user public key")
+	}
+}
+
+func TestLinkWithoutNodes409(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	var u userView
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "alice"}), http.StatusCreated, &u)
+
+	check := func(path string) {
+		t.Helper()
+		var e struct{ Error string }
+		mustDecode(t, f.call("GET", path, nil), http.StatusConflict, &e)
+		if e.Error != "no node can serve links yet" {
+			t.Errorf("%s: error %q", path, e.Error)
+		}
+	}
+	check("/api/users/" + u.ID + "/link")
+
+	// A node that never reported transports cannot serve links either, named or not.
+	secret, _ := f.p.Store.CreateJoinToken(context.Background(), "bare", time.Hour)
+	bare, _, _ := f.p.Store.RedeemJoinToken(context.Background(), secret, f.now)
+	check("/api/users/" + u.ID + "/link?node=" + bare.ID)
+
+	// An offline node is skipped when no node is named.
+	f.addNode(t, "old", realityNode(), 0)
+	f.now = f.now.Add(time.Minute)
+	check("/api/users/" + u.ID + "/link")
+}
+
+func TestResetKeyChangesPubkeyAndRevision(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	var u userView
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "alice"}), http.StatusCreated, &u)
+	before, _ := f.p.Store.GetUser(context.Background(), u.ID)
+
+	mustDecode(t, f.call("POST", "/api/users/"+u.ID+"/reset-key", nil), http.StatusOK, &u)
+	after, _ := f.p.Store.GetUser(context.Background(), u.ID)
+	if after.PubkeyB64 == before.PubkeyB64 || after.Revision <= before.Revision {
+		t.Errorf("pubkey or revision unchanged: %+v -> %+v", before, after)
+	}
+	if bytes.Equal(after.PrivkeySealed, before.PrivkeySealed) {
+		t.Error("sealed key unchanged")
+	}
+}
+
+func TestUnknownPath404(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	for _, c := range []struct{ method, path string }{
+		{"GET", "/admin"}, {"GET", "/api/nope"}, {"GET", "/.env"},
+		{"PUT", "/api/users"}, {"GET", "/api/login"}, {"GET", "/api/users/x/reset-key"},
+	} {
+		rec := f.call(c.method, c.path, nil)
+		if rec.Code != http.StatusNotFound || rec.Body.Len() != 0 {
+			t.Errorf("%s %s: status %d body %q, want empty 404", c.method, c.path, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestNodesAndOverview(t *testing.T) {
+	f := newAPIFixture(t)
+	f.p.PublicURL = "https://panel.example"
+	f.login(t)
+	f.addNode(t, "nl1", realityNode(), 0)
+
+	var created struct {
+		Token, Command string
+		ExpiresAt      int64 `json:"expires_at"`
+	}
+	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "de1"}), http.StatusCreated, &created)
+	jt, err := panelsync.DecodeJoinToken(created.Token)
+	if err != nil || jt.URL != "https://panel.example" {
+		t.Fatalf("token %q: %+v %v", created.Token, jt, err)
+	}
+	if want := "veil serve --config /etc/veil/server.yaml --join " + created.Token; created.Command != want {
+		t.Errorf("command %q", created.Command)
+	}
+
+	var nodes []nodeView
+	mustDecode(t, f.call("GET", "/api/nodes", nil), http.StatusOK, &nodes)
+	if len(nodes) != 1 || !nodes[0].Online || nodes[0].Info == nil || nodes[0].RemoteAddr == "" {
+		t.Fatalf("nodes: %+v", nodes)
+	}
+
+	f.p.rates.add(ratePoint{T: f.now.Unix(), Bps: 5})
+	var ov struct {
+		NodesTotal  int         `json:"nodes_total"`
+		NodesOnline int         `json:"nodes_online"`
+		RateSeries  []ratePoint `json:"rate_series"`
+	}
+	mustDecode(t, f.call("GET", "/api/overview", nil), http.StatusOK, &ov)
+	if ov.NodesTotal != 1 || ov.NodesOnline != 1 || len(ov.RateSeries) != 1 {
+		t.Errorf("overview: %+v", ov)
+	}
+	f.now = f.now.Add(time.Minute)
+	mustDecode(t, f.call("GET", "/api/overview", nil), http.StatusOK, &ov)
+	if ov.NodesOnline != 0 {
+		t.Errorf("stale node counted online: %+v", ov)
+	}
+
+	if rec := f.call("DELETE", "/api/nodes/"+nodes[0].ID, nil); rec.Code != http.StatusNoContent {
+		t.Errorf("delete node: %d", rec.Code)
+	}
+	if rec := f.call("DELETE", "/api/nodes/"+nodes[0].ID, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("delete node twice: %d", rec.Code)
+	}
+}
+
+func TestRateRingKeepsLast24(t *testing.T) {
+	var r rateRing
+	for i := range 30 {
+		r.add(ratePoint{T: int64(i)})
+	}
+	got := r.snapshot()
+	if len(got) != rateSeriesLen || got[0].T != 6 || got[23].T != 29 {
+		t.Errorf("ring: %d points, first %d last %d", len(got), got[0].T, got[len(got)-1].T)
+	}
+}
+
+func TestUserListShowsUsageByNode(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	var u userView
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "alice"}), http.StatusCreated, &u)
+	n := f.addNode(t, "nl1", realityNode(), 0)
+	req := panelsync.PollRequest{Seq: 1, Usage: map[string]int64{u.ID: 500}, Info: realityNode()}
+	if _, err := f.p.Store.RecordPoll(context.Background(), n.ID, req, "203.0.113.5:1", f.now); err != nil {
+		t.Fatal(err)
+	}
+	var list []userView
+	mustDecode(t, f.call("GET", "/api/users", nil), http.StatusOK, &list)
+	if len(list) != 1 || list[0].UsedBytes != 500 || len(list[0].UsageByNode) != 1 ||
+		list[0].UsageByNode[0] != (store.NodeBytes{NodeID: n.ID, Bytes: 500}) {
+		t.Errorf("list: %+v", list)
+	}
+}

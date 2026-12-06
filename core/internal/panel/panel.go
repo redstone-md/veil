@@ -15,6 +15,15 @@ type Panel struct {
 	Secret []byte
 	Now    func() time.Time
 	Logger *slog.Logger
+
+	// PublicURL and PinSHA256 go into the join tokens handed to operators:
+	// where nodes reach the panel, and the hex SHA-256 of its certificate's
+	// public key (empty when the certificate chains to system roots).
+	PublicURL string
+	PinSHA256 string
+
+	sessions sessions
+	rates    rateRing
 }
 
 func (p *Panel) now() time.Time {
