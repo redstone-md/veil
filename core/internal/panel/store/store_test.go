@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"math"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -344,5 +345,92 @@ func TestAdmins(t *testing.T) {
 	}
 	if err := s.SetAdminPassword(ctx, "ghost", "x"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("set unknown admin: %v", err)
+	}
+}
+
+func TestRecordPollMarksQuotaExceededAtomically(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	quota := int64(100)
+	u := mustUser(t, s, "u", &quota)
+	n := mustJoin(t, s)
+	_, _, prev, _ := s.Changes(ctx, 0)
+
+	ex, err := s.RecordPoll(ctx, n.ID, panelsync.PollRequest{Seq: 1, Usage: map[string]int64{u.ID: 100}}, "", time.Now())
+	if err != nil || !slices.Equal(ex, []string{u.ID}) {
+		t.Fatalf("exceeded = %v, %v", ex, err)
+	}
+	got, err := s.GetUser(ctx, u.ID)
+	if err != nil || got.Status != users.StatusQuotaExceeded || got.Revision <= u.Revision {
+		t.Fatalf("user = %+v, %v", got, err)
+	}
+	changed, _, _, err := s.Changes(ctx, prev)
+	if err != nil || !slices.Equal(ids(changed), []string{u.ID}) {
+		t.Fatalf("Changes(%d) = %v, %v", prev, ids(changed), err)
+	}
+}
+
+func TestRecordPollReplayStillUpdatesPollInfo(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	u := mustUser(t, s, "u", nil)
+	n := mustJoin(t, s)
+	t0 := time.Now()
+	req := panelsync.PollRequest{Seq: 1, Usage: map[string]int64{u.ID: 10}, Info: panelsync.NodeInfo{Version: "v1"}}
+	if _, err := s.RecordPoll(ctx, n.ID, req, "a", t0); err != nil {
+		t.Fatal(err)
+	}
+	req.Info.Version = "v2"
+	if _, err := s.RecordPoll(ctx, n.ID, req, "b", t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	nodes, _ := s.ListNodes(ctx)
+	got, _ := s.GetUser(ctx, u.ID)
+	nd := nodes[0]
+	if got.Used != 10 || nd.UsedMonth != 10 || nd.LastSeq != 1 {
+		t.Fatalf("replay changed usage: user %d, node %d, seq %d", got.Used, nd.UsedMonth, nd.LastSeq)
+	}
+	if nd.Info.Version != "v2" || nd.RemoteAddr != "b" || nd.LastPoll.Unix() != t0.Add(time.Minute).Unix() {
+		t.Fatalf("replay did not refresh poll data: %+v", nd)
+	}
+}
+
+func TestRecordPollRejectsNegativeUsage(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	u := mustUser(t, s, "u", nil)
+	n := mustJoin(t, s)
+	req := panelsync.PollRequest{Seq: 1, Usage: map[string]int64{u.ID: 10, "x": -1}, Info: panelsync.NodeInfo{Version: "v9"}}
+	if _, err := s.RecordPoll(ctx, n.ID, req, "a", time.Now()); !errors.Is(err, ErrBadUsage) {
+		t.Fatalf("got %v", err)
+	}
+	nodes, _ := s.ListNodes(ctx)
+	got, _ := s.GetUser(ctx, u.ID)
+	if got.Used != 0 || nodes[0].LastSeq != 0 || nodes[0].LastPoll != nil || nodes[0].Info != nil {
+		t.Fatalf("bad usage changed state: user %+v node %+v", got, nodes[0])
+	}
+}
+
+func TestRecordPollSaturatesAtMaxInt64(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	u := mustUser(t, s, "u", nil)
+	n := mustJoin(t, s)
+	for seq := int64(1); seq <= 2; seq++ {
+		req := panelsync.PollRequest{Seq: seq, Usage: map[string]int64{u.ID: math.MaxInt64 - 5}}
+		if _, err := s.RecordPoll(ctx, n.ID, req, "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nodes, _ := s.ListNodes(ctx)
+	got, _ := s.GetUser(ctx, u.ID)
+	var perNode int64
+	if err := s.db.QueryRow(`SELECT bytes FROM node_usage`).Scan(&perNode); err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range map[string]int64{"user": got.Used, "node": nodes[0].UsedMonth, "node_usage": perNode} {
+		if v != math.MaxInt64 {
+			t.Fatalf("%s = %d, want MaxInt64", name, v)
+		}
 	}
 }

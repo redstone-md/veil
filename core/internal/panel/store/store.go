@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -38,6 +39,7 @@ var (
 	ErrTokenUsed      = errors.New("panel store: join token already used")
 	ErrTokenExpired   = errors.New("panel store: join token expired")
 	ErrBadCredentials = errors.New("panel store: invalid credentials")
+	ErrBadUsage       = errors.New("panel store: negative usage value")
 )
 
 // User is one panel user.
@@ -487,14 +489,22 @@ func scanNode(r rowScanner) (Node, error) {
 // request whose Seq is not greater than the node's LastSeq changes no usage,
 // so a retried batch is not counted twice. Applied usage is added to each
 // existing user's Used, to the node's per-month usage and UsedMonth, and sets
-// RateBps from the bytes over the time since the previous poll. A poll that
-// carries no usage resets RateBps to 0; a replayed batch leaves it alone.
-// Info, LastPoll and RemoteAddr are always updated.
+// RateBps from the bytes over the time since the previous poll. All sums
+// saturate at math.MaxInt64. A poll that carries no usage resets RateBps to
+// 0; a replayed batch leaves it alone. Info, LastPoll and RemoteAddr are
+// always updated. A negative usage value fails the whole call with
+// ErrBadUsage and writes nothing.
 //
-// exceeded lists active users with a quota whose Used crossed it in this
-// call. Their status is left to the caller. Used changes do not bump the user
-// revision; nodes learn the global total on the user's next change.
+// In the same transaction, every user in the batch who is active, has a
+// quota and has used at least that much is set to quota_exceeded at a new
+// revision and listed in exceeded. Because the flip is atomic with the usage,
+// a lost response cannot leave such a user active.
 func (s *Store) RecordPoll(ctx context.Context, nodeID string, req panelsync.PollRequest, remote string, now time.Time) (exceeded []string, err error) {
+	for _, n := range req.Usage {
+		if n < 0 {
+			return nil, ErrBadUsage
+		}
+	}
 	info, err := json.Marshal(req.Info)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: encode node info: %w", err)
@@ -504,9 +514,10 @@ func (s *Store) RecordPoll(ctx context.Context, nodeID string, req panelsync.Pol
 			lastSeq  int64
 			lastPoll sql.NullInt64
 			rate     float64
+			usedMo   int64
 		)
-		err := tx.QueryRowContext(ctx, `SELECT last_seq, last_poll, rate_bps FROM nodes WHERE id = ?`, nodeID).
-			Scan(&lastSeq, &lastPoll, &rate)
+		err := tx.QueryRowContext(ctx, `SELECT last_seq, last_poll, rate_bps, used_month FROM nodes WHERE id = ?`, nodeID).
+			Scan(&lastSeq, &lastPoll, &rate, &usedMo)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -531,9 +542,9 @@ func (s *Store) RecordPoll(ctx context.Context, nodeID string, req panelsync.Pol
 			rate = 0
 		}
 		_, err = tx.ExecContext(ctx, `
-UPDATE nodes SET last_seq = ?, used_month = used_month + ?, rate_bps = ?,
+UPDATE nodes SET last_seq = ?, used_month = ?, rate_bps = ?,
     info = ?, last_poll = ?, remote_addr = ? WHERE id = ?`,
-			lastSeq, total, rate, string(info), now.Unix(), remote, nodeID)
+			lastSeq, satAdd(usedMo, total), rate, string(info), now.Unix(), remote, nodeID)
 		if err != nil {
 			return fmt.Errorf("panel store: update node: %w", err)
 		}
@@ -545,8 +556,9 @@ UPDATE nodes SET last_seq = ?, used_month = used_month + ?, rate_bps = ?,
 	return exceeded, nil
 }
 
-// applyUsage adds one batch to the users and node_usage tables. It returns
-// the bytes applied and the users whose quota the batch crossed.
+// applyUsage adds one batch to the users and node_usage tables and marks
+// users at or over quota as exceeded. It returns the bytes applied and those
+// users.
 func applyUsage(ctx context.Context, tx *sql.Tx, nodeID string, usage map[string]int64, now time.Time) (total int64, exceeded []string, err error) {
 	month := now.UTC().Format("2006-01")
 	for _, userID := range slices.Sorted(maps.Keys(usage)) {
@@ -567,22 +579,39 @@ func applyUsage(ctx context.Context, tx *sql.Tx, nodeID string, usage map[string
 		if err != nil {
 			return 0, nil, fmt.Errorf("panel store: lookup usage user: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET used = used + ?, last_seen = ? WHERE id = ?`,
-			n, now.Unix(), userID); err != nil {
+		used = satAdd(used, n)
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET used = ?, last_seen = ? WHERE id = ?`,
+			used, now.Unix(), userID); err != nil {
 			return 0, nil, fmt.Errorf("panel store: add user usage: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO node_usage(node_id, user_id, month, bytes) VALUES (?, ?, ?, ?)
-ON CONFLICT(node_id, user_id, month) DO UPDATE SET bytes = bytes + excluded.bytes`,
-			nodeID, userID, month, n); err != nil {
+ON CONFLICT(node_id, user_id, month) DO UPDATE SET bytes = MIN(bytes, ? - excluded.bytes) + excluded.bytes`,
+			nodeID, userID, month, n, int64(math.MaxInt64)); err != nil {
 			return 0, nil, fmt.Errorf("panel store: add node usage: %w", err)
 		}
-		total += n
-		if users.Status(status) == users.StatusActive && quota.Valid && used < quota.Int64 && used+n >= quota.Int64 {
+		total = satAdd(total, n)
+		if users.Status(status) == users.StatusActive && quota.Valid && used >= quota.Int64 {
+			rev, err := nextRevision(ctx, tx)
+			if err != nil {
+				return 0, nil, err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE users SET status = ?, revision = ? WHERE id = ?`,
+				string(users.StatusQuotaExceeded), rev, userID); err != nil {
+				return 0, nil, fmt.Errorf("panel store: mark quota exceeded: %w", err)
+			}
 			exceeded = append(exceeded, userID)
 		}
 	}
 	return total, exceeded, nil
+}
+
+// satAdd adds two non-negative counters, capping at math.MaxInt64.
+func satAdd(a, b int64) int64 {
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
 }
 
 // --- admins ---
