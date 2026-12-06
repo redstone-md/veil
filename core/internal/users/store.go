@@ -18,8 +18,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
-
 	"github.com/redstone-md/veil/core/internal/sqlitedb"
 )
 
@@ -48,13 +46,6 @@ type User struct {
 	Status                Status
 	Notes                 string
 	Tags                  []string
-}
-
-// AdminUser is one row of the admin_users table.
-type AdminUser struct {
-	Username     string
-	PasswordHash []byte
-	CreatedAt    time.Time
 }
 
 // Store is the user database handle.
@@ -525,51 +516,6 @@ func (s *Store) CountActive(ctx context.Context) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM users WHERE status = 'active'`).Scan(&n)
-	if err != nil {
-		return 0, err
-	}
-	return n, nil
-}
-
-// --- admin user operations ---
-
-// CreateAdminUser inserts (or replaces) an admin login.
-func (s *Store) CreateAdminUser(ctx context.Context, username, password string) error {
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return fmt.Errorf("users: bcrypt: %w", err)
-	}
-	_, err = s.db.ExecContext(ctx, `
-INSERT INTO admin_users(username, password_hash, created_at)
-VALUES (?, ?, ?)
-ON CONFLICT(username) DO UPDATE SET password_hash = excluded.password_hash`,
-		username, hash, time.Now().Unix())
-	if err != nil {
-		return fmt.Errorf("users: insert admin: %w", err)
-	}
-	return nil
-}
-
-// VerifyAdminPassword checks a username/password pair. Returns nil
-// on success, ErrNotFound when the user does not exist, or
-// bcrypt.ErrMismatchedHashAndPassword on bad password.
-func (s *Store) VerifyAdminPassword(ctx context.Context, username, password string) error {
-	var hash []byte
-	row := s.db.QueryRowContext(ctx,
-		`SELECT password_hash FROM admin_users WHERE username = ?`, username)
-	if err := row.Scan(&hash); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		return fmt.Errorf("users: lookup admin: %w", err)
-	}
-	return bcrypt.CompareHashAndPassword(hash, []byte(password))
-}
-
-// CountAdmins returns how many admin logins exist.
-func (s *Store) CountAdmins(ctx context.Context) (int, error) {
-	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM admin_users`).Scan(&n)
 	if err != nil {
 		return 0, err
 	}

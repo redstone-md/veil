@@ -2,11 +2,50 @@ package panel
 
 import (
 	"bytes"
+	"errors"
+	"image/png"
+	"strings"
 	"testing"
+
+	"github.com/makiuchi-d/gozxing"
+	gzqr "github.com/makiuchi-d/gozxing/qrcode"
 
 	"github.com/redstone-md/veil/core/internal/panelsync"
 	"github.com/redstone-md/veil/core/internal/sharelink"
 )
+
+// productionNode reports every transport, with SNI and path, so its links are
+// as long as real ones.
+func productionNode() panelsync.NodeInfo {
+	return panelsync.NodeInfo{
+		PublicHost:      "vpn.example.net",
+		StaticPubkeyB64: "c2VydmVyLXN0YXRpYy1rZXk=",
+		Transports: []panelsync.Transport{
+			{Type: "reality", Addr: ":443", SNI: "www.microsoft.com"},
+			{Type: "wss", Addr: ":8443", SNI: "cdn.example.net", Path: "/ws/updates"},
+			{Type: "quic", Addr: ":18443"},
+			{Type: "masque", Addr: ":18444", Path: "/.well-known/masque/udp/{target_host}/{target_port}/"},
+		},
+	}
+}
+
+// decodeQR reads the text a phone camera would get from the PNG.
+func decodeQR(t *testing.T, pngBytes []byte) string {
+	t.Helper()
+	img, err := png.Decode(bytes.NewReader(pngBytes))
+	if err != nil {
+		t.Fatalf("not a PNG: %v", err)
+	}
+	bmp, err := gozxing.NewBinaryBitmapFromImage(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := gzqr.NewQRCodeReader().Decode(bmp, nil)
+	if err != nil {
+		t.Fatalf("QR does not decode: %v", err)
+	}
+	return res.GetText()
+}
 
 func TestLinkForUsesRemoteAddrWhenNoPublicHost(t *testing.T) {
 	info := realityNode()
@@ -29,22 +68,52 @@ func TestLinkForUsesRemoteAddrWhenNoPublicHost(t *testing.T) {
 	}
 }
 
+// A node that listens on wildcard addresses and has no host to reach it at
+// cannot serve a link: the client would have nothing to dial.
 func TestLinkForWithoutReachableTransport(t *testing.T) {
 	info := realityNode()
 	info.PublicHost = ""
-	if _, err := linkFor(info, "", "k"); err == nil {
-		t.Error("link built with no host to reach the node at")
+	info.Transports = []panelsync.Transport{
+		{Type: "reality", Addr: "0.0.0.0:443"},
+		{Type: "quic", Addr: ":18443"},
+		{Type: "quic", Addr: "[::]:18443"},
+	}
+	if _, err := linkFor(info, "", "k"); !errors.Is(err, errNoTransport) {
+		t.Errorf("err = %v, want errNoTransport", err)
 	}
 }
 
-func TestQRPNGRendersAndNeverQuotesText(t *testing.T) {
-	img, err := qrPNG("veil://abc")
-	if err != nil || !bytes.HasPrefix(img, []byte("\x89PNG")) {
-		t.Fatalf("png: %v", err)
+// A production-length link validates as a client config and its QR code
+// scans back to the same text.
+func TestProductionLinkValidatesAndScans(t *testing.T) {
+	link, err := linkFor(productionNode(), "203.0.113.5:40000", "cHJpdg==")
+	if err != nil {
+		t.Fatal(err)
 	}
-	secret := string(bytes.Repeat([]byte("S3CRET"), 1000))
-	_, err = qrPNG(secret)
-	if err != errQRTooLong || bytes.Contains([]byte(err.Error()), []byte("S3CRET")) {
-		t.Errorf("err: %v", err)
+	cfg, err := sharelink.Decode(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("link does not validate: %v", err)
+	}
+	img, err := qrPNG(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := decodeQR(t, img); got != link {
+		t.Fatalf("QR decodes to %q, want the link %q", got, link)
+	}
+}
+
+// Text past a QR code's capacity is told apart from other failures, and the
+// error does not quote the text, as the library's own does.
+func TestQRTooLong(t *testing.T) {
+	_, err := qrPNG("veil://" + strings.Repeat("S3CRET", 1000))
+	if !errors.Is(err, errQRTooLong) {
+		t.Fatalf("err = %v, want errQRTooLong", err)
+	}
+	if strings.Contains(err.Error(), "S3CRET") {
+		t.Fatalf("error quotes the text: %.80s", err)
 	}
 }

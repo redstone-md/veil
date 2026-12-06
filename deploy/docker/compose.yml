@@ -11,6 +11,9 @@
 #
 # State (the long-term server keypair) lives in the named
 # `veil-state` volume so it survives `docker compose down`.
+#
+# The `panel` service runs the Veil panel instead of a server and stays
+# off unless its profile is enabled; see README.md.
 
 services:
   veil:
@@ -26,6 +29,10 @@ services:
       - ./server.yaml:/etc/veil/server.yaml:ro
       - ./authorized_keys:/etc/veil/authorized_keys:ro
       - veil-state:/var/lib/veil
+    environment:
+      # A panel join token, read as `veil serve --join`; ignored once
+      # the node has joined. Passed through from the host when set.
+      - VEIL_JOIN_TOKEN
     healthcheck:
       test: ["CMD", "/usr/local/bin/veil", "version"]
       interval: 30s
@@ -33,5 +40,22 @@ services:
       retries: 3
       start_period: 5s
 
+  panel:
+    profiles: ["panel"]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    image: ghcr.io/redstone-md/veil:dev
+    container_name: veil-panel
+    restart: unless-stopped
+    # The image runs as a non-root user, so the panel listens on 8443
+    # inside the container. VEIL_PANEL_URL is the URL nodes reach it at.
+    command: ["panel", "serve", "--listen", ":8443", "--public-url", "${VEIL_PANEL_URL:-}"]
+    ports:
+      - "${VEIL_PANEL_PORT:-8443}:8443/tcp"
+    volumes:
+      - panel-state:/var/lib/veil
+
 volumes:
   veil-state:
+  panel-state:

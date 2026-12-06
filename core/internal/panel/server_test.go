@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -86,6 +87,35 @@ func TestSPAServesAssetsImmutable(t *testing.T) {
 	}
 	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "immutable") {
 		t.Errorf("Cache-Control = %q", cc)
+	}
+}
+
+// The panel may be reached inside a tailnet with no way out, so the built UI
+// must load its scripts, styles and fonts from the panel itself.
+func TestBuiltUILoadsNothingFromOtherHosts(t *testing.T) {
+	h := spaHandler(WebAssets())
+	external := regexp.MustCompile(`(https?:)?//[a-zA-Z0-9.-]+\.[a-z]{2,}`)
+	localRef := regexp.MustCompile(`["'(](/assets/[^"')\s]+)`)
+
+	page := get(h, "GET", "/").Body.String()
+	if !localRef.MatchString(page) {
+		t.Fatal("page references no local assets")
+	}
+	// The page, then each stylesheet it links, whose url()s load the fonts.
+	docs := []string{page}
+	for i := 0; i < len(docs); i++ {
+		if m := external.FindString(docs[i]); m != "" {
+			t.Errorf("references another host: %s", m)
+		}
+		for _, ref := range localRef.FindAllStringSubmatch(docs[i], -1) {
+			rec := get(h, "GET", ref[1])
+			if rec.Code != 200 || rec.Body.Len() == 0 {
+				t.Errorf("GET %s = %d", ref[1], rec.Code)
+			}
+			if strings.HasSuffix(ref[1], ".css") {
+				docs = append(docs, rec.Body.String())
+			}
+		}
 	}
 }
 

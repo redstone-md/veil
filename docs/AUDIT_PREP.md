@@ -18,7 +18,7 @@ the auditor needs, and tracks what we have already done internally.
   - protocol implementation (Noise XK + VWP/1 + transports
     quictr / wsstr / realitytr / masquetr)
   - server and client lifecycles
-  - SQLite user store + admin HTTP API
+  - SQLite user store, the panel's HTTP API and its node sync
   - C-API (`pkg/cgo`) and the libveil binary it produces
   - mobile cgo entry points (`pkg/cgo/{mobile,jni_android}.go`)
     and the tun2socks pipe in `internal/mobile`
@@ -82,7 +82,7 @@ vulnerability?" decisions hang on what the model claims to defend.
 | HKDF-SHA-256 | Reality PSK derivation from server static pubkey | `internal/transport/realitytr/auth.go` (stdlib `crypto/sha256`) |
 | ECDSA-P256 | Self-signed certs (Reality forge, WSS dev fallback) | stdlib `crypto/ecdsa` |
 | TLS 1.2/1.3 | WSS transport (server-side terminator); Reality post-auth termination | stdlib `crypto/tls`; client side via `refraction-networking/utls` |
-| bcrypt | Admin login passwords in SQLite store | `golang.org/x/crypto/bcrypt` |
+| bcrypt | Panel admin login passwords | `golang.org/x/crypto/bcrypt` |
 
 All primitives are stdlib or audited libraries. No primitive is
 implemented in-tree.
@@ -110,7 +110,6 @@ core/
 ├── pkg/cgo/                   C ABI for SDK consumers (//go:build cgo)
 └── internal/
     ├── acme/                  Let's Encrypt cert manager wrapper
-    ├── admin/                 embedded admin HTTP + Web UI
     ├── auth/                  Authenticator (file vs SQLite)
     ├── client/                embeddable client lifecycle
     ├── config/                YAML schema
@@ -122,6 +121,8 @@ core/
     │   └── utlsdial/          uTLS browser fingerprint dialer
     ├── forward/               server-side stream → upstream TCP
     ├── frame/                 binary VWP/1 frame codec
+    ├── nodesync/              node side of the panel sync (join, poll)
+    ├── panel/                 the panel: operator API, node sync, web UI
     ├── proxy/                 SOCKS5 listener (RFC 1928)
     ├── session/               SecureChannel + multiplex
     ├── sharelink/             veil:// URI scheme
@@ -190,7 +191,7 @@ Top dependencies an auditor should inspect:
 | `coder/websocket` | 1.8.x | WSS adapter |
 | `caddyserver/certmagic` | 0.25.x | ACME |
 | `modernc.org/sqlite` | 1.50.x | embedded user store (pure Go) |
-| `golang.org/x/crypto/bcrypt` | latest | admin password hashing |
+| `golang.org/x/crypto/bcrypt` | latest | panel admin password hashing |
 
 ---
 

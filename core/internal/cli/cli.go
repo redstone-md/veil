@@ -11,7 +11,6 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/redstone-md/veil/core/internal/buildinfo"
-	cliadmin "github.com/redstone-md/veil/core/internal/cli/admin"
 	cliconnect "github.com/redstone-md/veil/core/internal/cli/connect"
 	clipanel "github.com/redstone-md/veil/core/internal/cli/panel"
 	cliserve "github.com/redstone-md/veil/core/internal/cli/serve"
@@ -30,7 +29,6 @@ func NewApp(version string) *cli.Command {
 			cliconnect.Command(),
 			cliuser.Command(),
 			clipanel.Command(),
-			cliadmin.Command(),
 			cliupdate.Command(),
 			versionCommand(),
 		},

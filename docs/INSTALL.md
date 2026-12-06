@@ -26,10 +26,10 @@ go build -o /usr/local/bin/veil ./cmd/veil
 veil version
 ```
 
-### Option B — Docker (server only)
+### Option B — Docker (server and panel)
 
-The pre-built image runs the server side only. Clients must still
-install a `veil` binary locally.
+The pre-built image runs the server, or the panel from step 2b.
+Clients must still install a `veil` binary locally.
 
 ```bash
 cd veil/deploy/docker
@@ -41,7 +41,8 @@ docker compose up -d
 docker compose logs -f veil
 ```
 
-(See `deploy/docker/README.md` for the full container recipe.)
+(See `deploy/docker/README.md` for the full container recipe,
+including the panel.)
 
 ---
 
@@ -56,7 +57,7 @@ concern. Add WSS as a fall-back if you want to handle networks
 that strip UDP.
 
 Clients try the transports in the order `server.yaml` lists them, and
-the share links from `veil admin` keep that order. The first one starts
+the share links the panel issues keep that order. The first one starts
 at once and each next one 250 ms later, or as soon as an attempt fails.
 The first transport carries the session unless its handshake takes over
 250 ms longer than the next one's. List Reality first: it is faster
@@ -89,17 +90,96 @@ user_db_path:    "/var/lib/veil/users.db"
 
 The first time you run `veil serve`, a fresh static keypair is
 generated at `static_key_path`. The user database is created on
-demand the first time `veil user add` or `veil admin user-create`
-runs against `user_db_path`.
+demand the first time `veil serve` or `veil user add` opens
+`user_db_path`.
 
-### 2b. Create your admin login
+### 2b. Run a panel
+
+A node can keep its users to itself, managed with `veil user` on the
+server as in section 3, which is fine for a single server. Once you
+run more than one, a panel keeps the users, their keys and quotas and
+the list of nodes in one place. The panel is the same `veil` binary in
+another role. Nodes connect out to it and pull user changes, so a node
+opens no extra port and keeps serving its users on the last state it
+received while the panel is down. Usage is added up across nodes, so a
+50 GB quota is 50 GB in total. If you run a single node and prefer the
+command line, skip this step and step 2d.
+
+The panel is best run on a host of its own, since it needs an HTTPS
+port and a node usually holds 443 for Reality. Create its state
+directory and admin login first; the password is read from a prompt,
+or from `VEIL_ADMIN_PASSWORD` when you script it:
 
 ```bash
-veil admin user-create \
-  --db /var/lib/veil/users.db \
-  --username root
-# (interactive password prompt)
+install -d -m 700 /var/lib/veil
+veil panel admin create --username admin
 ```
+
+Then start the panel:
+
+```bash
+veil panel serve \
+  --public-url https://panel.example.net \
+  --acme-email ops@example.net
+```
+
+`--public-url` is the address nodes reach the panel at, and every join
+token carries it. The database lives at `--db`
+(`/var/lib/veil/panel.db` by default). The key that encrypts users'
+private keys at rest is created on first start at `--secret`
+(`/var/lib/veil/panel.key`), and the panel listens on `--listen`
+(`:443`). `veil panel admin passwd --username admin` changes the
+password later.
+
+The panel picks its certificate in this order. With `--acme-email` and
+a domain name in `--public-url` it gets one from Let's Encrypt, which
+needs the domain to point at the host and port 80 to be reachable for
+the challenge. With `--tls-cert` and `--tls-key` it serves your own
+files. With neither it makes a self-signed certificate whose key is
+kept next to the secret as `panel-tls.key`. It logs that key's
+`pin_sha256` at startup, and join tokens carry the pin, so nodes trust
+the panel without a certificate authority; only your browser warns.
+
+By default the HTTPS port serves both the nodes and the web interface.
+To keep the interface off the internet, give it a local plain-HTTP
+address with `--ui-listen 127.0.0.1:8080`: the public port then answers
+nodes only and returns 404 to anyone else. Reach the interface through
+an SSH forward:
+
+```bash
+ssh -L 8080:127.0.0.1:8080 youruser@panel-host
+# then open http://localhost:8080/
+```
+
+or publish it to a Tailscale tailnet with
+`tailscale serve --bg --https=8443 http://127.0.0.1:8080` and open
+`https://<machine>.<tailnet>.ts.net:8443/`. Copying a link uses a
+browser API that works only over HTTPS or on `localhost`, so open the
+plain-HTTP address through one of these and not by its IP.
+
+A systemd unit for the panel, `/etc/systemd/system/veil-panel.service`:
+
+```ini
+[Unit]
+Description=Veil panel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/veil panel serve --public-url https://panel.example.net --acme-email ops@example.net
+Restart=on-failure
+StateDirectory=veil
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+systemctl enable --now veil-panel
+```
+
+Sign in, add your users on the Users page, and continue with step 2c
+to start a node.
 
 ### 2c. Start the server
 
@@ -118,43 +198,47 @@ INFO listening transport=reality addr=0.0.0.0:443
 Copy the `public_key_b64` line — clients need it to authenticate
 the server.
 
-### 2d. Start the admin endpoint (optional)
+### 2d. Join a node to the panel
 
-The admin HTTP server is a separate process so you can put it on
-its own systemd unit, behind a different network policy.
+On the panel's Nodes page, choose **Add node** and give the node a
+name. The panel shows a join command with a token that works once and
+expires after 24 hours. The node keeps its users in `user_db_path` and
+its panel credential in `panel_credential_path`, so add both to
+`server.yaml`; `public_host` is optional and names the host the
+panel's links point clients at when a transport listens on a wildcard
+address such as `0.0.0.0:443`:
 
-```bash
-veil admin serve \
-  --db /var/lib/veil/users.db \
-  --addr 127.0.0.1:8444 \
-  --server-config /etc/veil/server.yaml \
-  --public-host your-vps-public-ip
+```yaml
+user_db_path:          "/var/lib/veil/users.db"
+panel_credential_path: "/var/lib/veil/panel.json"
+public_host:           "vpn.example.net"
 ```
 
-`--server-config` and `--public-host` let the panel issue complete
-`veil://` share links. The endpoint serves plain HTTP on `127.0.0.1`;
-put it behind HTTPS before you open it in a browser. The copy
-button relies on a browser API that only works over HTTPS or on
-`localhost`.
-
-If the VPS is on a Tailscale tailnet (HTTPS certificates enabled in
-the tailnet's DNS settings), publish it to the tailnet only:
+Then start the node with the token:
 
 ```bash
-tailscale serve --bg --https=8443 http://127.0.0.1:8444
-# then open https://<machine>.<tailnet>.ts.net:8443/
+veil serve --config /etc/veil/server.yaml --join 'vjt1.…'
 ```
 
-Port 443 is usually taken by the Reality transport, hence 8443.
-Without Tailscale, use an SSH local-forward and browse to
-`http://localhost:8444/`:
+On its first start the node trades the token for a credential, saves
+it to `panel_credential_path` and logs `joined panel`. From then on it
+syncs with the panel every few seconds, and the node appears as online
+on the Nodes page. Later starts use the saved credential and ignore
+`--join`, so a unit file that keeps passing the spent token still
+restarts cleanly. The token is a secret until it is used, so keep it
+out of the world-readable unit file: put `VEIL_JOIN_TOKEN=vjt1.…` in a
+root-only file such as `/etc/veil/join.env`, point the unit's
+`EnvironmentFile=` at it and pass `--join ${VEIL_JOIN_TOKEN}` on
+`ExecStart`. Without the flag, `veil serve` still reads the variable,
+which suits containers.
 
-```bash
-ssh -L 8444:127.0.0.1:8444 youruser@your-vps
-```
-
-The browser will challenge for HTTP Basic credentials — use the
-admin login you created in step 2b.
+The first sync replaces the node's own users with the panel's. A node
+you ran on its own before keeps none of its users: add them in the
+panel, which gives each a new key, and hand out the new links. From
+then on the panel is the only place users change: `veil user`
+commands that add, edit or remove users refuse to run on the node and
+say so. The panel issues each user's `veil://` link for the node you
+pick, with a QR code for phones.
 
 ---
 
@@ -175,7 +259,9 @@ Save that base64 string.
 
 ### 3b. Add the client to the server's user store
 
-From the server (or from the admin Web UI):
+On a node joined to a panel, add the user in the panel instead: it
+issues the user's link and QR code, and this step and the next are
+done for you. On a standalone node, from the server:
 
 ```bash
 veil user add \
@@ -286,6 +372,10 @@ Per-user monthly byte quotas reset 30 days after each user's
 a user whose period has expired. (A scheduled flush is on the
 Phase 4 roadmap.)
 
+On nodes joined to a panel, the panel counts quotas instead: it adds
+up a user's traffic across all nodes and resets every quota on the
+first of each month (UTC).
+
 ### Refusing destinations
 
 Services that blacklist foreign IPs, such as Russian banks,
@@ -337,16 +427,23 @@ Back up the entire `/var/lib/veil/` directory. It contains:
 
 - `server.key` — the long-term Noise XK static keypair. **Lose
   this and every client must update its `server_static_key_b64`.**
-- `users.db` — the SQLite user store and admin logins.
+- `users.db` — the SQLite user store.
 - `users.db-wal`, `users.db-shm` — SQLite WAL companions; back up
   alongside the main file.
+- `panel.json` — on a joined node, its credential for the panel.
+
+On the panel host, back up `panel.db` together with `panel.key`: the
+key decrypts the users' private keys in the database, and without it
+the panel cannot issue links for the users it has. With a self-signed
+certificate keep `panel-tls.key` too, because nodes pin it and refuse
+a panel that presents another key.
 
 ### Updating
 
 ```bash
 git pull
 go build -o /usr/local/bin/veil ./cmd/veil
-systemctl restart veil veil-admin
+systemctl restart veil         # on a panel host: systemctl restart veil-panel
 ```
 
 ### Troubleshooting
@@ -370,8 +467,6 @@ systemctl restart veil veil-admin
 - The Tauri GUI installer that does steps 1–3 in a single window.
 - Automatic ACME (Let's Encrypt) certificate provisioning for WSS.
 - iOS / Android client apps.
-- A mechanism for the server to push user revocations to the
-  database without a process restart.
 
 These land in subsequent phases. See the [PRD roadmap](../PRD.md#18-roadmap)
 for the order.

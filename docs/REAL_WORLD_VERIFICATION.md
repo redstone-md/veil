@@ -152,8 +152,6 @@ transports:
 static_key_path: "/var/lib/veil/server.key"
 user_db_path:    "/var/lib/veil/users.db"
 YAML
-  veil admin user-create --db /var/lib/veil/users.db \
-    --username admin --password "<choose>"
   veil user add --db /var/lib/veil/users.db --name <username>'
 ```
 

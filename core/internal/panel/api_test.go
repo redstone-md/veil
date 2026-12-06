@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -268,6 +269,41 @@ func TestCreateUserThenLinkForNode(t *testing.T) {
 	}
 	if got := base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()); got != stored.PubkeyB64 {
 		t.Errorf("link private key does not match user public key")
+	}
+}
+
+// A link too long for a QR code is still served as text, and the failure is
+// logged without the link: it carries the user's private key.
+func TestOversizedLinkKeepsKeyOutOfLog(t *testing.T) {
+	f := newAPIFixture(t)
+	var log bytes.Buffer
+	f.p.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	f.login(t)
+	info := realityNode()
+	for range 40 {
+		info.Transports = append(info.Transports, panelsync.Transport{Type: "wss", Addr: ":443", SNI: "cdn.example.net", Path: "/ws/" + strings.Repeat("x", 40)})
+	}
+	f.addNode(t, "nl1", info, 0)
+	var u userView
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "carol"}), http.StatusCreated, &u)
+
+	var res struct {
+		Link  string `json:"link"`
+		QRPNG []byte `json:"qr_png"`
+	}
+	mustDecode(t, f.call("GET", "/api/users/"+u.ID+"/link", nil), http.StatusOK, &res)
+	if res.Link == "" || res.QRPNG != nil {
+		t.Fatalf("want the link without a QR, got link=%d bytes, qr=%d bytes", len(res.Link), len(res.QRPNG))
+	}
+	cfg, err := sharelink.Decode(res.Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if log.Len() == 0 {
+		t.Fatal("QR failure not logged")
+	}
+	if strings.Contains(log.String(), res.Link[len(res.Link)-40:]) || strings.Contains(log.String(), cfg.StaticKeyInlineB64) {
+		t.Fatalf("log leaks the link or key: %s", log.String())
 	}
 }
 

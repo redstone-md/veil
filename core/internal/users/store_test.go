@@ -133,30 +133,6 @@ func TestQuotaAndAccumulator(t *testing.T) {
 	}
 }
 
-func TestAdminAuth(t *testing.T) {
-	t.Parallel()
-	s := newTestStore(t)
-	ctx := context.Background()
-
-	if err := s.CreateAdminUser(ctx, "root", "correct-horse-battery-staple"); err != nil {
-		t.Fatalf("create admin: %v", err)
-	}
-	if err := s.VerifyAdminPassword(ctx, "root", "correct-horse-battery-staple"); err != nil {
-		t.Fatalf("verify good: %v", err)
-	}
-	if err := s.VerifyAdminPassword(ctx, "root", "wrong"); err == nil {
-		t.Fatalf("verify bad: expected error")
-	}
-	if err := s.VerifyAdminPassword(ctx, "missing", "x"); !errors.Is(err, users.ErrNotFound) {
-		t.Fatalf("missing user: got %v", err)
-	}
-
-	n, _ := s.CountAdmins(ctx)
-	if n != 1 {
-		t.Fatalf("admins count = %d", n)
-	}
-}
-
 func TestRegenAndDelete(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t)
