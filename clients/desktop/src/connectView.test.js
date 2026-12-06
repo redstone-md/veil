@@ -23,6 +23,8 @@ test("connecting shows the stage, a progress bar and Cancel", () => {
   assert.equal(v.progress, true);
   assert.deepEqual(v.action, { label: "Cancel", intent: "stop", icon: null, tonal: true, disabled: false });
   assert.equal(view("connecting").detail, "Starting");
+  // Core keeps retrying after a failed attempt; its reason shows meanwhile.
+  assert.equal(view("connecting", { stage: "Reconnecting", message: "handshake: timeout" }).detail, "handshake: timeout");
 });
 
 test("connected names the transport and offers Disconnect", () => {

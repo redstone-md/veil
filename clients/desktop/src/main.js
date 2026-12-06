@@ -17,7 +17,7 @@ import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 
 import { state, set, subscribeAll, throughput, liveStats } from "./store.js";
 import { migrateSettings } from "./traffic.js";
-import { serverHosts, serverSummary } from "./profiles.js";
+import { serverHosts, serverSummary, transportLabel } from "./profiles.js";
 import { parseNetworks } from "./networks.js";
 import { el, iconButton } from "./dom.js";
 import { openModal, toast } from "./dialogs.js";
@@ -479,23 +479,32 @@ listen("veil-event", (msg) => {
   if (typeof e.bytes_rx === "number") liveStats.bytesRx = e.bytes_rx;
   if (e.message)   liveStats.message   = e.message;
   switch (e.type) {
+    // Core keeps a session up on its own: a drop (2) or a failed attempt
+    // (3) is followed by another try, and only Stopped (6) is final.
     case 1:
+      liveStats.message = "";
       set({ status: "connected", startedAt: Date.now() });
       pushLog(`connected via ${e.transport} → ${e.remote}`);
       break;
     case 2:
-      // A failure stays on screen until the user acts on it.
-      if (state.status === "connecting") fail(liveStats.message || "The connection closed before it was up.");
-      else if (state.status !== "error") set({ status: "stopped", ...SESSION_ENDED });
-      pushLog("disconnected");
+      pushLog("session dropped, reconnecting");
+      if (state.status !== "connected") break;
+      liveStats.tunProgress = { label: "Reconnecting" };
+      set({ status: "connecting", startedAt: 0 });
       break;
-    case 3: {
-      const message = e.message || "Connection failed";
-      fail(message);
-      pushLog("error: " + message);
-      // In TUN mode Rust already took the routes down; stopping still
-      // releases the instance, and SOCKS5 mode needs it.
-      stopSession().catch((err) => pushLog("stop after error failed: " + err));
+    case 3:
+      pushLog("error: " + (e.message || "?"));
+      if (e.message) patchStage(e.message);
+      break;
+    case 6: {
+      // A stop the user asked for has already cleared the session.
+      if (!session) break;
+      pushLog("stopped: " + (e.message || "session ended"));
+      const wasConnecting = state.status === "connecting";
+      // The host has taken TUN's routes down; this releases the instance.
+      stopSession().catch((err) => pushLog("stop failed: " + err));
+      if (e.message || wasConnecting) fail(e.message || "The tunnel stopped before it connected.");
+      else set({ status: "stopped", ...SESSION_ENDED });
       break;
     }
     case 4: {
@@ -521,7 +530,13 @@ listen("veil-event", (msg) => {
       patchLive();
       break;
     }
-    case 5: pushLog(`transport switch: ${e.transport}`); break;
+    case 5:
+      // A new attempt: its handshake replaces the last attempt's error.
+      liveStats.message = "";
+      liveStats.tunProgress = { label: `Handshake over ${transportLabel(e.transport)}` };
+      patchStage(liveStats.tunProgress.label);
+      pushLog(`transport switch: ${e.transport}`);
+      break;
   }
 });
 
