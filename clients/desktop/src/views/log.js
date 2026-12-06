@@ -9,6 +9,11 @@ export function renderLog(host, app) {
   const lines = state.log.length
     ? state.log.map((e) => el("div", null, el("time", null, e.time), e.text))
     : [el("div", { class: "muted" }, "Nothing yet. Connect to start the log.")];
+  // A reader scrolled up to older lines stays there; at the bottom (or
+  // on first open) the newest line stays in view.
+  const old = document.querySelector(".log");
+  const follow = !old || old.scrollHeight - old.scrollTop - old.clientHeight < 24;
+  const keepTop = old?.scrollTop ?? 0;
   const log = el("div", { class: "log", tabindex: "0", "aria-label": "Session log" }, lines);
 
   append(host,
@@ -19,5 +24,5 @@ export function renderLog(host, app) {
         textButton("download", "Export log", app.exportLog))),
     log,
   );
-  requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
+  requestAnimationFrame(() => { log.scrollTop = follow ? log.scrollHeight : keepTop; });
 }
