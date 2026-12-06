@@ -58,7 +58,7 @@ func (p *Panel) apiHandler() http.Handler {
 			w.WriteHeader(http.StatusNotFound)
 		case !public[pattern] && !p.hasSession(r):
 			w.WriteHeader(http.StatusUnauthorized)
-		case r.Method != http.MethodGet && !isJSON(r):
+		case isStateChanging(r.Method) && !isJSON(r):
 			writeError(w, http.StatusUnsupportedMediaType, "requests must be sent as application/json")
 		default:
 			mux.ServeHTTP(w, r)
@@ -398,6 +398,12 @@ func (p *Panel) fleetRate(nodes []store.Node) (online int, bps float64) {
 		}
 	}
 	return online, bps
+}
+
+// isStateChanging reports whether method is one the API treats as a write,
+// and so guards against cross-site requests.
+func isStateChanging(method string) bool {
+	return method == http.MethodPost || method == http.MethodPatch || method == http.MethodDelete
 }
 
 // RunSampler records the fleet's throughput every sampleInterval, for the

@@ -13,6 +13,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/buildinfo"
 	cliadmin "github.com/redstone-md/veil/core/internal/cli/admin"
 	cliconnect "github.com/redstone-md/veil/core/internal/cli/connect"
+	clipanel "github.com/redstone-md/veil/core/internal/cli/panel"
 	cliserve "github.com/redstone-md/veil/core/internal/cli/serve"
 	cliupdate "github.com/redstone-md/veil/core/internal/cli/update"
 	cliuser "github.com/redstone-md/veil/core/internal/cli/user"
@@ -28,6 +29,7 @@ func NewApp(version string) *cli.Command {
 			cliserve.Command(),
 			cliconnect.Command(),
 			cliuser.Command(),
+			clipanel.Command(),
 			cliadmin.Command(),
 			cliupdate.Command(),
 			versionCommand(),

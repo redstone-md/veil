@@ -22,6 +22,7 @@ func (p *Panel) syncHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc(panelsync.JoinPath, postOnly(p.handleJoin))
 	mux.HandleFunc(panelsync.PollPath, postOnly(p.handlePoll))
+	mux.HandleFunc("/", notFound)
 	return mux
 }
 

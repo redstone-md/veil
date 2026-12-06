@@ -1,0 +1,100 @@
+package panel
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+)
+
+var testWeb = fstest.MapFS{
+	"index.html":       {Data: []byte("<title>Veil panel</title>")},
+	"assets/app-1.js":  {Data: []byte("console.log(1)")},
+	"assets/dir/x.css": {Data: []byte("a{}")},
+}
+
+func get(h http.Handler, method, path string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+	return rec
+}
+
+func TestPublicListenerHidesUIWhenUIListenSet(t *testing.T) {
+	p := newMaintainPanel(t)
+	public, ui := p.handlers(testWeb, true)
+
+	for _, path := range []string{"/", "/api/version", "/assets/app-1.js", "/sync/v1/nope"} {
+		if rec := get(public, "GET", path); rec.Code != 404 || rec.Body.Len() != 0 {
+			t.Errorf("public %s = %d %q, want empty 404", path, rec.Code, rec.Body)
+		}
+	}
+	if rec := get(public, "POST", "/sync/v1/poll"); rec.Code == 404 {
+		t.Errorf("public /sync/v1/poll not reachable")
+	}
+
+	if rec := get(ui, "GET", "/api/version"); rec.Code != 200 {
+		t.Errorf("ui /api/version = %d", rec.Code)
+	}
+	if rec := get(ui, "GET", "/"); rec.Code != 200 {
+		t.Errorf("ui / = %d", rec.Code)
+	}
+	if rec := get(ui, "POST", "/sync/v1/poll"); rec.Code != 404 || rec.Body.Len() != 0 {
+		t.Errorf("ui serves sync: %d", rec.Code)
+	}
+}
+
+func TestCombinedHandlerRoutesAndHidesUnknownPaths(t *testing.T) {
+	p := newMaintainPanel(t)
+	h, ui := p.handlers(testWeb, false)
+	if ui != nil {
+		t.Fatal("no ui handler expected without a UI listener")
+	}
+
+	for _, path := range []string{"/admin", "/.env", "/sync/v1/nope", "/api", "/index.html", "/assets/missing.js", "/assets/dir"} {
+		if rec := get(h, "GET", path); rec.Code != 404 || rec.Body.Len() != 0 {
+			t.Errorf("%s = %d %q, want empty 404", path, rec.Code, rec.Body)
+		}
+	}
+	if rec := get(h, "GET", "/api/version"); rec.Code != 200 {
+		t.Errorf("/api/version = %d", rec.Code)
+	}
+	if rec := get(h, "POST", "/sync/v1/poll"); rec.Code == 404 {
+		t.Errorf("/sync/v1/poll = 404")
+	}
+}
+
+func TestSPARoutesServeIndexWithNoCache(t *testing.T) {
+	h := spaHandler(testWeb)
+	for _, path := range []string{"/", "/users", "/nodes", "/login"} {
+		rec := get(h, "GET", path)
+		body, _ := io.ReadAll(rec.Body)
+		if rec.Code != 200 || !strings.Contains(string(body), "Veil panel") {
+			t.Errorf("%s = %d %q", path, rec.Code, body)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+			t.Errorf("%s Cache-Control = %q", path, cc)
+		}
+	}
+}
+
+func TestSPAServesAssetsImmutable(t *testing.T) {
+	rec := get(spaHandler(testWeb), "GET", "/assets/app-1.js")
+	if rec.Code != 200 || rec.Body.String() != "console.log(1)" {
+		t.Fatalf("asset = %d %q", rec.Code, rec.Body)
+	}
+	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "immutable") {
+		t.Errorf("Cache-Control = %q", cc)
+	}
+}
+
+func TestAPIAllowsGetWithoutJSONContentType(t *testing.T) {
+	f := newAPIFixture(t)
+	req := httptest.NewRequest("HEAD", "/api/version", nil)
+	rec := httptest.NewRecorder()
+	f.h.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("HEAD /api/version = %d", rec.Code)
+	}
+}
