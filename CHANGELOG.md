@@ -16,6 +16,19 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Changed
+
+- The desktop, iOS and Android apps have an icon of their own: a V cut
+  into bands, each slightly shifted, on a dark tile. Android gets an
+  adaptive icon with a themed variant, and its splash screen shows the
+  mark centred instead of a stretched image. The source SVGs are in
+  `docs/assets/brand/`.
+
+### Fixed
+
+- Desktop: the connect state no longer shows a scrollbar for a short
+  heading such as "Not connected".
+
 ## [0.3.0] – 2026-12-06
 
 ### Added
