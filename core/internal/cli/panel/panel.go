@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -100,12 +101,30 @@ func runServe(ctx context.Context, cmd *cli.Command) error {
 	defer s.Close()
 
 	p := &panel.Panel{Store: s, Secret: secret, PublicURL: cmd.String("public-url"), PinSHA256: pin}
+	if ui := cmd.String("ui-listen"); ui != "" && !loopbackListen(ui) {
+		slog.Warn("--ui-listen is not a loopback address: the web interface, the admin password and users' links travel as plain HTTP to anyone who can reach it",
+			"ui_listen", ui, "hint", "use 127.0.0.1:8080 and an SSH forward or a tailnet")
+	}
 	slog.Info("panel listening", "listen", cmd.String("listen"), "ui_listen", cmd.String("ui-listen"))
 	return p.Serve(ctx, panel.WebAssets(), panel.ServeOptions{
 		Listen:   cmd.String("listen"),
 		UIListen: cmd.String("ui-listen"),
 		TLS:      tlsCfg,
 	})
+}
+
+// loopbackListen reports whether a listen address only accepts connections
+// from this host.
+func loopbackListen(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // adminCmd builds `admin create` / `admin passwd`: both take an admin name and
