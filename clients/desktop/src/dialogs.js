@@ -4,24 +4,36 @@
 import { el, icon } from "./dom.js";
 
 let openDialog = null;
+// Where focus was before the dialog opened; it goes back there on close.
+let opener = null;
+
+/** Whether a dialog is open. */
+export const dialogOpen = () => openDialog !== null;
 
 /**
- * An M3 dialog. opts: title, body (text) or bodyNode, fields
- * ({ key, label, placeholder, multiline, initial }), submitLabel,
- * cancelLabel, danger, onSubmit(values) and onCancel(), either may be
- * async; a throw from onSubmit keeps the dialog open and shows the
- * error under the fields.
+ * An M3 dialog, modal: the window behind it is inert, Escape or a click
+ * outside closes it, and focus returns where it was. opts: title, body
+ * (text) or bodyNode, fields ({ key, label, placeholder, multiline,
+ * initial }), submitLabel, cancelLabel, danger, onSubmit(values) and
+ * onCancel(), either may be async; a throw from onSubmit keeps the
+ * dialog open and shows the error under the fields.
  */
 export function openModal(opts) {
   closeModal();
+  opener = document.activeElement;
   const values = Object.fromEntries((opts.fields || []).map((f) => [f.key, f.initial ?? ""]));
   const error = el("p", { class: "dialog-error", role: "alert" });
+  let busy = false;
   const submit = async () => {
+    if (busy) return;
+    busy = true;
     try {
       await opts.onSubmit?.(values);
     } catch (e) {
       error.textContent = String(e?.message || e);
       return;
+    } finally {
+      busy = false;
     }
     if (openDialog === node) closeModal();
   };
@@ -41,11 +53,18 @@ export function openModal(opts) {
     input.value = values[f.key];
     return el("label", { class: "field" }, el("span", { class: "field-label" }, f.label), input);
   });
-  const node = el("div", {
-    class: "scrim",
-    onclick: (ev) => { if (ev.target === ev.currentTarget) closeModal(); },
-    onkeydown: (ev) => { if (ev.key === "Escape") closeModal(); },
-  }, el("div", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-label": opts.title },
+  // The content fills the dialog, so a click whose press and release
+  // both land on the <dialog> itself was on the backdrop.
+  let pressedOutside = false;
+  const node = el("dialog", {
+    class: "dialog", "aria-label": opts.title,
+    onpointerdown: (ev) => { pressedOutside = ev.target === node; },
+    onclick: (ev) => { if (pressedOutside && ev.target === node) closeModal(); },
+    // Escape is handled here rather than left to the native close, so
+    // the dialog is gone and focus is back before the next keystroke.
+    onkeydown: (ev) => { if (ev.key === "Escape") { ev.preventDefault(); closeModal(); } },
+    onclose: () => { if (openDialog === node) closeModal(); },
+  }, el("div", { class: "dialog-content" },
     el("h2", null, opts.title),
     opts.bodyNode || (opts.body ? el("p", { class: "dialog-body" }, opts.body) : null),
     fields,
@@ -55,12 +74,20 @@ export function openModal(opts) {
       el("button", { class: "text-btn strong" + (opts.danger ? " danger" : ""), onclick: submit }, opts.submitLabel || "OK"))));
   document.body.append(node);
   openDialog = node;
+  node.showModal();
   (node.querySelector("input, textarea") || node.querySelector(".dialog-actions .strong")).focus();
 }
 
 function closeModal() {
-  openDialog?.remove();
+  const node = openDialog;
+  if (!node) return;
   openDialog = null;
+  if (node.open) node.close();
+  // A message shown from inside the dialog outlives it.
+  if (snackbar?.parentNode === node) document.body.append(snackbar);
+  node.remove();
+  if (opener?.isConnected) opener.focus();
+  opener = null;
 }
 
 let snackbar = null;
@@ -70,7 +97,8 @@ let snackTimer = 0;
 export function toast(text) {
   snackbar?.remove();
   snackbar = el("div", { class: "snackbar", role: "status" }, text);
-  document.body.append(snackbar);
+  // An open dialog sits in the top layer; inside it the snackbar shows.
+  (openDialog ?? document.body).append(snackbar);
   clearTimeout(snackTimer);
   snackTimer = setTimeout(() => { snackbar?.remove(); snackbar = null; }, 4000);
 }

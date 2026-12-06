@@ -20,7 +20,7 @@ import { migrateSettings } from "./traffic.js";
 import { serverHosts, serverSummary, transportLabel } from "./profiles.js";
 import { parseNetworks } from "./networks.js";
 import { el, iconButton } from "./dom.js";
-import { openModal, toast } from "./dialogs.js";
+import { dialogOpen, openModal, toast } from "./dialogs.js";
 import { renderUpdateNotes } from "./updateNotes.js";
 import { patchLive, patchStage, renderConnect } from "./views/connect.js";
 import { renderServers } from "./views/servers.js";
@@ -433,7 +433,8 @@ async function checkUpdate({ silent = false } = {}) {
 // Connect. Silent when there is nothing new.
 async function maybeAutoCheckUpdate() {
   const u = await checkUpdate({ silent: true });
-  if (!u?.update_available) return;
+  // The Settings row offers it too; never replace a dialog in use.
+  if (!u?.update_available || dialogOpen()) return;
   openModal({
     title: `Veil ${u.latest} is available`,
     bodyNode: renderUpdateNotes(u.notes?.trim() || `Install ${u.latest}? Veil restarts to finish.`),
