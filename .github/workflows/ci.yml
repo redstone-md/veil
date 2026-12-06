@@ -204,6 +204,31 @@ jobs:
         working-directory: core
         run: govulncheck ./...
 
+  panel-web:
+    name: panel / web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: voidzero-dev/setup-vp@v1.22.0
+        with:
+          node-version: '24'
+          cache: true
+          working-directory: core/internal/panel/web
+      - name: vp check
+        working-directory: core/internal/panel/web
+        run: vp check
+      - name: vp test
+        working-directory: core/internal/panel/web
+        run: vp test
+      - name: vp build
+        working-directory: core/internal/panel/web
+        run: vp build
+      # The Go binary embeds dist/, so the committed build must match the sources.
+      - name: dist is up to date
+        run: |
+          git add -N core/internal/panel/web/dist
+          git diff --exit-code -- core/internal/panel/web/dist
+
   sdk-rust:
     name: SDK / Rust check
     runs-on: ubuntu-latest

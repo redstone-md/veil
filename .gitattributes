@@ -15,3 +15,6 @@
 *.pdf binary
 *.zip binary
 *.tar.gz binary
+
+# The panel build output is committed byte for byte; CI diffs a fresh build against it.
+core/internal/panel/web/dist/** -text
