@@ -23,7 +23,7 @@ type fakePanel struct {
 	mu     sync.Mutex
 	polls  []panelsync.PollRequest
 	auths  []string
-	status int // 0 = 200
+	status int    // 0 = 200
 	body   string // sent with a non-200 status instead of the default text
 	reply  func(panelsync.PollRequest) panelsync.PollResponse
 }
