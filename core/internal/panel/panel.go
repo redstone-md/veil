@@ -24,6 +24,7 @@ type Panel struct {
 
 	sessions sessions
 	logins   loginLimiter
+	verifies verifySlots
 	rates    rateRing
 }
 

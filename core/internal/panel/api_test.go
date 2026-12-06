@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -184,15 +185,16 @@ func (f *apiFixture) loginFrom(ip, password string) *httptest.ResponseRecorder {
 	b, _ := json.Marshal(map[string]string{"username": "root", "password": password})
 	req := httptest.NewRequest("POST", "/api/login", bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
-	req.RemoteAddr = ip + ":40000"
+	req.RemoteAddr = net.JoinHostPort(ip, "40000")
 	rec := httptest.NewRecorder()
 	f.h.ServeHTTP(rec, req)
 	return rec
 }
 
-// Parallel guessing is bounded per address and in total, and a refused
-// attempt never reaches bcrypt. The limits lift once the window passes.
-func TestLoginAttemptsAreLimited(t *testing.T) {
+// Guessing is bounded per address, and a refused attempt never reaches
+// bcrypt. There is no global cap: a flood from some addresses must not lock
+// the operator out from theirs. The limit lifts once the window passes.
+func TestLoginAttemptsAreLimitedPerAddress(t *testing.T) {
 	failedLoginDelay = 0
 	t.Cleanup(func() { failedLoginDelay = time.Second })
 	f := newAPIFixture(t)
@@ -202,24 +204,61 @@ func TestLoginAttemptsAreLimited(t *testing.T) {
 			t.Fatalf("attempt %d: status %d, want 401", i+1, rec.Code)
 		}
 	}
+	for range 3 * loginAttemptsPerIP { // the flood goes on, refused
+		f.loginFrom("198.51.100.1", "nope")
+	}
 	rec := f.loginFrom("198.51.100.1", "hunter2")
 	if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), `"error"`) {
 		t.Fatalf("over the per-address limit: %d %q, want 429 with an error", rec.Code, rec.Body)
 	}
+	for i := range 30 { // many addresses guessing at once
+		f.loginFrom("203.0.113."+strconv.Itoa(i), "nope")
+	}
 	if rec := f.loginFrom("198.51.100.2", "hunter2"); rec.Code != http.StatusNoContent {
-		t.Fatalf("another address: %d, want 204", rec.Code)
+		t.Fatalf("the operator's address during a flood: %d, want 204", rec.Code)
 	}
 
 	f.now = f.now.Add(loginWindow)
 	if rec := f.loginFrom("198.51.100.1", "hunter2"); rec.Code != http.StatusNoContent {
 		t.Fatalf("after the window: %d, want 204", rec.Code)
 	}
+}
 
-	for i := range loginAttemptsTotal {
-		f.loginFrom("203.0.113."+strconv.Itoa(i), "nope")
+// One IPv6 host usually holds a whole /64, so the /64 is one address for the
+// limit; another /64 is not.
+func TestLoginLimitGroupsIPv6By64(t *testing.T) {
+	failedLoginDelay = 0
+	t.Cleanup(func() { failedLoginDelay = time.Second })
+	f := newAPIFixture(t)
+	for i := range loginAttemptsPerIP {
+		f.loginFrom("2001:db8:1:2::"+strconv.Itoa(i+1), "nope")
 	}
-	if rec := f.loginFrom("192.0.2.200", "hunter2"); rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("over the total limit: %d, want 429", rec.Code)
+	if rec := f.loginFrom("2001:db8:1:2:ffff::9", "hunter2"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("same /64: %d, want 429", rec.Code)
+	}
+	if rec := f.loginFrom("2001:db8:1:3::1", "hunter2"); rec.Code != http.StatusNoContent {
+		t.Fatalf("next /64: %d, want 204", rec.Code)
+	}
+}
+
+// At most verifySlots password checks run at once; a request that cannot get
+// a slot waits until its context ends.
+func TestVerifySlotsBoundConcurrentChecks(t *testing.T) {
+	var v verifySlots
+	ctx := context.Background()
+	for range maxConcurrentVerifies {
+		if !v.acquire(ctx) {
+			t.Fatal("slot refused below the limit")
+		}
+	}
+	done, cancel := context.WithCancel(ctx)
+	cancel()
+	if v.acquire(done) {
+		t.Fatal("slot granted over the limit")
+	}
+	v.release()
+	if !v.acquire(ctx) {
+		t.Fatal("released slot not reusable")
 	}
 }
 

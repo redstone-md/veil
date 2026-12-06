@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -22,55 +23,51 @@ const (
 // failedLoginDelay slows password guessing; a variable so tests can skip it.
 var failedLoginDelay = time.Second
 
-// Sign-in attempts allowed per loginWindow, from one address and in all.
+// Sign-in attempts allowed from one address per loginWindow.
 const (
 	loginWindow        = time.Minute
 	loginAttemptsPerIP = 5
-	loginAttemptsTotal = 20
 )
 
-// loginLimiter bounds sign-in attempts over the last loginWindow, per client
-// address and in total. An attempt over either limit is refused before the
-// password is checked, which bounds guessing in parallel and the bcrypt work
-// it costs, so a flood cannot starve node sync. A flood also delays the
-// operator's own sign-in by up to a window. A successful sign-in clears its
-// address's count. The zero value is ready to use.
+// loginLimiter bounds sign-in attempts from one address over the last
+// loginWindow; an IPv6 address counts as its /64, which one host usually
+// holds whole. An attempt over the limit is refused before the password is
+// checked. There is deliberately no global cap, which would let a flood lock
+// the operator out; verifySlots bounds the CPU instead. A successful sign-in
+// clears its address's count. The zero value is ready to use.
 type loginLimiter struct {
-	mu   sync.Mutex
-	byIP map[string][]time.Time
-	all  []time.Time
+	mu     sync.Mutex
+	byAddr map[string][]time.Time
 }
 
-// take records an attempt from ip at now, or reports false when either
-// limit is reached.
-func (l *loginLimiter) take(ip string, now time.Time) bool {
+// take records an attempt from addr at now, or reports false when addr has
+// reached the limit.
+func (l *loginLimiter) take(addr string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	cutoff := now.Add(-loginWindow)
-	l.all = since(l.all, cutoff)
-	for addr, ts := range l.byIP {
+	for a, ts := range l.byAddr {
 		if ts = since(ts, cutoff); len(ts) == 0 {
-			delete(l.byIP, addr)
+			delete(l.byAddr, a)
 		} else {
-			l.byIP[addr] = ts
+			l.byAddr[a] = ts
 		}
 	}
-	if len(l.all) >= loginAttemptsTotal || len(l.byIP[ip]) >= loginAttemptsPerIP {
+	if len(l.byAddr[addr]) >= loginAttemptsPerIP {
 		return false
 	}
-	if l.byIP == nil {
-		l.byIP = make(map[string][]time.Time)
+	if l.byAddr == nil {
+		l.byAddr = make(map[string][]time.Time)
 	}
-	l.byIP[ip] = append(l.byIP[ip], now)
-	l.all = append(l.all, now)
+	l.byAddr[addr] = append(l.byAddr[addr], now)
 	return true
 }
 
-// clear forgets ip's attempts after it signed in.
-func (l *loginLimiter) clear(ip string) {
+// clear forgets addr's attempts after it signed in.
+func (l *loginLimiter) clear(addr string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.byIP, ip)
+	delete(l.byAddr, addr)
 }
 
 // since drops the times at or before cutoff from ts, which is in order.
@@ -82,13 +79,44 @@ func since(ts []time.Time, cutoff time.Time) []time.Time {
 	return ts[i:]
 }
 
-// clientIP is the address a request came from, without its port.
-func clientIP(r *http.Request) string {
+// maxConcurrentVerifies bounds the password checks running at once. Each
+// is a bcrypt comparison, so a flood of sign-ins from many addresses costs
+// at most this many cores and leaves room for node sync.
+const maxConcurrentVerifies = 4
+
+// verifySlots is a semaphore of maxConcurrentVerifies slots. The zero value
+// is ready to use.
+type verifySlots struct {
+	once  sync.Once
+	slots chan struct{}
+}
+
+// acquire waits for a slot, or reports false when ctx ends first.
+func (v *verifySlots) acquire(ctx context.Context) bool {
+	v.once.Do(func() { v.slots = make(chan struct{}, maxConcurrentVerifies) })
+	select {
+	case v.slots <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// release frees a slot taken by acquire.
+func (v *verifySlots) release() { <-v.slots }
+
+// clientAddr is the limiter's key for a request's source: the IPv4 address,
+// or the /64 of an IPv6 one.
+func clientAddr(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
 	}
-	return host
+	ip := net.ParseIP(host)
+	if ip == nil || ip.To4() != nil {
+		return host
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
 }
 
 // sessions are the signed-in operators, held in memory: a panel restart signs
@@ -153,13 +181,17 @@ func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	ip := clientIP(r)
-	if !p.logins.take(ip, p.now()) {
+	addr := clientAddr(r)
+	if !p.logins.take(addr, p.now()) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(loginWindow/time.Second)))
 		writeError(w, http.StatusTooManyRequests, "Too many sign-in attempts. Try again in a minute.")
 		return
 	}
+	if !p.verifies.acquire(r.Context()) {
+		return // the client went away while waiting its turn
+	}
 	err := p.Store.VerifyAdmin(r.Context(), req.Username, req.Password)
+	p.verifies.release()
 	switch {
 	case errors.Is(err, store.ErrBadCredentials):
 		time.Sleep(failedLoginDelay)
@@ -169,7 +201,7 @@ func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "verify admin", err)
 		return
 	}
-	p.logins.clear(ip)
+	p.logins.clear(addr)
 	token, err := p.sessions.open(p.now())
 	if err != nil {
 		p.fail(w, "open session", err)
