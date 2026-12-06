@@ -69,4 +69,8 @@ CREATE TABLE admins (
     created_at    INTEGER NOT NULL
 );
 `,
+	// v2 — month the usage counters belong to, as YYYYMM. 0 means unknown.
+	`
+INSERT INTO meta(key, value) VALUES ('period', 0);
+`,
 }
