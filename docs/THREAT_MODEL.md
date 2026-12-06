@@ -253,6 +253,14 @@ and of the [Veil Wire Protocol spec](PROTOCOL.md).
 | Node-side dump | A3 | A node stores only users' public keys; the private key is in the user's link and client |
 | Panel-side dump | A3, external | The panel keeps every user's private key, sealed at rest with `panel.key`, so it can issue a link again for any node. A copy of `panel.db` alone does not reveal them; `panel.db` together with `panel.key` does. Run the panel on a host of its own and back the two up separately |
 
+### AS9 — Release artifacts
+
+| Threat | Adversary | Mitigation |
+|--------|-----------|------------|
+| Tampered binary in release | supply-chain | Reproducible builds; Sigstore signatures; SLSA Level 3 target |
+| Tampered update | supply-chain | Update binary verifies signature before applying; rollback if new version crashes within 60s |
+| Compromised release key | maintainer compromise | Sigstore keyless signing where possible; key custody plan documented |
+
 ### AS10 — Panel secrets and node credentials
 
 | Threat | Adversary | Mitigation |
@@ -261,14 +269,6 @@ and of the [Veil Wire Protocol spec](PROTOCOL.md).
 | Theft of `panel-tls.key` | A3, external | In self-signed mode nodes pin this key; whoever holds it can impersonate the panel to nodes and push user changes. Kept 0600 next to `panel.key` |
 | Theft of a node's `panel.json` | A3 | The node credential lets its holder poll as that node: read the user list with public keys and report usage. Removing the node in the panel revokes it |
 | Join token interception | external, misconfig | Single use, expires after 24 h. The token carries the panel's URL and, for a self-signed panel, its key pin, so a joining node only talks to that panel. Keep it out of world-readable files: the installer writes it to a root-only env file read as `VEIL_JOIN_TOKEN`, never to the unit's command line |
-
-### AS9 — Release artifacts
-
-| Threat | Adversary | Mitigation |
-|--------|-----------|------------|
-| Tampered binary in release | supply-chain | Reproducible builds; Sigstore signatures; SLSA Level 3 target |
-| Tampered update | supply-chain | Update binary verifies signature before applying; rollback if new version crashes within 60s |
-| Compromised release key | maintainer compromise | Sigstore keyless signing where possible; key custody plan documented |
 
 ---
 
