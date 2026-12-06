@@ -45,7 +45,13 @@ func LoadOrCreateSecret(path string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("panel: create secret: %w", err)
 	}
-	if _, err := f.Write(secret); err != nil {
+	// Synced before use: losing the key after a crash would orphan every
+	// user key sealed with it.
+	_, err = f.Write(secret)
+	if err == nil {
+		err = f.Sync()
+	}
+	if err != nil {
 		f.Close()
 		_ = os.Remove(path)
 		return nil, fmt.Errorf("panel: write secret: %w", err)
