@@ -85,8 +85,10 @@ button:disabled { cursor: default; }
 .app-bar { display: flex; align-items: center; justify-content: space-between; height: 56px; padding: 0 4px 0 24px; flex: none; }
 .app-bar h1 { font: 400 22px/28px var(--font); }
 .app-bar > div { display: flex; }
-/* Only the state scrolls, so a long error never pushes the button out. */
-.state { padding: 28px 24px 0; min-height: 0; overflow-y: auto; flex: 0 1 auto; }
+/* Only the state scrolls, so a long error never pushes the button out.
+   The bottom padding holds the heading's descenders, which overhang its
+   tight line height and would otherwise scroll by a few pixels. */
+.state { padding: 28px 24px 8px; min-height: 0; overflow-y: auto; flex: 0 1 auto; }
 .narrow .state { padding-top: 16px; }
 .state h1 { font: 600 48px/52px var(--font); letter-spacing: -1.2px; text-wrap: balance; overflow-wrap: anywhere; }
 .timer { margin-top: 6px; font: 400 64px/68px var(--font); letter-spacing: -2px; }
