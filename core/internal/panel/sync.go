@@ -138,10 +138,12 @@ func (p *Panel) handlePoll(w http.ResponseWriter, r *http.Request) {
 		p.logger().Info("user over quota", "user", uid, "node", node.ID)
 	}
 
+	// A first sync asks from revision 0, which is already everything.
 	changed, deleted, rev, err := p.Store.Changes(ctx, req.Revision)
-	// First sync, or a node ahead of a restored panel: send everything.
-	full := req.Revision == 0 || req.Revision > rev
-	if err == nil && full {
+	full := req.Revision == 0
+	if err == nil && req.Revision > rev {
+		// A node ahead of a restored panel: send everything.
+		full = true
 		changed, deleted, rev, err = p.Store.Changes(ctx, 0)
 	}
 	if err != nil {
