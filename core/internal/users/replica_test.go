@@ -260,3 +260,28 @@ func TestRebaseUsageSeqRenumbersPendingBatchAndCounter(t *testing.T) {
 		t.Fatalf("next batch = %+v, %v; want seq 11", b, err)
 	}
 }
+
+// The panel's monthly reset arrives as a lower used figure. Sessions opened
+// before it count from last month's figure, so the user is reported as
+// changed and the node closes them; a figure that holds or grows is not.
+func TestApplyReplicaReportsUsageReset(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	rec := ReplicaUser{ID: "u1", Name: "alice", PubkeyB64: "k1", Status: StatusActive, UsedBytes: 900}
+	if _, err := s.ApplyReplica(ctx, true, []ReplicaUser{rec}, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []struct {
+		used int64
+		want []string
+	}{{900, nil}, {950, nil}, {0, []string{"u1"}}} {
+		rec.UsedBytes = c.used
+		changed, err := s.ApplyReplica(ctx, false, []ReplicaUser{rec}, nil, int64(i+2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(changed, c.want) {
+			t.Fatalf("used %d: changed = %v; want %v", c.used, changed, c.want)
+		}
+	}
+}

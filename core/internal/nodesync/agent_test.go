@@ -202,6 +202,38 @@ func TestPollClosesSessionsOfRevokedUser(t *testing.T) {
 	}
 }
 
+// A session open across the monthly reset counts from last month's figure,
+// so the poll that brings the reset closes it and the user reconnects with
+// the fresh one.
+func TestPollUsageResetClosesOpenSession(t *testing.T) {
+	ctx := context.Background()
+	p := newFakePanel(t)
+	a := newAgent(t, p)
+	quota := int64(1000)
+	user := panelsync.UserRecord{ID: "u1", Name: "u1", PubkeyB64: "key-u1", Status: "active", Quota: &quota, Used: 900}
+	if _, err := a.Store.ApplyReplica(ctx, true, []users.ReplicaUser{
+		{ID: "u1", Name: "u1", PubkeyB64: "key-u1", Status: users.StatusActive, QuotaBytesPerMonth: &quota, UsedBytes: 900},
+	}, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	sessCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer a.Sessions.Add("u1", cancel)()
+
+	user.Used = 0
+	p.reply = func(panelsync.PollRequest) panelsync.PollResponse {
+		return panelsync.PollResponse{Revision: 2, Users: []panelsync.UserRecord{user}}
+	}
+	if _, err := a.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-sessCtx.Done():
+	default:
+		t.Fatal("session from before the reset still live")
+	}
+}
+
 func TestJoinSavesCredential(t *testing.T) {
 	var gotSecret string
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

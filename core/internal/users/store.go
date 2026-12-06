@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/sqlitedb"
@@ -58,6 +59,9 @@ type Store struct {
 	// guard so multiple sessions don't trip over each other.
 	accumMu sync.Mutex
 	accum   map[string]int64
+
+	// replica caches the meta flag: the users here are a panel's.
+	replica atomic.Bool
 }
 
 // Open opens (or creates) a SQLite-backed user store at path. The
@@ -67,8 +71,19 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("users: %w", err)
 	}
-	return &Store{db: db, path: path, accum: make(map[string]int64)}, nil
+	s := &Store{db: db, path: path, accum: make(map[string]int64)}
+	var replica bool
+	if err := db.QueryRow(`SELECT value FROM meta WHERE key = ?`, metaReplica).Scan(&replica); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("users: read replica flag: %w", err)
+	}
+	s.replica.Store(replica)
+	return s, nil
 }
+
+// Replica reports whether the store holds a panel's users. A replica's
+// users, their status included, change only through ApplyReplica.
+func (s *Store) Replica() bool { return s.replica.Load() }
 
 // Path returns the on-disk path the store was opened from.
 func (s *Store) Path() string { return s.path }
@@ -263,6 +278,7 @@ type UsageBatch struct {
 const (
 	metaRevision = "revision"
 	metaNextSeq  = "next_seq"
+	metaReplica  = "replica"
 )
 
 // Revision returns the panel revision the store last applied (0 if none).
@@ -275,15 +291,19 @@ func (s *Store) Revision(ctx context.Context) (int64, error) {
 	return rev, nil
 }
 
-// ApplyReplica writes the panel's view. full=true replaces every user
-// (users absent from recs are deleted); otherwise recs are upserts and
-// deleted are removed. Sets the stored revision. Returns IDs whose
-// status, quota or key changed, or that were deleted. A user seen for
-// the first time counts as changed.
+// ApplyReplica writes the panel's view and marks the store a replica.
+// full=true replaces every user (users absent from recs are deleted);
+// otherwise recs are upserts and deleted are removed. Sets the stored
+// revision. Returns IDs whose status, quota or key changed, whose usage
+// went down, or that were deleted. A user seen for the first time counts as
+// changed.
 //
 // Each user's local usage is set to the panel's total plus whatever this
 // node counted that the panel has not acknowledged yet, so enforcement
-// starts from the global figure without losing local bytes.
+// starts from the global figure without losing local bytes. Usage only goes
+// down when the panel resets the month, and a session's accountant still
+// counts from the old figure, so such a user is reported for its sessions
+// to be closed.
 func (s *Store) ApplyReplica(ctx context.Context, full bool, recs []ReplicaUser, deleted []string, revision int64) (changed []string, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -291,7 +311,7 @@ func (s *Store) ApplyReplica(ctx context.Context, full bool, recs []ReplicaUser,
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	existing, err := loadEnforcement(ctx, tx)
+	existing, err := loadReplicaRows(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
@@ -339,24 +359,28 @@ ON CONFLICT(id) DO UPDATE SET
 		); err != nil {
 			return nil, classifyInsertErr(err, r.Name, r.PubkeyB64)
 		}
-		if _, err := tx.ExecContext(ctx, `
+		var used int64
+		if err := tx.QueryRowContext(ctx, `
 UPDATE users
 SET used_bytes_current_month = ? + unreported_bytes
     + COALESCE((SELECT SUM(bytes) FROM usage_outbox WHERE user_id = users.id), 0)
-WHERE id = ?`, r.UsedBytes, r.ID); err != nil {
+WHERE id = ? RETURNING used_bytes_current_month`, r.UsedBytes, r.ID).Scan(&used); err != nil {
 			return nil, fmt.Errorf("users: replica usage %s: %w", r.ID, err)
 		}
-		if prev, ok := existing[r.ID]; !ok || prev != enforcementOf(r) {
+		if prev, ok := existing[r.ID]; !ok || prev.enforcement != enforcementOf(r) || used < prev.used {
 			changed = append(changed, r.ID)
 		}
 	}
 
-	if _, err := tx.ExecContext(ctx, `UPDATE meta SET value = ? WHERE key = ?`, revision, metaRevision); err != nil {
-		return nil, fmt.Errorf("users: replica revision: %w", err)
+	for key, value := range map[string]int64{metaRevision: revision, metaReplica: 1} {
+		if _, err := tx.ExecContext(ctx, `UPDATE meta SET value = ? WHERE key = ?`, value, key); err != nil {
+			return nil, fmt.Errorf("users: replica %s: %w", key, err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("users: replica commit: %w", err)
 	}
+	s.replica.Store(true)
 	return changed, nil
 }
 
@@ -367,6 +391,12 @@ type enforcement struct {
 	pubkey string
 }
 
+// replicaRow is a stored user as ApplyReplica compares it with the panel's.
+type replicaRow struct {
+	enforcement
+	used int64
+}
+
 func enforcementOf(r ReplicaUser) enforcement {
 	e := enforcement{status: r.Status, pubkey: r.PubkeyB64}
 	if r.QuotaBytesPerMonth != nil {
@@ -375,24 +405,24 @@ func enforcementOf(r ReplicaUser) enforcement {
 	return e
 }
 
-func loadEnforcement(ctx context.Context, tx *sql.Tx) (map[string]enforcement, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id, status, quota_bytes_per_month, pubkey_b64 FROM users`)
+func loadReplicaRows(ctx context.Context, tx *sql.Tx) (map[string]replicaRow, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, status, quota_bytes_per_month, pubkey_b64, used_bytes_current_month FROM users`)
 	if err != nil {
 		return nil, fmt.Errorf("users: replica load: %w", err)
 	}
 	defer rows.Close()
-	out := make(map[string]enforcement)
+	out := make(map[string]replicaRow)
 	for rows.Next() {
 		var (
 			id string
 			st string
-			e  enforcement
+			r  replicaRow
 		)
-		if err := rows.Scan(&id, &st, &e.quota, &e.pubkey); err != nil {
+		if err := rows.Scan(&id, &st, &r.quota, &r.pubkey, &r.used); err != nil {
 			return nil, fmt.Errorf("users: replica scan: %w", err)
 		}
-		e.status = Status(st)
-		out[id] = e
+		r.status = Status(st)
+		out[id] = r
 	}
 	return out, rows.Err()
 }

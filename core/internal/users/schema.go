@@ -55,4 +55,11 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 INSERT OR IGNORE INTO meta(key, value) VALUES ('revision', 0), ('next_seq', 1);
 `,
+	// v3 — whether the store is a panel's replica, recorded on its own so
+	// it survives the revision going back to 0 when the node joins again. A
+	// store that has applied a panel revision already is one.
+	`
+INSERT OR IGNORE INTO meta(key, value)
+SELECT 'replica', CASE WHEN value > 0 THEN 1 ELSE 0 END FROM meta WHERE key = 'revision';
+`,
 }

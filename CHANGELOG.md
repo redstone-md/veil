@@ -40,7 +40,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   node polls the panel over HTTPS every few seconds and opens no new
   port. It keeps serving on the last state it received while the panel
   is unreachable, and closes a user's open sessions when the
-  panel revokes them, expires them or finds them over quota. The new
+  panel revokes them, expires them or finds them over quota, and when
+  the monthly reset arrives, so they reconnect counting from the new
+  month. Only the panel changes a joined node's users, their status
+  included. The new
   `public_host` names the host links point at when a transport listens
   on a wildcard address. Once a node has had its first sync,
   `veil user` commands that change users refuse to run.

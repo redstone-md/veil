@@ -40,9 +40,9 @@ type Accountant struct {
 }
 
 // NewAccountant constructs a session-scoped accountant. user must
-// be the User row at session start; subsequent quota changes from
-// the admin UI take effect on the next session, not within an
-// existing one.
+// be the User row at session start; later quota or usage changes take
+// effect on the next session, not within an existing one (a joined node
+// closes the sessions of a user the panel changes).
 func NewAccountant(store *Store, user *User, logger *slog.Logger) *Accountant {
 	if logger == nil {
 		logger = slog.Default()
@@ -101,6 +101,12 @@ func (a *Accountant) markExceeded() {
 	}
 	a.logger.Info("user quota exceeded; further forwarding rejected",
 		"user_id", a.userID, "used", atomic.LoadInt64(&a.used), "quota", a.quotaCap)
+	// A panel's replica takes its users' status from the panel alone, which
+	// marks the user from the usage this node reports. A status written here
+	// would never be sent back, and would outlive the monthly reset.
+	if a.store.Replica() {
+		return
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
