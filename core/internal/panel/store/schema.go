@@ -73,4 +73,11 @@ CREATE TABLE admins (
 	`
 INSERT INTO meta(key, value) VALUES ('period', 0);
 `,
+	// v3 — a stable ID per join token, so the API can list, re-issue and
+	// delete one that no node has redeemed yet. IDs start with "join-".
+	`
+ALTER TABLE join_tokens ADD COLUMN id TEXT;
+UPDATE join_tokens SET id = 'join-' || lower(hex(randomblob(16)));
+CREATE UNIQUE INDEX idx_join_tokens_id ON join_tokens(id);
+`,
 }

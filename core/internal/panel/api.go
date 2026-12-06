@@ -48,6 +48,7 @@ func (p *Panel) apiHandler() http.Handler {
 	mux.HandleFunc("GET /api/nodes", p.handleListNodes)
 	mux.HandleFunc("POST /api/nodes", p.handleCreateNode)
 	mux.HandleFunc("DELETE /api/nodes/{id}", p.handleDeleteNode)
+	mux.HandleFunc("POST /api/nodes/{id}/join-command", p.handleNewJoinCommand)
 
 	public := map[string]bool{"POST /api/login": true, "GET /api/version": true}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -296,16 +297,35 @@ func (p *Panel) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 
 // --- nodes ---
 
+// GET /api/nodes lists joined nodes, then the join tokens no node has
+// redeemed yet as nodes "waiting" for their first connection. A waiting
+// node's ID is its join token's ID, which starts with "join-" (see
+// store.IsJoinTokenID), so it never collides with a joined node's.
+
+// A node's state in the list.
+const (
+	stateOnline  = "online"  // polled within onlineWithin
+	stateOffline = "offline" // joined, but has not polled lately
+	stateWaiting = "waiting" // a join command no node has used yet
+)
+
 type nodeView struct {
 	ID         string              `json:"id"`
 	Name       string              `json:"name"`
+	State      string              `json:"state"`
 	CreatedAt  int64               `json:"created_at"`
 	LastPoll   *int64              `json:"last_poll,omitempty"`
-	Online     bool                `json:"online"`
 	RemoteAddr string              `json:"remote_addr"`
 	Info       *panelsync.NodeInfo `json:"info,omitempty"`
 	RateBps    float64             `json:"rate_bps"`
 	UsedMonth  int64               `json:"used_month"`
+}
+
+type waitingNodeView struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	State     string `json:"state"`
+	ExpiresAt int64  `json:"expires_at"`
 }
 
 // online reports whether the node polled recently.
@@ -319,15 +339,37 @@ func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "list nodes", err)
 		return
 	}
-	out := make([]nodeView, 0, len(nodes))
+	pending, err := p.Store.PendingJoinTokens(r.Context(), p.now())
+	if err != nil {
+		p.fail(w, "list join tokens", err)
+		return
+	}
+	out := make([]any, 0, len(nodes)+len(pending))
 	for _, n := range nodes {
+		state := stateOffline
+		if p.online(n) {
+			state = stateOnline
+		}
 		out = append(out, nodeView{
-			ID: n.ID, Name: n.Name, CreatedAt: n.CreatedAt.Unix(), LastPoll: unixPtr(n.LastPoll),
-			Online: p.online(n), RemoteAddr: n.RemoteAddr, Info: n.Info,
-			RateBps: n.RateBps, UsedMonth: n.UsedMonth,
+			ID: n.ID, Name: n.Name, State: state, CreatedAt: n.CreatedAt.Unix(), LastPoll: unixPtr(n.LastPoll),
+			RemoteAddr: n.RemoteAddr, Info: n.Info, RateBps: n.RateBps, UsedMonth: n.UsedMonth,
 		})
 	}
+	for _, jt := range pending {
+		out = append(out, waitingNodeView{ID: jt.ID, Name: jt.Name, State: stateWaiting, ExpiresAt: jt.ExpiresAt.Unix()})
+	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// writeJoinCommand answers with a join token for secret and the command that
+// joins a node with it.
+func (p *Panel) writeJoinCommand(w http.ResponseWriter, status int, secret string, expires time.Time) {
+	token := panelsync.JoinToken{URL: p.PublicURL, PinSHA256: p.PinSHA256, Secret: secret}.Encode()
+	writeJSON(w, status, struct {
+		Token     string `json:"token"`
+		Command   string `json:"command"`
+		ExpiresAt int64  `json:"expires_at"`
+	}{token, joinCommand + token, expires.Unix()})
 }
 
 func (p *Panel) handleCreateNode(w http.ResponseWriter, r *http.Request) {
@@ -346,16 +388,26 @@ func (p *Panel) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "create join token", err)
 		return
 	}
-	token := panelsync.JoinToken{URL: p.PublicURL, PinSHA256: p.PinSHA256, Secret: secret}.Encode()
-	writeJSON(w, http.StatusCreated, struct {
-		Token     string `json:"token"`
-		Command   string `json:"command"`
-		ExpiresAt int64  `json:"expires_at"`
-	}{token, joinCommand + token, p.now().Add(joinTokenTTL).Unix()})
+	p.writeJoinCommand(w, http.StatusCreated, secret, p.now().Add(joinTokenTTL))
 }
 
+// handleNewJoinCommand re-issues a waiting node's join token: the command
+// given out before stops working. Joined nodes and expired tokens are 404.
+func (p *Panel) handleNewJoinCommand(w http.ResponseWriter, r *http.Request) {
+	jt, secret, err := p.Store.ReissueJoinToken(r.Context(), r.PathValue("id"), joinTokenTTL, p.now())
+	if p.storeOK(w, "reissue join token", err) {
+		p.writeJoinCommand(w, http.StatusOK, secret, jt.ExpiresAt)
+	}
+}
+
+// handleDeleteNode removes a joined node, or a waiting node's join token.
 func (p *Panel) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
-	if p.storeOK(w, "delete node", p.Store.DeleteNode(r.Context(), r.PathValue("id"))) {
+	id := r.PathValue("id")
+	remove := p.Store.DeleteNode
+	if store.IsJoinTokenID(id) {
+		remove = p.Store.DeleteJoinToken
+	}
+	if p.storeOK(w, "delete node", remove(r.Context(), id)) {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

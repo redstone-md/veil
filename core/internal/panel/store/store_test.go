@@ -6,6 +6,7 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -253,6 +254,119 @@ func TestJoinTokenSingleUseAndExpiry(t *testing.T) {
 	nodes, err := s.ListNodes(ctx)
 	if err != nil || len(nodes) != 1 {
 		t.Fatalf("nodes after failed redeems = %d, %v", len(nodes), err)
+	}
+}
+
+// pendingIDs lists the pending join tokens at now as name to ID.
+func pendingIDs(t *testing.T, s *Store, now time.Time) map[string]string {
+	t.Helper()
+	list, err := s.PendingJoinTokens(context.Background(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	for _, jt := range list {
+		ids[jt.Name] = jt.ID
+	}
+	return ids
+}
+
+func TestPendingJoinTokens(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	now := time.Now()
+	if _, err := s.CreateJoinToken(ctx, "fresh", 24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateJoinToken(ctx, "lapsed", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	used, err := s.CreateJoinToken(ctx, "joined", 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.RedeemJoinToken(ctx, used, now); err != nil {
+		t.Fatal(err)
+	}
+
+	later := now.Add(2 * time.Hour)
+	list, err := s.PendingJoinTokens(ctx, later)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("pending = %+v, %v; want only fresh", list, err)
+	}
+	jt := list[0]
+	if jt.Name != "fresh" || !strings.HasPrefix(jt.ID, "join-") || !IsJoinTokenID(jt.ID) {
+		t.Fatalf("pending token: %+v", jt)
+	}
+	if d := jt.ExpiresAt.Sub(now); d < 23*time.Hour || d > 25*time.Hour {
+		t.Fatalf("expires in %v, want about 24h", d)
+	}
+	if IsJoinTokenID(mustJoin(t, s).ID) {
+		t.Fatal("a node ID reads as a join token ID")
+	}
+}
+
+func TestReissueJoinTokenRevokesTheOldSecret(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	now := time.Now()
+	old, err := s.CreateJoinToken(ctx, "waw-1", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := pendingIDs(t, s, now)["waw-1"]
+
+	later := now.Add(30 * time.Minute)
+	jt, secret, err := s.ReissueJoinToken(ctx, id, 24*time.Hour, later)
+	if err != nil || secret == "" || secret == old {
+		t.Fatalf("reissue: %+v, %q, %v", jt, secret, err)
+	}
+	if jt.ID != id || jt.Name != "waw-1" || jt.ExpiresAt.Unix() != later.Add(24*time.Hour).Unix() {
+		t.Fatalf("reissued token: %+v", jt)
+	}
+	if _, _, err := s.RedeemJoinToken(ctx, old, later); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("old secret after reissue: %v", err)
+	}
+	node, _, err := s.RedeemJoinToken(ctx, secret, later)
+	if err != nil || node.Name != "waw-1" {
+		t.Fatalf("new secret: %+v, %v", node, err)
+	}
+	if _, _, err := s.ReissueJoinToken(ctx, id, time.Hour, later); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("reissue a redeemed token: %v", err)
+	}
+	if _, _, err := s.ReissueJoinToken(ctx, node.ID, time.Hour, later); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("reissue a node ID: %v", err)
+	}
+
+	if _, err := s.CreateJoinToken(ctx, "lapsed", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	lapsed := pendingIDs(t, s, now)["lapsed"]
+	if _, _, err := s.ReissueJoinToken(ctx, lapsed, time.Hour, now.Add(2*time.Hour)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("reissue an expired token: %v", err)
+	}
+}
+
+func TestDeleteJoinToken(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	now := time.Now()
+	secret, err := s.CreateJoinToken(ctx, "waw-1", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := pendingIDs(t, s, now)["waw-1"]
+	if err := s.DeleteJoinToken(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if ids := pendingIDs(t, s, now); len(ids) != 0 {
+		t.Fatalf("pending after delete: %v", ids)
+	}
+	if _, _, err := s.RedeemJoinToken(ctx, secret, now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("redeem a deleted token: %v", err)
+	}
+	if err := s.DeleteJoinToken(ctx, id); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second delete: %v", err)
 	}
 }
 

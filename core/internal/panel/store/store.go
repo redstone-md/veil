@@ -340,21 +340,103 @@ func hashSecret(secret string) []byte {
 	return sum[:]
 }
 
+// joinTokenPrefix starts every join token ID. Node IDs are UUIDs, so the two
+// never collide and an ID alone says which kind it names.
+const joinTokenPrefix = "join-"
+
+// IsJoinTokenID reports whether id names a join token rather than a node.
+func IsJoinTokenID(id string) bool { return strings.HasPrefix(id, joinTokenPrefix) }
+
+// JoinToken is an issued join token. Only its hash is stored, so the secret
+// cannot be shown again; re-issuing is the way to a new command.
+type JoinToken struct {
+	ID, Name  string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
 // CreateJoinToken issues a single-use token for a node called name. The
 // returned secret is shown once; only its hash is stored.
 func (s *Store) CreateJoinToken(ctx context.Context, name string, ttl time.Duration) (secret string, err error) {
+	id, err := users.NewID()
+	if err != nil {
+		return "", err
+	}
 	secret, hash, err := newSecret()
 	if err != nil {
 		return "", err
 	}
 	now := time.Now()
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO join_tokens(secret_hash, name, created_at, expires_at) VALUES (?, ?, ?, ?)`,
-		hash, name, now.Unix(), now.Add(ttl).Unix())
+		`INSERT INTO join_tokens(id, secret_hash, name, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
+		joinTokenPrefix+id, hash, name, now.Unix(), now.Add(ttl).Unix())
 	if err != nil {
 		return "", fmt.Errorf("panel store: create join token: %w", err)
 	}
 	return secret, nil
+}
+
+// pendingSQL matches join tokens that no node has redeemed and that have not
+// expired at the bound time, with the expiry rule RedeemJoinToken applies.
+const pendingSQL = `used_at IS NULL AND expires_at >= ?`
+
+// PendingJoinTokens returns the tokens still waiting for a node at now,
+// oldest first.
+func (s *Store) PendingJoinTokens(ctx context.Context, now time.Time) ([]JoinToken, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, name, created_at, expires_at FROM join_tokens WHERE `+pendingSQL+` ORDER BY created_at, id`,
+		now.Unix())
+	if err != nil {
+		return nil, fmt.Errorf("panel store: list join tokens: %w", err)
+	}
+	defer rows.Close()
+	var out []JoinToken
+	for rows.Next() {
+		var (
+			jt               JoinToken
+			created, expires int64
+		)
+		if err := rows.Scan(&jt.ID, &jt.Name, &created, &expires); err != nil {
+			return nil, fmt.Errorf("panel store: scan join token: %w", err)
+		}
+		jt.CreatedAt, jt.ExpiresAt = time.Unix(created, 0), time.Unix(expires, 0)
+		out = append(out, jt)
+	}
+	return out, rows.Err()
+}
+
+// ReissueJoinToken replaces the secret of a pending token with a fresh one
+// valid for ttl from now, keeping its ID and name. The old secret stops
+// working in the same write. A token that is unknown, redeemed or expired
+// yields ErrNotFound.
+func (s *Store) ReissueJoinToken(ctx context.Context, id string, ttl time.Duration, now time.Time) (JoinToken, string, error) {
+	secret, hash, err := newSecret()
+	if err != nil {
+		return JoinToken{}, "", err
+	}
+	jt := JoinToken{ID: id, CreatedAt: time.Unix(now.Unix(), 0), ExpiresAt: time.Unix(now.Add(ttl).Unix(), 0)}
+	err = s.db.QueryRowContext(ctx,
+		`UPDATE join_tokens SET secret_hash = ?, created_at = ?, expires_at = ?
+		 WHERE id = ? AND `+pendingSQL+` RETURNING name`,
+		hash, jt.CreatedAt.Unix(), jt.ExpiresAt.Unix(), id, now.Unix(),
+	).Scan(&jt.Name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return JoinToken{}, "", ErrNotFound
+	}
+	if err != nil {
+		return JoinToken{}, "", fmt.Errorf("panel store: reissue join token: %w", err)
+	}
+	return jt, secret, nil
+}
+
+// DeleteJoinToken removes a token that no node has redeemed, so its secret
+// stops working. A redeemed or unknown token yields ErrNotFound.
+func (s *Store) DeleteJoinToken(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM join_tokens WHERE id = ? AND used_at IS NULL`, id)
+	if err != nil {
+		return fmt.Errorf("panel store: delete join token: %w", err)
+	}
+	return notFoundIfZero(res)
 }
 
 // RedeemJoinToken exchanges a join token's secret for a new node and its

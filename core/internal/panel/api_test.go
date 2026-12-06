@@ -6,9 +6,12 @@ import (
 	"crypto/ecdh"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +126,7 @@ func TestAPIRequiresSession(t *testing.T) {
 		{"GET", "/api/nodes"},
 		{"POST", "/api/nodes"},
 		{"DELETE", "/api/nodes/x"},
+		{"POST", "/api/nodes/x/join-command"},
 	} {
 		rec := f.call(c.method, c.path, nil)
 		if rec.Code != http.StatusUnauthorized || rec.Body.Len() != 0 {
@@ -345,8 +349,11 @@ func TestNodesAndOverview(t *testing.T) {
 
 	var nodes []nodeView
 	mustDecode(t, f.call("GET", "/api/nodes", nil), http.StatusOK, &nodes)
-	if len(nodes) != 1 || !nodes[0].Online || nodes[0].Info == nil || nodes[0].RemoteAddr == "" {
+	if len(nodes) != 2 || nodes[0].State != "online" || nodes[0].Info == nil || nodes[0].RemoteAddr == "" {
 		t.Fatalf("nodes: %+v", nodes)
+	}
+	if nodes[1].Name != "de1" || nodes[1].State != "waiting" {
+		t.Fatalf("the new node is not waiting: %+v", nodes[1])
 	}
 
 	f.p.rates.add(ratePoint{T: f.now.Unix(), Bps: 5})
@@ -364,12 +371,117 @@ func TestNodesAndOverview(t *testing.T) {
 	if ov.NodesOnline != 0 {
 		t.Errorf("stale node counted online: %+v", ov)
 	}
+	mustDecode(t, f.call("GET", "/api/nodes", nil), http.StatusOK, &nodes)
+	if nodes[0].State != "offline" {
+		t.Errorf("stale node: %+v", nodes[0])
+	}
 
 	if rec := f.call("DELETE", "/api/nodes/"+nodes[0].ID, nil); rec.Code != http.StatusNoContent {
 		t.Errorf("delete node: %d", rec.Code)
 	}
 	if rec := f.call("DELETE", "/api/nodes/"+nodes[0].ID, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("delete node twice: %d", rec.Code)
+	}
+}
+
+// joinCommandView is the answer to POST /api/nodes and to a re-issue.
+type joinCommandView struct {
+	Token, Command string
+	ExpiresAt      int64 `json:"expires_at"`
+}
+
+// listNodes returns GET /api/nodes item by item, as raw JSON objects.
+func (f *apiFixture) listNodes(t *testing.T) []map[string]json.RawMessage {
+	t.Helper()
+	var items []map[string]json.RawMessage
+	mustDecode(t, f.call("GET", "/api/nodes", nil), http.StatusOK, &items)
+	return items
+}
+
+func joinSecret(t *testing.T, token string) string {
+	t.Helper()
+	jt, err := panelsync.DecodeJoinToken(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return jt.Secret
+}
+
+func TestWaitingNodes(t *testing.T) {
+	f := newAPIFixture(t)
+	f.p.PublicURL = "https://panel.example"
+	f.login(t)
+	joined := f.addNode(t, "ams-1", realityNode(), 0)
+	var first joinCommandView
+	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "waw-1"}), http.StatusCreated, &first)
+
+	items := f.listNodes(t)
+	if len(items) != 2 {
+		t.Fatalf("nodes: %v", items)
+	}
+	waiting := items[1]
+	keys := slices.Sorted(maps.Keys(waiting))
+	if !slices.Equal(keys, []string{"expires_at", "id", "name", "state"}) {
+		t.Fatalf("waiting item keys %v", keys)
+	}
+	var id, state string
+	var expires int64
+	_ = json.Unmarshal(waiting["id"], &id)
+	_ = json.Unmarshal(waiting["state"], &state)
+	_ = json.Unmarshal(waiting["expires_at"], &expires)
+	if !strings.HasPrefix(id, "join-") || id == joined.ID || state != "waiting" || expires < first.ExpiresAt-5 {
+		t.Fatalf("waiting item %s %s %d, created expiring %d", id, state, expires, first.ExpiresAt)
+	}
+
+	// A new join command revokes the old one and keeps the row.
+	f.now = f.now.Add(time.Hour)
+	var again joinCommandView
+	mustDecode(t, f.call("POST", "/api/nodes/"+id+"/join-command", nil), http.StatusOK, &again)
+	if again.Token == first.Token || again.Command != joinCommand+again.Token || again.ExpiresAt != f.now.Add(joinTokenTTL).Unix() {
+		t.Fatalf("new join command: %+v", again)
+	}
+	ctx := context.Background()
+	if _, _, err := f.p.Store.RedeemJoinToken(ctx, joinSecret(t, first.Token), f.now); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("old command after re-issue: %v", err)
+	}
+	if items := f.listNodes(t); len(items) != 2 || string(items[1]["id"]) != `"`+id+`"` {
+		t.Fatalf("after re-issue: %v", items)
+	}
+	for _, other := range []string{joined.ID, "join-nope", "nope"} {
+		if rec := f.call("POST", "/api/nodes/"+other+"/join-command", nil); rec.Code != http.StatusNotFound {
+			t.Errorf("join command for %s: %d", other, rec.Code)
+		}
+	}
+
+	// Removing the waiting node removes its token.
+	if rec := f.call("DELETE", "/api/nodes/"+id, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete waiting node: %d", rec.Code)
+	}
+	if items := f.listNodes(t); len(items) != 1 {
+		t.Fatalf("after delete: %v", items)
+	}
+	if _, _, err := f.p.Store.RedeemJoinToken(ctx, joinSecret(t, again.Token), f.now); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("deleted command still joins: %v", err)
+	}
+	if rec := f.call("DELETE", "/api/nodes/"+id, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("delete waiting node twice: %d", rec.Code)
+	}
+}
+
+func TestExpiredJoinCommandIsNotListed(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	var created joinCommandView
+	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "late"}), http.StatusCreated, &created)
+	redeemed := f.addNode(t, "joined", realityNode(), 0)
+	if items := f.listNodes(t); len(items) != 2 {
+		t.Fatalf("fresh: %v", items)
+	}
+	f.now = f.now.Add(joinTokenTTL + time.Hour)
+	f.login(t) // the session from before has expired
+	items := f.listNodes(t)
+	if len(items) != 1 || string(items[0]["id"]) != `"`+redeemed.ID+`"` {
+		t.Fatalf("after expiry: %v", items)
 	}
 }
 
