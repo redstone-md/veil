@@ -1,0 +1,230 @@
+package users
+
+import (
+	"context"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"testing"
+)
+
+func openTemp(t *testing.T) (*Store, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "u.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s, path
+}
+
+func sorted(ids []string) []string {
+	out := append([]string(nil), ids...)
+	sort.Strings(out)
+	return out
+}
+
+func TestApplyReplicaFullReplacesUsers(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	old, err := s.CreateUser(ctx, "old", "k-old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := s.ApplyReplica(ctx, true, []ReplicaUser{
+		{ID: "u1", Name: "alice", PubkeyB64: "k1", Status: StatusActive, UsedBytes: 100},
+	}, nil, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.ListUsers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].ID != "u1" || list[0].Name != "alice" || list[0].UsedBytesCurrentMonth != 100 {
+		t.Fatalf("unexpected users: %+v", list)
+	}
+	rev, err := s.Revision(ctx)
+	if err != nil || rev != 7 {
+		t.Fatalf("Revision = %d, %v; want 7", rev, err)
+	}
+	want := sorted([]string{"u1", old.ID})
+	if got := sorted(changed); !reflect.DeepEqual(got, want) {
+		t.Fatalf("changed = %v; want %v", got, want)
+	}
+}
+
+func TestApplyReplicaDeltaUpsertsAndDeletes(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	if _, err := s.ApplyReplica(ctx, true, []ReplicaUser{
+		{ID: "u1", Name: "alice", PubkeyB64: "k1", Status: StatusActive},
+		{ID: "u2", Name: "bob", PubkeyB64: "k2", Status: StatusActive},
+	}, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := s.ApplyReplica(ctx, false, []ReplicaUser{
+		{ID: "u2", Name: "bob", PubkeyB64: "k2", Status: StatusRevoked},
+	}, []string{"u1"}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.ListUsers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].ID != "u2" || list[0].Status != StatusRevoked {
+		t.Fatalf("unexpected users: %+v", list)
+	}
+	if got, want := sorted(changed), []string{"u1", "u2"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("changed = %v; want %v", got, want)
+	}
+}
+
+func TestApplyReplicaUnchangedUserNotReported(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	rec := ReplicaUser{ID: "u1", Name: "alice", PubkeyB64: "k1", Status: StatusActive}
+	if _, err := s.ApplyReplica(ctx, true, []ReplicaUser{rec}, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	rec.UsedBytes = 500 // usage alone is not a change worth re-checking sessions for
+	changed, err := s.ApplyReplica(ctx, false, []ReplicaUser{rec}, nil, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changed) != 0 {
+		t.Fatalf("changed = %v; want none", changed)
+	}
+}
+
+func accumulateAndFlush(t *testing.T, s *Store, id string, n int64) {
+	t.Helper()
+	s.AccumulateBytes(id, n)
+	if _, err := s.FlushAccumulator(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedU1(t *testing.T, s *Store) {
+	t.Helper()
+	if _, err := s.ApplyReplica(context.Background(), true, []ReplicaUser{
+		{ID: "u1", Name: "alice", PubkeyB64: "k1", Status: StatusActive, UsedBytes: 100},
+	}, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUsageBatchSurvivesUntilAcked(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	seedU1(t, s)
+
+	accumulateAndFlush(t, s, "u1", 300)
+	b, err := s.TakeUsageBatch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Seq != 1 || !reflect.DeepEqual(b.Bytes, map[string]int64{"u1": 300}) {
+		t.Fatalf("first batch = %+v", b)
+	}
+
+	accumulateAndFlush(t, s, "u1", 50)
+	b, err = s.TakeUsageBatch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Seq != 1 || !reflect.DeepEqual(b.Bytes, map[string]int64{"u1": 300}) {
+		t.Fatalf("unacked batch not resent: %+v", b)
+	}
+
+	if err := s.AckUsageBatch(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	b, err = s.TakeUsageBatch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Seq != 2 || !reflect.DeepEqual(b.Bytes, map[string]int64{"u1": 50}) {
+		t.Fatalf("second batch = %+v", b)
+	}
+
+	if err := s.AckUsageBatch(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	b, err = s.TakeUsageBatch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Bytes != nil {
+		t.Fatalf("expected empty batch, got %+v", b)
+	}
+}
+
+func TestUsageBatchPersistsAcrossReopen(t *testing.T) {
+	ctx := context.Background()
+	s, path := openTemp(t)
+	seedU1(t, s)
+	accumulateAndFlush(t, s, "u1", 300)
+	if _, err := s.TakeUsageBatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	b, err := s2.TakeUsageBatch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Seq != 1 || !reflect.DeepEqual(b.Bytes, map[string]int64{"u1": 300}) {
+		t.Fatalf("batch after reopen = %+v", b)
+	}
+}
+
+func TestApplyReplicaKeepsUnreportedInLocalUsage(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	seedU1(t, s)
+	accumulateAndFlush(t, s, "u1", 40)
+	if _, err := s.ApplyReplica(ctx, false, []ReplicaUser{
+		{ID: "u1", Name: "alice", PubkeyB64: "k1", Status: StatusActive, UsedBytes: 100},
+	}, nil, 2); err != nil {
+		t.Fatal(err)
+	}
+	u, err := s.GetUser(ctx, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.UsedBytesCurrentMonth != 140 {
+		t.Fatalf("used = %d; want 140", u.UsedBytesCurrentMonth)
+	}
+}
+
+func TestApplyReplicaCountsOutboxInLocalUsage(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	seedU1(t, s)
+	accumulateAndFlush(t, s, "u1", 40)
+	if _, err := s.TakeUsageBatch(ctx); err != nil { // 40 now sits in the outbox
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyReplica(ctx, false, []ReplicaUser{
+		{ID: "u1", Name: "alice", PubkeyB64: "k1", Status: StatusActive, UsedBytes: 100},
+	}, nil, 2); err != nil {
+		t.Fatal(err)
+	}
+	u, err := s.GetUser(ctx, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.UsedBytesCurrentMonth != 140 {
+		t.Fatalf("used = %d; want 140", u.UsedBytesCurrentMonth)
+	}
+}

@@ -37,4 +37,22 @@ CREATE TABLE IF NOT EXISTS admin_users (
     created_at      INTEGER NOT NULL
 );
 `,
+	// v2 — panel replica: usage counted here but not yet acknowledged by
+	// the panel, plus the replica revision and outbox sequence counter.
+	`
+ALTER TABLE users ADD COLUMN unreported_bytes INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS usage_outbox (
+    seq     INTEGER NOT NULL,
+    user_id TEXT    NOT NULL,
+    bytes   INTEGER NOT NULL,
+    PRIMARY KEY (seq, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT    PRIMARY KEY,
+    value INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO meta(key, value) VALUES ('revision', 0), ('next_seq', 1);
+`,
 }

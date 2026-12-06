@@ -286,6 +286,7 @@ func (s *Store) FlushAccumulator(ctx context.Context) (int64, error) {
 	stmt, err := tx.PrepareContext(ctx, `
 UPDATE users
 SET used_bytes_current_month = used_bytes_current_month + ?,
+    unreported_bytes = unreported_bytes + ?,
     last_seen = ?
 WHERE id = ?`)
 	if err != nil {
@@ -296,7 +297,7 @@ WHERE id = ?`)
 	now := time.Now().Unix()
 	var total int64
 	for id, n := range pending {
-		if _, err := stmt.ExecContext(ctx, n, now, id); err != nil {
+		if _, err := stmt.ExecContext(ctx, n, n, now, id); err != nil {
 			_ = tx.Rollback()
 			return 0, fmt.Errorf("users: flush update %s: %w", id, err)
 		}
@@ -306,6 +307,232 @@ WHERE id = ?`)
 		return 0, fmt.Errorf("users: flush commit: %w", err)
 	}
 	return total, nil
+}
+
+// ReplicaUser is one user as the panel sends it.
+type ReplicaUser struct {
+	ID, Name, PubkeyB64 string
+	Status              Status
+	QuotaBytesPerMonth  *int64
+	UsedBytes           int64 // panel's global total for the current month
+	ExpiresAt           *time.Time
+}
+
+// UsageBatch is usage counted here and not yet acknowledged by the panel.
+type UsageBatch struct {
+	Seq   int64
+	Bytes map[string]int64 // user ID -> bytes
+}
+
+const (
+	metaRevision = "revision"
+	metaNextSeq  = "next_seq"
+)
+
+// Revision returns the panel revision the store last applied (0 if none).
+func (s *Store) Revision(ctx context.Context) (int64, error) {
+	var rev int64
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, metaRevision).Scan(&rev)
+	if err != nil {
+		return 0, fmt.Errorf("users: read revision: %w", err)
+	}
+	return rev, nil
+}
+
+// ApplyReplica writes the panel's view. full=true replaces every user
+// (users absent from recs are deleted); otherwise recs are upserts and
+// deleted are removed. Sets the stored revision. Returns IDs whose
+// status, quota or key changed, or that were deleted. A user seen for
+// the first time counts as changed.
+//
+// Each user's local usage is set to the panel's total plus whatever this
+// node counted that the panel has not acknowledged yet, so enforcement
+// starts from the global figure without losing local bytes.
+func (s *Store) ApplyReplica(ctx context.Context, full bool, recs []ReplicaUser, deleted []string, revision int64) (changed []string, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("users: replica begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	existing, err := loadEnforcement(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+
+	remove := deleted
+	if full {
+		keep := make(map[string]struct{}, len(recs))
+		for _, r := range recs {
+			keep[r.ID] = struct{}{}
+		}
+		remove = nil
+		for id := range existing {
+			if _, ok := keep[id]; !ok {
+				remove = append(remove, id)
+			}
+		}
+	}
+	// Deletes first so a recycled name or key cannot trip the unique indexes.
+	for _, id := range remove {
+		res, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
+		if err != nil {
+			return nil, fmt.Errorf("users: replica delete %s: %w", id, err)
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			changed = append(changed, id)
+		}
+	}
+
+	now := time.Now().Unix()
+	for _, r := range recs {
+		var expires interface{}
+		if r.ExpiresAt != nil {
+			expires = r.ExpiresAt.Unix()
+		}
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO users (id, name, pubkey_b64, created_at, quota_period_start, status, quota_bytes_per_month, expires_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    name = excluded.name,
+    pubkey_b64 = excluded.pubkey_b64,
+    status = excluded.status,
+    quota_bytes_per_month = excluded.quota_bytes_per_month,
+    expires_at = excluded.expires_at`,
+			r.ID, r.Name, r.PubkeyB64, now, now, string(r.Status), nullableInt64(r.QuotaBytesPerMonth), expires,
+		); err != nil {
+			return nil, classifyInsertErr(err, r.Name, r.PubkeyB64)
+		}
+		if _, err := tx.ExecContext(ctx, `
+UPDATE users
+SET used_bytes_current_month = ? + unreported_bytes
+    + COALESCE((SELECT SUM(bytes) FROM usage_outbox WHERE user_id = users.id), 0)
+WHERE id = ?`, r.UsedBytes, r.ID); err != nil {
+			return nil, fmt.Errorf("users: replica usage %s: %w", r.ID, err)
+		}
+		if prev, ok := existing[r.ID]; !ok || prev != enforcementOf(r) {
+			changed = append(changed, r.ID)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `UPDATE meta SET value = ? WHERE key = ?`, revision, metaRevision); err != nil {
+		return nil, fmt.Errorf("users: replica revision: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("users: replica commit: %w", err)
+	}
+	return changed, nil
+}
+
+// enforcement is the part of a user whose change affects live sessions.
+type enforcement struct {
+	status Status
+	quota  sql.NullInt64
+	pubkey string
+}
+
+func enforcementOf(r ReplicaUser) enforcement {
+	e := enforcement{status: r.Status, pubkey: r.PubkeyB64}
+	if r.QuotaBytesPerMonth != nil {
+		e.quota = sql.NullInt64{Int64: *r.QuotaBytesPerMonth, Valid: true}
+	}
+	return e
+}
+
+func loadEnforcement(ctx context.Context, tx *sql.Tx) (map[string]enforcement, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, status, quota_bytes_per_month, pubkey_b64 FROM users`)
+	if err != nil {
+		return nil, fmt.Errorf("users: replica load: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string]enforcement)
+	for rows.Next() {
+		var (
+			id string
+			st string
+			e  enforcement
+		)
+		if err := rows.Scan(&id, &st, &e.quota, &e.pubkey); err != nil {
+			return nil, fmt.Errorf("users: replica scan: %w", err)
+		}
+		e.status = Status(st)
+		out[id] = e
+	}
+	return out, rows.Err()
+}
+
+// TakeUsageBatch returns the unacknowledged batch if one exists, else
+// moves all unreported bytes into a new batch with the next Seq.
+// Returns a batch with nil Bytes when there is nothing to report.
+func (s *Store) TakeUsageBatch(ctx context.Context) (UsageBatch, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return UsageBatch{}, fmt.Errorf("users: batch begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var pending sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT MIN(seq) FROM usage_outbox`).Scan(&pending); err != nil {
+		return UsageBatch{}, fmt.Errorf("users: batch lookup: %w", err)
+	}
+	if pending.Valid {
+		return readBatch(ctx, tx, pending.Int64)
+	}
+
+	var seq int64
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, metaNextSeq).Scan(&seq); err != nil {
+		return UsageBatch{}, fmt.Errorf("users: batch seq: %w", err)
+	}
+	res, err := tx.ExecContext(ctx, `
+INSERT INTO usage_outbox (seq, user_id, bytes)
+SELECT ?, id, unreported_bytes FROM users WHERE unreported_bytes > 0`, seq)
+	if err != nil {
+		return UsageBatch{}, fmt.Errorf("users: batch fill: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return UsageBatch{}, nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET unreported_bytes = 0 WHERE unreported_bytes > 0`); err != nil {
+		return UsageBatch{}, fmt.Errorf("users: batch clear: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE meta SET value = ? WHERE key = ?`, seq+1, metaNextSeq); err != nil {
+		return UsageBatch{}, fmt.Errorf("users: batch advance seq: %w", err)
+	}
+	batch, err := readBatch(ctx, tx, seq)
+	if err != nil {
+		return UsageBatch{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return UsageBatch{}, fmt.Errorf("users: batch commit: %w", err)
+	}
+	return batch, nil
+}
+
+func readBatch(ctx context.Context, tx *sql.Tx, seq int64) (UsageBatch, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT user_id, bytes FROM usage_outbox WHERE seq = ?`, seq)
+	if err != nil {
+		return UsageBatch{}, fmt.Errorf("users: batch read: %w", err)
+	}
+	defer rows.Close()
+	batch := UsageBatch{Seq: seq, Bytes: make(map[string]int64)}
+	for rows.Next() {
+		var id string
+		var n int64
+		if err := rows.Scan(&id, &n); err != nil {
+			return UsageBatch{}, fmt.Errorf("users: batch scan: %w", err)
+		}
+		batch.Bytes[id] = n
+	}
+	return batch, rows.Err()
+}
+
+// AckUsageBatch discards a batch the panel has accepted. Acking an
+// unknown or already-acked seq is a no-op.
+func (s *Store) AckUsageBatch(ctx context.Context, seq int64) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM usage_outbox WHERE seq = ?`, seq); err != nil {
+		return fmt.Errorf("users: ack batch: %w", err)
+	}
+	return nil
 }
 
 // ResetMonthlyQuotas zeroes used_bytes_current_month for every user
