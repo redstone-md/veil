@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/panelsync"
+	"github.com/redstone-md/veil/core/internal/users"
 )
 
 // maxBody bounds what is read from a panel response.
@@ -81,5 +82,24 @@ func Join(ctx context.Context, token panelsync.JoinToken, client *http.Client) (
 		return panelsync.Credential{}, fmt.Errorf("join panel: response lacks node credentials")
 	}
 	cred.NodeID, cred.NodeSecret = res.NodeID, res.NodeSecret
+	return cred, nil
+}
+
+// Enroll joins the panel token names and keeps the result: it redeems the
+// token, starts store over as that panel's replica so the first poll fetches
+// a full snapshot, and saves the credential at path. The store is reset
+// before the credential is saved, so a crash between the two never leaves a
+// new credential paired with the old panel's revision.
+func Enroll(ctx context.Context, token panelsync.JoinToken, store *users.Store, path string) (panelsync.Credential, error) {
+	cred, err := Join(ctx, token, nil)
+	if err != nil {
+		return panelsync.Credential{}, err
+	}
+	if err := store.BeginReplica(ctx); err != nil {
+		return panelsync.Credential{}, err
+	}
+	if err := cred.Save(path); err != nil {
+		return panelsync.Credential{}, fmt.Errorf("save panel credential: %w", err)
+	}
 	return cred, nil
 }

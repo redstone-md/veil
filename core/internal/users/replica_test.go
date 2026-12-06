@@ -285,3 +285,36 @@ func TestApplyReplicaReportsUsageReset(t *testing.T) {
 		}
 	}
 }
+
+// Joining a panel, perhaps a different one, starts the replica over: the
+// stored revision goes back to 0 so the first poll is a full snapshot, and
+// the store counts as a replica before that poll lands.
+func TestBeginReplicaForcesFullSnapshot(t *testing.T) {
+	ctx := context.Background()
+	s, path := openTemp(t)
+	if s.Replica() {
+		t.Fatal("new store is a replica")
+	}
+	if err := s.BeginReplica(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Replica() {
+		t.Fatal("store is not a replica after BeginReplica")
+	}
+	seedU1(t, s)
+	if err := s.BeginReplica(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rev, err := s.Revision(ctx); err != nil || rev != 0 {
+		t.Fatalf("revision = %d, %v; want 0", rev, err)
+	}
+	_ = s.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if !s.Replica() {
+		t.Fatal("replica flag lost on reopen")
+	}
+}

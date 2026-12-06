@@ -346,7 +346,7 @@ describe('Remove node', () => {
     const confirm = await screen.findByRole('alertdialog', { name: 'Remove ist-1?' });
     expect(
       within(confirm).getByText(
-        'The node stops getting user changes. To bring it back, add it again and run the new join command on its host.',
+        'The node stops getting user changes and keeps serving the users it has. To bring it back, add it again and restart the node with the new join command.',
       ),
     ).toBeTruthy();
     expect(writes(seen)).toEqual([]);

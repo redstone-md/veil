@@ -53,7 +53,7 @@ func Command() *cli.Command {
 			},
 			&cli.StringFlag{
 				Name:    "join",
-				Usage:   "Join token from a panel; saved to panel_credential_path on first use and ignored once joined",
+				Usage:   "Join token from a panel. Used when the node has no panel_credential_path file yet, when it names another panel, or when the panel refuses the saved credential; ignored otherwise",
 				Sources: cli.EnvVars("VEIL_JOIN_TOKEN"),
 			},
 		},
@@ -85,16 +85,16 @@ func run(ctx context.Context, cfgPath, joinToken string) error {
 		"public_key_b64", crypto.EncodePublicKey(staticKP.Public),
 	)
 
-	if err := joinPanel(ctx, cfg, joinToken); err != nil {
-		return err
-	}
-
 	authn, store, err := buildAuthenticator(cfg)
 	if err != nil {
 		return err
 	}
 	if store != nil {
 		defer store.Close()
+	}
+	rejoin, err := joinPanel(ctx, cfg, store, joinToken)
+	if err != nil {
+		return err
 	}
 
 	acmeMgr, err := buildACME(cfg)
@@ -112,7 +112,7 @@ func run(ctx context.Context, cfgPath, joinToken string) error {
 		deny:          deny,
 		denyPolicy:    denyPolicy,
 	}
-	if err := startPanelAgent(ctx, cfg, srv, staticKP.Public); err != nil {
+	if err := startPanelAgent(ctx, cfg, srv, staticKP.Public, rejoin); err != nil {
 		return err
 	}
 	var br *bridge

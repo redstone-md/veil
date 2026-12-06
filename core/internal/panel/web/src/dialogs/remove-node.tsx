@@ -15,7 +15,7 @@ export function RemoveNode({ node }: { node: Node }) {
       <p class="dialog-lead">
         {node.state === 'waiting'
           ? 'Its join command stops working.'
-          : 'The node stops getting user changes. To bring it back, add it again and run the new join command on its host.'}
+          : 'The node stops getting user changes and keeps serving the users it has. To bring it back, add it again and restart the node with the new join command.'}
       </p>
       <DialogError error={remove.error} />
       <div class="dialog-foot">

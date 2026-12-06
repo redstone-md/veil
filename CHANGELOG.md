@@ -36,7 +36,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - Nodes join a panel. The panel's Add node dialog gives a join command
   that works once within 24 hours, and `veil serve --join <token>` (or
   `VEIL_JOIN_TOKEN`) trades it for a credential saved at the new
-  `panel_credential_path`; later starts ignore the token. A joined
+  `panel_credential_path`. Later starts keep the saved credential and
+  use the token only if the panel refuses that credential, which is how
+  a node removed and added again comes back, or if the token names
+  another panel, which moves the node there. A joined
   node polls the panel over HTTPS every few seconds and opens no new
   port. It keeps serving on the last state it received while the panel
   is unreachable, and closes a user's open sessions when the

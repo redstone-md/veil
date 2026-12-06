@@ -76,8 +76,10 @@ then start it once with the token from the panel's Add node dialog:
 VEIL_JOIN_TOKEN='vjt1.…' docker compose up -d veil
 ```
 
-The node saves its credential in `veil-state` and ignores the token on
-later starts, so it does not matter whether the variable is still set.
+The node saves its credential in `veil-state`. On later starts it
+keeps that credential, so it does not matter whether the variable is
+still set. A node removed in the panel comes back when you add it
+again and restart it with the new token in `VEIL_JOIN_TOKEN`.
 
 ## Image source
 

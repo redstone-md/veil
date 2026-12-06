@@ -20,6 +20,11 @@ const (
 	defaultEvery = 5 * time.Second
 )
 
+// ErrRemoved means the panel refused the node's credential: the node was
+// removed in the panel, or the credential belongs to a panel that no longer
+// knows it. The node keeps serving its last users until it joins again.
+var ErrRemoved = errors.New("this node was removed from the panel; add it again and run the new join command")
+
 // Agent keeps a node's user store in step with its panel: each poll reports
 // usage and node info, then applies the users the panel sends back.
 type Agent struct {
@@ -29,11 +34,49 @@ type Agent struct {
 	Info     func() panelsync.NodeInfo
 	Client   *http.Client // nil = built from Cred.TLSConfig()
 	Logger   *slog.Logger
+
+	// Rejoin, when set, joins the panel again with the token the node was
+	// started with. It is tried once, the first time the panel refuses Cred:
+	// that is how a node removed and added again comes back. A spent token
+	// would be refused on every later try.
+	Rejoin func(ctx context.Context) (panelsync.Credential, error)
+}
+
+// refused reports whether err is the panel refusing the credential: an empty
+// 404, or a 401 from panels that answered that way.
+func refused(err error) bool {
+	var se *statusError
+	return errors.As(err, &se) && (se.Code == http.StatusUnauthorized || se.Code == http.StatusNotFound)
+}
+
+// rejoin handles a refused credential: it joins again with Rejoin when the
+// agent has one left, else reports ErrRemoved.
+func (a *Agent) rejoin(ctx context.Context) error {
+	if a.Rejoin == nil {
+		return ErrRemoved
+	}
+	join := a.Rejoin
+	a.Rejoin = nil
+	cred, err := join(ctx)
+	if err != nil {
+		return fmt.Errorf("%w (joining with the given token failed: %v)", ErrRemoved, err)
+	}
+	a.Cred, a.Client = cred, nil
+	a.logger().Info("joined panel again", "url", cred.URL, "node_id", cred.NodeID)
+	return nil
+}
+
+func (a *Agent) logger() *slog.Logger {
+	if a.Logger != nil {
+		return a.Logger
+	}
+	return slog.Default()
 }
 
 // PollOnce sends one PollRequest and applies the response; on a non-2xx or
-// transport error it changes nothing and returns the error. next is how long
-// the panel wants to wait before the following poll.
+// transport error it changes nothing and returns the error, ErrRemoved when
+// the panel refused the credential and Rejoin could not replace it. next is
+// how long the panel wants to wait before the following poll.
 func (a *Agent) PollOnce(ctx context.Context) (next time.Duration, err error) {
 	if a.Client == nil {
 		a.Client = pinnedClient(a.Cred)
@@ -55,6 +98,14 @@ func (a *Agent) PollOnce(ctx context.Context) (next time.Duration, err error) {
 	url := strings.TrimRight(a.Cred.URL, "/") + panelsync.PollPath
 	bearer := a.Cred.NodeID + "." + a.Cred.NodeSecret
 	if err := postJSON(ctx, a.Client, url, bearer, req, &resp); err != nil {
+		if refused(err) {
+			if err := a.rejoin(ctx); err != nil {
+				return 0, err
+			}
+			// The usage batch is still unacknowledged, so this poll resends
+			// it under the new credential.
+			return a.PollOnce(ctx)
+		}
 		var se *statusError
 		if req.Seq != 0 && errors.As(err, &se) && se.Code == http.StatusConflict {
 			// The panel has seen higher batch numbers than ours: this node
@@ -143,10 +194,6 @@ func replicaUsers(recs []panelsync.UserRecord) ([]users.ReplicaUser, error) {
 // Run polls until ctx ends. Failures back off from 5 s to 60 s; successes
 // wait as long as the panel asks.
 func (a *Agent) Run(ctx context.Context) {
-	logger := a.Logger
-	if logger == nil {
-		logger = slog.Default()
-	}
 	backoff := minBackoff
 	for {
 		wait, err := a.PollOnce(ctx)
@@ -154,7 +201,11 @@ func (a *Agent) Run(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			logger.Warn("panel poll failed", "err", err, "retry_in", backoff)
+			if errors.Is(err, ErrRemoved) {
+				a.logger().Error("panel refused this node's credential", "err", err, "retry_in", backoff)
+			} else {
+				a.logger().Warn("panel poll failed", "err", err, "retry_in", backoff)
+			}
 			wait = backoff
 			backoff = min(backoff*2, maxBackoff)
 		} else {

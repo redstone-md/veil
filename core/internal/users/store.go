@@ -291,6 +291,35 @@ func (s *Store) Revision(ctx context.Context) (int64, error) {
 	return rev, nil
 }
 
+// BeginReplica prepares the store for a panel the node has just joined: it
+// becomes a replica, and the applied revision goes back to 0 so the first
+// poll fetches a full snapshot. Without that, a node moving to another panel
+// would ask for a delta against the old panel's numbering.
+func (s *Store) BeginReplica(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("users: begin replica: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := setMeta(ctx, tx, map[string]int64{metaRevision: 0, metaReplica: 1}); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("users: begin replica commit: %w", err)
+	}
+	s.replica.Store(true)
+	return nil
+}
+
+func setMeta(ctx context.Context, tx *sql.Tx, values map[string]int64) error {
+	for key, value := range values {
+		if _, err := tx.ExecContext(ctx, `UPDATE meta SET value = ? WHERE key = ?`, value, key); err != nil {
+			return fmt.Errorf("users: set %s: %w", key, err)
+		}
+	}
+	return nil
+}
+
 // ApplyReplica writes the panel's view and marks the store a replica.
 // full=true replaces every user (users absent from recs are deleted);
 // otherwise recs are upserts and deleted are removed. Sets the stored
@@ -372,10 +401,8 @@ WHERE id = ? RETURNING used_bytes_current_month`, r.UsedBytes, r.ID).Scan(&used)
 		}
 	}
 
-	for key, value := range map[string]int64{metaRevision: revision, metaReplica: 1} {
-		if _, err := tx.ExecContext(ctx, `UPDATE meta SET value = ? WHERE key = ?`, value, key); err != nil {
-			return nil, fmt.Errorf("users: replica %s: %w", key, err)
-		}
+	if err := setMeta(ctx, tx, map[string]int64{metaRevision: revision, metaReplica: 1}); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("users: replica commit: %w", err)

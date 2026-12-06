@@ -223,10 +223,11 @@ veil serve --config /etc/veil/server.yaml --join 'vjt1.…'
 On its first start the node trades the token for a credential, saves
 it to `panel_credential_path` and logs `joined panel`. From then on it
 syncs with the panel every few seconds, and the node appears as online
-on the Nodes page. Later starts use the saved credential and ignore
-the token, so a unit that keeps it in its environment still restarts
-cleanly. `veil serve` also reads the token from `VEIL_JOIN_TOKEN`, and
-that is the way to hand it to a systemd unit: the token is a secret
+on the Nodes page. Later starts use the saved credential and hold the
+token in reserve, so a unit that keeps a spent token in its
+environment still restarts cleanly. `veil serve` also reads the token
+from `VEIL_JOIN_TOKEN`, and that is the way to hand it to a systemd
+unit: the token is a secret
 until it is used, and both the unit file and a process's command line
 are readable by every local user. Put `VEIL_JOIN_TOKEN=vjt1.…` in a
 root-only file such as `/etc/veil/join.env` (mode 0600) and add
@@ -240,6 +241,17 @@ then on the panel is the only place users change: `veil user`
 commands that add, edit or remove users refuse to run on the node and
 say so. The panel issues each user's `veil://` link for the node you
 pick, with a QR code for phones.
+
+Removing a node on the Nodes page revokes its credential. The node
+keeps serving the users it has, gets no more changes, and logs `this
+node was removed from the panel` at error level on every poll. To
+bring it back, add it again and restart it with the new token, for a
+unit by replacing the token in `/etc/veil/join.env`: when the panel
+refuses the saved credential, the node joins with the token it was
+started with. A token from a different panel, one with another URL or
+certificate pin, moves the node there at its next start, and if that
+join fails the node stays on the panel it has. Either way the first
+sync after joining is a full copy of the new panel's users.
 
 ---
 

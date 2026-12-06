@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -302,5 +303,102 @@ func TestPollConflictRebasesUsageNumbering(t *testing.T) {
 	}
 	if got := p.poll(1); got.Seq != 42 || got.Usage["u1"] != 500 {
 		t.Fatalf("retry carried seq %d usage %v, want seq 42 with 500 bytes", got.Seq, got.Usage)
+	}
+}
+
+// A node removed in the panel has its credential refused: an empty 404 from
+// this panel, a 401 from older ones. With no join token to fall back on the
+// poll fails with ErrRemoved, so Run can tell the operator what to do.
+func TestPollRejectedCredentialIsErrRemoved(t *testing.T) {
+	for _, code := range []int{http.StatusUnauthorized, http.StatusNotFound} {
+		p := newFakePanel(t)
+		a := newAgent(t, p)
+		p.setStatus(code)
+		if _, err := a.PollOnce(context.Background()); !errors.Is(err, ErrRemoved) {
+			t.Errorf("status %d: err = %v, want ErrRemoved", code, err)
+		}
+	}
+}
+
+// A node removed and added again comes back with the new join token: the
+// panel refuses the saved credential, the agent joins with the token, and the
+// same poll goes through with the new credential. The token is tried once;
+// a spent one would be refused on every poll after.
+func TestPollRejectedCredentialRejoinsOnce(t *testing.T) {
+	ctx := context.Background()
+	p := newFakePanel(t)
+	a := newAgent(t, p)
+	p.setStatus(http.StatusNotFound)
+	p.reply = func(panelsync.PollRequest) panelsync.PollResponse {
+		return panelsync.PollResponse{Revision: 1, Full: true, Users: []panelsync.UserRecord{rec("u1", "active")}}
+	}
+	joins := 0
+	a.Rejoin = func(context.Context) (panelsync.Credential, error) {
+		joins++
+		p.setStatus(0)
+		c := p.cred()
+		c.NodeID, c.NodeSecret = "n2", "sec2"
+		return c, nil
+	}
+	if _, err := a.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.auths[len(p.auths)-1]; got != "Bearer n2.sec2" || joins != 1 {
+		t.Fatalf("last poll authenticated as %q after %d joins; want the new credential after 1", got, joins)
+	}
+	if _, err := a.Store.GetUserByPubkey(ctx, "key-u1"); err != nil {
+		t.Fatalf("users from the rejoined panel not applied: %v", err)
+	}
+
+	p.setStatus(http.StatusUnauthorized)
+	if _, err := a.PollOnce(ctx); !errors.Is(err, ErrRemoved) || joins != 1 {
+		t.Fatalf("second rejection: err = %v after %d joins; want ErrRemoved and no new join", err, joins)
+	}
+}
+
+// A token that cannot bring the node back (spent, expired) leaves it removed,
+// and the error says why the join failed too.
+func TestPollRejoinFailureIsErrRemoved(t *testing.T) {
+	p := newFakePanel(t)
+	a := newAgent(t, p)
+	p.setStatus(http.StatusUnauthorized)
+	a.Rejoin = func(context.Context) (panelsync.Credential, error) {
+		return panelsync.Credential{}, errors.New("token already used")
+	}
+	_, err := a.PollOnce(context.Background())
+	if !errors.Is(err, ErrRemoved) || !strings.Contains(err.Error(), "token already used") {
+		t.Fatalf("err = %v, want ErrRemoved carrying the join failure", err)
+	}
+}
+
+// Enroll trades the token for a credential, starts the replica over so the
+// first poll is a full snapshot, and saves the credential.
+func TestEnrollStartsReplicaOverAndSavesCredential(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(panelsync.JoinResponse{NodeID: "n7", NodeSecret: "s7"})
+	}))
+	defer srv.Close()
+	sum := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
+	token := panelsync.JoinToken{URL: srv.URL, PinSHA256: hex.EncodeToString(sum[:]), Secret: "tok"}
+
+	store, err := users.Open(filepath.Join(t.TempDir(), "users.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.ApplyReplica(ctx, true, nil, nil, 7); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "panel.json")
+	cred, err := Enroll(ctx, token, store, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := panelsync.LoadCredential(path); err != nil || saved != cred || cred.NodeID != "n7" {
+		t.Fatalf("saved %+v, %v; returned %+v", saved, err, cred)
+	}
+	if rev, _ := store.Revision(ctx); rev != 0 {
+		t.Fatalf("revision = %d, want 0 so the first poll is full", rev)
 	}
 }

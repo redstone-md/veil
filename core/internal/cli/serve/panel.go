@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/buildinfo"
@@ -30,35 +31,66 @@ func checkPanelConfig(cfg *config.ServerConfig, joinToken string) error {
 	return nil
 }
 
-// joinPanel turns a join token into a saved credential. A node that already
-// has one keeps it and ignores the token.
-func joinPanel(ctx context.Context, cfg *config.ServerConfig, joinToken string) error {
+// joinPanel applies the join token the node was started with. A node with
+// no saved credential joins with it, and fails to start if it cannot. A node
+// that has one keeps it, except when the token names another panel (its URL
+// or certificate pin differ): the node then moves there, or stays where it
+// is if the move fails. A token for the panel the node already uses is
+// returned as rejoin, for the agent to redeem if that panel refuses the
+// saved credential; a node removed in the panel and added again comes back
+// that way. A restart with a spent or unreadable token therefore keeps
+// working.
+func joinPanel(ctx context.Context, cfg *config.ServerConfig, store *users.Store, joinToken string) (rejoin *panelsync.JoinToken, err error) {
 	if joinToken == "" {
-		return nil
+		return nil, nil
 	}
-	if _, err := panelsync.LoadCredential(cfg.PanelCredentialPath); err == nil {
-		slog.Info("node is already joined to a panel; ignoring --join", "credential", cfg.PanelCredentialPath)
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+	cred, err := panelsync.LoadCredential(cfg.PanelCredentialPath)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		token, err := panelsync.DecodeJoinToken(joinToken)
+		if err != nil {
+			return nil, err
+		}
+		return nil, enroll(ctx, cfg, store, token)
+	case err != nil:
+		return nil, err
 	}
 	token, err := panelsync.DecodeJoinToken(joinToken)
 	if err != nil {
-		return err
+		slog.Warn("ignoring a join token that does not decode; the node stays joined", "err", err)
+		return nil, nil
 	}
-	cred, err := nodesync.Join(ctx, token, nil)
+	if !samePanel(cred, token) {
+		slog.Info("join token names another panel; moving to it", "from", cred.URL, "to", token.URL)
+		if err := enroll(ctx, cfg, store, token); err != nil {
+			slog.Error("could not join the other panel; staying on the current one", "url", cred.URL, "err", err)
+		}
+		return nil, nil
+	}
+	slog.Info("node is joined to this panel; the join token is used only if the panel refuses the saved credential",
+		"credential", cfg.PanelCredentialPath)
+	return &token, nil
+}
+
+// enroll joins the panel token names and saves the credential.
+func enroll(ctx context.Context, cfg *config.ServerConfig, store *users.Store, token panelsync.JoinToken) error {
+	cred, err := nodesync.Enroll(ctx, token, store, cfg.PanelCredentialPath)
 	if err != nil {
 		return err
-	}
-	if err := cred.Save(cfg.PanelCredentialPath); err != nil {
-		return fmt.Errorf("save panel credential: %w", err)
 	}
 	slog.Info("joined panel", "url", cred.URL, "node_id", cred.NodeID)
 	return nil
 }
 
+// samePanel reports whether token points at the panel cred was issued by.
+func samePanel(cred panelsync.Credential, token panelsync.JoinToken) bool {
+	return strings.TrimRight(cred.URL, "/") == strings.TrimRight(token.URL, "/") &&
+		strings.EqualFold(cred.PinSHA256, token.PinSHA256)
+}
+
 // startPanelAgent begins syncing with the panel when the node has joined one.
-func startPanelAgent(ctx context.Context, cfg *config.ServerConfig, srv *server, staticPub []byte) error {
+// rejoin, when set, is redeemed if the panel refuses the saved credential.
+func startPanelAgent(ctx context.Context, cfg *config.ServerConfig, srv *server, staticPub []byte, rejoin *panelsync.JoinToken) error {
 	if cfg.PanelCredentialPath == "" {
 		return nil
 	}
@@ -78,6 +110,11 @@ func startPanelAgent(ctx context.Context, cfg *config.ServerConfig, srv *server,
 		Info: func() panelsync.NodeInfo {
 			return nodeInfo(cfg, staticPub, srv.sessions, started)
 		},
+	}
+	if rejoin != nil {
+		agent.Rejoin = func(ctx context.Context) (panelsync.Credential, error) {
+			return nodesync.Enroll(ctx, *rejoin, srv.store, cfg.PanelCredentialPath)
+		}
 	}
 	slog.Info("syncing users with panel", "url", cred.URL, "node_id", cred.NodeID)
 	go agent.Run(ctx)

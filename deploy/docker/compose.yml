@@ -31,8 +31,9 @@ services:
       - veil-state:/var/lib/veil
     environment:
       # A panel join token, which `veil serve` reads from the
-      # environment; ignored once the node has joined. Passed through
-      # from the host when set.
+      # environment. Once joined the node keeps its saved credential and
+      # uses a token only to rejoin after it was removed in the panel.
+      # Passed through from the host when set.
       - VEIL_JOIN_TOKEN
     healthcheck:
       test: ["CMD", "/usr/local/bin/veil", "version"]
