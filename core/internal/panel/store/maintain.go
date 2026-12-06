@@ -18,12 +18,11 @@ func periodOf(t time.Time) int64 {
 // Maintain brings stored users in line with the clock, in one transaction.
 //
 // When now falls in a different UTC month than the stored period, every
-// user's Used and every node's UsedMonth are zeroed and quota_exceeded users
-// become active; a period of 0 (never recorded) is only stamped, nothing is
-// reset. Then active users whose ExpiresAt has passed become expired, expired
-// users whose ExpiresAt is nil or in the future become active again, and
-// active users at or over their quota become quota_exceeded. Past node_usage
-// rows are kept as history.
+// user's Used and every node's UsedMonth are zeroed; a period of 0 (never
+// recorded) is only stamped, nothing is reset. Then every user who is not
+// revoked is settled (see settleStatus): expired past ExpiresAt, else
+// quota_exceeded at or over the quota, else active. Past node_usage rows are
+// kept as history.
 //
 // Each user whose status or Used changed gets a new revision, so nodes learn
 // the new state on their next poll; changed lists those users. A second call
@@ -55,9 +54,6 @@ func (s *Store) Maintain(ctx context.Context, now time.Time) (changed []string, 
 			next := u
 			if rollover {
 				next.Used = 0
-				if next.Status == users.StatusQuotaExceeded {
-					next.Status = users.StatusActive
-				}
 			}
 			next.Status = settleStatus(next, now)
 			if next.Status == u.Status && next.Used == u.Used {
@@ -81,20 +77,20 @@ func (s *Store) Maintain(ctx context.Context, now time.Time) (changed []string, 
 	return changed, nil
 }
 
-// settleStatus applies the expiry and quota rules to u at now. Revoked and
-// quota_exceeded users keep their status; the monthly reset is what frees
-// the latter.
+// settleStatus derives u's status at now. Revoked is the operator's choice
+// and stays. Every other status is recomputed: expired once ExpiresAt has
+// passed, else quota_exceeded at or over Quota, else active. The rule works
+// both ways, so an extended expiry, a raised or cleared quota and the
+// monthly reset each let a user back in as promptly as they were shut out.
 func settleStatus(u User, now time.Time) users.Status {
-	status := u.Status
-	expired := u.ExpiresAt != nil && !u.ExpiresAt.After(now)
 	switch {
-	case status == users.StatusActive && expired:
-		status = users.StatusExpired
-	case status == users.StatusExpired && !expired:
-		status = users.StatusActive
+	case u.Status == users.StatusRevoked:
+		return users.StatusRevoked
+	case u.ExpiresAt != nil && !u.ExpiresAt.After(now):
+		return users.StatusExpired
+	case u.Quota != nil && u.Used >= *u.Quota:
+		return users.StatusQuotaExceeded
+	default:
+		return users.StatusActive
 	}
-	if status == users.StatusActive && u.Quota != nil && u.Used >= *u.Quota {
-		status = users.StatusQuotaExceeded
-	}
-	return status
 }

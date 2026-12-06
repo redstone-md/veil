@@ -115,7 +115,7 @@ func TestExpiryMarksAndRestores(t *testing.T) {
 		t.Fatalf("after expiry: status=%s rev=%d (was %d)", got.Status, got.Revision, u.Revision)
 	}
 
-	if _, err := p.Store.UpdateUser(ctx, u.ID, func(u *store.User) error {
+	if _, err := p.Store.UpdateUser(ctx, u.ID, nov, func(u *store.User) error {
 		u.ExpiresAt = ptr(nov.Add(7 * 24 * time.Hour))
 		return nil
 	}); err != nil {
@@ -156,7 +156,7 @@ func TestMaintainMarksQuotaLoweredBelowUsage(t *testing.T) {
 	if got := getUser(t, p, u.ID); got.Status != users.StatusActive {
 		t.Fatalf("status = %s, want active", got.Status)
 	}
-	if _, err := p.Store.UpdateUser(ctx, u.ID, func(u *store.User) error {
+	if _, err := p.Store.UpdateUser(ctx, u.ID, nov, func(u *store.User) error {
 		u.Quota = ptr[int64](50)
 		return nil
 	}); err != nil {

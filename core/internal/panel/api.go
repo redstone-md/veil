@@ -248,7 +248,7 @@ func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "quota_bytes cannot be negative")
 		return
 	}
-	u, err := p.Store.UpdateUser(r.Context(), r.PathValue("id"), func(u *store.User) error {
+	u, err := p.Store.UpdateUser(r.Context(), r.PathValue("id"), p.now(), func(u *store.User) error {
 		if req.Status != nil {
 			u.Status = *req.Status
 		}
@@ -279,7 +279,7 @@ func (p *Panel) handleResetKey(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "generate user key", err)
 		return
 	}
-	u, err := p.Store.UpdateUser(r.Context(), r.PathValue("id"), func(u *store.User) error {
+	u, err := p.Store.UpdateUser(r.Context(), r.PathValue("id"), p.now(), func(u *store.User) error {
 		u.PubkeyB64, u.PrivkeySealed = pub, sealed
 		return nil
 	})

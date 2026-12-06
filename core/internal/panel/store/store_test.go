@@ -81,7 +81,7 @@ func TestChangesSinceRevision(t *testing.T) {
 	a := mustUser(t, s, "a", nil)
 	b := mustUser(t, s, "b", nil)
 	mark := b.Revision // revision right after creating b
-	if _, err := s.UpdateUser(ctx, b.ID, func(u *User) error { u.Status = users.StatusRevoked; return nil }); err != nil {
+	if _, err := s.UpdateUser(ctx, b.ID, time.Now(), func(u *User) error { u.Status = users.StatusRevoked; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteUser(ctx, a.ID); err != nil {
@@ -118,12 +118,67 @@ func TestUpdateUserErrorWritesNothing(t *testing.T) {
 	s := openStore(t)
 	u := mustUser(t, s, "a", nil)
 	boom := errors.New("boom")
-	if _, err := s.UpdateUser(ctx, u.ID, func(u *User) error { u.Name = "x"; return boom }); !errors.Is(err, boom) {
+	if _, err := s.UpdateUser(ctx, u.ID, time.Now(), func(u *User) error { u.Name = "x"; return boom }); !errors.Is(err, boom) {
 		t.Fatalf("got %v", err)
 	}
 	got, err := s.GetUser(ctx, u.ID)
 	if err != nil || got.Name != "a" || got.Revision != u.Revision {
 		t.Fatalf("user changed: %+v, %v", got, err)
+	}
+}
+
+// UpdateUser settles the status it writes against expiry and quota, both
+// ways: the operator chooses active or revoked, the store derives the rest.
+func TestUpdateUserSettlesStatus(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	past, future := now.Add(-time.Hour), now.Add(time.Hour)
+	q := func(n int64) *int64 { return &n }
+	for _, c := range []struct {
+		name   string
+		start  User
+		change func(*User)
+		want   users.Status
+	}{
+		{"raised quota frees an over-quota user", User{Used: 120, Quota: q(100), Status: users.StatusQuotaExceeded},
+			func(u *User) { u.Quota = q(200) }, users.StatusActive},
+		{"cleared quota frees an over-quota user", User{Used: 120, Quota: q(100), Status: users.StatusQuotaExceeded},
+			func(u *User) { u.Quota = nil }, users.StatusActive},
+		{"quota raised to exactly used stays over", User{Used: 120, Quota: q(100), Status: users.StatusQuotaExceeded},
+			func(u *User) { u.Quota = q(120) }, users.StatusQuotaExceeded},
+		{"lowered quota marks an active user", User{Used: 120, Quota: q(200)},
+			func(u *User) { u.Quota = q(100) }, users.StatusQuotaExceeded},
+		{"un-revoking an expired user lands on expired", User{ExpiresAt: &past, Status: users.StatusRevoked},
+			func(u *User) { u.Status = users.StatusActive }, users.StatusExpired},
+		{"un-revoking an over-quota user lands on quota_exceeded", User{Used: 120, Quota: q(100), Status: users.StatusRevoked},
+			func(u *User) { u.Status = users.StatusActive }, users.StatusQuotaExceeded},
+		{"raised quota on an expired over-quota user lands on expired", User{Used: 120, Quota: q(100), ExpiresAt: &past, Status: users.StatusQuotaExceeded},
+			func(u *User) { u.Quota = q(200) }, users.StatusExpired},
+		{"extended expiry frees an expired user", User{ExpiresAt: &past, Status: users.StatusExpired},
+			func(u *User) { u.ExpiresAt = &future }, users.StatusActive},
+		{"revoking stays revoked", User{Used: 120, Quota: q(100), ExpiresAt: &past, Status: users.StatusQuotaExceeded},
+			func(u *User) { u.Status = users.StatusRevoked }, users.StatusRevoked},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			s := openStore(t)
+			start := c.start
+			start.Name, start.PubkeyB64, start.PrivkeySealed = "a", "pk-a", []byte("sealed")
+			u, err := s.CreateUser(ctx, start)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.UpdateUser(ctx, u.ID, now, func(u *User) error { c.change(u); return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			stored, err := s.GetUser(ctx, u.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != c.want || stored.Status != c.want {
+				t.Fatalf("status returned %s, stored %s; want %s", got.Status, stored.Status, c.want)
+			}
+		})
 	}
 }
 

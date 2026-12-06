@@ -334,6 +334,38 @@ func TestLinkWithoutNodes409(t *testing.T) {
 	check("/api/users/" + u.ID + "/link")
 }
 
+// The common support case: a user hits their quota and the operator raises
+// it. The user is back in at once, not on the 1st; un-revoking a user who is
+// over quota or past expiry never admits them, even briefly.
+func TestPatchSettlesStatus(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	var u userView
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "alice", "quota_bytes": 100}), http.StatusCreated, &u)
+	n := f.addNode(t, "nl1", realityNode(), 0)
+	if _, err := f.p.Store.RecordPoll(context.Background(), n.ID,
+		panelsync.PollRequest{Seq: 1, Usage: map[string]int64{u.ID: 150}}, "203.0.113.5:40000", f.now); err != nil {
+		t.Fatal(err)
+	}
+
+	patch := func(body map[string]any, want string) {
+		t.Helper()
+		var got userView
+		mustDecode(t, f.call("PATCH", "/api/users/"+u.ID, body), http.StatusOK, &got)
+		if string(got.Status) != want {
+			t.Fatalf("PATCH %v: status %s, want %s", body, got.Status, want)
+		}
+	}
+	patch(map[string]any{"status": "revoked"}, "revoked")
+	patch(map[string]any{"status": "active"}, "quota_exceeded")
+	patch(map[string]any{"quota_bytes": 200}, "active")
+	patch(map[string]any{"quota_bytes": 100}, "quota_exceeded")
+	patch(map[string]any{"clear_quota": true}, "active")
+	patch(map[string]any{"status": "revoked", "expires_at": f.now.Add(-time.Hour).Unix()}, "revoked")
+	patch(map[string]any{"status": "active"}, "expired")
+	patch(map[string]any{"clear_expiry": true}, "active")
+}
+
 func TestResetKeyChangesPubkeyAndRevision(t *testing.T) {
 	f := newAPIFixture(t)
 	f.login(t)
