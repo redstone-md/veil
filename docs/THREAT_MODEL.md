@@ -234,7 +234,7 @@ and of the [Veil Wire Protocol spec](PROTOCOL.md).
 
 | Threat | Adversary | Mitigation |
 |--------|-----------|------------|
-| Brute-force admin password | external | bcrypt password hashes; a 1 s delay after every failed sign-in. No lockout or second factor yet |
+| Brute-force admin password | external | bcrypt password hashes; a 1 s delay after every failed sign-in; at most 5 sign-in attempts a minute from one address and 20 in all, refused before the password is checked, so parallel guessing cannot starve node sync either. A flood can delay the operator's own sign-in by up to a minute. No second factor yet |
 | Session hijack | network MITM | HTTPS (TLS 1.2+) on the public port; HttpOnly, SameSite=Strict session cookie that lasts 12 h; state-changing requests must be `application/json`, which a cross-site form cannot send. With `--ui-listen` the UI is plain HTTP on the address given, so keep it on loopback and reach it through an SSH forward or a tailnet |
 | Default-exposed | misconfig | Not defended by default: the UI is served on the public port unless `--ui-listen` is set. INSTALL.md recommends `--ui-listen 127.0.0.1:…` with an SSH forward or Tailscale |
 

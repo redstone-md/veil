@@ -179,6 +179,50 @@ func TestBadLogin401(t *testing.T) {
 	}
 }
 
+// loginFrom signs in from ip with password.
+func (f *apiFixture) loginFrom(ip, password string) *httptest.ResponseRecorder {
+	b, _ := json.Marshal(map[string]string{"username": "root", "password": password})
+	req := httptest.NewRequest("POST", "/api/login", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = ip + ":40000"
+	rec := httptest.NewRecorder()
+	f.h.ServeHTTP(rec, req)
+	return rec
+}
+
+// Parallel guessing is bounded per address and in total, and a refused
+// attempt never reaches bcrypt. The limits lift once the window passes.
+func TestLoginAttemptsAreLimited(t *testing.T) {
+	failedLoginDelay = 0
+	t.Cleanup(func() { failedLoginDelay = time.Second })
+	f := newAPIFixture(t)
+
+	for i := range loginAttemptsPerIP {
+		if rec := f.loginFrom("198.51.100.1", "nope"); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: status %d, want 401", i+1, rec.Code)
+		}
+	}
+	rec := f.loginFrom("198.51.100.1", "hunter2")
+	if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), `"error"`) {
+		t.Fatalf("over the per-address limit: %d %q, want 429 with an error", rec.Code, rec.Body)
+	}
+	if rec := f.loginFrom("198.51.100.2", "hunter2"); rec.Code != http.StatusNoContent {
+		t.Fatalf("another address: %d, want 204", rec.Code)
+	}
+
+	f.now = f.now.Add(loginWindow)
+	if rec := f.loginFrom("198.51.100.1", "hunter2"); rec.Code != http.StatusNoContent {
+		t.Fatalf("after the window: %d, want 204", rec.Code)
+	}
+
+	for i := range loginAttemptsTotal {
+		f.loginFrom("203.0.113."+strconv.Itoa(i), "nope")
+	}
+	if rec := f.loginFrom("192.0.2.200", "hunter2"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("over the total limit: %d, want 429", rec.Code)
+	}
+}
+
 func TestMutationNeedsJSONContentType(t *testing.T) {
 	f := newAPIFixture(t)
 	f.login(t)

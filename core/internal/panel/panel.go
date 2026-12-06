@@ -23,6 +23,7 @@ type Panel struct {
 	PinSHA256 string
 
 	sessions sessions
+	logins   loginLimiter
 	rates    rateRing
 }
 
