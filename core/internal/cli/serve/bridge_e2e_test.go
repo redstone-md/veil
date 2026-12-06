@@ -301,7 +301,7 @@ static_key_path: %q
 authorized_keys_path: %q
 allow_private_targets: true
 %s`, w.exitAddr, cover, exitKeyPath, exitAuth, exitExtra))
-	go func() { _ = run(ctx, exitCfg) }()
+	go func() { _ = run(ctx, exitCfg, "") }()
 
 	// --- bridge ---
 	w.link = startCountingProxy(t, w.exitAddr)
@@ -332,7 +332,7 @@ upstreams:
     link: %q
     connections: 2
 %s`, w.bridgeAdr, cover, bridgeKeyPath, bridgeAuth, upLink, bridgeExtra))
-	go func() { _ = run(ctx, bridgeCfg) }()
+	go func() { _ = run(ctx, bridgeCfg, "") }()
 	return w
 }
 
@@ -478,7 +478,7 @@ static_key_path: %q
 authorized_keys_path: %q
 allow_private_targets: true
 %s`, addr, cover, keyPath, authPath, extra))
-	go func() { _ = run(ctx, cfg) }()
+	go func() { _ = run(ctx, cfg, "") }()
 	return addr, kp
 }
 
@@ -526,7 +526,7 @@ upstreams:
     link: %q
     connections: 1
 `, bridgeAddr, cover, bridgeKey, bridgeAuth, mkLink(linkA.addr, kpA), mkLink(linkB.addr, kpB)))
-	go func() { _ = run(ctx, bridgeCfg) }()
+	go func() { _ = run(ctx, bridgeCfg, "") }()
 
 	echo := echoServer(t, "127.0.0.1:0")
 	socksB := freePort(t)

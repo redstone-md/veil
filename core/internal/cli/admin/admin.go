@@ -14,7 +14,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"net"
 
 	"github.com/urfave/cli/v3"
 	"golang.org/x/term"
@@ -115,38 +114,15 @@ func loadServerInfo(yamlPath, publicHost string) (*admin.ServerInfo, error) {
 	info := &admin.ServerInfo{
 		StaticPubkeyB64: base64.StdEncoding.EncodeToString(kp.Public),
 	}
-	for _, t := range cfg.Transports {
-		listens := t.Listens
-		if len(listens) == 0 {
-			listens = []string{t.Listen}
-		}
-		for _, l := range listens {
-			addr := normaliseListen(l, publicHost)
-			info.Transports = append(info.Transports, admin.TransportInfo{
-				Type: string(t.Type),
-				Addr: addr,
-				SNI:  t.TargetSNI,
-				Path: t.Path,
-			})
-		}
+	for _, ep := range cfg.Endpoints(publicHost) {
+		info.Transports = append(info.Transports, admin.TransportInfo{
+			Type: string(ep.Type),
+			Addr: ep.Addr,
+			SNI:  ep.SNI,
+			Path: ep.Path,
+		})
 	}
 	return info, nil
-}
-
-// normaliseListen swaps a wildcard listen ("0.0.0.0:443" / ":443")
-// for the publicly-reachable host so share-links are usable without
-// further hand-editing.
-func normaliseListen(listen, publicHost string) string {
-	host, port, err := net.SplitHostPort(listen)
-	if err != nil {
-		return listen
-	}
-	if host == "" || host == "0.0.0.0" || host == "::" {
-		if publicHost != "" {
-			return net.JoinHostPort(publicHost, port)
-		}
-	}
-	return listen
 }
 
 func userCreateCmd() *cli.Command {

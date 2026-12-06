@@ -1,0 +1,236 @@
+package nodesync
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/redstone-md/veil/core/internal/panelsync"
+	"github.com/redstone-md/veil/core/internal/users"
+)
+
+// fakePanel plays the panel over TLS and records the polls it gets.
+type fakePanel struct {
+	srv *httptest.Server
+
+	mu     sync.Mutex
+	polls  []panelsync.PollRequest
+	auths  []string
+	status int // 0 = 200
+	reply  func(panelsync.PollRequest) panelsync.PollResponse
+}
+
+func newFakePanel(t *testing.T) *fakePanel {
+	t.Helper()
+	p := &fakePanel{}
+	p.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if r.URL.Path != panelsync.PollPath {
+			http.NotFound(w, r)
+			return
+		}
+		var req panelsync.PollRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		p.polls = append(p.polls, req)
+		p.auths = append(p.auths, r.Header.Get("Authorization"))
+		if p.status != 0 {
+			http.Error(w, "unavailable", p.status)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(p.reply(req))
+	}))
+	t.Cleanup(p.srv.Close)
+	return p
+}
+
+func (p *fakePanel) cred() panelsync.Credential {
+	sum := sha256.Sum256(p.srv.Certificate().RawSubjectPublicKeyInfo)
+	return panelsync.Credential{URL: p.srv.URL, PinSHA256: hex.EncodeToString(sum[:]), NodeID: "n1", NodeSecret: "sec"}
+}
+
+func (p *fakePanel) setStatus(code int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.status = code
+}
+
+func (p *fakePanel) poll(i int) panelsync.PollRequest {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.polls[i]
+}
+
+func newAgent(t *testing.T, p *fakePanel) *Agent {
+	t.Helper()
+	store, err := users.Open(filepath.Join(t.TempDir(), "users.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	return &Agent{
+		Store:    store,
+		Sessions: users.NewSessions(),
+		Cred:     p.cred(),
+		Info:     func() panelsync.NodeInfo { return panelsync.NodeInfo{Version: "test"} },
+	}
+}
+
+func rec(id, status string) panelsync.UserRecord {
+	return panelsync.UserRecord{ID: id, Name: id, PubkeyB64: "key-" + id, Status: status}
+}
+
+func TestPollAppliesUsersAndAcksUsage(t *testing.T) {
+	ctx := context.Background()
+	p := newFakePanel(t)
+	a := newAgent(t, p)
+	if _, err := a.Store.ApplyReplica(ctx, true, []users.ReplicaUser{{ID: "u1", Name: "u1", PubkeyB64: "key-u1", Status: users.StatusActive}}, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	a.Store.AccumulateBytes("u1", 500)
+	if _, err := a.Store.FlushAccumulator(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p.reply = func(req panelsync.PollRequest) panelsync.PollResponse {
+		return panelsync.PollResponse{
+			AckedSeq: req.Seq, Revision: 2, Full: true, PollAfterS: 7,
+			Users: []panelsync.UserRecord{rec("u1", "active")},
+		}
+	}
+
+	next, err := a.PollOnce(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.poll(0); got.Usage["u1"] != 500 || got.Seq == 0 || got.Revision != 1 {
+		t.Fatalf("poll carried %+v", got)
+	}
+	if p.auths[0] != "Bearer n1.sec" {
+		t.Fatalf("auth header %q", p.auths[0])
+	}
+	if next.Seconds() != 7 {
+		t.Fatalf("next = %v, want 7s", next)
+	}
+	if u, err := a.Store.GetUserByPubkey(ctx, "key-u1"); err != nil || u.ID != "u1" {
+		t.Fatalf("u1 not found: %v", err)
+	}
+	if rev, _ := a.Store.Revision(ctx); rev != 2 {
+		t.Fatalf("revision %d, want 2", rev)
+	}
+	batch, err := a.Store.TakeUsageBatch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batch.Bytes != nil || batch.Seq == p.poll(0).Seq {
+		t.Fatalf("batch not acked: %+v", batch)
+	}
+}
+
+func TestPollFailureKeepsBatchAndUsers(t *testing.T) {
+	ctx := context.Background()
+	p := newFakePanel(t)
+	a := newAgent(t, p)
+	if _, err := a.Store.ApplyReplica(ctx, true, []users.ReplicaUser{{ID: "u1", Name: "u1", PubkeyB64: "key-u1", Status: users.StatusActive}}, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	a.Store.AccumulateBytes("u1", 500)
+	if _, err := a.Store.FlushAccumulator(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p.reply = func(req panelsync.PollRequest) panelsync.PollResponse {
+		return panelsync.PollResponse{AckedSeq: req.Seq, Revision: 2, Full: true, Users: []panelsync.UserRecord{rec("u2", "active")}}
+	}
+
+	p.setStatus(http.StatusServiceUnavailable)
+	if _, err := a.PollOnce(ctx); err == nil {
+		t.Fatal("503 poll succeeded")
+	}
+	if rev, _ := a.Store.Revision(ctx); rev != 1 {
+		t.Fatalf("revision moved to %d", rev)
+	}
+	if _, err := a.Store.GetUserByPubkey(ctx, "key-u1"); err != nil {
+		t.Fatalf("u1 lost: %v", err)
+	}
+
+	p.setStatus(0)
+	if _, err := a.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	first, second := p.poll(0), p.poll(1)
+	if first.Seq == 0 || first.Seq != second.Seq || second.Usage["u1"] != 500 {
+		t.Fatalf("batch changed across failure: %+v then %+v", first, second)
+	}
+}
+
+func TestPollClosesSessionsOfRevokedUser(t *testing.T) {
+	ctx := context.Background()
+	p := newFakePanel(t)
+	a := newAgent(t, p)
+	if _, err := a.Store.ApplyReplica(ctx, true, []users.ReplicaUser{{ID: "u1", Name: "u1", PubkeyB64: "key-u1", Status: users.StatusActive}}, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	sessCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer a.Sessions.Add("u1", cancel)()
+	p.reply = func(panelsync.PollRequest) panelsync.PollResponse {
+		return panelsync.PollResponse{Revision: 2, Users: []panelsync.UserRecord{rec("u1", "revoked")}}
+	}
+
+	if _, err := a.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-sessCtx.Done():
+	default:
+		t.Fatal("revoked user's session still live")
+	}
+}
+
+func TestJoinSavesCredential(t *testing.T) {
+	var gotSecret string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req panelsync.JoinRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		gotSecret = req.Secret
+		if r.URL.Path != panelsync.JoinPath {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(panelsync.JoinResponse{NodeID: "n7", NodeSecret: "s7"})
+	}))
+	defer srv.Close()
+	sum := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
+	pin := hex.EncodeToString(sum[:])
+
+	cred, err := Join(context.Background(), panelsync.JoinToken{URL: srv.URL, PinSHA256: pin, Secret: "tok"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := panelsync.Credential{URL: srv.URL, PinSHA256: pin, NodeID: "n7", NodeSecret: "s7"}
+	if cred != want || gotSecret != "tok" {
+		t.Fatalf("got %+v (secret %q), want %+v", cred, gotSecret, want)
+	}
+}
+
+func TestJoinRejectedSurfacesMessage(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "token already used", http.StatusGone)
+	}))
+	defer srv.Close()
+	sum := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
+
+	_, err := Join(context.Background(), panelsync.JoinToken{URL: srv.URL, PinSHA256: hex.EncodeToString(sum[:]), Secret: "tok"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "token already used") {
+		t.Fatalf("got %v, want the panel's message", err)
+	}
+}

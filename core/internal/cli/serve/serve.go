@@ -51,16 +51,23 @@ func Command() *cli.Command {
 				Usage:    "Path to the server YAML configuration file",
 				Required: true,
 			},
+			&cli.StringFlag{
+				Name:  "join",
+				Usage: "Join token from a panel; saved to panel_credential_path on first use",
+			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			return run(ctx, cmd.String("config"))
+			return run(ctx, cmd.String("config"), cmd.String("join"))
 		},
 	}
 }
 
-func run(ctx context.Context, cfgPath string) error {
+func run(ctx context.Context, cfgPath, joinToken string) error {
 	cfg, err := config.LoadServer(cfgPath)
 	if err != nil {
+		return err
+	}
+	if err := checkPanelConfig(cfg, joinToken); err != nil {
 		return err
 	}
 	deny, denyPolicy, err := buildDeny(cfg)
@@ -76,6 +83,10 @@ func run(ctx context.Context, cfgPath string) error {
 		"path", cfg.StaticKeyPath,
 		"public_key_b64", crypto.EncodePublicKey(staticKP.Public),
 	)
+
+	if err := joinPanel(ctx, cfg, joinToken); err != nil {
+		return err
+	}
 
 	authn, store, err := buildAuthenticator(cfg)
 	if err != nil {
@@ -99,6 +110,9 @@ func run(ctx context.Context, cfgPath string) error {
 		allowPrivate:  cfg.AllowPrivateTargets,
 		deny:          deny,
 		denyPolicy:    denyPolicy,
+	}
+	if err := startPanelAgent(ctx, cfg, srv, staticKP.Public); err != nil {
+		return err
 	}
 	var br *bridge
 	if len(cfg.Upstreams) > 0 {

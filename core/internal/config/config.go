@@ -8,6 +8,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 
 	"gopkg.in/yaml.v3"
@@ -202,6 +203,58 @@ type ServerConfig struct {
 	// resolves to, so names on any TLD pointing there are refused too.
 	// Empty = off.
 	DenyCIDRs []string `yaml:"deny_cidrs"`
+
+	// PanelCredentialPath is where this node keeps the credential it got
+	// by joining a panel (`veil serve --join`). When the file exists the
+	// node syncs its users from that panel. Requires UserDBPath.
+	PanelCredentialPath string `yaml:"panel_credential_path"`
+
+	// PublicHost is the host clients reach this server at; it replaces a
+	// wildcard listen host in the addresses advertised to a panel.
+	PublicHost string `yaml:"public_host"`
+}
+
+// ServerEndpoint is one address a transport listener can be reached at.
+type ServerEndpoint struct {
+	Type TransportType
+	Addr string
+	SNI  string
+	Path string
+}
+
+// Endpoints lists every listener of every transport, with a wildcard
+// listen host swapped for publicHost when one is given, so share links
+// need no hand-editing.
+func (c *ServerConfig) Endpoints(publicHost string) []ServerEndpoint {
+	var eps []ServerEndpoint
+	for _, t := range c.Transports {
+		listens := t.Listens
+		if len(listens) == 0 {
+			listens = []string{t.Listen}
+		}
+		for _, l := range listens {
+			eps = append(eps, ServerEndpoint{
+				Type: t.Type,
+				Addr: withPublicHost(l, publicHost),
+				SNI:  t.TargetSNI,
+				Path: t.Path,
+			})
+		}
+	}
+	return eps
+}
+
+// withPublicHost swaps a wildcard listen ("0.0.0.0:443" / ":443") for
+// publicHost.
+func withPublicHost(listen, publicHost string) string {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return listen
+	}
+	if (host == "" || host == "0.0.0.0" || host == "::") && publicHost != "" {
+		return net.JoinHostPort(publicHost, port)
+	}
+	return listen
 }
 
 // TunnelsAccepted reports the effective accept_tunnels value.

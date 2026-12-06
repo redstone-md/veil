@@ -1,0 +1,74 @@
+// Package nodesync connects a node to a panel: Join trades a join token for
+// node credentials, and Agent keeps the node's user replica in sync.
+package nodesync
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/redstone-md/veil/core/internal/panelsync"
+)
+
+// maxBody bounds what is read from a panel response.
+const maxBody = 32 << 20
+
+// pinnedClient talks to the panel the credential names, verified by its pin
+// when it has one.
+func pinnedClient(c panelsync.Credential) *http.Client {
+	return &http.Client{
+		Timeout:   30 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: c.TLSConfig()},
+	}
+}
+
+// postJSON sends in as JSON and decodes a 2xx answer into out. Any other
+// status becomes an error carrying the panel's message.
+func postJSON(ctx context.Context, client *http.Client, url, bearer string, in, out any) error {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return fmt.Errorf("panel answered %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(out)
+}
+
+// Join exchanges the token's one-time secret for this node's permanent
+// credential. A nil client is built from the token's URL pin.
+func Join(ctx context.Context, token panelsync.JoinToken, client *http.Client) (panelsync.Credential, error) {
+	cred := panelsync.Credential{URL: strings.TrimRight(token.URL, "/"), PinSHA256: token.PinSHA256}
+	if client == nil {
+		client = pinnedClient(cred)
+	}
+	var res panelsync.JoinResponse
+	err := postJSON(ctx, client, cred.URL+panelsync.JoinPath, "", panelsync.JoinRequest{Secret: token.Secret}, &res)
+	if err != nil {
+		return panelsync.Credential{}, fmt.Errorf("join panel: %w", err)
+	}
+	if res.NodeID == "" || res.NodeSecret == "" {
+		return panelsync.Credential{}, fmt.Errorf("join panel: response lacks node credentials")
+	}
+	cred.NodeID, cred.NodeSecret = res.NodeID, res.NodeSecret
+	return cred, nil
+}

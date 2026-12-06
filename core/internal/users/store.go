@@ -86,6 +86,11 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("users: enable fk: %w", err)
 	}
+	// The panel poll loop and the usage flush write concurrently.
+	if _, err := db.Exec("PRAGMA busy_timeout = 5000"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("users: busy timeout: %w", err)
+	}
 	s := &Store{db: db, path: path, accum: make(map[string]int64)}
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
