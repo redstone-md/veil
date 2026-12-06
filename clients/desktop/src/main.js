@@ -352,7 +352,7 @@ function openElevationPrompt() {
     onSubmit: async () => {
       try {
         await invoke("request_elevation");
-        toast("Confirm the Windows prompt to continue.");
+        toast("Confirm the system prompt to continue.");
       } catch (e) {
         throw new Error("Elevation declined: " + e);
       }
