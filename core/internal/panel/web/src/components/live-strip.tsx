@@ -1,8 +1,12 @@
 import type { ComponentChildren } from 'preact';
+import { useState } from 'preact/hooks';
 
+import { ApiError } from '../api/client';
+import { useOverview } from '../api/queries';
 import type { Overview } from '../api/types';
 import { bytesParts, formatClock, monthName, rateParts } from '../lib/format';
 import { LiveNumber } from './live-number';
+import { PendingLabel } from './pending-label';
 import { Sparkline } from './sparkline';
 import './live-strip.css';
 
@@ -46,8 +50,8 @@ type Props = {
   stale: boolean;
 };
 
-/** The glance above the users table: fleet throughput and four counts. */
-export function LiveStrip({ overview: ov, updatedAt, stale }: Props) {
+/** Fleet throughput and four counts. */
+function LiveStrip({ overview: ov, updatedAt, stale }: Props) {
   const at = (updatedAt || Date.now()) / 1000;
   const rate = ov && rateParts(ov.rate_bps);
   const usage = ov && bytesParts(ov.bytes_used_month);
@@ -90,5 +94,61 @@ export function LiveStrip({ overview: ov, updatedAt, stale }: Props) {
         tone={ov && ov.users_at_quota > 0 ? 'alert' : undefined}
       />
     </section>
+  );
+}
+
+/** A 401 signs the operator out; anything else means the panel is not answering. */
+function notAnswering(error: Error | null): boolean {
+  return error !== null && !(error instanceof ApiError && error.status === 401);
+}
+
+function StaleNotice({
+  since,
+  onRetry,
+}: {
+  /** The time of the last good data, unix seconds; none if there never was any. */
+  since: number | undefined;
+  onRetry: () => Promise<unknown>;
+}) {
+  const [retrying, setRetrying] = useState(false);
+  return (
+    <div class="notice" role="status">
+      <span>
+        The panel is not answering.
+        {since !== undefined && ` These numbers are from ${formatClock(since)}.`}
+      </span>
+      <button
+        class="btn"
+        type="button"
+        disabled={retrying}
+        onClick={() => {
+          setRetrying(true);
+          void onRetry().finally(() => setRetrying(false));
+        }}
+      >
+        <PendingLabel pending={retrying} idle="Retry" busy="Retrying" />
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The glance above the users table, and the notice when the panel stops
+ * answering. It owns the overview subscription, so the 5 s poll re-renders
+ * only this, never the table below.
+ */
+export function Live() {
+  const overview = useOverview();
+  const stale = notAnswering(overview.error);
+  return (
+    <>
+      <LiveStrip overview={overview.data} updatedAt={overview.dataUpdatedAt} stale={stale} />
+      {stale && (
+        <StaleNotice
+          since={overview.data && Math.floor(overview.dataUpdatedAt / 1000)}
+          onRetry={overview.refetch}
+        />
+      )}
+    </>
   );
 }

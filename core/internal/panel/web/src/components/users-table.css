@@ -7,8 +7,8 @@
   color: var(--text-2);
 }
 
-.expires,
-.seen {
+.users .expires,
+.users .seen {
   display: flex;
   flex-direction: column;
   white-space: nowrap;
@@ -46,30 +46,30 @@
     margin: var(--space-2) 0 var(--space-3);
   }
 
-  .expires,
-  .seen {
+  .users .expires,
+  .users .seen {
     flex-direction: row;
     gap: var(--space-2);
     color: var(--text-2);
     font-size: var(--text-13);
   }
 
-  .expires {
+  .users .expires {
     grid-area: exp;
     align-self: end;
   }
 
-  .seen {
+  .users .seen {
     grid-area: seen;
     align-self: start;
   }
 
-  .expires::before {
+  .users .expires::before {
     color: var(--text-3);
     content: 'Expires';
   }
 
-  .seen::before {
+  .users .seen::before {
     color: var(--text-3);
     content: 'Last seen';
   }

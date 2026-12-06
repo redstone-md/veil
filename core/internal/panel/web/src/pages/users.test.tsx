@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/preact-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
+import { options } from 'preact';
 import { LocationProvider } from 'preact-iso';
 import {
   afterAll,
@@ -254,6 +255,35 @@ describe('Users page', () => {
     ).toBeTruthy();
   });
 
+  it('leaves the rows alone while only the live numbers or poll times change', async () => {
+    // Observes Preact's diff hook (calls through) and counts real renders of
+    // the row function; a memo bail-out does not render it.
+    const diffed = vi.spyOn(options, 'diffed');
+    const rowRenders = () =>
+      diffed.mock.calls.filter(
+        ([vnode]) => typeof vnode.type === 'function' && vnode.type.name === 'UserCard',
+      ).length;
+    try {
+      const api = serve(USERS);
+      const client = mount();
+      await strip().findByText('2.31', SPOKEN);
+      await screen.findByText('ams-1');
+      const settled = rowRenders();
+
+      api.setRate(2_470_000);
+      await client.refetchQueries({ queryKey: ['overview'] });
+      await strip().findByText('2.47', SPOKEN);
+      await client.refetchQueries({ queryKey: ['users'] }); // identical list
+      server.use(
+        http.get('/api/nodes', () => HttpResponse.json(NODES.map((n) => ({ ...n, rate_bps: 1 })))),
+      );
+      await client.refetchQueries({ queryKey: ['nodes'] }); // new rates, same names
+      expect(rowRenders()).toBe(settled);
+    } finally {
+      diffed.mockRestore();
+    }
+  });
+
   it('updates the live numbers in place', async () => {
     const api = serve(USERS);
     const client = mount();
@@ -281,8 +311,19 @@ describe('Users page', () => {
     expect(strip().getByText('2.31', SPOKEN)).toBeTruthy();
     expect(rows()).toHaveLength(10);
 
-    api.setOverviewStatus(200);
+    // The panel answers again, held until the pending state has been seen.
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    server.use(
+      http.get('/api/overview', async () => {
+        await answered;
+        return HttpResponse.json(overview(2_310_000));
+      }),
+    );
     fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }));
+    const pending = await within(notice).findByRole('button', { name: 'Retrying' });
+    expect(pending).toHaveProperty('disabled', true);
+    answer();
     await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
     expect(strip().getByText('Throughput now')).toBeTruthy();
   });

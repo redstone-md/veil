@@ -1,4 +1,6 @@
 import type { User } from '../api/types';
+import { useClock } from '../lib/clock';
+import { monthName } from '../lib/format';
 import { UserCard } from './user-card';
 import './users-table.css';
 
@@ -6,7 +8,8 @@ const SKELETON_ROWS = 3;
 /** The cells a loading row fills, by their grid area class. */
 const SKELETON_CELLS = ['who', 'usage', 'user-status', 'expires', 'seen'] as const;
 
-function Head({ month }: { month: string }) {
+function Head() {
+  const month = useClock(monthName);
   return (
     <div class="row row-head" role="row">
       <div class="cell" role="columnheader">
@@ -32,18 +35,16 @@ function Head({ month }: { month: string }) {
 }
 
 type Props = {
-  month: string;
   /** Undefined while the first list is loading. */
   users: readonly User[] | undefined;
-  now: number;
   nodeNames: ReadonlyMap<string, string>;
 };
 
 /** The users table. Rows are keyed by user ID, so a refetch updates them in place. */
-export function UsersTable({ month, users, now, nodeNames }: Props) {
+export function UsersTable({ users, nodeNames }: Props) {
   return (
     <div class="table users" role="table" aria-label="Users" aria-busy={users === undefined}>
-      <Head month={month} />
+      <Head />
       {users === undefined
         ? Array.from({ length: SKELETON_ROWS }, (_, i) => (
             <div key={i} class="row user" role="row">
@@ -54,9 +55,7 @@ export function UsersTable({ month, users, now, nodeNames }: Props) {
               ))}
             </div>
           ))
-        : users.map((user) => (
-            <UserCard key={user.id} user={user} now={now} nodeNames={nodeNames} />
-          ))}
+        : users.map((user) => <UserCard key={user.id} user={user} nodeNames={nodeNames} />)}
       {users?.length === 0 && (
         <div class="row-empty" role="row">
           <span role="cell">No users match this filter</span>

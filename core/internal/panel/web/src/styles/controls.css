@@ -67,6 +67,20 @@
   color: var(--text);
 }
 
+/* Pending label (PendingLabel): both labels share one cell, so the width holds. */
+.pending-label {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.pending-label > * {
+  grid-area: 1 / 1;
+}
+
+.pending-label > [aria-hidden='true'] {
+  visibility: hidden;
+}
+
 /* Icon button: row actions only, always with aria-label and title. */
 .ib {
   display: grid;

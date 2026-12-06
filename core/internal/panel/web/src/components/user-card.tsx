@@ -1,4 +1,7 @@
+import { memo } from 'preact/compat';
+
 import type { User } from '../api/types';
+import { useClock } from '../lib/clock';
 import { expiryNote, formatAgo, formatDate } from '../lib/format';
 import { type Dialog, useUi } from '../state/ui';
 import { UserStatusLabel } from './status';
@@ -33,30 +36,27 @@ const ACTIONS: readonly RowAction[] = [
   },
 ];
 
-function Expires({ at, now }: { at: number | undefined; now: number }) {
-  if (at === undefined) {
-    return <span class="dim">Never</span>;
-  }
-  const note = expiryNote(at, now);
-  return (
-    <>
-      <span>{formatDate(at)}</span>
-      {note && <small class={`note ${note.tone}`}>{note.text}</small>}
-    </>
-  );
+// The time cells read the clock themselves, so only they re-render as time passes.
+
+function ExpiryNote({ at }: { at: number }) {
+  const tone = useClock((now) => expiryNote(at, now)?.tone);
+  const text = useClock((now) => expiryNote(at, now)?.text);
+  return tone ? <small class={`note ${tone}`}>{text}</small> : null;
+}
+
+function Ago({ at }: { at: number }) {
+  return <span>{useClock((now) => formatAgo(at, now))}</span>;
 }
 
 /**
  * One user: a table row on wide screens and a card below 900px (CSS only).
- * `now` is the time of the data, in unix seconds, for "in 3 days" and "2 min ago".
+ * Memoised: a refetch re-renders only the rows whose user changed.
  */
-export function UserCard({
+export const UserCard = memo(function UserCard({
   user,
-  now,
   nodeNames,
 }: {
   user: User;
-  now: number;
   nodeNames: ReadonlyMap<string, string>;
 }) {
   const openDialog = useUi((s) => s.openDialog);
@@ -72,13 +72,20 @@ export function UserCard({
         <UserStatusLabel status={user.status} />
       </div>
       <div class="cell expires" role="cell">
-        <Expires at={user.expires_at} now={now} />
+        {user.expires_at === undefined ? (
+          <span class="dim">Never</span>
+        ) : (
+          <>
+            <span>{formatDate(user.expires_at)}</span>
+            <ExpiryNote at={user.expires_at} />
+          </>
+        )}
       </div>
       <div class="cell seen" role="cell">
         {user.last_seen === undefined ? (
           <span class="dim">Never</span>
         ) : (
-          <span>{formatAgo(user.last_seen, now)}</span>
+          <Ago at={user.last_seen} />
         )}
       </div>
       <div class="cell acts" role="cell">
@@ -99,4 +106,4 @@ export function UserCard({
       </div>
     </div>
   );
-}
+});

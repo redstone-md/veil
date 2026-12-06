@@ -1,4 +1,10 @@
-import { type QueryKey, useMutation, useQuery, useQueryClient } from '@tanstack/preact-query';
+import {
+  type QueryKey,
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/preact-query';
 
 import { useUi } from '../state/ui';
 import { api, json, LOGIN_PATH } from './client';
@@ -19,12 +25,16 @@ const NODES: QueryKey = ['nodes'];
 
 const OVERVIEW_POLL_MS = 5_000;
 const LIST_POLL_MS = 10_000;
+/** One quick retry, so "not answering" shows within a second of a failed poll. */
+const OVERVIEW_RETRY_MS = 500;
 
 export function useOverview() {
   return useQuery({
     queryKey: OVERVIEW,
     queryFn: () => api<Overview>('/api/overview'),
     refetchInterval: OVERVIEW_POLL_MS,
+    retry: 1,
+    retryDelay: OVERVIEW_RETRY_MS,
   });
 }
 
@@ -36,12 +46,25 @@ export function useUsers() {
   });
 }
 
+const nodesQuery = queryOptions({
+  queryKey: NODES,
+  queryFn: () => api<Node[]>('/api/nodes'),
+  refetchInterval: LIST_POLL_MS,
+});
+
 export function useNodes() {
-  return useQuery({
-    queryKey: NODES,
-    queryFn: () => api<Node[]>('/api/nodes'),
-    refetchInterval: LIST_POLL_MS,
-  });
+  return useQuery(nodesQuery);
+}
+
+const toNamePairs = (nodes: Node[]) => nodes.map((n) => [n.id, n.name] as const);
+
+/**
+ * Node ID and name pairs from the nodes list. Structural sharing keeps the
+ * same array while names are unchanged, so polls that only move rates or
+ * poll times re-render nothing.
+ */
+export function useNodeNames() {
+  return useQuery({ ...nodesQuery, select: toNamePairs });
 }
 
 /** The user's link for a node, or for the first online node when nodeId is omitted. Fetched once per dialog open. */
