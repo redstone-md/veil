@@ -1,0 +1,348 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/redstone-md/veil/core/internal/panelsync"
+	"github.com/redstone-md/veil/core/internal/users"
+)
+
+func openStore(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(filepath.Join(t.TempDir(), "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func mustUser(t *testing.T, s *Store, name string, quota *int64) User {
+	t.Helper()
+	u, err := s.CreateUser(context.Background(), User{
+		Name: name, PubkeyB64: "pk-" + name, PrivkeySealed: []byte("sealed-" + name), Quota: quota,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+func mustJoin(t *testing.T, s *Store) Node {
+	t.Helper()
+	ctx := context.Background()
+	secret, err := s.CreateJoinToken(ctx, "n1", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _, err := s.RedeemJoinToken(ctx, secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func ids(us []User) []string {
+	var out []string
+	for _, u := range us {
+		out = append(out, u.ID)
+	}
+	return out
+}
+
+func TestChangesSinceRevision(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	a := mustUser(t, s, "a", nil)
+	b := mustUser(t, s, "b", nil)
+	mark := b.Revision // revision right after creating b
+	if _, err := s.UpdateUser(ctx, b.ID, func(u *User) error { u.Status = users.StatusRevoked; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteUser(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	got, deleted, rev, err := s.Changes(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ids(got), []string{b.ID}) || len(deleted) != 0 || rev != 4 {
+		t.Fatalf("Changes(0) = %v, %v, rev %d", ids(got), deleted, rev)
+	}
+	if got[0].Status != users.StatusRevoked || got[0].Revision != 3 {
+		t.Fatalf("updated user = %+v", got[0])
+	}
+
+	got, deleted, rev, err = s.Changes(ctx, mark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ids(got), []string{b.ID}) || !slices.Equal(deleted, []string{a.ID}) || rev != 4 {
+		t.Fatalf("Changes(%d) = %v, %v, rev %d", mark, ids(got), deleted, rev)
+	}
+
+	got, deleted, _, err = s.Changes(ctx, rev)
+	if err != nil || len(got) != 0 || len(deleted) != 0 {
+		t.Fatalf("Changes(current) = %v, %v, %v", ids(got), deleted, err)
+	}
+}
+
+func TestUpdateUserErrorWritesNothing(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	u := mustUser(t, s, "a", nil)
+	boom := errors.New("boom")
+	if _, err := s.UpdateUser(ctx, u.ID, func(u *User) error { u.Name = "x"; return boom }); !errors.Is(err, boom) {
+		t.Fatalf("got %v", err)
+	}
+	got, err := s.GetUser(ctx, u.ID)
+	if err != nil || got.Name != "a" || got.Revision != u.Revision {
+		t.Fatalf("user changed: %+v, %v", got, err)
+	}
+}
+
+func TestDuplicateUser(t *testing.T) {
+	s := openStore(t)
+	mustUser(t, s, "a", nil)
+	_, err := s.CreateUser(context.Background(), User{Name: "a", PubkeyB64: "other", PrivkeySealed: []byte{1}})
+	if !errors.Is(err, ErrDuplicateName) {
+		t.Fatalf("duplicate name: %v", err)
+	}
+	_, err = s.CreateUser(context.Background(), User{Name: "b", PubkeyB64: "pk-a", PrivkeySealed: []byte{1}})
+	if !errors.Is(err, ErrDuplicateKey) {
+		t.Fatalf("duplicate key: %v", err)
+	}
+}
+
+func TestRecordPollCountsEachSeqOnce(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	u := mustUser(t, s, "u", nil)
+	n := mustJoin(t, s)
+	now := time.Now()
+
+	poll := func(seq, bytes int64) {
+		t.Helper()
+		_, err := s.RecordPoll(ctx, n.ID, panelsync.PollRequest{Seq: seq, Usage: map[string]int64{u.ID: bytes}}, "1.2.3.4", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(wantUsed int64) {
+		t.Helper()
+		got, err := s.GetUser(ctx, u.ID)
+		if err != nil || got.Used != wantUsed {
+			t.Fatalf("user used = %d, %v; want %d", got.Used, err, wantUsed)
+		}
+		nodes, err := s.ListNodes(ctx)
+		if err != nil || nodes[0].UsedMonth != wantUsed {
+			t.Fatalf("node used_month = %d, %v; want %d", nodes[0].UsedMonth, err, wantUsed)
+		}
+	}
+	poll(1, 100)
+	poll(1, 100)
+	check(100)
+	poll(2, 50)
+	check(150)
+
+	var perNode int64
+	err := s.db.QueryRow(`SELECT SUM(bytes) FROM node_usage WHERE node_id = ? AND month = ?`,
+		n.ID, now.UTC().Format("2006-01")).Scan(&perNode)
+	if err != nil || perNode != 150 {
+		t.Fatalf("node_usage = %d, %v", perNode, err)
+	}
+}
+
+func TestRecordPollReportsQuotaCrossing(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	quota := int64(120)
+	u := mustUser(t, s, "u", &quota)
+	free := mustUser(t, s, "free", nil)
+	n := mustJoin(t, s)
+	now := time.Now()
+
+	poll := func(seq int64, usage map[string]int64) []string {
+		t.Helper()
+		ex, err := s.RecordPoll(ctx, n.ID, panelsync.PollRequest{Seq: seq, Usage: usage}, "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ex
+	}
+	if ex := poll(1, map[string]int64{u.ID: 100, free.ID: 1 << 40, "ghost": 5}); len(ex) != 0 {
+		t.Fatalf("below quota reported %v", ex)
+	}
+	if ex := poll(2, map[string]int64{u.ID: 30}); !slices.Equal(ex, []string{u.ID}) {
+		t.Fatalf("crossing reported %v", ex)
+	}
+	if ex := poll(3, map[string]int64{u.ID: 30}); len(ex) != 0 {
+		t.Fatalf("already over quota reported again: %v", ex)
+	}
+}
+
+func TestRecordPollRateAndInfo(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	u := mustUser(t, s, "u", nil)
+	n := mustJoin(t, s)
+	t0 := time.Now()
+
+	info := panelsync.NodeInfo{Version: "v1", Sessions: 3}
+	if _, err := s.RecordPoll(ctx, n.ID, panelsync.PollRequest{Info: info}, "9.9.9.9", t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordPoll(ctx, n.ID, panelsync.PollRequest{Seq: 1, Usage: map[string]int64{u.ID: 1000}, Info: info}, "9.9.9.9", t0.Add(10*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	nodes, err := s.ListNodes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := nodes[0]
+	if got.RateBps != 100 || got.RemoteAddr != "9.9.9.9" || got.Info == nil || got.Info.Sessions != 3 || got.LastPoll == nil || got.LastSeq != 1 {
+		t.Fatalf("node = %+v", got)
+	}
+	if _, err := s.RecordPoll(ctx, n.ID, panelsync.PollRequest{Info: info}, "9.9.9.9", t0.Add(20*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	nodes, _ = s.ListNodes(ctx)
+	if nodes[0].RateBps != 0 {
+		t.Fatalf("idle poll left rate %v", nodes[0].RateBps)
+	}
+	if _, err := s.RecordPoll(ctx, "nope", panelsync.PollRequest{}, "", t0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown node: %v", err)
+	}
+}
+
+func TestJoinTokenSingleUseAndExpiry(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	now := time.Now()
+
+	secret, err := s.CreateJoinToken(ctx, "edge-1", 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, nodeSecret, err := s.RedeemJoinToken(ctx, secret, now)
+	if err != nil || node.Name != "edge-1" || node.ID == "" || nodeSecret == "" {
+		t.Fatalf("redeem: %+v, %q, %v", node, nodeSecret, err)
+	}
+	if _, _, err := s.RedeemJoinToken(ctx, secret, now); !errors.Is(err, ErrTokenUsed) {
+		t.Fatalf("second redeem: %v", err)
+	}
+
+	late, err := s.CreateJoinToken(ctx, "edge-2", 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.RedeemJoinToken(ctx, late, now.Add(25*time.Hour)); !errors.Is(err, ErrTokenExpired) {
+		t.Fatalf("expired redeem: %v", err)
+	}
+	if _, _, err := s.RedeemJoinToken(ctx, "bogus", now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown token: %v", err)
+	}
+
+	nodes, err := s.ListNodes(ctx)
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("nodes after failed redeems = %d, %v", len(nodes), err)
+	}
+}
+
+func TestAuthNodeRejectsWrongSecret(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	secret, _ := s.CreateJoinToken(ctx, "n", time.Hour)
+	node, nodeSecret, err := s.RedeemJoinToken(ctx, secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.AuthNode(ctx, node.ID, nodeSecret)
+	if err != nil || got.ID != node.ID {
+		t.Fatalf("good secret: %+v, %v", got, err)
+	}
+	if _, err := s.AuthNode(ctx, node.ID, nodeSecret+"x"); !errors.Is(err, ErrBadCredentials) {
+		t.Fatalf("wrong secret: %v", err)
+	}
+	if _, err := s.AuthNode(ctx, "nope", nodeSecret); !errors.Is(err, ErrBadCredentials) {
+		t.Fatalf("unknown node: %v", err)
+	}
+	if _, err := s.AuthNode(ctx, node.ID, secret); !errors.Is(err, ErrBadCredentials) {
+		t.Fatalf("join secret used as node secret: %v", err)
+	}
+}
+
+func TestSecretsAreStoredHashed(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	secret, _ := s.CreateJoinToken(ctx, "n", time.Hour)
+	_, nodeSecret, err := s.RedeemJoinToken(ctx, secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`SELECT COUNT(*) FROM join_tokens WHERE CAST(secret_hash AS TEXT) = ?`, `SELECT COUNT(*) FROM nodes WHERE CAST(secret_hash AS TEXT) = ?`} {
+		for _, plain := range []string{secret, nodeSecret} {
+			var n int
+			if err := s.db.QueryRow(q, plain).Scan(&n); err != nil || n != 0 {
+				t.Fatalf("plaintext secret found: %d, %v", n, err)
+			}
+		}
+	}
+}
+
+func TestDeleteNodeRemovesUsage(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	u := mustUser(t, s, "u", nil)
+	n := mustJoin(t, s)
+	if _, err := s.RecordPoll(ctx, n.ID, panelsync.PollRequest{Seq: 1, Usage: map[string]int64{u.ID: 5}}, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteNode(ctx, n.ID); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM node_usage`).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("node_usage rows = %d, %v", rows, err)
+	}
+	if err := s.DeleteNode(ctx, n.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second delete: %v", err)
+	}
+}
+
+func TestAdmins(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	if err := s.CreateAdmin(ctx, "root", "pw1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateAdmin(ctx, "root", "pw2"); !errors.Is(err, ErrDuplicateName) {
+		t.Fatalf("duplicate admin: %v", err)
+	}
+	if err := s.VerifyAdmin(ctx, "root", "pw1"); err != nil {
+		t.Fatal(err)
+	}
+	wrongPw := s.VerifyAdmin(ctx, "root", "nope")
+	unknown := s.VerifyAdmin(ctx, "ghost", "pw1")
+	if !errors.Is(wrongPw, ErrBadCredentials) || wrongPw != unknown {
+		t.Fatalf("wrong password %v, unknown user %v; want the same error", wrongPw, unknown)
+	}
+	if err := s.SetAdminPassword(ctx, "root", "pw3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.VerifyAdmin(ctx, "root", "pw3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.VerifyAdmin(ctx, "root", "pw1"); err == nil {
+		t.Fatal("old password still works")
+	}
+	if err := s.SetAdminPassword(ctx, "ghost", "x"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("set unknown admin: %v", err)
+	}
+}
