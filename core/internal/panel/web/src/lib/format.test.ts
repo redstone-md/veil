@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { formatAgo, formatBytes, formatRate, shortenLink } from './format';
+import {
+  expiryNote,
+  formatAgo,
+  formatBytes,
+  formatClock,
+  formatLimit,
+  formatRate,
+  monthName,
+  shortenLink,
+} from './format';
 
 describe('formatBytes', () => {
   it.each([
-    [0, '0 B'],
+    [0, '0 GB'],
     [512, '512 B'],
     [41_200_000_000, '41.2 GB'],
     [97_000_000_000, '97.0 GB'],
@@ -13,6 +22,39 @@ describe('formatBytes', () => {
     [1_000_000_000_000, '1.00 TB'],
   ])('%d -> %s', (n, want) => {
     expect(formatBytes(n)).toBe(want);
+  });
+});
+
+describe('formatLimit', () => {
+  it.each([
+    [10_000_000_000, '10 GB'],
+    [1_000_000_000_000, '1 TB'],
+    [1_500_000_000_000, '1.50 TB'],
+    [300_000_000_000, '300 GB'],
+  ])('%d -> %s', (n, want) => {
+    expect(formatLimit(n)).toBe(want);
+  });
+});
+
+describe('formatClock and monthName', () => {
+  it('read the UTC clock and month', () => {
+    const t = Date.UTC(2026, 11, 6, 14, 2, 59) / 1000;
+    expect(formatClock(t)).toBe('14:02 UTC');
+    expect(monthName(t)).toBe('December');
+  });
+});
+
+describe('expiryNote', () => {
+  const now = Date.UTC(2026, 11, 6, 14, 2) / 1000;
+  const day = (d: number) => Date.UTC(2026, 11, d) / 1000;
+  it.each([
+    [day(12), { text: 'in 6 days', tone: 'warn' }],
+    [day(7), { text: 'tomorrow', tone: 'warn' }],
+    [day(5), { text: 'yesterday', tone: 'bad' }],
+    [day(2), { text: '4 days ago', tone: 'bad' }],
+    [day(14), undefined],
+  ])('%d', (expires, want) => {
+    expect(expiryNote(expires, now)).toEqual(want);
   });
 });
 

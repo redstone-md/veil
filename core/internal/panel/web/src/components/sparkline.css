@@ -1,0 +1,46 @@
+.spark {
+  display: block;
+  flex: none;
+  width: 140px;
+  height: 36px;
+  overflow: hidden;
+  fill: var(--meter);
+}
+
+.spark .now {
+  fill: var(--text);
+}
+
+/* Position change: each new slot moves every bar one pitch left. */
+.spark-bar {
+  transition:
+    transform var(--duration-fast) var(--ease-smooth-out),
+    opacity var(--duration-fast) var(--ease-smooth-out);
+}
+
+.spark-bar.is-leaving {
+  opacity: 0;
+}
+
+/* The newest bar grows from the baseline. */
+.spark .now {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: spark-grow var(--duration-fast) var(--ease-smooth-out) both;
+}
+
+@keyframes spark-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spark-bar {
+    transition: none;
+  }
+
+  .spark .now {
+    animation: none;
+  }
+}

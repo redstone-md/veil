@@ -12,7 +12,7 @@ export class ApiError extends Error {
 }
 
 // A 401 from the login call is a credential error for the form, not an expired session.
-const LOGIN_PATH = '/api/login';
+export const LOGIN_PATH = '/api/login';
 const SAFE_METHODS = new Set(['GET', 'HEAD']);
 
 async function errorMessage(res: Response): Promise<string> {

@@ -1,7 +1,7 @@
 import { type QueryKey, useMutation, useQuery, useQueryClient } from '@tanstack/preact-query';
 
 import { useUi } from '../state/ui';
-import { api, json } from './client';
+import { api, json, LOGIN_PATH } from './client';
 import type {
   CreateUserBody,
   Credentials,
@@ -115,7 +115,7 @@ export function useLogin() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (credentials: Credentials) =>
-      api<void>('/api/login', { method: 'POST', ...json(credentials) }),
+      api<void>(LOGIN_PATH, { method: 'POST', ...json(credentials) }),
     onSuccess: async () => {
       await client.invalidateQueries();
       useUi.getState().setSignedIn(true);

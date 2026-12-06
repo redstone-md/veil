@@ -1,4 +1,4 @@
-/* Shared controls from docs/design/panel/system.md: button, field, input. */
+/* Shared controls from docs/design/panel/system.md: button, icon button, field, input. */
 
 .btn {
   display: inline-flex;
@@ -55,6 +55,54 @@
   background: var(--accent);
 }
 
+.btn.quiet {
+  padding: 0 var(--space-3);
+  border-color: transparent;
+  background: none;
+  color: var(--text-2);
+}
+
+.btn.quiet:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Icon button: row actions only, always with aria-label and title. */
+.ib {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+  place-items: center;
+  transition:
+    background-color 80ms ease-out,
+    color 80ms ease-out;
+}
+
+.ib:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Icons are 16px line drawings on one stroke weight. */
+.btn svg,
+.ib svg {
+  display: block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.4;
+}
+
 .field {
   display: block;
 }
@@ -93,6 +141,11 @@
 
 @media (max-width: 760px) {
   .btn {
+    height: 44px;
+  }
+
+  .ib {
+    width: 44px;
     height: 44px;
   }
 }

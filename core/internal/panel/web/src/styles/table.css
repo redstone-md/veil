@@ -1,0 +1,254 @@
+/* The list pages (Users, Nodes): toolbar, table frame, rows, status and the
+   empty state. Each page sets its own grid columns on .row. Below 900px a
+   row becomes a card; the page places its cells with grid areas. */
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-8) 0 var(--space-4);
+}
+
+.toolbar:first-child {
+  margin-top: 0;
+}
+
+.page-title {
+  margin: 0 auto 0 0;
+  font: 600 var(--text-20) / var(--leading-20) var(--sans);
+  letter-spacing: -0.015em;
+}
+
+.toolbar .filter {
+  width: 240px;
+}
+
+.page-title .count {
+  margin-left: var(--space-2);
+  color: var(--text-3);
+  font-weight: 400;
+}
+
+/* Not clipped (a popover may overflow it), so the last row rounds its own corners. */
+.table {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+}
+
+.row {
+  display: grid;
+  align-items: center;
+  column-gap: var(--space-6);
+  min-height: 56px;
+  padding: 0 var(--space-2) 0 var(--space-5);
+  border-top: 1px solid var(--line);
+  transition: background-color 80ms ease-out;
+}
+
+.row:last-child {
+  border-radius: 0 0 calc(var(--radius-surface) - 1px) calc(var(--radius-surface) - 1px);
+}
+
+.row-head {
+  min-height: 40px;
+  border-top: 0;
+  color: var(--text-2);
+  font: 500 var(--text-13) / var(--leading-13) var(--sans);
+}
+
+.row:not(.row-head):hover {
+  background: var(--hover);
+}
+
+.row-empty {
+  padding: var(--space-4) var(--space-5);
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+}
+
+.cell {
+  min-width: 0;
+}
+
+.who {
+  display: flex;
+  flex-direction: column;
+}
+
+.row-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uid {
+  color: var(--text-3);
+  font: 400 var(--text-12) / var(--leading-12) var(--mono);
+}
+
+.acts {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.dim {
+  color: var(--text-3);
+}
+
+/* A caption under a value: "in 6 days". */
+.note {
+  font-size: var(--text-12);
+  line-height: var(--leading-12);
+}
+
+.note.warn {
+  color: var(--warn);
+}
+
+.note.bad {
+  color: var(--bad);
+}
+
+/* Loading: a block in place of text, so rows keep their height. */
+.skel {
+  display: block;
+  width: 72px;
+  height: 12px;
+  border-radius: var(--radius-bar);
+  background: var(--track);
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.status.off {
+  color: var(--text-2);
+}
+
+.status.off .dot {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--text-3);
+}
+
+.status.bad {
+  color: var(--bad);
+  font-weight: 500;
+}
+
+.status.bad .dot {
+  background: var(--bad-fill);
+}
+
+.empty {
+  padding: var(--space-14) var(--space-5) var(--space-16);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+}
+
+.empty > * {
+  max-width: 440px;
+  margin-right: auto;
+  margin-left: auto;
+}
+
+.empty-title {
+  margin-top: 0;
+  margin-bottom: 0;
+  font: 600 var(--text-18) / var(--leading-18) var(--sans);
+}
+
+.empty-text {
+  margin-top: var(--space-2);
+  margin-bottom: var(--space-5);
+  color: var(--text-2);
+  text-wrap: pretty;
+}
+
+.empty .btn {
+  display: flex;
+  width: max-content;
+  margin-left: max(0px, calc(50% - 220px));
+}
+
+@media (max-width: 900px) {
+  .table {
+    margin: 0 calc(-1 * var(--page-pad));
+    border: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 0;
+    background: none;
+  }
+
+  .row-head {
+    display: none;
+  }
+
+  .row,
+  .row:not(.row-head):hover {
+    row-gap: 0;
+    column-gap: var(--space-3);
+    padding: var(--space-4) var(--page-pad) var(--space-3);
+    border-top: 0;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    background: none;
+  }
+
+  .who {
+    flex-direction: row;
+    align-items: baseline;
+    gap: var(--space-2);
+  }
+
+  .row-name {
+    font-size: var(--text-16);
+    line-height: var(--leading-16);
+  }
+
+  .row-empty {
+    padding: var(--space-4) var(--page-pad);
+    border-top: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .note {
+    font-size: var(--text-13);
+    line-height: var(--leading-13);
+  }
+}
+
+@media (max-width: 760px) {
+  .toolbar {
+    flex-wrap: wrap;
+    margin-top: var(--space-7);
+  }
+
+  .page-title {
+    flex-basis: 100%;
+  }
+
+  .toolbar .filter {
+    flex: 1;
+    width: auto;
+    height: 44px;
+  }
+
+  .acts {
+    margin-right: calc(-1 * var(--space-3));
+  }
+}

@@ -1,0 +1,121 @@
+.usage {
+  position: relative;
+  max-width: 340px;
+}
+
+.usage-line {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.usage-line b {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.bar {
+  height: 4px;
+  margin-top: var(--space-1);
+  overflow: hidden;
+  border-radius: var(--radius-bar);
+  background: var(--track);
+}
+
+/* Resize: the fill scales from the left. */
+.bar i {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-bar);
+  background: var(--meter);
+  transform-origin: left;
+  transition: transform var(--duration-fast) var(--ease-smooth-out);
+}
+
+.near .bar i {
+  background: var(--warn-fill);
+}
+
+.full .bar i {
+  background: var(--bad-fill);
+}
+
+.near .pct {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.full .pct {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.usage[tabindex]:focus-visible {
+  outline-offset: 4px;
+}
+
+/* Usage by node: a tooltip from the cell's top left, 80ms intent delay in,
+   near instant out (transitions-dev 17 timings). */
+.pop {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + var(--space-2));
+  left: 0;
+  min-width: 200px;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-size: var(--text-13);
+  opacity: 0;
+  pointer-events: none;
+  scale: var(--scale-small);
+  transform-origin: top left;
+  visibility: hidden;
+  transition:
+    opacity 50ms var(--ease-out),
+    scale 50ms var(--ease-out),
+    visibility 0s linear 50ms;
+}
+
+.usage:hover .pop,
+.usage:focus-visible .pop {
+  opacity: 1;
+  scale: 1;
+  visibility: visible;
+  transition:
+    opacity var(--duration-quick) var(--ease-out) var(--duration-micro),
+    scale var(--duration-quick) var(--ease-out) var(--duration-micro),
+    visibility 0s linear var(--duration-micro);
+}
+
+.pop-row,
+.pop-title {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-6);
+  line-height: 24px;
+}
+
+.pop-title {
+  margin-bottom: 2px;
+  color: var(--text-2);
+}
+
+@media (max-width: 900px) {
+  .usage {
+    max-width: none;
+  }
+
+  .pop {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar i {
+    transition: none;
+  }
+}

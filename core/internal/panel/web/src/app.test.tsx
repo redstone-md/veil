@@ -1,23 +1,38 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
 
+import type { Overview } from './api/types';
 import { App } from './app';
 import { useUi } from './state/ui';
 
-const server = setupServer();
+const EMPTY_OVERVIEW: Overview = {
+  users_total: 0,
+  users_active: 0,
+  users_with_quota: 0,
+  users_at_quota: 0,
+  bytes_used_month: 0,
+  nodes_total: 0,
+  nodes_online: 0,
+  rate_bps: 0,
+  rate_series: [],
+};
+
+// The signed-in pages poll these.
+const data = [
+  http.get('/api/overview', () => HttpResponse.json(EMPTY_OVERVIEW)),
+  http.get('/api/users', () => HttpResponse.json([])),
+  http.get('/api/nodes', () => HttpResponse.json([])),
+];
+
+const server = setupServer(...data);
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
   server.resetHandlers();
   cleanup();
 });
 afterAll(() => server.close());
-beforeEach(() => {
-  // An expired session: the operator lands on /login signed out.
-  useUi.setState({ signedIn: false });
-  history.replaceState({}, '', '/login');
-});
 
 function submit(password: string) {
   fireEvent.input(screen.getByLabelText('Password'), { target: { value: password } });
@@ -25,6 +40,12 @@ function submit(password: string) {
 }
 
 describe('sign-in at /login', () => {
+  beforeEach(() => {
+    // An expired session: the operator lands on /login signed out.
+    useUi.setState({ signedIn: false });
+    history.replaceState({}, '', '/login');
+  });
+
   it('keeps the form after a wrong password, then lands on Users', async () => {
     server.use(
       http.post('/api/login', async ({ request }) => {
@@ -44,7 +65,34 @@ describe('sign-in at /login', () => {
     expect(screen.getByLabelText<HTMLInputElement>('Username').value).toBe('admin');
 
     submit('right');
-    expect(await screen.findByRole('heading', { name: 'Users' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: /^Users/ })).toBeTruthy();
     await waitFor(() => expect(location.pathname).toBe('/'));
+  });
+});
+
+describe('top bar', () => {
+  beforeEach(() => {
+    useUi.setState({ signedIn: true });
+    history.replaceState({}, '', '/');
+  });
+
+  it('switches between Users and Nodes', async () => {
+    render(<App />);
+    const sections = within(screen.getByRole('navigation', { name: 'Sections' }));
+    expect(sections.getByRole('link', { name: 'Users' }).getAttribute('aria-current')).toBe('page');
+
+    fireEvent.click(sections.getByRole('link', { name: 'Nodes' }));
+    expect(await screen.findByRole('heading', { name: 'Nodes' })).toBeTruthy();
+    expect(location.pathname).toBe('/nodes');
+    expect(sections.getByRole('link', { name: 'Nodes' }).getAttribute('aria-current')).toBe('page');
+    expect(sections.getByRole('link', { name: 'Users' }).getAttribute('aria-current')).toBeNull();
+  });
+
+  it('signs out', async () => {
+    server.use(http.post('/api/logout', () => new HttpResponse(null, { status: 204 })));
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeTruthy();
+    expect(useUi.getState().signedIn).toBe(false);
   });
 });
