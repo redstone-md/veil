@@ -161,6 +161,10 @@ function closePage() { set({ pageOpen: false, subpage: null }); }
 function activeProfile() { return state.profiles.find((p) => p.id === state.activeId) || null; }
 
 async function selectProfile(id) {
+  if (id !== state.activeId && sessionLive()) {
+    toast("Disconnect before switching servers.");
+    return;
+  }
   set({ activeId: id });
   await persistProfiles();
 }
@@ -222,6 +226,10 @@ function editProfile(p) {
 }
 
 function deleteProfile(p) {
+  if (p.id === state.activeId && sessionLive()) {
+    toast("Disconnect before deleting the server you are connected to.");
+    return;
+  }
   openModal({
     title: `Delete ${p.name}?`,
     body: "The server and its key are removed from this computer.",
@@ -247,7 +255,7 @@ async function setAutostart(enabled) {
 }
 
 function setMode(mode) {
-  if (state.status === "connected" || state.status === "connecting") {
+  if (sessionLive()) {
     toast("Disconnect before changing what goes through the VPN.");
     return;
   }
@@ -261,6 +269,11 @@ function setMode(mode) {
 // call, which a stop waits out. TUN bring-up runs to the end once
 // begun, so stopping it early would find nothing to stop.
 let session = null;
+// Counts connect attempts; a stop bumps it, so an attempt still waiting
+// on the elevation check knows it was cancelled.
+let attempts = 0;
+
+const sessionLive = () => state.status === "connected" || state.status === "connecting";
 
 // What a session leaves behind in the store once it is over.
 const SESSION_ENDED = { startedAt: 0, directRequired: false };
@@ -278,6 +291,7 @@ async function connect() {
   throughput.lastRateRx = 0; throughput.lastRateTx = 0;
   set({ status: "connecting" });
   pushLog(`connect requested (mode=${state.settings.mode})`);
+  const attempt = ++attempts;
 
   // TUN needs admin rights: ask the OS to restart Veil elevated rather
   // than fail with a hint. Servers and settings survive on disk.
@@ -295,6 +309,7 @@ async function connect() {
       pushLog("elevation probe failed: " + e);
       // Fall through and let tun_start surface the real error.
     }
+    if (attempt !== attempts) return;
   }
 
   const directRules = state.settings.ruDirect ? RU_DIRECT_RULES : null;
@@ -366,6 +381,7 @@ async function disconnect() {
 // Stops the session in the mode it started in, after its start call
 // settles. Leaves the status to the caller.
 async function stopSession() {
+  attempts++;
   const s = session;
   session = null;
   if (!s) return;
