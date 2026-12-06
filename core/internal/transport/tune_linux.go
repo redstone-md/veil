@@ -31,7 +31,7 @@ func CongestionControl() (name string, preferred bool) {
 	if err != nil {
 		return "", false
 	}
-	defer unix.Close(fd)
+	defer func() { _ = unix.Close(fd) }()
 	tuneConn(uintptr(fd))
 	name, err = unix.GetsockoptString(fd, unix.IPPROTO_TCP, unix.TCP_CONGESTION)
 	if err != nil {
