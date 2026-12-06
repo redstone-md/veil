@@ -421,7 +421,7 @@ function renderDeploySSHConfig(host) {
   host.append(el("div", { class: "eyebrow", style: "margin-top:6px" }, "PANEL"));
   host.append(el("div", { class: "card tight" },
     sshField("panel_join_token", "Panel join token (optional)", ssh.panel_join_token, "vjt1.…", true),
-    el("div", { style: "font-size:11px;color:var(--textMute);margin-top:2px" }, "From Add node in your panel. The server joins it on first start and gets its users from there."),
+    el("div", { style: "font-size:11px;color:var(--textMute);margin-top:2px" }, "From Add node in your panel. Leave it empty to manage users on the server itself."),
   ));
 
   host.append(el("div", { class: "row between" },
@@ -452,7 +452,6 @@ function renderDeploySSHProgress(host) {
       { l: "Verify signature", s: "pending" },
       { l: "Upload to /usr/local/bin/veil", s: "pending" },
       { l: "Write /etc/veil/server.yaml", s: "pending" },
-      ...(ssh.panel_join_token ? [{ l: "Write panel join token", s: "pending" }] : []),
       { l: "Install systemd unit · enable + start", s: "pending" },
       { l: "Issue Let's Encrypt certificate", s: "pending" },
     ];
@@ -541,11 +540,9 @@ function renderDeployDone(host, kind) {
   if (kind === "ssh") {
     host.append(el("div", { class: "eyebrow", style: "margin-top:6px" }, "USERS"));
     host.append(el("div", { class: "card tight" },
-      ssh.panel_join_token
-        ? el("p", { class: "subtitle" }, "The server joins your panel on its first start. Add users in the panel and their links work on this server.")
-        : el("p", { class: "subtitle" },
-            "Add users on the server with ", el("code", null, "veil user add"),
-            ", or join it to a panel and manage them there."),
+      el("p", { class: "subtitle" },
+        "Add users on the server with ", el("code", null, "veil user add"),
+        ", or join it to a panel and manage them there."),
     ));
   }
 

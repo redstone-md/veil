@@ -214,7 +214,7 @@ pub async fn upload_file(
 ///   4. write /etc/veil/server.yaml with the provided contents.
 ///   4b. (with a panel join token) write the token to /etc/veil/join.env.
 ///   5. write a systemd unit (`veil.service`) that runs `veil serve`,
-///      with `--join` from that file when there is one.
+///      loading that file into its environment when there is one.
 ///   5b. (optional, default on) kernel network tuning — BBR + fq and
 ///       socket buffers sized for long-haul paths. Best-effort: hosts
 ///       that forbid sysctl writes (OpenVZ / LXC) just skip it.
@@ -279,7 +279,7 @@ net.ipv4.ip_local_port_range = 10240 65535
 pub async fn install(plan: InstallPlan) -> Result<Vec<InstallStep>> {
     use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 
-    let join_env = plan.panel_join_token.as_deref().map(join_env).transpose()?;
+    let join_env = join_env(plan.panel_join_token.as_deref())?;
     let server_yaml = node_config(&plan.server_yaml, join_env.is_some());
 
     let mut session = connect(&plan.target).await?;
@@ -427,8 +427,9 @@ pub async fn install(plan: InstallPlan) -> Result<Vec<InstallStep>> {
 /// Where a joined node keeps its panel credential.
 const PANEL_CREDENTIAL_PATH: &str = "/var/lib/veil/panel.json";
 
-/// Holds the join token as VEIL_JOIN_TOKEN for the unit's `--join`. The unit
-/// file is world-readable; this file is root-only.
+/// Holds the join token as VEIL_JOIN_TOKEN, which `veil serve` reads from its
+/// environment. The unit file and process command lines are readable by any
+/// local user; this file is root-only.
 const JOIN_ENV_PATH: &str = "/etc/veil/join.env";
 
 /// The user database a joined node keeps the panel's users in, when
@@ -436,9 +437,12 @@ const JOIN_ENV_PATH: &str = "/etc/veil/join.env";
 const USER_DB_PATH: &str = "/var/lib/veil/users.db";
 
 /// The env file line for a join token, after checking it is one: `vjt1.`
-/// then base64url, so it cannot break out of the line.
-fn join_env(token: &str) -> Result<String> {
-    let token = token.trim();
+/// then base64url, so it cannot break out of the line. A missing or blank
+/// token means a standalone node and gives `None`.
+fn join_env(token: Option<&str>) -> Result<Option<String>> {
+    let Some(token) = token.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
     let body = token
         .strip_prefix("vjt1.")
         .ok_or_else(|| anyhow!("panel join token: expected a vjt1. token"))?;
@@ -449,7 +453,7 @@ fn join_env(token: &str) -> Result<String> {
     {
         bail!("panel join token: not a valid token");
     }
-    Ok(format!("VEIL_JOIN_TOKEN={token}\n"))
+    Ok(Some(format!("VEIL_JOIN_TOKEN={token}\n")))
 }
 
 /// server.yaml for the node. A node joining a panel needs somewhere to keep
@@ -478,17 +482,14 @@ fn node_config(server_yaml: &str, join: bool) -> String {
 }
 
 /// The systemd unit, in the same shape as the manual deployment recipe. A
-/// joining node passes its token from JOIN_ENV_PATH as `--join`; once joined,
-/// `veil serve` keeps its saved credential and ignores the spent token on
-/// later starts.
+/// joining node loads its token from JOIN_ENV_PATH into the environment, so it
+/// stays off the command line; once joined, `veil serve` keeps its saved
+/// credential and ignores the spent token on later starts.
 fn systemd_unit(join: bool) -> String {
-    let (env, join_arg) = if join {
-        (
-            format!("EnvironmentFile={JOIN_ENV_PATH}\n"),
-            " --join ${VEIL_JOIN_TOKEN}",
-        )
+    let env = if join {
+        format!("EnvironmentFile={JOIN_ENV_PATH}\n")
     } else {
-        (String::new(), "")
+        String::new()
     };
     format!(
         r#"[Unit]
@@ -497,7 +498,7 @@ After=network.target
 
 [Service]
 Type=simple
-{env}ExecStart=/usr/local/bin/veil serve --config /etc/veil/server.yaml{join_arg}
+{env}ExecStart=/usr/local/bin/veil serve --config /etc/veil/server.yaml
 Restart=on-failure
 RestartSec=5s
 AmbientCapabilities=CAP_NET_BIND_SERVICE
@@ -536,14 +537,25 @@ mod tests {
     fn joining_node_reads_its_token_from_the_root_only_file() {
         let unit = systemd_unit(true);
         assert!(unit.contains("EnvironmentFile=/etc/veil/join.env\n"));
-        assert!(unit.contains("--config /etc/veil/server.yaml --join ${VEIL_JOIN_TOKEN}\n"));
-        assert_eq!(join_env(&format!(" {TOKEN}\n")).unwrap(), format!("VEIL_JOIN_TOKEN={TOKEN}\n"));
+        assert!(unit.contains("ExecStart=/usr/local/bin/veil serve --config /etc/veil/server.yaml\n"));
+        assert!(!unit.contains("--join"), "the token must stay out of argv");
+        assert_eq!(
+            join_env(Some(&format!(" {TOKEN}\n"))).unwrap(),
+            Some(format!("VEIL_JOIN_TOKEN={TOKEN}\n"))
+        );
+    }
+
+    #[test]
+    fn blank_token_means_no_panel() {
+        for blank in [None, Some(""), Some("  \n")] {
+            assert_eq!(join_env(blank).unwrap(), None, "{blank:?}");
+        }
     }
 
     #[test]
     fn join_env_rejects_what_is_not_a_token() {
-        for bad in ["", "vjt1.", "abc", "vjt1.abc\nEVIL=1", "vjt1.a b", "vjt1.ab=="] {
-            assert!(join_env(bad).is_err(), "{bad:?} accepted");
+        for bad in ["vjt1.", "abc", "vjt1.abc\nEVIL=1", "vjt1.a b", "vjt1.ab=="] {
+            assert!(join_env(Some(bad)).is_err(), "{bad:?} accepted");
         }
     }
 
