@@ -94,6 +94,7 @@ func run(ctx context.Context, cfgPath string) error {
 		staticKP:      *staticKP,
 		authn:         authn,
 		store:         store,
+		sessions:      users.NewSessions(),
 		acceptTunnels: cfg.TunnelsAccepted(),
 		allowPrivate:  cfg.AllowPrivateTargets,
 		deny:          deny,
@@ -307,6 +308,7 @@ type server struct {
 	staticKP      crypto.Keypair
 	authn         auth.Authenticator
 	store         *users.Store
+	sessions      *users.Sessions // live sessions per user, for revocation
 	upstream      forward.StreamOpener // bridge relay mode; nil = dial targets here
 	direct        *route.Rules
 	acceptTunnels bool
@@ -372,6 +374,9 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 
 	connCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if res.UserID != "" {
+		defer s.sessions.Add(res.UserID, cancel)()
+	}
 
 	runErr := make(chan error, 1)
 	go func() { runErr <- sess.Run() }()
@@ -410,7 +415,7 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 		if err != nil {
 			logger.Info("forward ended", "err", err)
 		}
-	case <-ctx.Done():
+	case <-connCtx.Done(): // cancelled by ctx or by Sessions.Close
 	}
 	_ = sess.Close()
 	if acc != nil {
