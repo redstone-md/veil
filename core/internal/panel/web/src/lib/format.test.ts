@@ -7,8 +7,10 @@ import {
   formatClock,
   formatLimit,
   formatRate,
+  formatSpan,
   monthName,
   shortenLink,
+  shortenToken,
 } from './format';
 
 describe('formatBytes', () => {
@@ -88,5 +90,31 @@ describe('shortenLink', () => {
   });
   it('leaves a short payload alone', () => {
     expect(shortenLink('veil://abcd')).toBe('veil://abcd');
+  });
+});
+
+describe('formatSpan', () => {
+  it.each([
+    [0, '0 s'],
+    [3, '3 s'],
+    [59, '59 s'],
+    [60, '1 min'],
+    [3599, '59 min'],
+    [2 * 3600 + 59, '2 h'],
+    [23 * 3600 + 3599, '23 h'],
+    // A fresh 24-hour join token reads in hours, never "1 day".
+    [86_400, '24 h'],
+    [47 * 3600, '47 h'],
+    [2 * 86_400, '2 days'],
+    [3 * 86_400 + 5, '3 days'],
+  ])('%d s -> %s', (seconds, want) => {
+    expect(formatSpan(seconds)).toBe(want);
+  });
+});
+
+describe('shortenToken', () => {
+  it('keeps the first eight and the last four characters', () => {
+    expect(shortenToken('vjt1.eyJ1cmwiOiJodHRwczovL3BhbmVsIn0')).toBe('vjt1.eyJ…sIn0');
+    expect(shortenToken('vjt1.short')).toBe('vjt1.short');
   });
 });

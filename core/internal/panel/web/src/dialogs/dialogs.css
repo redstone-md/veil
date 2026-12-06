@@ -269,3 +269,68 @@
   font: 400 var(--text-13) / var(--leading-13) var(--mono);
   white-space: nowrap;
 }
+
+/* A value the operator can read but not edit: one step down, on --sunken. */
+.dialog .input.static {
+  display: flex;
+  align-items: center;
+  border-color: var(--line);
+  background: var(--sunken);
+  color: var(--text-2);
+}
+
+/* The join command, shortened; each flag stays on one line when it wraps. */
+.dialog .cmd {
+  display: block;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--sunken);
+  font: 400 var(--text-13) / var(--leading-14) var(--mono);
+}
+
+.dialog .cmd span {
+  white-space: nowrap;
+}
+
+/* Add node's two steps side by side (transitions-dev page side-by-side):
+   step 1 leaves to the left, step 2 comes in from the right. The current step
+   stays in the flow, so the dialog takes its height at once (not animated);
+   the other is laid over it while it fades. Reduced motion zeroes the
+   distance and blur tokens, so only the fade is left. */
+.dialog .steps {
+  position: relative;
+}
+
+.dialog .step {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(var(--step-from));
+  filter: blur(var(--blur-medium));
+  transition:
+    opacity var(--duration-fast) var(--ease-smooth-out),
+    transform var(--duration-fast) var(--ease-smooth-out),
+    filter var(--duration-fast) var(--ease-smooth-out);
+}
+
+.dialog .step[data-step-id='1'] {
+  --step-from: calc(var(--distance-base) * -1);
+}
+
+.dialog .step[data-step-id='2'] {
+  --step-from: var(--distance-base);
+}
+
+.dialog .steps[data-step='1'] .step[data-step-id='2'],
+.dialog .steps[data-step='2'] .step[data-step-id='1'] {
+  position: absolute;
+  inset: 0 0 auto;
+}
+
+.dialog .steps[data-step='1'] .step[data-step-id='1'],
+.dialog .steps[data-step='2'] .step[data-step-id='2'] {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+  filter: none;
+}

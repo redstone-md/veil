@@ -1,7 +1,7 @@
 import { useId, useState } from 'preact/hooks';
 
-import { useNodes, useUserLink } from '../api/queries';
-import type { Node, User } from '../api/types';
+import { useJoinedNodes, useUserLink } from '../api/queries';
+import type { JoinedNode, User } from '../api/types';
 import { CopyButton } from '../components/copy-button';
 import { DialogTitle, failureText } from '../components/dialog';
 import { shortenLink } from '../lib/format';
@@ -21,8 +21,8 @@ function pngWidth(base64: string): number {
 }
 
 /** Nodes that can serve a link first; offline ones last, where they cannot be picked. */
-function pickable(nodes: readonly Node[]): Node[] {
-  const rank = (n: Node) => (!n.online ? 2 : n.info ? 0 : 1);
+function pickable(nodes: readonly JoinedNode[]): JoinedNode[] {
+  const rank = (n: JoinedNode) => (n.state === 'offline' ? 2 : n.info ? 0 : 1);
   return [...nodes].sort((a, b) => rank(a) - rank(b));
 }
 
@@ -31,7 +31,7 @@ function NodePicker({
   value,
   onPick,
 }: {
-  nodes: readonly Node[];
+  nodes: readonly JoinedNode[];
   value: string;
   onPick: (id: string) => void;
 }) {
@@ -59,8 +59,8 @@ function NodePicker({
           onChange={(event) => onPick(event.currentTarget.value)}
         >
           {options.map((n) => (
-            <option key={n.id} value={n.id} disabled={!n.online}>
-              {n.online ? n.name : `${n.name} (offline)`}
+            <option key={n.id} value={n.id} disabled={n.state === 'offline'}>
+              {n.state === 'offline' ? `${n.name} (offline)` : n.name}
             </option>
           ))}
         </select>
@@ -76,7 +76,7 @@ function NodePicker({
  */
 export function UserLink({ user }: { user: User }) {
   const closeDialog = useUi((s) => s.closeDialog);
-  const nodes = useNodes().data ?? [];
+  const nodes = useJoinedNodes().data ?? [];
   // Undefined until the operator picks: the server chooses the default node.
   const [nodeId, setNodeId] = useState<string>();
   const link = useUserLink(user.id, nodeId);

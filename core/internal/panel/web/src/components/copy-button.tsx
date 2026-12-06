@@ -10,13 +10,15 @@ type Props = {
   text: string | undefined;
   label: string;
   class?: string;
+  /** Takes focus when its dialog opens or moves to the step that holds it. */
+  autofocus?: boolean;
 };
 
 /**
  * Copies text and confirms with a label swap ("Copy link" to "Copied" and
  * back). Both labels share one grid cell, so the button keeps its width.
  */
-export function CopyButton({ text, label, class: className = 'btn' }: Props) {
+export function CopyButton({ text, label, class: className = 'btn', autofocus }: Props) {
   // undefined until the first copy, so neither label animates on mount.
   const [copied, setCopied] = useState<boolean>();
   const [failed, setFailed] = useState(false);
@@ -42,7 +44,13 @@ export function CopyButton({ text, label, class: className = 'btn' }: Props) {
 
   return (
     <>
-      <button class={className} type="button" disabled={text === undefined} onClick={copy}>
+      <button
+        class={className}
+        type="button"
+        disabled={text === undefined}
+        autofocus={autofocus}
+        onClick={copy}
+      >
         <span class="swap-label">
           <span class={swap(!copied)} aria-hidden={copied || undefined}>
             {label}

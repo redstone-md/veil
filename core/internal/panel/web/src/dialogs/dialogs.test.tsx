@@ -49,7 +49,7 @@ const node = (id: string, name: string, online: boolean, info?: NodeInfo): Node 
   id,
   name,
   created_at: 0,
-  online,
+  state: online ? 'online' : 'offline',
   remote_addr: '203.0.113.7:50000',
   rate_bps: 0,
   used_month: 0,

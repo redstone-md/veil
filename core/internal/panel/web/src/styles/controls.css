@@ -127,6 +127,16 @@
   color: var(--text);
 }
 
+.ib:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ib:disabled:hover {
+  background: none;
+  color: var(--text-2);
+}
+
 /* Icons are 16px line drawings on one stroke weight. */
 .btn svg,
 .ib svg {

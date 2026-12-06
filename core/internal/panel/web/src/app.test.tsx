@@ -24,6 +24,9 @@ const data = [
   http.get('/api/overview', () => HttpResponse.json(EMPTY_OVERVIEW)),
   http.get('/api/users', () => HttpResponse.json([])),
   http.get('/api/nodes', () => HttpResponse.json([])),
+  http.get('/api/version', () =>
+    HttpResponse.json({ version: 'v0.4.1', commit: '4c1e9a2', date: '2026-12-04T09:30:00Z' }),
+  ),
 ];
 
 const server = setupServer(...data);

@@ -11,12 +11,14 @@ import { api, isRefusal, json, LOGIN_PATH } from './client';
 import type {
   CreateUserBody,
   Credentials,
-  NewNode,
+  JoinCommand,
+  JoinedNode,
   Node,
   Overview,
   PatchUserBody,
   User,
   UserLink,
+  Version,
 } from './types';
 
 const OVERVIEW: QueryKey = ['overview'];
@@ -67,15 +69,33 @@ export function useNodes() {
   return useQuery(nodesQuery);
 }
 
-const toNamePairs = (nodes: Node[]) => nodes.map((n) => [n.id, n.name] as const);
+export const isJoined = (node: Node): node is JoinedNode => node.state !== 'waiting';
+
+const joined = (nodes: Node[]) => nodes.filter(isJoined);
+
+/** The nodes that have joined, for picking one to serve a link. */
+export function useJoinedNodes() {
+  return useQuery({ ...nodesQuery, select: joined });
+}
+
+const toNamePairs = (nodes: Node[]) => joined(nodes).map((n) => [n.id, n.name] as const);
 
 /**
- * Node ID and name pairs from the nodes list. Structural sharing keeps the
- * same array while names are unchanged, so polls that only move rates or
+ * Joined node ID and name pairs from the nodes list. Structural sharing keeps
+ * the same array while names are unchanged, so polls that only move rates or
  * poll times re-render nothing.
  */
 export function useNodeNames() {
   return useQuery({ ...nodesQuery, select: toNamePairs });
+}
+
+/** The panel's own build; it changes only when the panel is upgraded. */
+export function useVersion() {
+  return useQuery({
+    queryKey: ['version'],
+    queryFn: () => api<Version>('/api/version'),
+    staleTime: Infinity,
+  });
 }
 
 /**
@@ -95,16 +115,24 @@ export function useUserLink(id: string, nodeId?: string) {
   });
 }
 
-/** A mutation that refreshes the given queries once it succeeds. */
+/**
+ * A mutation that refreshes the given queries once it succeeds. `done` runs
+ * on success at the mutation level, unlike mutate()'s own callbacks, which
+ * are dropped while the caller is not yet subscribed (Preact subscribes after
+ * paint, so a click right after a row renders would lose them).
+ */
 function useWrite<TVars, TData>(
   write: (vars: TVars) => Promise<TData>,
   invalidates: readonly QueryKey[],
+  done?: (data: TData) => void,
 ) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: write,
-    onSuccess: () =>
-      Promise.all(invalidates.map((queryKey) => client.invalidateQueries({ queryKey }))),
+    onSuccess: (data) => {
+      done?.(data);
+      return Promise.all(invalidates.map((queryKey) => client.invalidateQueries({ queryKey })));
+    },
   });
 }
 
@@ -140,8 +168,18 @@ export function useDeleteUser() {
 
 export function useCreateNode() {
   return useWrite(
-    (name: string) => api<NewNode>('/api/nodes', { method: 'POST', ...json({ name }) }),
+    (name: string) => api<JoinCommand>('/api/nodes', { method: 'POST', ...json({ name }) }),
     [NODES, OVERVIEW],
+  );
+}
+
+/** A new join command for a waiting node, handed to `issued`; the one given out before stops working. */
+export function useNewJoinCommand(issued: (command: JoinCommand) => void) {
+  return useWrite(
+    (id: string) =>
+      api<JoinCommand>(`/api/nodes/${encodeURIComponent(id)}/join-command`, { method: 'POST' }),
+    [NODES],
+    issued,
   );
 }
 

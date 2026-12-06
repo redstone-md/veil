@@ -74,6 +74,17 @@ export function formatAgo(unix: number, now: number): string {
   return formatDate(unix);
 }
 
+/**
+ * A length of time in whole units: "3 s", "5 min", "23 h", "3 days". Hours
+ * run up to two days, so a 24-hour join token never reads "1 day".
+ */
+export function formatSpan(seconds: number): string {
+  if (seconds < MINUTE) return `${Math.floor(seconds)} s`;
+  if (seconds < HOUR) return `${Math.floor(seconds / MINUTE)} min`;
+  if (seconds < 2 * DAY) return `${Math.floor(seconds / HOUR)} h`;
+  return `${Math.floor(seconds / DAY)} days`;
+}
+
 export type DateNote = { text: string; tone: 'warn' | 'bad' };
 
 /**
@@ -98,4 +109,9 @@ export function shortenLink(link: string): string {
   const payload = link.startsWith(LINK_SCHEME) ? link.slice(LINK_SCHEME.length) : link;
   if (payload.length <= 8) return LINK_SCHEME + payload;
   return `${LINK_SCHEME}${payload.slice(0, 4)}…${payload.slice(-4)}`;
+}
+
+/** The first eight and the last four characters of a join token. */
+export function shortenToken(token: string): string {
+  return token.length <= 12 ? token : `${token.slice(0, 8)}…${token.slice(-4)}`;
 }

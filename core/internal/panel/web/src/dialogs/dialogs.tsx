@@ -5,18 +5,30 @@ import { useUser } from '../api/queries';
 import type { User } from '../api/types';
 import { Dialog } from '../components/dialog';
 import { type Dialog as DialogState, useUi } from '../state/ui';
+import { AddNode } from './add-node';
 import { AddUser } from './add-user';
 import { DeleteUser } from './delete-user';
 import { EditUser, ResetKey } from './edit-user';
+import { RemoveNode } from './remove-node';
 import { UserLink } from './user-link';
 import './dialogs.css';
 
-type View = { body: VNode; alert?: boolean; fit?: boolean };
+type View = {
+  body: VNode;
+  alert?: boolean;
+  fit?: boolean;
+  /** Names a stage inside the same content (Add node's step 2): focus moves into it, nothing remounts. */
+  stage?: string;
+};
 
 /** What a dialog shows; null when there is nothing to show (its user is unknown). */
 function viewOf(dialog: DialogState, user: User | undefined): View | null {
   if (dialog.kind === 'add-user') return { body: <AddUser /> };
-  if (dialog.kind === 'add-node') return null; // The Nodes page (Task 14) adds it.
+  if (dialog.kind === 'add-node') {
+    return { body: <AddNode issued={dialog.issued} />, stage: dialog.issued && 'issued' };
+  }
+  if (dialog.kind === 'remove-node')
+    return { body: <RemoveNode node={dialog.node} />, alert: true };
   if (!user) return null;
   switch (dialog.kind) {
     case 'edit-user':
@@ -57,7 +69,7 @@ export function Dialogs() {
   return (
     <Dialog
       open={dialog !== null}
-      step={step}
+      step={view.stage ? `${step}:${view.stage}` : step}
       alert={view.alert}
       fit={view.fit}
       onDismiss={closeDialog}

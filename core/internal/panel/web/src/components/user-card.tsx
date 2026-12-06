@@ -4,36 +4,22 @@ import type { User } from '../api/types';
 import { useClock } from '../lib/clock';
 import { type DateNote, expiryNote, formatAgo, formatDate } from '../lib/format';
 import { type Dialog, useUi } from '../state/ui';
+import { type RowIcon, RowButton } from './row-button';
 import { UserStatusLabel } from './status';
 import { UsageCell } from './usage-bar';
 
 /** A row button that opens a dialog about this user. */
 type RowAction = {
   kind: Extract<Dialog, { id: string }>['kind'];
+  icon: RowIcon;
   title: string;
   label: string;
-  path: string;
 };
 
 const ACTIONS: readonly RowAction[] = [
-  {
-    kind: 'link',
-    title: 'Link and QR code',
-    label: 'Link for',
-    path: 'M2 2h4.5v4.5H2zM9.5 2H14v4.5H9.5zM2 9.5h4.5V14H2zM9.5 9.5h1.75v1.75H9.5zM12.25 12.25H14V14h-1.75zM12.25 9.5H14M9.5 13.9v-.9',
-  },
-  {
-    kind: 'edit-user',
-    title: 'Edit',
-    label: 'Edit',
-    path: 'M10.6 2.9l2.5 2.5M2.5 13.5l.6-3.1 7.9-7.9a1.2 1.2 0 0 1 1.7 0l.8.8a1.2 1.2 0 0 1 0 1.7l-7.9 7.9z',
-  },
-  {
-    kind: 'delete-user',
-    title: 'Delete',
-    label: 'Delete',
-    path: 'M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.5v4.5M9.4 6.5v4.5',
-  },
+  { kind: 'link', icon: 'link', title: 'Link and QR code', label: 'Link for' },
+  { kind: 'edit-user', icon: 'edit', title: 'Edit', label: 'Edit' },
+  { kind: 'delete-user', icon: 'remove', title: 'Delete', label: 'Delete' },
 ];
 
 // The time cells read the clock themselves, so only they re-render as time passes.
@@ -91,18 +77,13 @@ export const UserCard = memo(function UserCard({
       </div>
       <div class="cell acts" role="cell">
         {ACTIONS.map((action) => (
-          <button
+          <RowButton
             key={action.kind}
-            class="ib"
-            type="button"
+            icon={action.icon}
             title={action.title}
-            aria-label={`${action.label} ${user.name}`}
+            label={`${action.label} ${user.name}`}
             onClick={() => openDialog({ kind: action.kind, id: user.id })}
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path d={action.path} />
-            </svg>
-          </button>
+          />
         ))}
       </div>
     </div>

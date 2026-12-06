@@ -199,6 +199,7 @@
   }
 
   .row,
+  .row:last-child,
   .row:not(.row-head):hover {
     row-gap: 0;
     column-gap: var(--space-3);

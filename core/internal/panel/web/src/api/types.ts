@@ -50,19 +50,35 @@ export type NodeInfo = {
   transports: Transport[];
 };
 
-export type Node = {
+/** A node that has joined: online when it polled within the last 30 s. */
+export type JoinedNode = {
   id: string;
   name: string;
+  state: 'online' | 'offline';
   created_at: number;
   last_poll?: number;
-  online: boolean;
   remote_addr: string;
+  /** Absent until the node's first poll. */
   info?: NodeInfo;
   rate_bps: number;
   used_month: number;
 };
 
-export type NewNode = { token: string; command: string; expires_at: number };
+/** A join command no node has used yet. Its ID is the join token's ("join-…"). */
+export type WaitingNode = {
+  id: string;
+  name: string;
+  state: 'waiting';
+  expires_at: number;
+};
+
+/** One item of GET /api/nodes: joined nodes first, then waiting ones. */
+export type Node = JoinedNode | WaitingNode;
+
+/** A fresh join command, from creating a node or re-issuing a waiting one's token. */
+export type JoinCommand = { token: string; command: string; expires_at: number };
+
+export type Version = { version: string; commit: string; date: string };
 
 export type RatePoint = { t: number; bps: number };
 
