@@ -207,7 +207,8 @@ a container that keeps cubic as its default; the `listening` log line
 names the algorithm, and a warning says when it is not BBR. It also
 caps each connection's unsent data at 128 KiB (`TCP_NOTSENT_LOWAT`),
 so a download does not queue megabytes in the kernel ahead of every
-other stream of the session.
+other stream of the session. Clients tune their outer connection the
+same way, which keeps an upload from doing the same on the phone.
 
 BBR is the single biggest win on lossy international paths; the
 buffer ceilings let one TCP connection (which carries the whole Veil

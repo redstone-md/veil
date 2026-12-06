@@ -7,17 +7,19 @@ package transport
 
 import "golang.org/x/sys/unix"
 
-// preferredCongestion is what server sockets ask for. BBR paces by the
+// preferredCongestion is what tuneConn asks for. BBR paces by the
 // path's measured bandwidth, so the one connection carrying a session
 // keeps its speed through the light loss of Wi-Fi and mobile links;
 // cubic halved its window on each loss and held a 300 Mbit/s line at
 // 50.
 const preferredCongestion = "bbr"
 
-func tuneServerConn(fd uintptr) {
+// tuneConn caps unsent data and asks for BBR. Without the tcp_bbr
+// module, or where the kernel does not allow it to this process (an
+// unprivileged app on a kernel that restricts it), the socket keeps
+// the system default.
+func tuneConn(fd uintptr) {
 	_ = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT, notSentLowat)
-	// Without the tcp_bbr module, or where the kernel does not allow it
-	// to this process, the socket keeps the system default.
 	_ = unix.SetsockoptString(int(fd), unix.IPPROTO_TCP, unix.TCP_CONGESTION, preferredCongestion)
 }
 
@@ -30,7 +32,7 @@ func CongestionControl() (name string, preferred bool) {
 		return "", false
 	}
 	defer unix.Close(fd)
-	tuneServerConn(uintptr(fd))
+	tuneConn(uintptr(fd))
 	name, err = unix.GetsockoptString(fd, unix.IPPROTO_TCP, unix.TCP_CONGESTION)
 	if err != nil {
 		return "", false

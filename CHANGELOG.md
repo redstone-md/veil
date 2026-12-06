@@ -59,7 +59,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   the line. Data queued behind a download no longer delays every other
   stream by up to the 4 MiB send buffer. The server logs which
   algorithm its connections get and warns when the kernel offers no
-  BBR (load `tcp_bbr`).
+  BBR (load `tcp_bbr`). Clients tune their outer connection the same
+  way: the unsent cap on iOS, macOS, Android and Linux, and BBR where
+  the Linux or Android kernel allows it, so an upload no longer queues
+  megabytes ahead of everything else the phone sends.
 - iOS: libveil reads and writes the packet tunnel's utun socket itself,
   as WireGuard for iOS does, instead of taking every packet through a
   Swift callback; `veil_mobile_start_with_tun` serves iOS as well as

@@ -22,9 +22,10 @@ const (
 )
 
 // NewDialer returns the dialer for the outer TCP connection of a
-// tunnel (Reality, WSS). Where SizesSocketBuffers, it sets SO_RCVBUF
-// and SO_SNDBUF before connect, so the window scale in the SYN covers
-// the larger receive window.
+// tunnel (Reality, WSS). It tunes the socket as tuneConn says and,
+// where SizesSocketBuffers, sets SO_RCVBUF and SO_SNDBUF before
+// connect, so the window scale in the SYN covers the larger receive
+// window.
 func NewDialer(timeout time.Duration) *net.Dialer {
 	return &net.Dialer{Timeout: timeout, Control: dialControl}
 }

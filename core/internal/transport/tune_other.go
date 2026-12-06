@@ -7,7 +7,8 @@
 
 package transport
 
-func tuneServerConn(uintptr) {}
+// tuneConn: this OS has neither option.
+func tuneConn(uintptr) {}
 
 // CongestionControl: this OS has no per-socket choice to report.
 func CongestionControl() (name string, preferred bool) { return "", false }
