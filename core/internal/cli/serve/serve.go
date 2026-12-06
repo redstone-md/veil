@@ -322,7 +322,7 @@ type server struct {
 	staticKP      crypto.Keypair
 	authn         auth.Authenticator
 	store         *users.Store
-	sessions      *users.Sessions // live sessions per user, for revocation
+	sessions      *users.Sessions      // live sessions per user, for revocation
 	upstream      forward.StreamOpener // bridge relay mode; nil = dial targets here
 	direct        *route.Rules
 	acceptTunnels bool
