@@ -588,7 +588,9 @@ func scanNode(r rowScanner) (Node, error) {
 // In the same transaction, every user in the batch who is active, has a
 // quota and has used at least that much is set to quota_exceeded at a new
 // revision and listed in exceeded. Because the flip is atomic with the usage,
-// a lost response cannot leave such a user active.
+// a lost response cannot leave such a user active. A poll that arrives in a
+// new UTC month first runs the monthly reset (see Maintain), so its bytes
+// count in the new month.
 func (s *Store) RecordPoll(ctx context.Context, nodeID string, req panelsync.PollRequest, remote string, now time.Time) (exceeded []string, err error) {
 	for _, n := range req.Usage {
 		if n < 0 {
@@ -600,6 +602,9 @@ func (s *Store) RecordPoll(ctx context.Context, nodeID string, req panelsync.Pol
 		return nil, fmt.Errorf("panel store: encode node info: %w", err)
 	}
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := rollIfNewMonth(ctx, tx, now); err != nil {
+			return err
+		}
 		var (
 			lastSeq  int64
 			lastPoll sql.NullInt64

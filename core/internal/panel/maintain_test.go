@@ -139,9 +139,9 @@ func TestMaintainIdempotentWithinMonth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed, err := p.Store.Maintain(ctx, dec.Add(time.Minute))
-	if err != nil || len(changed) != 0 {
-		t.Fatalf("second Maintain changed %v, err %v", changed, err)
+	m, err := p.Store.Maintain(ctx, dec.Add(time.Minute))
+	if err != nil || len(m.Changed) != 0 {
+		t.Fatalf("second Maintain changed %v, err %v", m.Changed, err)
 	}
 	if _, _, got, _ := p.Store.Changes(ctx, 0); got != rev {
 		t.Fatalf("revision moved %d -> %d", rev, got)
@@ -174,5 +174,63 @@ func TestFirstMaintainKeepsUsage(t *testing.T) {
 	maintain(t, p, dec)
 	if got := getUser(t, p, u.ID); got.Used != 42 || got.Revision != u.Revision {
 		t.Fatalf("used=%d rev=%d, want 42/%d", got.Used, got.Revision, u.Revision)
+	}
+}
+
+// Bytes reported after midnight UTC but before the next maintenance tick
+// belong to the new month: they must not be added to last month's total,
+// zeroed with it, and still show in the new month's per-node figures.
+func TestPollAfterMidnightCountsInTheNewMonth(t *testing.T) {
+	ctx := context.Background()
+	p := newMaintainPanel(t)
+	maintain(t, p, nov)
+	u := addUser(t, p, store.User{Name: "a", Used: 90, Quota: ptr[int64](100)})
+	secret, err := p.Store.CreateJoinToken(ctx, "n", time.Hour, nov)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, _, err := p.Store.RedeemJoinToken(ctx, secret, nov)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	exceeded, err := p.Store.RecordPoll(ctx, node.ID, panelsync.PollRequest{Seq: 1, Usage: map[string]int64{u.ID: 30}}, "", dec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(exceeded) != 0 {
+		t.Fatalf("last month's total crossed the quota with this month's bytes: %v", exceeded)
+	}
+	maintain(t, p, dec)
+	if got := getUser(t, p, u.ID); got.Used != 30 || got.Status != users.StatusActive {
+		t.Fatalf("used=%d status=%s, want 30/active", got.Used, got.Status)
+	}
+	nodes, err := p.Store.ListNodes(ctx)
+	if err != nil || nodes[0].UsedMonth != 30 {
+		t.Fatalf("node used_month = %d, %v; want 30", nodes[0].UsedMonth, err)
+	}
+}
+
+// A clock that steps back into an earlier month does not reset usage again;
+// Maintain reports it once and re-stamps the period, so the real next month
+// still resets.
+func TestClockSteppingBackIsReportedNotReset(t *testing.T) {
+	ctx := context.Background()
+	p := newMaintainPanel(t)
+	maintain(t, p, dec)
+	u := addUser(t, p, store.User{Name: "a", Used: 50})
+
+	m, err := p.Store.Maintain(ctx, nov)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.RewoundFrom != 202612 || len(m.Changed) != 0 {
+		t.Fatalf("Maintain = %+v; want the rewind from 202612 reported and nothing changed", m)
+	}
+	if got := getUser(t, p, u.ID); got.Used != 50 {
+		t.Fatalf("used = %d, want 50", got.Used)
+	}
+	if m, err := p.Store.Maintain(ctx, nov); err != nil || m.RewoundFrom != 0 {
+		t.Fatalf("second Maintain = %+v, %v; want the rewind reported once", m, err)
 	}
 }

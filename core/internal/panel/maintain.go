@@ -9,14 +9,19 @@ import (
 const maintenanceInterval = time.Minute
 
 // Maintain applies the monthly usage reset, expiry and quota rules at now
-// (see store.Store.Maintain) and logs how many users changed.
+// (see store.Store.Maintain) and logs how many users changed, and a clock
+// that stepped back into an earlier month.
 func (p *Panel) Maintain(ctx context.Context, now time.Time) error {
-	changed, err := p.Store.Maintain(ctx, now)
+	m, err := p.Store.Maintain(ctx, now)
 	if err != nil {
 		return err
 	}
-	if len(changed) > 0 {
-		p.logger().Info("panel maintenance updated users", "count", len(changed))
+	if m.RewoundFrom != 0 {
+		p.logger().Warn("the clock is in an earlier month than the panel last recorded; usage was not reset, check the system clock",
+			"recorded_month", m.RewoundFrom, "now", now.UTC().Format("2006-01"))
+	}
+	if len(m.Changed) > 0 {
+		p.logger().Info("panel maintenance updated users", "count", len(m.Changed))
 	}
 	return nil
 }
