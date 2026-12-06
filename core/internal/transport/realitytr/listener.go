@@ -82,7 +82,7 @@ func Listen(cfg ListenConfig) (*Listener, error) {
 		return nil, ErrAuthShortSecret
 	}
 
-	tcpLn, err := net.Listen("tcp", cfg.Addr)
+	tcpLn, err := transport.Listen(cfg.Addr)
 	if err != nil {
 		return nil, fmt.Errorf("realitytr: tcp listen: %w", err)
 	}

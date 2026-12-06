@@ -115,7 +115,7 @@ func Listen(cfg ListenConfig) (*Listener, error) {
 	if path == "" {
 		path = DefaultPath
 	}
-	tcpLn, err := net.Listen("tcp", cfg.Addr)
+	tcpLn, err := transport.Listen(cfg.Addr)
 	if err != nil {
 		return nil, fmt.Errorf("wsstr: tcp listen: %w", err)
 	}
