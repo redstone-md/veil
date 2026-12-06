@@ -44,6 +44,8 @@ export function AddUser() {
           class="input"
           type="text"
           required
+          // At least one character that is not a space: the name is sent trimmed.
+          pattern=".*\S.*"
           autofocus
           autocomplete="off"
           value={name}

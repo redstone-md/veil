@@ -191,6 +191,25 @@ describe('Add user', () => {
     ]);
   });
 
+  it('keeps one dialog from Add user to the link, and Done returns focus to Add user', async () => {
+    serve();
+    mount();
+    const opener = await screen.findByRole('button', { name: 'Add user' });
+    opener.focus();
+    fireEvent.click(opener);
+    const form = await dialog('Add user');
+    const native = nativeDialog();
+    fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
+    fireEvent.submit(form.querySelector('form') ?? form);
+
+    const link = await dialog('Link for sasha-pixel');
+    expect(nativeDialog()).toBe(native);
+    await within(link).findByText('veil://eyJz…iXX0');
+    fireEvent.click(within(link).getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(nativeDialog()).toBeNull());
+    expect(document.activeElement).toBe(opener);
+  });
+
   it('sends the end of the chosen day, in UTC, as the expiry', async () => {
     const seen = serve();
     mount();
@@ -207,6 +226,30 @@ describe('Add user', () => {
       name: 'sasha-pixel',
       expires_at: Date.UTC(2026, 11, 12, 23, 59, 59) / 1000,
     });
+  });
+
+  it('validates only what the operator chose to set, and needs a real name', async () => {
+    serve();
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
+    const form = (await dialog('Add user')).querySelector('form');
+    if (!form) throw new Error('no form');
+    const name = within(form).getByLabelText<HTMLInputElement>('Name');
+
+    fireEvent.input(name, { target: { value: '   ' } });
+    expect(name.checkValidity()).toBe(false);
+    fireEvent.input(name, { target: { value: 'sasha-pixel' } });
+    // A figure that does not parse blocks "Limit to", but not once "No limit" is picked.
+    fireEvent.input(within(form).getByLabelText('Quota in gigabytes'), {
+      target: { value: 'ten' },
+    });
+    expect(form.checkValidity()).toBe(false);
+    fireEvent.click(within(form).getByLabelText('No limit'));
+    expect(form.checkValidity()).toBe(true);
+    fireEvent.input(within(form).getByLabelText('Quota in gigabytes'), {
+      target: { value: '1,5' },
+    });
+    expect(form.checkValidity()).toBe(true);
   });
 
   it("shows the server's error in the dialog and keeps it open", async () => {
@@ -230,7 +273,7 @@ describe('Add user', () => {
 describe('Link', () => {
   it('shows the shortened link and the QR code, never the full link, and copies the full link', async () => {
     serve();
-    mount();
+    const { container } = mount();
     await openRow('Link for alice');
     const view = await dialog('Link for alice');
     const full = linkFor('n-ams');
@@ -238,18 +281,18 @@ describe('Link', () => {
     expect(await within(view).findByText('veil://eyJz…iXX0')).toBeTruthy();
     const qr = within(view).getByRole('img', { name: 'QR code for alice' });
     expect(qr.getAttribute('src')).toBe(`data:image/png;base64,${PNG}`);
-    expect(view.innerHTML).not.toContain(full);
+    expect(container.innerHTML).not.toContain(full);
 
     fireEvent.click(within(view).getByRole('button', { name: 'Copy link' }));
     // happy-dom's own clipboard: read back what Copy wrote.
     await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(full));
     expect(await within(view).findByRole('button', { name: 'Copied' })).toBeTruthy();
-    expect(view.innerHTML).not.toContain(full);
+    expect(container.innerHTML).not.toContain(full);
   });
 
   it('lists the online nodes first, disables offline ones and refetches for the picked node', async () => {
     const seen = serve();
-    mount();
+    const { container } = mount();
     await openRow('Link for alice');
     const view = await dialog('Link for alice');
     const picker = within(view).getByLabelText<HTMLSelectElement>('Node');
@@ -270,7 +313,7 @@ describe('Link', () => {
       expect(seen.map((s) => new URL(s.url).search)).toEqual(['', '?node=n-fra']),
     );
     expect(await within(view).findByText(/^veil:\/\/eyJz…/)).toBeTruthy();
-    expect(view.innerHTML).not.toContain(linkFor('n-fra'));
+    expect(container.innerHTML).not.toContain(linkFor('n-fra'));
   });
 
   it("shows the server's message in place of the QR code when no node can serve a link", async () => {
