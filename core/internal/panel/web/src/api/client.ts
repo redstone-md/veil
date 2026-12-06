@@ -11,6 +11,8 @@ export class ApiError extends Error {
   }
 }
 
+// A 401 from the login call is a credential error for the form, not an expired session.
+const LOGIN_PATH = '/api/login';
 const SAFE_METHODS = new Set(['GET', 'HEAD']);
 
 async function errorMessage(res: Response): Promise<string> {
@@ -29,7 +31,7 @@ async function errorMessage(res: Response): Promise<string> {
 /**
  * Calls the panel API on the same origin. Writes always declare
  * application/json (the server answers 415 otherwise, even with no body). A
- * 401 signs the operator out; any other non-2xx throws an ApiError.
+ * 401 (other than the login call's own) signs the operator out; any other non-2xx throws an ApiError.
  */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
@@ -37,7 +39,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
   const res = await fetch(path, { ...init, headers, credentials: 'same-origin' });
-  if (res.status === 401) {
+  if (res.status === 401 && path !== LOGIN_PATH) {
     useUi.getState().setSignedIn(false);
   }
   if (!res.ok) {

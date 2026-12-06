@@ -1,10 +1,6 @@
-import { useLocation } from 'preact-iso';
-
 import { ApiError } from '../api/client';
 import { useLogin } from '../api/queries';
 import './login.css';
-
-const LOGIN_PATH = '/login';
 
 function text(data: FormData, name: string): string {
   const value = data.get(name);
@@ -18,7 +14,6 @@ function errorText(error: Error): string {
 }
 
 export function Login() {
-  const { path, route } = useLocation();
   const login = useLogin();
 
   return (
@@ -28,11 +23,7 @@ export function Login() {
         onSubmit={(event) => {
           event.preventDefault();
           const data = new FormData(event.currentTarget);
-          login.mutate(
-            { username: text(data, 'username'), password: text(data, 'password') },
-            // An expired session returns to the page it interrupted; only a direct visit to /login moves on.
-            { onSuccess: () => path === LOGIN_PATH && route('/') },
-          );
+          login.mutate({ username: text(data, 'username'), password: text(data, 'password') });
         }}
       >
         <div class="login-brand">

@@ -1,5 +1,6 @@
 import { QueryClientProvider } from '@tanstack/preact-query';
-import { LocationProvider, Route, Router } from 'preact-iso';
+import { useEffect } from 'preact/hooks';
+import { LocationProvider, Route, Router, useLocation } from 'preact-iso';
 
 import { queryClient } from './query-client';
 import { Login } from './pages/login';
@@ -7,7 +8,19 @@ import { Nodes } from './pages/nodes';
 import { Users } from './pages/users';
 import { useUi } from './state/ui';
 
-/** The signed-out state wins over the route: every path shows the sign-in page. */
+/** Moves the address bar to `to` (replacing the entry) and shows the Users page meanwhile. */
+function RedirectHome() {
+  const { route } = useLocation();
+  // Syncs the browser history, which lives outside React.
+  useEffect(() => route('/', true), [route]);
+  return <Users />;
+}
+
+/**
+ * The signed-out state wins over the route. Login is only ever mounted in the
+ * signed-out branch, so a failed attempt never remounts it and loses the form.
+ * Once signed in, /login and unknown paths go home.
+ */
 function Routes() {
   const signedIn = useUi((s) => s.signedIn);
   if (!signedIn) {
@@ -18,7 +31,8 @@ function Routes() {
       <Route path="/" component={Users} />
       <Route path="/users" component={Users} />
       <Route path="/nodes" component={Nodes} />
-      <Route path="/login" component={Login} />
+      <Route path="/login" component={RedirectHome} />
+      <Route default component={RedirectHome} />
     </Router>
   );
 }
