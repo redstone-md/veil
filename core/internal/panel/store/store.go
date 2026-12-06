@@ -357,7 +357,7 @@ type JoinToken struct {
 
 // CreateJoinToken issues a single-use token for a node called name. The
 // returned secret is shown once; only its hash is stored.
-func (s *Store) CreateJoinToken(ctx context.Context, name string, ttl time.Duration) (secret string, err error) {
+func (s *Store) CreateJoinToken(ctx context.Context, name string, ttl time.Duration, now time.Time) (secret string, err error) {
 	id, err := users.NewID()
 	if err != nil {
 		return "", err
@@ -366,7 +366,6 @@ func (s *Store) CreateJoinToken(ctx context.Context, name string, ttl time.Durat
 	if err != nil {
 		return "", err
 	}
-	now := time.Now()
 	_, err = s.db.ExecContext(ctx,
 		`INSERT INTO join_tokens(id, secret_hash, name, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
 		joinTokenPrefix+id, hash, name, now.Unix(), now.Add(ttl).Unix())

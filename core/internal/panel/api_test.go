@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -85,7 +86,7 @@ func (f *apiFixture) login(t *testing.T) {
 func (f *apiFixture) addNode(t *testing.T, name string, info panelsync.NodeInfo, rate float64) store.Node {
 	t.Helper()
 	ctx := context.Background()
-	secret, err := f.p.Store.CreateJoinToken(ctx, name, time.Hour)
+	secret, err := f.p.Store.CreateJoinToken(ctx, name, time.Hour, f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +288,7 @@ func TestLinkWithoutNodes409(t *testing.T) {
 	check("/api/users/" + u.ID + "/link")
 
 	// A node that never reported transports cannot serve links either, named or not.
-	secret, _ := f.p.Store.CreateJoinToken(context.Background(), "bare", time.Hour)
+	secret, _ := f.p.Store.CreateJoinToken(context.Background(), "bare", time.Hour, f.now)
 	bare, _, _ := f.p.Store.RedeemJoinToken(context.Background(), secret, f.now)
 	check("/api/users/" + u.ID + "/link?node=" + bare.ID)
 
@@ -363,7 +364,7 @@ func TestNodesAndOverview(t *testing.T) {
 		RateSeries  []ratePoint `json:"rate_series"`
 	}
 	mustDecode(t, f.call("GET", "/api/overview", nil), http.StatusOK, &ov)
-	if ov.NodesTotal != 1 || ov.NodesOnline != 1 || len(ov.RateSeries) != 1 {
+	if ov.NodesTotal != 2 || ov.NodesOnline != 1 || len(ov.RateSeries) != 1 {
 		t.Errorf("overview: %+v", ov)
 	}
 	f.now = f.now.Add(time.Minute)
@@ -482,6 +483,48 @@ func TestExpiredJoinCommandIsNotListed(t *testing.T) {
 	items := f.listNodes(t)
 	if len(items) != 1 || string(items[0]["id"]) != `"`+redeemed.ID+`"` {
 		t.Fatalf("after expiry: %v", items)
+	}
+}
+
+// A join command expires a day after the panel's clock, not the host's: the
+// panel lists and redeems tokens by its own clock.
+func TestJoinCommandExpiresByThePanelClock(t *testing.T) {
+	f := newAPIFixture(t)
+	f.now = time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	f.login(t)
+	var created joinCommandView
+	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "waw-1"}), http.StatusCreated, &created)
+	want := f.now.Add(24 * time.Hour).Unix()
+	if created.ExpiresAt != want {
+		t.Errorf("created expires_at %d, want %d", created.ExpiresAt, want)
+	}
+	items := f.listNodes(t)
+	if len(items) != 1 || string(items[0]["expires_at"]) != strconv.FormatInt(want, 10) {
+		t.Fatalf("listed: %v, want expires_at %d", items, want)
+	}
+}
+
+// The overview counts waiting nodes among all nodes, as the Nodes page lists
+// them, but never as online. A join command that expired is not a node.
+func TestOverviewCountsWaitingNodes(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	ctx := context.Background()
+	if _, err := f.p.Store.CreateJoinToken(ctx, "lapsed", time.Hour, f.now.Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	f.addNode(t, "stale", realityNode(), 0)
+	f.now = f.now.Add(time.Minute) // "stale" stops polling
+	f.addNode(t, "live", realityNode(), 0)
+	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "waiting"}), http.StatusCreated, nil)
+
+	var ov struct {
+		NodesTotal  int `json:"nodes_total"`
+		NodesOnline int `json:"nodes_online"`
+	}
+	mustDecode(t, f.call("GET", "/api/overview", nil), http.StatusOK, &ov)
+	if ov.NodesTotal != 3 || ov.NodesOnline != 1 {
+		t.Errorf("overview: %+v, want 1 online of 3", ov)
 	}
 }
 

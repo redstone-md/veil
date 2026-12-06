@@ -42,8 +42,12 @@ function viewOf(dialog: DialogState, user: User | undefined): View | null {
   }
 }
 
-const stepOf = (dialog: DialogState) =>
-  'id' in dialog ? `${dialog.kind}:${dialog.id}` : dialog.kind;
+/** Which content the dialog shows: a new subject remounts it, so no state carries over. */
+function stepOf(dialog: DialogState): string {
+  if ('id' in dialog) return `${dialog.kind}:${dialog.id}`;
+  if (dialog.kind === 'remove-node') return `${dialog.kind}:${dialog.node.id}`;
+  return dialog.kind;
+}
 
 /**
  * Renders the store's dialog. After the store closes it, the last dialog

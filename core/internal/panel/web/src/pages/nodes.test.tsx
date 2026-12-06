@@ -359,6 +359,26 @@ describe('Remove node', () => {
     await waitFor(() => expect(screen.queryByText('ist-1')).toBeNull());
   });
 
+  it('starts clean when the confirmation switches to another node', async () => {
+    serve();
+    server.use(
+      http.delete('/api/nodes/:id', () =>
+        HttpResponse.json({ error: 'node is busy' }, { status: 409 }),
+      ),
+    );
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove ist-1' }));
+    const first = await screen.findByRole('alertdialog', { name: 'Remove ist-1?' });
+    fireEvent.click(within(first).getByRole('button', { name: 'Remove node' }));
+    expect(await within(first).findByText('node is busy')).toBeTruthy();
+
+    const waw = NODES.find((n) => n.id === 'join-waw');
+    if (!waw) throw new Error('fixture has no waiting node');
+    useUi.getState().openDialog({ kind: 'remove-node', node: waw });
+    const second = await screen.findByRole('alertdialog', { name: 'Remove waw-1?' });
+    expect(within(second).queryByText('node is busy')).toBeNull();
+  });
+
   it('says a waiting node loses its join command', async () => {
     serve();
     mount();

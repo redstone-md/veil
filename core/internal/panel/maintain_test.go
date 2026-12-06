@@ -65,7 +65,7 @@ func TestMonthRolloverResetsUsage(t *testing.T) {
 	expired := addUser(t, p, store.User{Name: "d", Used: 30, Status: users.StatusExpired, ExpiresAt: ptr(nov.Add(-time.Hour))})
 	untouched := addUser(t, p, store.User{Name: "e"})
 
-	secret, err := p.Store.CreateJoinToken(ctx, "n", time.Hour)
+	secret, err := p.Store.CreateJoinToken(ctx, "n", time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -333,15 +333,21 @@ func (p *Panel) online(n store.Node) bool {
 	return n.LastPoll != nil && p.now().Sub(*n.LastPoll) <= onlineWithin
 }
 
+// allNodes returns every node the Nodes page lists: the joined ones, and the
+// join tokens still waiting for theirs.
+func (p *Panel) allNodes(ctx context.Context) ([]store.Node, []store.JoinToken, error) {
+	nodes, err := p.Store.ListNodes(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	pending, err := p.Store.PendingJoinTokens(ctx, p.now())
+	return nodes, pending, err
+}
+
 func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
-	nodes, err := p.Store.ListNodes(r.Context())
+	nodes, pending, err := p.allNodes(r.Context())
 	if err != nil {
 		p.fail(w, "list nodes", err)
-		return
-	}
-	pending, err := p.Store.PendingJoinTokens(r.Context(), p.now())
-	if err != nil {
-		p.fail(w, "list join tokens", err)
 		return
 	}
 	out := make([]any, 0, len(nodes)+len(pending))
@@ -383,12 +389,13 @@ func (p *Panel) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "name is required")
 		return
 	}
-	secret, err := p.Store.CreateJoinToken(r.Context(), req.Name, joinTokenTTL)
+	now := p.now()
+	secret, err := p.Store.CreateJoinToken(r.Context(), req.Name, joinTokenTTL, now)
 	if err != nil {
 		p.fail(w, "create join token", err)
 		return
 	}
-	p.writeJoinCommand(w, http.StatusCreated, secret, p.now().Add(joinTokenTTL))
+	p.writeJoinCommand(w, http.StatusCreated, secret, now.Add(joinTokenTTL))
 }
 
 // handleNewJoinCommand re-issues a waiting node's join token: the command
@@ -487,7 +494,9 @@ func (p *Panel) handleOverview(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "list users", err)
 		return
 	}
-	nodes, err := p.Store.ListNodes(r.Context())
+	// Waiting nodes count among all nodes, as the Nodes page lists them; they
+	// are never online.
+	nodes, waiting, err := p.allNodes(r.Context())
 	if err != nil {
 		p.fail(w, "list nodes", err)
 		return
@@ -502,7 +511,7 @@ func (p *Panel) handleOverview(w http.ResponseWriter, r *http.Request) {
 		NodesOnline    int         `json:"nodes_online"`
 		RateBps        float64     `json:"rate_bps"`
 		RateSeries     []ratePoint `json:"rate_series"`
-	}{UsersTotal: len(list), NodesTotal: len(nodes), RateSeries: p.rates.snapshot()}
+	}{UsersTotal: len(list), NodesTotal: len(nodes) + len(waiting), RateSeries: p.rates.snapshot()}
 	for _, u := range list {
 		if u.Status == users.StatusActive {
 			ov.UsersActive++
