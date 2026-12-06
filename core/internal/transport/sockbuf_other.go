@@ -12,5 +12,5 @@ import "syscall"
 // SizesSocketBuffers: this OS autotunes TCP buffers well enough.
 const SizesSocketBuffers = false
 
-// dialControl leaves the socket as the OS made it.
-var dialControl func(network, address string, c syscall.RawConn) error
+// dialControl tunes the socket and leaves its buffers to the OS.
+func dialControl(_, _ string, c syscall.RawConn) error { return c.Control(tuneConn) }

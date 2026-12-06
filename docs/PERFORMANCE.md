@@ -201,6 +201,16 @@ net.core.somaxconn = 4096
 sudo modprobe tcp_bbr; sudo sysctl --system
 ```
 
+The server asks for BBR on each Reality and WSS connection itself,
+so it gets BBR wherever the kernel has the `tcp_bbr` module, even in
+a container that keeps cubic as its default; the `listening` log line
+names the algorithm, and a warning says when it is not BBR. It also
+stops each connection taking writes once about 128 KiB are unsent
+(`TCP_NOTSENT_LOWAT`, a threshold the write in progress can pass),
+so a download does not queue megabytes in the kernel ahead of every
+other stream of the session. Clients tune their outer connection the
+same way, which keeps an upload from doing the same on the phone.
+
 BBR is the single biggest win on lossy international paths; the
 buffer ceilings let one TCP connection (which carries the whole Veil
 session) fill a 100-200 ms path, and `rmem_max` also satisfies

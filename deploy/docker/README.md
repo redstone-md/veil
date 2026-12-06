@@ -19,6 +19,20 @@ docker compose logs -f veil
 docker compose exec veil cat /var/lib/veil/server.key | sed -n '2p'
 ```
 
+## Kernel
+
+Load the `tcp_bbr` module on the host and keep it across reboots:
+
+```bash
+sudo modprobe tcp_bbr
+echo tcp_bbr | sudo tee /etc/modules-load.d/bbr.conf
+```
+
+The server then runs BBR on its TCP connections, whatever the
+container's default; without it a lossy path holds a session far
+below the line. `docker compose logs veil` shows the algorithm on the
+`listening` line.
+
 ## Adding clients
 
 1. On a client machine, run `veil connect --config client.yaml` once;

@@ -52,6 +52,18 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ### Changed
 
+- Server TCP transports (Reality, WSS) ask for BBR on every connection
+  and stop taking writes once about 128 KiB sit unsent in the kernel
+  (`TCP_NOTSENT_LOWAT`). One TCP connection carries a whole session,
+  and on a Wi-Fi path with 0.3% loss cubic held it at 50 Mbit/s where
+  the line gave 300; BBR reaches the line. Data queued behind a
+  download no longer delays every other stream by up to the 4 MiB send
+  buffer. The server logs which algorithm its connections get and
+  warns when the kernel offers no BBR (load `tcp_bbr`). Clients tune
+  their outer connection the same way: the unsent threshold on iOS,
+  macOS, Android and Linux, and BBR where the Linux or Android kernel
+  allows it, so an upload no longer queues megabytes ahead of
+  everything else the phone sends.
 - iOS: libveil reads and writes the packet tunnel's utun socket itself,
   as WireGuard for iOS does, instead of taking every packet through a
   Swift callback; `veil_mobile_start_with_tun` serves iOS as well as

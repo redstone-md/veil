@@ -132,7 +132,7 @@ func run(ctx context.Context, cfgPath string) error {
 			}
 			label := fmt.Sprintf("%s@%s", t.Type, addr)
 			fanIn.Add(label, ln)
-			slog.Info("listening", "transport", t.Type, "addr", addr)
+			slog.Info("listening", append([]any{"transport", t.Type, "addr", addr}, congestionAttrs(t.Type)...)...)
 		}
 	}
 	defer fanIn.Close()
@@ -215,6 +215,24 @@ func buildACME(cfg *config.ServerConfig) (*acme.Manager, error) {
 		Staging:  cfg.ACME.Staging,
 		Logger:   slog.Default(),
 	})
+}
+
+// congestionAttrs names the TCP congestion control a TCP transport's
+// connections get, and warns when it is not BBR: one TCP connection
+// carries a whole session, and cubic holds it far below the line on a
+// lossy path (docs/PERFORMANCE.md).
+func congestionAttrs(typ config.TransportType) []any {
+	if typ != config.TransportReality && typ != config.TransportWSS {
+		return nil
+	}
+	name, preferred := transport.CongestionControl()
+	if name == "" {
+		return nil
+	}
+	if !preferred {
+		slog.Warn("TCP transports run without BBR; load the tcp_bbr kernel module for full speed on lossy paths", "congestion_control", name)
+	}
+	return []any{"congestion_control", name}
 }
 
 func buildListener(t config.ServerTransport, serverStaticPub []byte, extraSecrets [][]byte, acmeMgr *acme.Manager) (transport.Listener, error) {
