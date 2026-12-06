@@ -9,7 +9,9 @@ const FOCUSABLE =
 
 /** Native showModal() focuses unevenly across browsers: the first [autofocus], else the first control. */
 function focusInto(el: HTMLElement) {
-  el.querySelector<HTMLElement>(`[autofocus], ${FOCUSABLE}`)?.focus();
+  (
+    el.querySelector<HTMLElement>('[autofocus]') ?? el.querySelector<HTMLElement>(FOCUSABLE)
+  )?.focus();
 }
 
 const TitleId = createContext<string | undefined>(undefined);

@@ -3,13 +3,24 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { LocationProvider } from 'preact-iso';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vite-plus/test';
 
 import type { Node, NodeInfo, Overview, User } from '../api/types';
 import { Users } from '../pages/users';
 import { useUi } from '../state/ui';
 import { Dialogs } from './dialogs';
 
+// 6 Dec 2026, 14:02 UTC: the moment of the approved mockups.
+const NOW = Date.UTC(2026, 11, 6, 14, 2) / 1000;
 const GB = 1e9;
 const ALICE: User = {
   id: 'fcaf6190-0000-4000-8000-000000000000',
@@ -51,8 +62,8 @@ const NODES: Node[] = [
   node('n-fra', 'fra-1', true, INFO),
 ];
 
-// A link long enough that its shortened form differs from it.
-const linkFor = (nodeId: string) => `veil://eyJzZXJ2ZXJzIjpbeyJ0eXBlIjoi${nodeId}aW4iXX0`;
+// Long enough to be shortened; it ends in the node ID, so each node's link shortens differently.
+const linkFor = (nodeId: string) => `veil://eyJzZXJ2ZXJzIjpbeyJ0eXBlIjoiaW4iXX0${nodeId}`;
 // A 1x1 PNG; the dialog reads the module count from its header.
 const PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
@@ -73,12 +84,18 @@ type Seen = { method: string; url: string; body: unknown };
 
 const server = setupServer();
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
-beforeEach(() => useUi.setState({ signedIn: true, filter: '', dialog: null }));
+beforeEach(() => {
+  // The month in "used so far in December" comes from the clock.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW * 1000);
+  useUi.setState({ signedIn: true, filter: '', dialog: null });
+});
 // Let refetches started by the last step land, so none is cut off when the server closes.
 afterEach(async () => {
   await waitFor(() => expect((client?.isFetching() ?? 0) + (client?.isMutating() ?? 0)).toBe(0));
   server.resetHandlers();
   cleanup();
+  vi.useRealTimers();
 });
 afterAll(() => server.close());
 
@@ -204,7 +221,7 @@ describe('Add user', () => {
 
     const link = await dialog('Link for sasha-pixel');
     expect(nativeDialog()).toBe(native);
-    await within(link).findByText('veil://eyJz…iXX0');
+    await within(link).findByText('veil://eyJz…-ams');
     fireEvent.click(within(link).getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(nativeDialog()).toBeNull());
     expect(document.activeElement).toBe(opener);
@@ -278,7 +295,7 @@ describe('Link', () => {
     const view = await dialog('Link for alice');
     const full = linkFor('n-ams');
 
-    expect(await within(view).findByText('veil://eyJz…iXX0')).toBeTruthy();
+    expect(await within(view).findByText('veil://eyJz…-ams')).toBeTruthy();
     const qr = within(view).getByRole('img', { name: 'QR code for alice' });
     expect(qr.getAttribute('src')).toBe(`data:image/png;base64,${PNG}`);
     expect(container.innerHTML).not.toContain(full);
@@ -296,7 +313,7 @@ describe('Link', () => {
     await openRow('Link for alice');
     const view = await dialog('Link for alice');
     const picker = within(view).getByLabelText<HTMLSelectElement>('Node');
-    await within(view).findByText('veil://eyJz…iXX0');
+    await within(view).findByText('veil://eyJz…-ams');
 
     const options = [...picker.options].map((o) => [o.textContent, o.disabled]);
     expect(options).toEqual([
@@ -312,7 +329,8 @@ describe('Link', () => {
     await waitFor(() =>
       expect(seen.map((s) => new URL(s.url).search)).toEqual(['', '?node=n-fra']),
     );
-    expect(await within(view).findByText(/^veil:\/\/eyJz…/)).toBeTruthy();
+    expect(await within(view).findByText('veil://eyJz…-fra')).toBeTruthy();
+    expect(within(view).queryByText('veil://eyJz…-ams')).toBeNull();
     expect(container.innerHTML).not.toContain(linkFor('n-fra'));
   });
 
@@ -337,7 +355,7 @@ describe('Link', () => {
     const { client } = mount();
     await openRow('Link for alice');
     const view = await dialog('Link for alice');
-    await within(view).findByText('veil://eyJz…iXX0');
+    await within(view).findByText('veil://eyJz…-ams');
     expect(client.getQueryCache().findAll({ queryKey: ['users', ALICE.id, 'link'] })).toHaveLength(
       1,
     );
@@ -388,7 +406,7 @@ describe('Edit', () => {
     fireEvent.click(within(confirm).getByRole('button', { name: 'Reset key' }));
     // The link for the new key; nothing is left in flight when the test ends.
     expect(
-      await within(await dialog('Link for alice')).findByText('veil://eyJz…iXX0'),
+      await within(await dialog('Link for alice')).findByText('veil://eyJz…-ams'),
     ).toBeTruthy();
     expect(writes(seen)).toEqual([
       {
@@ -471,7 +489,7 @@ describe('Dialog', () => {
     await waitFor(() => expect(nativeDialog()).toBeNull());
 
     await openRow('Link for alice');
-    await within(await dialog('Link for alice')).findByText('veil://eyJz…iXX0');
+    await within(await dialog('Link for alice')).findByText('veil://eyJz…-ams');
     clickBackdrop();
     await waitFor(() => expect(nativeDialog()).toBeNull());
 
