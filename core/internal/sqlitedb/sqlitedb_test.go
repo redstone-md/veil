@@ -1,4 +1,4 @@
-package users
+package sqlitedb
 
 import (
 	"context"
@@ -7,17 +7,20 @@ import (
 	"time"
 )
 
+var testMigrations = []string{`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT INTO meta(key, value) VALUES ('a', '0'), ('b', '0');`}
+
 func TestOpenAppliesPragmasToEveryConnection(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(filepath.Join(t.TempDir(), "users.db"))
+	db, err := Open(filepath.Join(t.TempDir(), "t.db"), testMigrations)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer db.Close()
 
 	// Holding the first forces the pool to open a second connection.
 	for i := 0; i < 2; i++ {
-		conn, err := s.db.Conn(ctx)
+		conn, err := db.Conn(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -31,34 +34,45 @@ func TestOpenAppliesPragmasToEveryConnection(t *testing.T) {
 	}
 }
 
+func TestReopenKeepsMigrationsApplied(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.db")
+	for i := 0; i < 2; i++ {
+		db, err := Open(path, testMigrations)
+		if err != nil {
+			t.Fatalf("open %d: %v", i, err)
+		}
+		db.Close()
+	}
+}
+
 // A transaction that reads before it writes must not fail when another
 // connection writes in between: BEGIN IMMEDIATE makes the other writer wait.
 func TestWriteTransactionsSerialize(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(filepath.Join(t.TempDir(), "users.db"))
+	db, err := Open(filepath.Join(t.TempDir(), "t.db"), testMigrations)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer db.Close()
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	var rev string
-	if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, metaRevision).Scan(&rev); err != nil {
+	var v string
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'a'`).Scan(&v); err != nil {
 		t.Fatal(err)
 	}
 
 	other := make(chan error, 1)
 	go func() {
-		_, err := s.db.ExecContext(ctx, `UPDATE meta SET value = '7' WHERE key = ?`, metaNextSeq)
+		_, err := db.ExecContext(ctx, `UPDATE meta SET value = '7' WHERE key = 'b'`)
 		other <- err
 	}()
 	time.Sleep(100 * time.Millisecond) // let the other writer reach the lock
 
-	if _, err := tx.ExecContext(ctx, `UPDATE meta SET value = '9' WHERE key = ?`, metaRevision); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE meta SET value = '9' WHERE key = 'a'`); err != nil {
 		t.Fatalf("write after read: %v", err)
 	}
 	if err := tx.Commit(); err != nil {

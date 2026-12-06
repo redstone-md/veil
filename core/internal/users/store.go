@@ -20,7 +20,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	_ "modernc.org/sqlite"
+	"github.com/redstone-md/veil/core/internal/sqlitedb"
 )
 
 // Status enumerates the recognised user statuses.
@@ -72,24 +72,11 @@ type Store struct {
 // Open opens (or creates) a SQLite-backed user store at path. The
 // schema is migrated to the latest version automatically.
 func Open(path string) (*Store, error) {
-	// Pragmas go in the DSN so every pooled connection gets them. WAL
-	// handles concurrent reads plus one writer and survives crashes.
-	// busy_timeout makes a writer wait for the write lock. It cannot help
-	// a deferred transaction that read first: if another writer commits
-	// before its first write, SQLite fails it at once (SQLITE_BUSY_SNAPSHOT),
-	// so _txlock=immediate takes the write lock at BEGIN instead. The plain
-	// path (no "file:" prefix) keeps Windows drive paths working.
-	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_txlock=immediate"
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sqlitedb.Open(path, migrations)
 	if err != nil {
-		return nil, fmt.Errorf("users: open db: %w", err)
+		return nil, fmt.Errorf("users: %w", err)
 	}
-	s := &Store{db: db, path: path, accum: make(map[string]int64)}
-	if err := s.migrate(); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	return s, nil
+	return &Store{db: db, path: path, accum: make(map[string]int64)}, nil
 }
 
 // Path returns the on-disk path the store was opened from.
@@ -97,46 +84,6 @@ func (s *Store) Path() string { return s.path }
 
 // Close closes the underlying database handle.
 func (s *Store) Close() error { return s.db.Close() }
-
-func (s *Store) migrate() error {
-	if _, err := s.db.Exec(`
-CREATE TABLE IF NOT EXISTS migrations (
-    version    INTEGER PRIMARY KEY,
-    applied_at INTEGER NOT NULL
-)`); err != nil {
-		return fmt.Errorf("users: ensure migrations table: %w", err)
-	}
-	var current int
-	row := s.db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM migrations`)
-	if err := row.Scan(&current); err != nil {
-		return fmt.Errorf("users: read schema version: %w", err)
-	}
-	for i, stmt := range migrations {
-		v := i + 1
-		if v <= current {
-			continue
-		}
-		tx, err := s.db.Begin()
-		if err != nil {
-			return fmt.Errorf("users: begin migration v%d: %w", v, err)
-		}
-		if _, err := tx.Exec(stmt); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("users: apply migration v%d: %w", v, err)
-		}
-		if _, err := tx.Exec(
-			`INSERT INTO migrations(version, applied_at) VALUES (?, ?)`,
-			v, time.Now().Unix(),
-		); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("users: record migration v%d: %w", v, err)
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("users: commit migration v%d: %w", v, err)
-		}
-	}
-	return nil
-}
 
 // Errors returned by Store operations.
 var (
@@ -147,7 +94,7 @@ var (
 
 // CreateUser inserts a new user. The ID is auto-generated.
 func (s *Store) CreateUser(ctx context.Context, name, pubkeyB64 string) (*User, error) {
-	id, err := newID()
+	id, err := NewID()
 	if err != nil {
 		return nil, err
 	}
@@ -700,7 +647,8 @@ func nullableInt64(v *int64) interface{} {
 	return *v
 }
 
-func newID() (string, error) {
+// NewID returns a random RFC 4122 version-4 UUID string.
+func NewID() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", fmt.Errorf("users: gen id: %w", err)
