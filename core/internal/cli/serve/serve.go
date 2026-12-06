@@ -346,7 +346,7 @@ func (s *server) serveConn(ctx context.Context, conn transport.Conn) {
 }
 
 func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
-	staticKP, authn, store := s.staticKP, s.authn, s.store
+	staticKP, authn := s.staticKP, s.authn
 	defer conn.Close()
 	logger := slog.With("peer", conn.RemoteAddr().String())
 
@@ -372,26 +372,17 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 	}
 	logger.Info("client authenticated")
 
-	var acc *users.Accountant
-	if store != nil && res.UserID != "" {
-		u, err := store.GetUser(ctx, res.UserID)
-		if err == nil {
-			acc = users.NewAccountant(store, u, logger)
-			if acc.QuotaExceeded() {
-				logger.Warn("session refused: user already over quota")
-				return
-			}
-		}
+	connCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	acc, remove, err := s.admit(ctx, res, peerB64, cancel, logger)
+	if err != nil {
+		logger.Warn("session refused", "err", err)
+		return
 	}
+	defer remove()
 
 	secure := session.NewSecureChannel(conn, established)
 	sess := session.New(secure, session.Options{Role: session.RoleServer, Logger: logger})
-
-	connCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	if res.UserID != "" {
-		defer s.sessions.Add(res.UserID, cancel)()
-	}
 
 	runErr := make(chan error, 1)
 	go func() { runErr <- sess.Run() }()
@@ -438,6 +429,38 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 		acc.FlushFinal(flushCtx)
 		fcancel()
 	}
+}
+
+// admit registers a session that authn has verified, so revoking the user
+// can cut it, then reads the user again. A poll can revoke, delete or re-key
+// the user between the auth check and the registration, too late to close a
+// session it cannot see yet; checking after registering means a change
+// applied before the check refuses the session here, and one applied after
+// it closes the registered session. It returns the session's accountant (nil
+// without a user store) and the func that unregisters it.
+func (s *server) admit(ctx context.Context, res *auth.Result, peerB64 string, cancel context.CancelFunc, logger *slog.Logger) (*users.Accountant, func(), error) {
+	if res.UserID == "" {
+		return nil, func() {}, nil
+	}
+	remove := s.sessions.Add(res.UserID, cancel)
+	if s.store == nil {
+		return nil, remove, nil
+	}
+	u, err := s.store.GetUser(ctx, res.UserID)
+	switch {
+	case err != nil:
+		remove()
+		return nil, nil, fmt.Errorf("look up user: %w", err)
+	case u.Status != users.StatusActive || u.PubkeyB64 != peerB64:
+		remove()
+		return nil, nil, errors.New("user changed during the handshake")
+	}
+	acc := users.NewAccountant(s.store, u, logger)
+	if acc.QuotaExceeded() {
+		remove()
+		return nil, nil, errors.New("user already over quota")
+	}
+	return acc, remove, nil
 }
 
 // handshakeTimeout bounds the Noise XK handshake per connection.
