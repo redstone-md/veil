@@ -1,6 +1,9 @@
 package panel
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
+
+	"github.com/redstone-md/veil/core/internal/panelsync"
 )
 
 var testWeb = fstest.MapFS{
@@ -22,6 +28,21 @@ func get(h http.Handler, method, path string) *httptest.ResponseRecorder {
 	return rec
 }
 
+// joinStatus redeems a fresh join token through h. The sync API answers an
+// empty 404 to anyone without a token, so a real one is how to tell it is
+// served.
+func joinStatus(t *testing.T, p *Panel, h http.Handler) int {
+	t.Helper()
+	secret, err := p.Store.CreateJoinToken(context.Background(), "probe", time.Hour, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(panelsync.JoinRequest{Secret: secret})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, panelsync.JoinPath, bytes.NewReader(body)))
+	return rec.Code
+}
+
 func TestPublicListenerHidesUIWhenUIListenSet(t *testing.T) {
 	p := newMaintainPanel(t)
 	public, ui := p.handlers(testWeb, true)
@@ -31,8 +52,8 @@ func TestPublicListenerHidesUIWhenUIListenSet(t *testing.T) {
 			t.Errorf("public %s = %d %q, want empty 404", path, rec.Code, rec.Body)
 		}
 	}
-	if rec := get(public, "POST", "/sync/v1/poll"); rec.Code == 404 {
-		t.Errorf("public /sync/v1/poll not reachable")
+	if code := joinStatus(t, p, public); code != http.StatusOK {
+		t.Errorf("public sync API: join = %d, want 200", code)
 	}
 
 	if rec := get(ui, "GET", "/api/version"); rec.Code != 200 {
@@ -41,8 +62,8 @@ func TestPublicListenerHidesUIWhenUIListenSet(t *testing.T) {
 	if rec := get(ui, "GET", "/"); rec.Code != 200 {
 		t.Errorf("ui / = %d", rec.Code)
 	}
-	if rec := get(ui, "POST", "/sync/v1/poll"); rec.Code != 404 || rec.Body.Len() != 0 {
-		t.Errorf("ui serves sync: %d", rec.Code)
+	if code := joinStatus(t, p, ui); code != http.StatusNotFound {
+		t.Errorf("ui serves sync: join = %d", code)
 	}
 }
 
@@ -61,8 +82,8 @@ func TestCombinedHandlerRoutesAndHidesUnknownPaths(t *testing.T) {
 	if rec := get(h, "GET", "/api/version"); rec.Code != 200 {
 		t.Errorf("/api/version = %d", rec.Code)
 	}
-	if rec := get(h, "POST", "/sync/v1/poll"); rec.Code == 404 {
-		t.Errorf("/sync/v1/poll = 404")
+	if code := joinStatus(t, p, h); code != http.StatusOK {
+		t.Errorf("sync API: join = %d, want 200", code)
 	}
 }
 

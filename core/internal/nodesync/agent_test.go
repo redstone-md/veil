@@ -274,6 +274,21 @@ func TestJoinRejectedSurfacesMessage(t *testing.T) {
 	}
 }
 
+// The panel answers an unknown join token with an empty 404, so the node
+// has to say what that means.
+func TestJoinUnknownTokenSaysSo(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	sum := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
+
+	_, err := Join(context.Background(), panelsync.JoinToken{URL: srv.URL, PinSHA256: hex.EncodeToString(sum[:]), Secret: "tok"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "does not know this join token") {
+		t.Fatalf("got %v, want an explanation of the 404", err)
+	}
+}
+
 func TestPollConflictRebasesUsageNumbering(t *testing.T) {
 	ctx := context.Background()
 	p := newFakePanel(t)

@@ -18,31 +18,39 @@ const (
 // syncHandler serves the node-facing API: POST /sync/v1/join exchanges a join
 // token for node credentials, POST /sync/v1/poll takes a node's usage and
 // answers with the user changes since its revision.
+//
+// To anyone holding neither a join token nor a node credential it answers an
+// empty 404, as for any unknown path: a wrong method, a join body that is not
+// a token, an unknown token, and a poll without valid credentials. Only a
+// redeemed or expired token (410) and an authenticated node get an answer
+// with a body.
 func (p *Panel) syncHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc(panelsync.JoinPath, postOnly(p.handleJoin))
-	mux.HandleFunc(panelsync.PollPath, postOnly(p.handlePoll))
+	mux.HandleFunc("POST "+panelsync.JoinPath, p.handleJoin)
+	mux.HandleFunc("POST "+panelsync.PollPath, p.handlePoll)
 	mux.HandleFunc("/", notFound)
-	return mux
-}
-
-func postOnly(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A pattern with a method answers 405 and Allow on a mismatch;
+		// unknown methods match only the catch-all instead.
+		if _, pattern := mux.Handler(r); pattern == "" {
+			notFound(w, r)
 			return
 		}
-		h(w, r)
-	}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 // decodeBody reads a size-limited JSON body, tolerating unknown fields so
-// newer nodes can talk to an older panel.
-func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
+// newer nodes can talk to an older panel. A body that does not decode gets
+// status, with an empty body when status is 404.
+func decodeBody(w http.ResponseWriter, r *http.Request, v any, status int) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxSyncBody)
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
+		if status == http.StatusNotFound {
+			notFound(w, r)
+		} else {
+			http.Error(w, "bad request", status)
+		}
 		return false
 	}
 	return true
@@ -56,7 +64,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func (p *Panel) handleJoin(w http.ResponseWriter, r *http.Request) {
 	var req panelsync.JoinRequest
-	if !decodeBody(w, r, &req) {
+	if !decodeBody(w, r, &req, http.StatusNotFound) {
 		return
 	}
 	node, secret, err := p.Store.RedeemJoinToken(r.Context(), req.Secret, p.now())
@@ -66,7 +74,7 @@ func (p *Panel) handleJoin(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrTokenExpired):
 		http.Error(w, "token expired", http.StatusGone)
 	case errors.Is(err, store.ErrNotFound):
-		http.Error(w, "unknown token", http.StatusNotFound)
+		notFound(w, r)
 	case err != nil:
 		p.logger().Error("redeem join token", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -90,12 +98,12 @@ func (p *Panel) handlePoll(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id, secret, ok := bearerCredentials(r)
 	if !ok {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		notFound(w, r)
 		return
 	}
 	node, err := p.Store.AuthNode(ctx, id, secret)
 	if errors.Is(err, store.ErrBadCredentials) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		notFound(w, r)
 		return
 	}
 	if err != nil {
@@ -104,7 +112,7 @@ func (p *Panel) handlePoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req panelsync.PollRequest
-	if !decodeBody(w, r, &req) {
+	if !decodeBody(w, r, &req, http.StatusBadRequest) {
 		return
 	}
 	// A batch number below what the panel already accepted means the node

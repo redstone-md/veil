@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -75,6 +76,9 @@ func Join(ctx context.Context, token panelsync.JoinToken, client *http.Client) (
 	}
 	var res panelsync.JoinResponse
 	err := postJSON(ctx, client, cred.URL+panelsync.JoinPath, "", panelsync.JoinRequest{Secret: token.Secret}, &res)
+	if se := (*statusError)(nil); errors.As(err, &se) && se.Code == http.StatusNotFound {
+		return panelsync.Credential{}, errors.New("join panel: the panel does not know this join token; it was mistyped, replaced by a newer join command, or removed in the panel")
+	}
 	if err != nil {
 		return panelsync.Credential{}, fmt.Errorf("join panel: %w", err)
 	}

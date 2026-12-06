@@ -132,11 +132,13 @@ func TestPollRetryAfterTimeoutCountsOnce(t *testing.T) {
 	}
 }
 
-func TestPollUnauthenticated401(t *testing.T) {
+// To anyone without a node credential the sync API looks like any other
+// unknown path: an empty 404, so a scanner cannot tell a Veil panel.
+func TestPollWithoutValidCredentialIsEmpty404(t *testing.T) {
 	f := newSyncFixture(t)
 	for _, auth := range []string{"", "Bearer", "Bearer nodot", "Bearer " + strings.TrimPrefix(f.bearer, "Bearer ") + "x", "Basic abc"} {
-		if rec := f.do(t, panelsync.PollPath, auth, panelsync.PollRequest{}); rec.Code != http.StatusUnauthorized {
-			t.Errorf("auth %q: status %d, want 401", auth, rec.Code)
+		if rec := f.do(t, panelsync.PollPath, auth, panelsync.PollRequest{}); rec.Code != http.StatusNotFound || rec.Body.Len() != 0 {
+			t.Errorf("auth %q: status %d body %q, want empty 404", auth, rec.Code, rec.Body)
 		}
 	}
 }
@@ -154,8 +156,8 @@ func TestJoinSecondUse410(t *testing.T) {
 		t.Fatalf("second join: %d %q", rec.Code, rec.Body.String())
 	}
 	rec = f.do(t, panelsync.JoinPath, "", panelsync.JoinRequest{Secret: "nope"})
-	if rec.Code != http.StatusNotFound || strings.TrimSpace(rec.Body.String()) != "unknown token" {
-		t.Fatalf("unknown join: %d %q", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusNotFound || rec.Body.Len() != 0 {
+		t.Fatalf("unknown join: %d %q, want empty 404", rec.Code, rec.Body.String())
 	}
 }
 
@@ -207,17 +209,31 @@ func TestPollSeqBelowLastSeqConflictsWithoutRecording(t *testing.T) {
 	}
 }
 
-func TestPollRejectsNegativeUsageAndWrongMethod(t *testing.T) {
+func TestPollRejectsNegativeUsage(t *testing.T) {
 	f := newSyncFixture(t)
 	u := f.addUser(t, "alice", nil, 0)
 	rec := f.poll(t, panelsync.PollRequest{Seq: 1, Usage: map[string]int64{u.ID: -5}})
 	if rec.Code != http.StatusBadRequest || strings.TrimSpace(rec.Body.String()) != "bad usage" {
 		t.Fatalf("negative usage: %d %q", rec.Code, rec.Body.String())
 	}
-	req := httptest.NewRequest(http.MethodGet, panelsync.PollPath, nil)
-	got := httptest.NewRecorder()
-	f.h.ServeHTTP(got, req)
-	if got.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("GET status %d, want 405", got.Code)
+}
+
+// A wrong method, or a join body that is not a token, gets the same empty 404
+// as an unknown path.
+func TestSyncWrongMethodAndBadJoinBodyAreEmpty404(t *testing.T) {
+	f := newSyncFixture(t)
+	for _, path := range []string{panelsync.PollPath, panelsync.JoinPath} {
+		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPut} {
+			rec := httptest.NewRecorder()
+			f.h.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+			if rec.Code != http.StatusNotFound || rec.Body.Len() != 0 || rec.Header().Get("Allow") != "" {
+				t.Errorf("%s %s: status %d body %q allow %q, want empty 404", method, path, rec.Code, rec.Body, rec.Header().Get("Allow"))
+			}
+		}
+	}
+	rec := httptest.NewRecorder()
+	f.h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, panelsync.JoinPath, strings.NewReader("not json")))
+	if rec.Code != http.StatusNotFound || rec.Body.Len() != 0 {
+		t.Errorf("bad join body: status %d body %q, want empty 404", rec.Code, rec.Body)
 	}
 }
