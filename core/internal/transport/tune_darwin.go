@@ -7,7 +7,7 @@ package transport
 
 import "golang.org/x/sys/unix"
 
-// tuneConn caps unsent data; darwin offers no choice of congestion
+// tuneConn sets notSentLowat; darwin offers no choice of congestion
 // control per socket.
 func tuneConn(fd uintptr) {
 	_ = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT, notSentLowat)

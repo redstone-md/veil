@@ -14,7 +14,7 @@ import "golang.org/x/sys/unix"
 // 50.
 const preferredCongestion = "bbr"
 
-// tuneConn caps unsent data and asks for BBR. Without the tcp_bbr
+// tuneConn sets notSentLowat and asks for BBR. Without the tcp_bbr
 // module, or where the kernel does not allow it to this process (an
 // unprivileged app on a kernel that restricts it), the socket keeps
 // the system default.
