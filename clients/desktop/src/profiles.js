@@ -14,7 +14,7 @@ function servers(config) {
   if (!config) return [];
   if (config.startsWith("veil://")) {
     try {
-      return (decodeShareLink(config).Servers || []).map((s) => ({ type: s.Type, addr: s.Addr || "" }));
+      return (field(decodeShareLink(config), "servers") || []).map((s) => ({ type: field(s, "type"), addr: field(s, "addr") || "" }));
     } catch {
       return [];
     }
@@ -37,6 +37,10 @@ export function serverHosts(config) {
 
 // "host:port" or "[v6]:port" without the port and brackets.
 const hostOf = (addr) => addr.replace(/:\d+$/, "").replace(/^\[(.*)\]$/, "$1");
+
+// A share link's JSON field, matched without regard to case, as Go's
+// encoding/json matches it in core.
+const field = (obj, name) => obj?.[Object.keys(obj).find((k) => k.toLowerCase() === name)];
 
 function decodeShareLink(link) {
   const b64 = link.slice("veil://".length).replace(/-/g, "+").replace(/_/g, "/");

@@ -34,3 +34,9 @@ test("an IPv6 server's host is the address inside the brackets", () => {
   const config = "servers:\n  - type: quic\n    addr: \"[2a01:4f9:c010::1]:443\"\n";
   assert.deepEqual(serverHosts(config), ["2a01:4f9:c010::1"]);
 });
+
+test("a share link's field names are read whatever their case, as core reads them", () => {
+  const link = "veil://" + btoa(JSON.stringify({ servers: [{ type: "quic", addr: "95.216.14.70:443" }] }));
+  assert.deepEqual(serverSummary(link), { address: "95.216.14.70:443", transports: ["QUIC"] });
+  assert.deepEqual(serverHosts(link), ["95.216.14.70"]);
+});
