@@ -11,6 +11,14 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * The server refused the request (4xx): asking again gets the same answer, so
+ * queries do not retry it. A 401 has already signed the operator out.
+ */
+export function isRefusal(error: Error): boolean {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
+}
+
 // A 401 from the login call is a credential error for the form, not an expired session.
 export const LOGIN_PATH = '/api/login';
 const SAFE_METHODS = new Set(['GET', 'HEAD']);

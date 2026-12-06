@@ -2,7 +2,7 @@ import { memo } from 'preact/compat';
 
 import type { User } from '../api/types';
 import { useClock } from '../lib/clock';
-import { expiryNote, formatAgo, formatDate } from '../lib/format';
+import { type DateNote, expiryNote, formatAgo, formatDate } from '../lib/format';
 import { type Dialog, useUi } from '../state/ui';
 import { UserStatusLabel } from './status';
 import { UsageCell } from './usage-bar';
@@ -38,10 +38,11 @@ const ACTIONS: readonly RowAction[] = [
 
 // The time cells read the clock themselves, so only they re-render as time passes.
 
+const sameNote = (a?: DateNote, b?: DateNote) => a?.tone === b?.tone && a?.text === b?.text;
+
 function ExpiryNote({ at }: { at: number }) {
-  const tone = useClock((now) => expiryNote(at, now)?.tone);
-  const text = useClock((now) => expiryNote(at, now)?.text);
-  return tone ? <small class={`note ${tone}`}>{text}</small> : null;
+  const note = useClock((now) => expiryNote(at, now), sameNote);
+  return note ? <small class={`note ${note.tone}`}>{note.text}</small> : null;
 }
 
 function Ago({ at }: { at: number }) {

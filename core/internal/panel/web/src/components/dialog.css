@@ -1,0 +1,100 @@
+/* Dialog (system.md): a surface on the scrim, 440 wide for forms and
+   confirmations, as wide as the QR code for the link. Modal open and close
+   from transitions-dev: scale from --scale-large plus a fade, origin centre;
+   the scrim fades with it. Reduced motion flattens --scale-large to 1 in
+   tokens.css, so only the fade is left. */
+
+.dialog {
+  width: 440px;
+  max-width: calc(100% - 2 * var(--space-6));
+  max-height: calc(100% - 2 * var(--space-6));
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  border: 0;
+  border-radius: var(--radius-dialog);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  opacity: 0;
+  transform: scale(var(--scale-large));
+  transform-origin: center;
+  /* Closing: display and overlay stay until the fade is done. */
+  transition:
+    transform var(--duration-quick) var(--ease-smooth-out),
+    opacity var(--duration-quick) var(--ease-smooth-out),
+    overlay var(--duration-quick) allow-discrete,
+    display var(--duration-quick) allow-discrete;
+}
+
+.dialog[open] {
+  opacity: 1;
+  transform: none;
+  transition-duration: var(--duration-fast);
+}
+
+.dialog::backdrop {
+  background: var(--scrim);
+  opacity: 0;
+  transition:
+    opacity var(--duration-quick) var(--ease-smooth-out),
+    overlay var(--duration-quick) allow-discrete,
+    display var(--duration-quick) allow-discrete;
+}
+
+.dialog[open]::backdrop {
+  opacity: 1;
+  transition-duration: var(--duration-fast);
+}
+
+@starting-style {
+  .dialog[open] {
+    opacity: 0;
+    transform: scale(var(--scale-large));
+  }
+
+  .dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+.dialog.fit {
+  width: fit-content;
+}
+
+.dialog-body {
+  padding: var(--space-6);
+}
+
+.dialog-title {
+  margin: 0;
+  font: 600 var(--text-18) / var(--leading-18) var(--sans);
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+/* A confirmation's consequence, or the link's warning, under the title. */
+.dialog-lead {
+  margin: var(--space-2) 0 0;
+  color: var(--text-2);
+  text-wrap: pretty;
+}
+
+.dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-6);
+}
+
+/* The server's reason, verbatim ("a user with this name already exists"), in sentence case. */
+.dialog-error {
+  margin: var(--space-4) 0 0;
+  color: var(--bad);
+  font-size: var(--text-13);
+  line-height: var(--leading-13);
+}
+
+.dialog-error::first-letter {
+  text-transform: uppercase;
+}

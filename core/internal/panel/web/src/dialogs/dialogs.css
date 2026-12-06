@@ -1,0 +1,271 @@
+/* The user dialogs' form pieces, ported from docs/design/panel/styles.css
+   (the dialog block). Scoped to .dialog so the pages keep their own rules. */
+
+.dialog .field {
+  margin-top: var(--space-6);
+}
+
+/* Title (or lead) to first field: 20. */
+.dialog .field.first {
+  margin-top: var(--space-5);
+}
+
+.dialog .field-label.strong {
+  color: var(--text);
+}
+
+.dialog fieldset {
+  min-width: 0;
+  margin: var(--space-6) 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.dialog legend {
+  display: block;
+  margin-bottom: var(--space-2);
+  padding: 0;
+  color: var(--text);
+  font: 500 var(--text-13) / var(--leading-13) var(--sans);
+}
+
+.dialog .hint {
+  margin: var(--space-2) 0 0;
+  color: var(--text-2);
+  font-size: var(--text-13);
+  line-height: var(--leading-13);
+}
+
+.dialog .hint.warn {
+  color: var(--warn);
+}
+
+.dialog .hint.bad {
+  color: var(--bad);
+}
+
+/* A choice row: radios, then the field they enable. */
+.dialog .opt {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  min-height: 36px;
+}
+
+.dialog .radio {
+  position: relative;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+/* The field sits 12 after its radio, closer than the radios to each other. */
+.dialog .radio + .input {
+  margin-left: calc(var(--space-2) * -1);
+}
+
+.dialog .radio input,
+.dialog .seg input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.dialog .radio span::before {
+  content: '';
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin-right: var(--space-2);
+  border: 1.5px solid var(--text-3);
+  border-radius: 50%;
+  vertical-align: -3px;
+}
+
+.dialog .radio input:checked + span::before {
+  border: 5px solid var(--text);
+}
+
+.dialog .radio input:focus-visible + span::before,
+.dialog .seg input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* An input with a unit inside the box ("50 GB"). */
+.dialog .input.affix {
+  display: flex;
+  align-items: center;
+  width: 104px;
+}
+
+.dialog .affix input {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+}
+
+.dialog .affix:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.dialog .affix em {
+  margin-left: var(--space-2);
+  color: var(--text-2);
+  font-style: normal;
+}
+
+.dialog .input.date {
+  width: 140px;
+}
+
+/* Segmented control: Active or Disabled. */
+.dialog .seg {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--sunken);
+}
+
+.dialog .seg label {
+  position: relative;
+  cursor: pointer;
+}
+
+.dialog .seg span {
+  display: block;
+  padding: var(--space-1) var(--space-4);
+  border-radius: 5px;
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.dialog .seg input:checked + span {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+
+/* "Reset key", between hairlines above the buttons. */
+.dialog .danger-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  margin-top: var(--space-6);
+  padding: var(--space-4) 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.dialog .danger-title {
+  font: 500 var(--text-13) / var(--leading-13) var(--sans);
+}
+
+.dialog .danger-row .hint {
+  margin-top: 2px;
+}
+
+/* Link: a native select under a face with the node's name and host. */
+.dialog .input.picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.dialog .picker-host {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font: 400 var(--text-13) / var(--leading-13) var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dialog .picker svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--text-2);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.4;
+}
+
+.dialog .picker select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.dialog .picker:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* The link dialog is the QR tile plus its padding wide (system.md: QR side plus 50).
+   A fixed width sizes the fit-content dialog; the max-width only applies on a phone. */
+.dialog .link {
+  width: calc(var(--qr) + 2px);
+  max-width: 100%;
+}
+
+/* --qr is the module count times 3px, so every module is whole pixels. */
+.dialog .qr {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  aspect-ratio: 1;
+  margin: var(--space-4) 0 var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  image-rendering: pixelated;
+}
+
+.dialog .qr-wait {
+  background: var(--sunken);
+}
+
+/* No link to show: the server's reason where the code would be. */
+.dialog .qr-none {
+  aspect-ratio: auto;
+  padding: var(--space-6) var(--space-4);
+  background: var(--sunken);
+  color: var(--text-2);
+  text-align: center;
+}
+
+.dialog .qr-none::first-letter {
+  text-transform: uppercase;
+}
+
+.dialog .copy-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.dialog .copy-row .input {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  border-color: var(--line);
+  background: var(--sunken);
+  font: 400 var(--text-13) / var(--leading-13) var(--mono);
+  white-space: nowrap;
+}

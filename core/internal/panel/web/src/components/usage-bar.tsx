@@ -13,6 +13,12 @@ function percent(ratio: number): number {
   return ratio < 1 ? Math.min(pct, 99) : pct;
 }
 
+/** How close usage is to a quota: 'near' from 90%, 'full' at it, by the printed percent. */
+export function quotaLevel(used: number, quota: number): 'near' | 'full' | undefined {
+  const pct = percent(quota > 0 ? used / quota : 1);
+  return pct >= 100 ? 'full' : pct >= NEAR_PCT ? 'near' : undefined;
+}
+
 /** Per-node split of the month's usage, biggest first. */
 function ByNode({
   id,
@@ -70,7 +76,7 @@ export function UsageCell({
   const ratio = quota > 0 ? user.used_bytes / quota : 1;
   const pct = percent(ratio);
   // From the printed percent, so the colour always agrees with the number.
-  const level = pct >= 100 ? 'full' : pct >= NEAR_PCT ? 'near' : '';
+  const level = quotaLevel(user.used_bytes, quota) ?? '';
   // "41.2 of 300 GB" when both share a unit, "212 GB of 1 TB" otherwise.
   const figure = used.unit === bytesParts(quota).unit ? used.value : `${used.value} ${used.unit}`;
 

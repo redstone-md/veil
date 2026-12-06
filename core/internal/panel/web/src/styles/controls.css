@@ -55,6 +55,30 @@
   background: var(--accent);
 }
 
+/* Destructive: only inside a confirmation. */
+.btn.destructive {
+  border-color: var(--bad-fill);
+  background: var(--bad-fill);
+  color: var(--on-bad);
+  font-weight: 600;
+}
+
+.btn.destructive:hover {
+  border-color: var(--bad);
+  background: var(--bad);
+}
+
+.btn.destructive:disabled:hover {
+  border-color: var(--bad-fill);
+  background: var(--bad-fill);
+}
+
+/* Danger outline: opens a confirmation. */
+.btn.danger {
+  flex: none;
+  color: var(--bad);
+}
+
 .btn.quiet {
   padding: 0 var(--space-3);
   border-color: transparent;

@@ -112,7 +112,7 @@ function StaleNotice({
 }) {
   const [retrying, setRetrying] = useState(false);
   return (
-    <div class="notice" role="status">
+    <div class="stale-notice" role="status">
       <span>
         The panel is not answering.
         {since !== undefined && ` These numbers are from ${formatClock(since)}.`}

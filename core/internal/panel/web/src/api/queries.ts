@@ -7,7 +7,7 @@ import {
 } from '@tanstack/preact-query';
 
 import { useUi } from '../state/ui';
-import { api, json, LOGIN_PATH } from './client';
+import { api, isRefusal, json, LOGIN_PATH } from './client';
 import type {
   CreateUserBody,
   Credentials,
@@ -33,16 +33,27 @@ export function useOverview() {
     queryKey: OVERVIEW,
     queryFn: () => api<Overview>('/api/overview'),
     refetchInterval: OVERVIEW_POLL_MS,
-    retry: 1,
+    retry: (failures, error) => failures < 1 && !isRefusal(error),
     retryDelay: OVERVIEW_RETRY_MS,
   });
 }
 
+const usersQuery = queryOptions({
+  queryKey: USERS,
+  queryFn: () => api<User[]>('/api/users'),
+  refetchInterval: LIST_POLL_MS,
+});
+
 export function useUsers() {
+  return useQuery(usersQuery);
+}
+
+/** One user from the list, for a dialog about them; idle without an ID. */
+export function useUser(id: string | undefined) {
   return useQuery({
-    queryKey: USERS,
-    queryFn: () => api<User[]>('/api/users'),
-    refetchInterval: LIST_POLL_MS,
+    ...usersQuery,
+    select: (users: User[]) => users.find((u) => u.id === id),
+    enabled: id !== undefined,
   });
 }
 
@@ -67,13 +78,20 @@ export function useNodeNames() {
   return useQuery({ ...nodesQuery, select: toNamePairs });
 }
 
-/** The user's link for a node, or for the first online node when nodeId is omitted. Fetched once per dialog open. */
+/**
+ * The user's link for a node, or for the server's default node when nodeId is
+ * omitted. Fetched once per dialog open and dropped from memory as soon as the
+ * dialog closes, since the link carries the user's private key. A refusal
+ * (409: no node can serve links) is the answer, not something to retry.
+ */
 export function useUserLink(id: string, nodeId?: string) {
   const query = nodeId ? `?node=${encodeURIComponent(nodeId)}` : '';
   return useQuery({
     queryKey: [...USERS, id, 'link', nodeId ?? 'default'],
     queryFn: () => api<UserLink>(`/api/users/${encodeURIComponent(id)}/link${query}`),
     staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
   });
 }
 

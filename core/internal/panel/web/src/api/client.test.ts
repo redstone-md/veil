@@ -2,7 +2,7 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vite-plus/test';
 
-import { api, ApiError } from './client';
+import { api, ApiError, isRefusal } from './client';
 
 const server = setupServer();
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
@@ -31,5 +31,12 @@ describe('api', () => {
     const err = await api('/api/users', { method: 'POST' }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect(err).toMatchObject({ status: 400, message: 'name is required' });
+  });
+
+  it('tells a refusal (4xx) from a failure worth retrying', () => {
+    expect(isRefusal(new ApiError(401, 'unauthorized'))).toBe(true);
+    expect(isRefusal(new ApiError(409, 'no node can serve links yet'))).toBe(true);
+    expect(isRefusal(new ApiError(502, 'Request failed (502)'))).toBe(false);
+    expect(isRefusal(new TypeError('Failed to fetch'))).toBe(false);
   });
 });

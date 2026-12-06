@@ -3,6 +3,7 @@ import { useEffect } from 'preact/hooks';
 import { LocationProvider, Route, Router, useLocation } from 'preact-iso';
 
 import { TopBar } from './components/top-bar';
+import { Dialogs } from './dialogs/dialogs';
 import { queryClient } from './query-client';
 import { Login } from './pages/login';
 import { Nodes } from './pages/nodes';
@@ -40,6 +41,7 @@ function Routes() {
           <Route default component={RedirectHome} />
         </Router>
       </main>
+      <Dialogs />
     </>
   );
 }

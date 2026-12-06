@@ -86,7 +86,7 @@
 }
 
 /* Panel not answering. */
-.notice {
+.stale-notice {
   display: flex;
   align-items: center;
   justify-content: space-between;

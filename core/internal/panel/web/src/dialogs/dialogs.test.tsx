@@ -1,0 +1,450 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/preact-query';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
+import { http, HttpResponse } from 'msw';
+import { setupServer } from 'msw/node';
+import { LocationProvider } from 'preact-iso';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vite-plus/test';
+
+import type { Node, NodeInfo, Overview, User } from '../api/types';
+import { Users } from '../pages/users';
+import { useUi } from '../state/ui';
+import { Dialogs } from './dialogs';
+
+const GB = 1e9;
+const ALICE: User = {
+  id: 'fcaf6190-0000-4000-8000-000000000000',
+  name: 'alice',
+  created_at: 0,
+  used_bytes: 97 * GB,
+  quota_bytes: 100 * GB,
+  expires_at: Date.UTC(2026, 11, 12, 23, 59, 59) / 1000,
+  status: 'active',
+  usage_by_node: [],
+};
+const NEW_USER: User = {
+  ...ALICE,
+  id: 'c07b52de-0000-4000-8000-000000000000',
+  name: 'sasha-pixel',
+};
+
+const INFO: NodeInfo = {
+  version: '1',
+  uptime_s: 1,
+  sessions: 0,
+  static_pubkey_b64: 'k',
+  transports: [],
+};
+const node = (id: string, name: string, online: boolean, info?: NodeInfo): Node => ({
+  id,
+  name,
+  created_at: 0,
+  online,
+  remote_addr: '203.0.113.7:50000',
+  rate_bps: 0,
+  used_month: 0,
+  ...(info && { info: { ...info, public_host: `${name}.veil.example` } }),
+});
+// Listed offline first, so the picker's ordering is visible.
+const NODES: Node[] = [
+  node('n-old', 'old-1', false, INFO),
+  node('n-ams', 'ams-1', true, INFO),
+  node('n-fra', 'fra-1', true, INFO),
+];
+
+// A link long enough that its shortened form differs from it.
+const linkFor = (nodeId: string) => `veil://eyJzZXJ2ZXJzIjpbeyJ0eXBlIjoi${nodeId}aW4iXX0`;
+// A 1x1 PNG; the dialog reads the module count from its header.
+const PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
+
+const OVERVIEW: Overview = {
+  users_total: 1,
+  users_active: 1,
+  users_with_quota: 1,
+  users_at_quota: 0,
+  bytes_used_month: 97 * GB,
+  nodes_total: 3,
+  nodes_online: 2,
+  rate_bps: 0,
+  rate_series: [],
+};
+
+type Seen = { method: string; url: string; body: unknown };
+
+const server = setupServer();
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
+beforeEach(() => useUi.setState({ signedIn: true, filter: '', dialog: null }));
+// Let refetches started by the last step land, so none is cut off when the server closes.
+afterEach(async () => {
+  await waitFor(() => expect((client?.isFetching() ?? 0) + (client?.isMutating() ?? 0)).toBe(0));
+  server.resetHandlers();
+  cleanup();
+});
+afterAll(() => server.close());
+
+/** Serves the Users page plus the user writes, and records every request. */
+function serve(users: User[] = [ALICE]) {
+  const seen: Seen[] = [];
+  let list = users;
+  const record = async (request: Request) => {
+    const text = await request.text();
+    seen.push({
+      method: request.method,
+      url: request.url,
+      body: text ? JSON.parse(text) : undefined,
+    });
+  };
+  server.use(
+    http.get('/api/users', () => HttpResponse.json(list)),
+    http.get('/api/nodes', () => HttpResponse.json(NODES)),
+    http.get('/api/overview', () => HttpResponse.json(OVERVIEW)),
+    http.get('/api/users/:id/link', async ({ request }) => {
+      await record(request);
+      const nodeId = new URL(request.url).searchParams.get('node') ?? 'n-ams';
+      return HttpResponse.json({ node_id: nodeId, link: linkFor(nodeId), qr_png: PNG });
+    }),
+    http.post('/api/users', async ({ request }) => {
+      await record(request);
+      list = [...list, NEW_USER];
+      return HttpResponse.json(NEW_USER, { status: 201 });
+    }),
+    http.patch('/api/users/:id', async ({ request }) => {
+      await record(request);
+      return HttpResponse.json(ALICE);
+    }),
+    http.post('/api/users/:id/reset-key', async ({ request }) => {
+      await record(request);
+      return HttpResponse.json(ALICE);
+    }),
+    http.delete('/api/users/:id', async ({ request }) => {
+      await record(request);
+      list = list.filter((u) => !request.url.endsWith(u.id));
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  return seen;
+}
+
+const writes = (seen: Seen[]) => seen.filter((s) => s.method !== 'GET');
+
+let client: QueryClient | undefined;
+
+function mount() {
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = queries;
+  const view = render(
+    <QueryClientProvider client={queries}>
+      <LocationProvider>
+        <Users />
+        <Dialogs />
+      </LocationProvider>
+    </QueryClientProvider>,
+  );
+  return { client: queries, ...view };
+}
+
+/** The open dialog, found by its accessible name. */
+const dialog = (name: string | RegExp) => screen.findByRole('dialog', { name });
+const alertDialog = (name: string | RegExp) => screen.findByRole('alertdialog', { name });
+const nativeDialog = () => document.querySelector('dialog');
+
+async function openRow(label: string) {
+  const button = await screen.findByRole('button', { name: label });
+  button.focus();
+  fireEvent.click(button);
+  return button;
+}
+
+/** A click that starts and ends on the backdrop (the <dialog> element itself). */
+function clickBackdrop() {
+  const el = nativeDialog();
+  if (!el) throw new Error('no dialog');
+  fireEvent.pointerDown(el);
+  fireEvent.click(el);
+}
+
+/** What Escape does in a browser: a cancelable cancel event on the dialog. */
+function pressEscape() {
+  const el = nativeDialog();
+  if (!el) throw new Error('no dialog');
+  fireEvent(el, new Event('cancel', { cancelable: true }));
+}
+
+describe('Add user', () => {
+  it('posts the name and the quota in bytes, then shows the new user their link', async () => {
+    const seen = serve();
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
+    const form = await dialog('Add user');
+    fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
+    fireEvent.click(within(form).getByLabelText('Limit to'));
+    fireEvent.input(within(form).getByLabelText('Quota in gigabytes'), { target: { value: '50' } });
+    fireEvent.submit(form.querySelector('form') ?? form);
+
+    await dialog('Link for sasha-pixel');
+    expect(writes(seen)).toEqual([
+      {
+        method: 'POST',
+        url: expect.stringMatching(/\/api\/users$/),
+        body: { name: 'sasha-pixel', quota_bytes: 50 * GB },
+      },
+    ]);
+  });
+
+  it('sends the end of the chosen day, in UTC, as the expiry', async () => {
+    const seen = serve();
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
+    const form = await dialog('Add user');
+    fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
+    fireEvent.input(within(form).getByLabelText('Expiry date'), {
+      target: { value: '2026-12-12' },
+    });
+    fireEvent.submit(form.querySelector('form') ?? form);
+
+    await dialog('Link for sasha-pixel');
+    expect(writes(seen)[0]?.body).toEqual({
+      name: 'sasha-pixel',
+      expires_at: Date.UTC(2026, 11, 12, 23, 59, 59) / 1000,
+    });
+  });
+
+  it("shows the server's error in the dialog and keeps it open", async () => {
+    serve();
+    server.use(
+      http.post('/api/users', () =>
+        HttpResponse.json({ error: 'a user with this name already exists' }, { status: 409 }),
+      ),
+    );
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
+    const form = await dialog('Add user');
+    fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'alice' } });
+    fireEvent.submit(form.querySelector('form') ?? form);
+
+    expect(await within(form).findByText('a user with this name already exists')).toBeTruthy();
+    expect(useUi.getState().dialog).toEqual({ kind: 'add-user' });
+  });
+});
+
+describe('Link', () => {
+  it('shows the shortened link and the QR code, never the full link, and copies the full link', async () => {
+    serve();
+    mount();
+    await openRow('Link for alice');
+    const view = await dialog('Link for alice');
+    const full = linkFor('n-ams');
+
+    expect(await within(view).findByText('veil://eyJz…iXX0')).toBeTruthy();
+    const qr = within(view).getByRole('img', { name: 'QR code for alice' });
+    expect(qr.getAttribute('src')).toBe(`data:image/png;base64,${PNG}`);
+    expect(view.innerHTML).not.toContain(full);
+
+    fireEvent.click(within(view).getByRole('button', { name: 'Copy link' }));
+    // happy-dom's own clipboard: read back what Copy wrote.
+    await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(full));
+    expect(await within(view).findByRole('button', { name: 'Copied' })).toBeTruthy();
+    expect(view.innerHTML).not.toContain(full);
+  });
+
+  it('lists the online nodes first, disables offline ones and refetches for the picked node', async () => {
+    const seen = serve();
+    mount();
+    await openRow('Link for alice');
+    const view = await dialog('Link for alice');
+    const picker = within(view).getByLabelText<HTMLSelectElement>('Node');
+    await within(view).findByText('veil://eyJz…iXX0');
+
+    const options = [...picker.options].map((o) => [o.textContent, o.disabled]);
+    expect(options).toEqual([
+      ['ams-1', false],
+      ['fra-1', false],
+      ['old-1 (offline)', true],
+    ]);
+    // The server picked the default: no ?node= until the operator chooses.
+    expect(seen.map((s) => new URL(s.url).search)).toEqual(['']);
+    expect(picker.value).toBe('n-ams');
+
+    fireEvent.change(picker, { target: { value: 'n-fra' } });
+    await waitFor(() =>
+      expect(seen.map((s) => new URL(s.url).search)).toEqual(['', '?node=n-fra']),
+    );
+    expect(await within(view).findByText(/^veil:\/\/eyJz…/)).toBeTruthy();
+    expect(view.innerHTML).not.toContain(linkFor('n-fra'));
+  });
+
+  it("shows the server's message in place of the QR code when no node can serve a link", async () => {
+    serve();
+    server.use(
+      http.get('/api/users/:id/link', () =>
+        HttpResponse.json({ error: 'no node can serve links yet' }, { status: 409 }),
+      ),
+    );
+    mount();
+    await openRow('Link for alice');
+    const view = await dialog('Link for alice');
+
+    expect(await within(view).findByText('no node can serve links yet')).toBeTruthy();
+    expect(within(view).queryByRole('img')).toBeNull();
+    expect(within(view).queryByRole('button', { name: 'Copy link' })).toBeNull();
+  });
+
+  it('drops the link from the cache once the dialog closes', async () => {
+    serve();
+    const { client } = mount();
+    await openRow('Link for alice');
+    const view = await dialog('Link for alice');
+    await within(view).findByText('veil://eyJz…iXX0');
+    expect(client.getQueryCache().findAll({ queryKey: ['users', ALICE.id, 'link'] })).toHaveLength(
+      1,
+    );
+
+    fireEvent.click(within(view).getByRole('button', { name: 'Done' }));
+    await waitFor(() =>
+      expect(
+        client.getQueryCache().findAll({ queryKey: ['users', ALICE.id, 'link'] }),
+      ).toHaveLength(0),
+    );
+  });
+});
+
+describe('Edit', () => {
+  it('sends only the fields the operator changed', async () => {
+    const seen = serve();
+    mount();
+    await openRow('Edit alice');
+    const form = await dialog('Edit alice');
+    expect(within(form).getByText('97.0 GB used so far in December')).toBeTruthy();
+
+    fireEvent.click(within(form).getByLabelText('Disabled'));
+    fireEvent.click(within(form).getByLabelText('No limit'));
+    fireEvent.submit(form.querySelector('form') ?? form);
+
+    await waitFor(() => expect(useUi.getState().dialog).toBeNull());
+    expect(writes(seen)).toEqual([
+      {
+        method: 'PATCH',
+        url: expect.stringContaining(`/api/users/${ALICE.id}`),
+        body: { status: 'revoked', clear_quota: true },
+      },
+    ]);
+  });
+
+  it('resets the key only after confirmation, once, then offers the new link', async () => {
+    const seen = serve();
+    mount();
+    await openRow('Edit alice');
+    fireEvent.click(within(await dialog('Edit alice')).getByRole('button', { name: 'Reset key' }));
+
+    let confirm = await alertDialog('Reset the key for alice?');
+    expect(writes(seen)).toEqual([]);
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(await dialog('Edit alice')).getByRole('button', { name: 'Reset key' }));
+
+    confirm = await alertDialog('Reset the key for alice?');
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Reset key' }));
+    // The link for the new key; nothing is left in flight when the test ends.
+    expect(
+      await within(await dialog('Link for alice')).findByText('veil://eyJz…iXX0'),
+    ).toBeTruthy();
+    expect(writes(seen)).toEqual([
+      {
+        method: 'POST',
+        url: expect.stringContaining(`/api/users/${ALICE.id}/reset-key`),
+        body: undefined,
+      },
+    ]);
+  });
+});
+
+describe('Delete', () => {
+  it('deletes only after confirmation and shows the pending state', async () => {
+    const seen = serve();
+    let release = () => {};
+    server.use(
+      http.delete('/api/users/:id', async ({ request }) => {
+        seen.push({ method: 'DELETE', url: request.url, body: undefined });
+        await new Promise<void>((resolve) => (release = resolve));
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    mount();
+    await openRow('Delete alice');
+    const confirm = await alertDialog('Delete alice?');
+    expect(confirm.textContent).toContain('This cannot be undone.');
+    expect(writes(seen)).toEqual([]);
+
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Delete user' }));
+    const pending = await within(confirm).findByRole('button', { name: 'Deleting' });
+    expect(pending.hasAttribute('disabled')).toBe(true);
+    release();
+
+    await waitFor(() => expect(useUi.getState().dialog).toBeNull());
+    expect(writes(seen).map((s) => [s.method, new URL(s.url).pathname])).toEqual([
+      ['DELETE', `/api/users/${ALICE.id}`],
+    ]);
+  });
+});
+
+describe('Dialog', () => {
+  it('closes on Escape and returns focus to the button that opened it', async () => {
+    serve();
+    mount();
+    const opener = await openRow('Edit alice');
+    const form = await dialog('Edit alice');
+    within(form).getByLabelText('Disabled').focus();
+
+    pressEscape();
+    await waitFor(() => expect(nativeDialog()).toBeNull());
+    expect(useUi.getState().dialog).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('is forgotten on sign-out, so it does not reopen after the next sign-in', () => {
+    useUi.getState().openDialog({ kind: 'edit-user', id: ALICE.id });
+    useUi.getState().setSignedIn(false);
+    expect(useUi.getState().dialog).toBeNull();
+  });
+
+  it('unmounts when the browser closes it itself', async () => {
+    serve();
+    mount();
+    const opener = await openRow('Edit alice');
+    await dialog('Edit alice');
+
+    // Chrome may ignore preventDefault on a repeated Escape and close the dialog on its own.
+    nativeDialog()?.close();
+    await waitFor(() => expect(nativeDialog()).toBeNull());
+    expect(useUi.getState().dialog).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('closes forms and the link on a backdrop click, but not confirmations', async () => {
+    serve();
+    mount();
+    await openRow('Edit alice');
+    await dialog('Edit alice');
+    clickBackdrop();
+    await waitFor(() => expect(nativeDialog()).toBeNull());
+
+    await openRow('Link for alice');
+    await within(await dialog('Link for alice')).findByText('veil://eyJz…iXX0');
+    clickBackdrop();
+    await waitFor(() => expect(nativeDialog()).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add user' }));
+    await dialog('Add user');
+    clickBackdrop();
+    await waitFor(() => expect(nativeDialog()).toBeNull());
+
+    await openRow('Delete alice');
+    await alertDialog('Delete alice?');
+    clickBackdrop();
+    expect(useUi.getState().dialog).toEqual({ kind: 'delete-user', id: ALICE.id });
+
+    useUi.getState().openDialog({ kind: 'reset-key', id: ALICE.id });
+    await alertDialog('Reset the key for alice?');
+    clickBackdrop();
+    expect(useUi.getState().dialog).toEqual({ kind: 'reset-key', id: ALICE.id });
+  });
+});
