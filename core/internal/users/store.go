@@ -471,6 +471,29 @@ func readBatch(ctx context.Context, tx *sql.Tx, seq int64) (UsageBatch, error) {
 	return batch, rows.Err()
 }
 
+// RebaseUsageSeq makes batch numbering resume at min or above. The
+// unacknowledged batch, if numbered lower, is renumbered to min, and the next
+// new batch always gets a number greater than min. It repairs a node whose
+// database was lost while the panel remembers higher numbers.
+func (s *Store) RebaseUsageSeq(ctx context.Context, min int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("users: rebase begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `UPDATE usage_outbox SET seq = ? WHERE seq < ?`, min, min); err != nil {
+		return fmt.Errorf("users: rebase batch: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE meta SET value = MAX(value, ?) WHERE key = ?`, min+1, metaNextSeq); err != nil {
+		return fmt.Errorf("users: rebase next seq: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("users: rebase commit: %w", err)
+	}
+	return nil
+}
+
 // AckUsageBatch discards a batch the panel has accepted. Acking an
 // unknown or already-acked seq is a no-op.
 func (s *Store) AckUsageBatch(ctx context.Context, seq int64) error {

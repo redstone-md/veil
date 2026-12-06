@@ -24,6 +24,7 @@ type fakePanel struct {
 	polls  []panelsync.PollRequest
 	auths  []string
 	status int // 0 = 200
+	body   string // sent with a non-200 status instead of the default text
 	reply  func(panelsync.PollRequest) panelsync.PollResponse
 }
 
@@ -45,6 +46,11 @@ func newFakePanel(t *testing.T) *fakePanel {
 		p.polls = append(p.polls, req)
 		p.auths = append(p.auths, r.Header.Get("Authorization"))
 		if p.status != 0 {
+			if p.body != "" {
+				w.WriteHeader(p.status)
+				_, _ = w.Write([]byte(p.body))
+				return
+			}
 			http.Error(w, "unavailable", p.status)
 			return
 		}
@@ -232,5 +238,37 @@ func TestJoinRejectedSurfacesMessage(t *testing.T) {
 	_, err := Join(context.Background(), panelsync.JoinToken{URL: srv.URL, PinSHA256: hex.EncodeToString(sum[:]), Secret: "tok"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "token already used") {
 		t.Fatalf("got %v, want the panel's message", err)
+	}
+}
+
+func TestPollConflictRebasesUsageNumbering(t *testing.T) {
+	ctx := context.Background()
+	p := newFakePanel(t)
+	a := newAgent(t, p)
+	if _, err := a.Store.ApplyReplica(ctx, true, []users.ReplicaUser{{ID: "u1", Name: "u1", PubkeyB64: "key-u1", Status: users.StatusActive}}, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	a.Store.AccumulateBytes("u1", 500)
+	if _, err := a.Store.FlushAccumulator(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	p.status, p.body = http.StatusConflict, `{"last_seq": 41}`
+	p.mu.Unlock()
+	if _, err := a.PollOnce(ctx); err == nil {
+		t.Fatal("conflict poll returned no error")
+	}
+
+	p.mu.Lock()
+	p.status, p.body = 0, ""
+	p.mu.Unlock()
+	p.reply = func(req panelsync.PollRequest) panelsync.PollResponse {
+		return panelsync.PollResponse{AckedSeq: req.Seq, Revision: 1, PollAfterS: 5}
+	}
+	if _, err := a.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.poll(1); got.Seq != 42 || got.Usage["u1"] != 500 {
+		t.Fatalf("retry carried seq %d usage %v, want seq 42 with 500 bytes", got.Seq, got.Usage)
 	}
 }

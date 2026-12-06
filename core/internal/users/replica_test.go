@@ -228,3 +228,35 @@ func TestApplyReplicaCountsOutboxInLocalUsage(t *testing.T) {
 		t.Fatalf("used = %d; want 140", u.UsedBytesCurrentMonth)
 	}
 }
+
+func TestRebaseUsageSeqRenumbersPendingBatchAndCounter(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	seedU1(t, s)
+
+	accumulateAndFlush(t, s, "u1", 300)
+	if b, err := s.TakeUsageBatch(ctx); err != nil || b.Seq != 1 {
+		t.Fatalf("first batch = %+v, %v", b, err)
+	}
+	if err := s.RebaseUsageSeq(ctx, 10); err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.TakeUsageBatch(ctx)
+	if err != nil || b.Seq != 10 || b.Bytes["u1"] != 300 {
+		t.Fatalf("rebased batch = %+v, %v; want seq 10 with 300 bytes", b, err)
+	}
+	// A batch already above the floor keeps its number.
+	if err := s.RebaseUsageSeq(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := s.TakeUsageBatch(ctx); b.Seq != 10 {
+		t.Fatalf("batch renumbered to %d, want to stay 10", b.Seq)
+	}
+	if err := s.AckUsageBatch(ctx, 10); err != nil {
+		t.Fatal(err)
+	}
+	accumulateAndFlush(t, s, "u1", 7)
+	if b, err := s.TakeUsageBatch(ctx); err != nil || b.Seq != 11 {
+		t.Fatalf("next batch = %+v, %v; want seq 11", b, err)
+	}
+}

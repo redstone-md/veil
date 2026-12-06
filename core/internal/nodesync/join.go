@@ -27,6 +27,17 @@ func pinnedClient(c panelsync.Credential) *http.Client {
 	}
 }
 
+// statusError is a non-2xx panel answer; Body is its first kilobyte.
+type statusError struct {
+	Code   int
+	Status string
+	Body   string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("panel answered %s: %s", e.Status, e.Body)
+}
+
 // postJSON sends in as JSON and decodes a 2xx answer into out. Any other
 // status becomes an error carrying the panel's message.
 func postJSON(ctx context.Context, client *http.Client, url, bearer string, in, out any) error {
@@ -49,7 +60,7 @@ func postJSON(ctx context.Context, client *http.Client, url, bearer string, in, 
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("panel answered %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+		return &statusError{Code: resp.StatusCode, Status: resp.Status, Body: strings.TrimSpace(string(msg))}
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(out)
 }

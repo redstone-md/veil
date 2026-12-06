@@ -2,6 +2,8 @@ package nodesync
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -53,6 +55,17 @@ func (a *Agent) PollOnce(ctx context.Context) (next time.Duration, err error) {
 	url := strings.TrimRight(a.Cred.URL, "/") + panelsync.PollPath
 	bearer := a.Cred.NodeID + "." + a.Cred.NodeSecret
 	if err := postJSON(ctx, a.Client, url, bearer, req, &resp); err != nil {
+		var se *statusError
+		if req.Seq != 0 && errors.As(err, &se) && se.Code == http.StatusConflict {
+			// The panel has seen higher batch numbers than ours: this node
+			// lost its database. Renumber past them; the next tick resends.
+			var c panelsync.SeqConflict
+			if json.Unmarshal([]byte(se.Body), &c) == nil && c.LastSeq > 0 {
+				if rerr := a.Store.RebaseUsageSeq(ctx, c.LastSeq+1); rerr != nil {
+					return 0, rerr
+				}
+			}
+		}
 		return 0, fmt.Errorf("poll: %w", err)
 	}
 	recs, err := replicaUsers(resp.Users)

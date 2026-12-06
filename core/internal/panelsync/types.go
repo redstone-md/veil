@@ -67,3 +67,10 @@ type JoinResponse struct {
 	NodeID     string `json:"node_id"`
 	NodeSecret string `json:"node_secret"`
 }
+
+// SeqConflict is the body of a 409 poll answer: the node's usage batch number
+// is below what the panel has already accepted, so the node lost its database
+// and must renumber above LastSeq.
+type SeqConflict struct {
+	LastSeq int64 `json:"last_seq"`
+}
