@@ -52,6 +52,9 @@ func (p *Panel) apiHandler() http.Handler {
 
 	public := map[string]bool{"POST /api/login": true, "GET /api/version": true}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Answers carry user data and private-key links; errors too stay
+		// out of every cache.
+		w.Header().Set("Cache-Control", "no-store")
 		// Handler only matches; mux.ServeHTTP below re-matches and fills in the path values.
 		_, pattern := mux.Handler(r)
 		switch {

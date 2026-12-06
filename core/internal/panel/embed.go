@@ -36,6 +36,9 @@ func spaHandler(web fs.FS) http.Handler {
 			notFound(w, r)
 			return
 		}
+		// No other site may frame the app (clickjacking).
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 		switch {
 		case spaRoutes[r.URL.Path]:
 			w.Header().Set("Cache-Control", "no-cache")

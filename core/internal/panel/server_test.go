@@ -87,6 +87,36 @@ func TestCombinedHandlerRoutesAndHidesUnknownPaths(t *testing.T) {
 	}
 }
 
+// The app cannot be framed by another site (clickjacking).
+func TestSPAForbidsFraming(t *testing.T) {
+	h := spaHandler(testWeb)
+	for _, path := range []string{"/", "/users"} {
+		rec := get(h, "GET", path)
+		if xfo, csp := rec.Header().Get("X-Frame-Options"), rec.Header().Get("Content-Security-Policy"); xfo != "DENY" || csp != "frame-ancestors 'none'" {
+			t.Errorf("%s: X-Frame-Options %q, CSP %q", path, xfo, csp)
+		}
+	}
+}
+
+// API answers carry private keys and user data: no cache may keep them,
+// errors included.
+func TestAPIAnswersAreNotStored(t *testing.T) {
+	f := newAPIFixture(t)
+	for _, path := range []string{"/api/version", "/api/users", "/api/nope"} {
+		if cc := f.call("GET", path, nil).Header().Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("%s Cache-Control = %q, want no-store", path, cc)
+		}
+	}
+}
+
+// Slow clients cannot hold a connection open indefinitely.
+func TestHTTPServerTimeouts(t *testing.T) {
+	srv := newHTTPServer(http.NotFoundHandler())
+	if srv.ReadTimeout <= 0 || srv.WriteTimeout <= 0 || srv.IdleTimeout <= 0 || srv.ReadHeaderTimeout <= 0 {
+		t.Errorf("timeouts: read %v write %v idle %v header %v", srv.ReadTimeout, srv.WriteTimeout, srv.IdleTimeout, srv.ReadHeaderTimeout)
+	}
+}
+
 func TestSPARoutesServeIndexWithNoCache(t *testing.T) {
 	h := spaHandler(testWeb)
 	for _, path := range []string{"/", "/users", "/nodes", "/login"} {
