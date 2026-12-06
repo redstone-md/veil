@@ -149,6 +149,7 @@ from organisations such as Access Now or EFF.
 | AS7 | Server static keypair                |       ✅        |    ✅     |      ✅      |
 | AS8 | Per-user client keypairs             |       ✅        |    ✅     |      ✅      |
 | AS9 | Veil release artifacts (supply chain) |      N/A       |    ✅     |      ✅      |
+| AS10 | Panel secrets (`panel.key`, `panel.db`, `panel-tls.key`) and node credentials (`panel.json`) | ✅ | ✅ | ✅ |
 
 ---
 
@@ -157,7 +158,7 @@ from organisations such as Access Now or EFF.
 **Trusted by Veil:**
 - The hardware and operating system on which Veil runs (client and
   server).
-- The user-managed credentials (server admin password, SSH keys
+- The user-managed credentials (panel admin password, SSH keys
   used to deploy).
 - Standard cryptographic primitives (X25519, ChaCha20-Poly1305,
   BLAKE2s, Noise framework).
@@ -225,7 +226,7 @@ and of the [Veil Wire Protocol spec](PROTOCOL.md).
 
 | Threat | Adversary | Mitigation |
 |--------|-----------|------------|
-| Dump via exposed admin UI | external attacker, A1 | Default bind 127.0.0.1; in-product warning if 0.0.0.0; auth required |
+| Dump via exposed admin UI | external attacker, A1 | The panel's UI and operator API require sign-in. By default they share the panel's public HTTPS port (`--listen`, `:443`); `--ui-listen 127.0.0.1:…` moves them to a local address, and the public port then answers nodes only (empty 404 elsewhere). The panel is recommended on its own host. Nodes open no admin port |
 | Dump via SQL injection | external attacker | Parameterised queries; no dynamic SQL construction; fuzz-tested |
 | Dump via filesystem access | A3 (compromised hoster) | At-rest encryption optional; documented as residual risk |
 
@@ -233,9 +234,9 @@ and of the [Veil Wire Protocol spec](PROTOCOL.md).
 
 | Threat | Adversary | Mitigation |
 |--------|-----------|------------|
-| Brute-force admin password | external | Rate limiting; bcrypt with high cost; optional WebAuthn |
-| Session hijack | network MITM | TLS 1.3 only; HSTS; secure-cookie defaults; CSRF tokens |
-| Default-exposed | misconfig | 127.0.0.1 default; installer-shown SSH-tunnel command; loud warning if user binds publicly |
+| Brute-force admin password | external | bcrypt password hashes; a 1 s delay after every failed sign-in. No lockout or second factor yet |
+| Session hijack | network MITM | HTTPS (TLS 1.2+) on the public port; HttpOnly, SameSite=Strict session cookie that lasts 12 h; state-changing requests must be `application/json`, which a cross-site form cannot send. With `--ui-listen` the UI is plain HTTP on the address given, so keep it on loopback and reach it through an SSH forward or a tailnet |
+| Default-exposed | misconfig | Not defended by default: the UI is served on the public port unless `--ui-listen` is set. INSTALL.md recommends `--ui-listen 127.0.0.1:…` with an SSH forward or Tailscale |
 
 ### AS7 — Server static keypair
 
@@ -248,8 +249,18 @@ and of the [Veil Wire Protocol spec](PROTOCOL.md).
 
 | Threat | Adversary | Mitigation |
 |--------|-----------|------------|
-| Lost client device | A6, opportunistic | Per-user key revocation via admin UI; immediate effect on next handshake |
-| Server-side dump | A3 | Only public keys stored server-side; private keys live only on client |
+| Lost client device | A6, opportunistic | Per-user revocation in the panel (or `veil user revoke` on a standalone node); nodes apply it on their next poll and close the user's open sessions |
+| Node-side dump | A3 | A node stores only users' public keys; the private key is in the user's link and client |
+| Panel-side dump | A3, external | The panel keeps every user's private key, sealed at rest with `panel.key`, so it can issue a link again for any node. A copy of `panel.db` alone does not reveal them; `panel.db` together with `panel.key` does. Run the panel on a host of its own and back the two up separately |
+
+### AS10 — Panel secrets and node credentials
+
+| Threat | Adversary | Mitigation |
+|--------|-----------|------------|
+| Theft of `panel.key` with `panel.db` | A3, external | Together they expose every user's private key (see AS8). `panel.key` is written 0600; keep the state directory root-only (0700), as the panel creates it. Residual risk on a compromised panel host |
+| Theft of `panel-tls.key` | A3, external | In self-signed mode nodes pin this key; whoever holds it can impersonate the panel to nodes and push user changes. Kept 0600 next to `panel.key` |
+| Theft of a node's `panel.json` | A3 | The node credential lets its holder poll as that node: read the user list with public keys and report usage. Removing the node in the panel revokes it |
+| Join token interception | external, misconfig | Single use, expires after 24 h. The token carries the panel's URL and, for a self-signed panel, its key pin, so a joining node only talks to that panel. Keep it out of world-readable files: the installer writes it to a root-only env file read as `VEIL_JOIN_TOKEN`, never to the unit's command line |
 
 ### AS9 — Release artifacts
 

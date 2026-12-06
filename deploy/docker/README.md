@@ -48,12 +48,14 @@ below the line. `docker compose logs veil` shows the algorithm on the
 
 The same image runs the Veil panel, which keeps users and quotas for
 any number of nodes (see `docs/INSTALL.md`, steps 2b and 2d). The
-`panel` service is off by default; enable its profile, create the
-admin login and start it with the URL nodes will reach it at:
+`panel` service is off by default. First replace the placeholder
+`https://panel.example.net:8443` in its `command` in `compose.yml` with
+the URL nodes will reach the panel at, since every join token carries
+it. Then enable the profile, create the admin login and start it:
 
 ```bash
 docker compose --profile panel run --rm panel panel admin create --username admin
-VEIL_PANEL_URL=https://panel.example.net:8443 docker compose --profile panel up -d panel
+docker compose --profile panel up -d panel
 docker compose logs panel
 ```
 

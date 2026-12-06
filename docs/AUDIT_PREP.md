@@ -123,6 +123,7 @@ core/
     ├── frame/                 binary VWP/1 frame codec
     ├── nodesync/              node side of the panel sync (join, poll)
     ├── panel/                 the panel: operator API, node sync, web UI
+    ├── panelsync/             join token and sync types shared by panel and node
     ├── proxy/                 SOCKS5 listener (RFC 1928)
     ├── session/               SecureChannel + multiplex
     ├── sharelink/             veil:// URI scheme

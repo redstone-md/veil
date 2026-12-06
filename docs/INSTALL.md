@@ -106,12 +106,12 @@ received while the panel is down. Usage is added up across nodes, so a
 command line, skip this step and step 2d.
 
 The panel is best run on a host of its own, since it needs an HTTPS
-port and a node usually holds 443 for Reality. Create its state
-directory and admin login first; the password is read from a prompt,
-or from `VEIL_ADMIN_PASSWORD` when you script it:
+port and a node usually holds 443 for Reality. Create the admin login
+first; the password is read from a prompt, or from
+`VEIL_ADMIN_PASSWORD` when you script it, and the panel's state
+directory is created root-only if it does not exist yet:
 
 ```bash
-install -d -m 700 /var/lib/veil
 veil panel admin create --username admin
 ```
 
@@ -224,13 +224,14 @@ On its first start the node trades the token for a credential, saves
 it to `panel_credential_path` and logs `joined panel`. From then on it
 syncs with the panel every few seconds, and the node appears as online
 on the Nodes page. Later starts use the saved credential and ignore
-`--join`, so a unit file that keeps passing the spent token still
-restarts cleanly. The token is a secret until it is used, so keep it
-out of the world-readable unit file: put `VEIL_JOIN_TOKEN=vjt1.…` in a
-root-only file such as `/etc/veil/join.env`, point the unit's
-`EnvironmentFile=` at it and pass `--join ${VEIL_JOIN_TOKEN}` on
-`ExecStart`. Without the flag, `veil serve` still reads the variable,
-which suits containers.
+the token, so a unit that keeps it in its environment still restarts
+cleanly. `veil serve` also reads the token from `VEIL_JOIN_TOKEN`, and
+that is the way to hand it to a systemd unit: the token is a secret
+until it is used, and both the unit file and a process's command line
+are readable by every local user. Put `VEIL_JOIN_TOKEN=vjt1.…` in a
+root-only file such as `/etc/veil/join.env` (mode 0600) and add
+`EnvironmentFile=/etc/veil/join.env` to the unit, leaving `ExecStart`
+as it is. Containers take the same variable.
 
 The first sync replaces the node's own users with the panel's. A node
 you ran on its own before keeps none of its users: add them in the

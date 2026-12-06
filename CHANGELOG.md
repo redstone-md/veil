@@ -46,9 +46,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   `veil user` commands that change users refuse to run.
 - Installer: the server configuration step has an optional panel join
   token field, and the SSH install command takes the token. It writes
-  the token to a root-only file the systemd unit passes as `--join`,
-  and adds `panel_credential_path` to `server.yaml`. The wizard does
-  not run the SSH install yet.
+  the token to a root-only file the systemd unit loads as
+  `VEIL_JOIN_TOKEN`, so the token stays off the command line, and adds
+  `panel_credential_path` to `server.yaml`; a blank token installs a
+  standalone node. The wizard does not run the SSH install yet.
 
 ### Removed
 

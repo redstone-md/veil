@@ -30,8 +30,9 @@ services:
       - ./authorized_keys:/etc/veil/authorized_keys:ro
       - veil-state:/var/lib/veil
     environment:
-      # A panel join token, read as `veil serve --join`; ignored once
-      # the node has joined. Passed through from the host when set.
+      # A panel join token, which `veil serve` reads from the
+      # environment; ignored once the node has joined. Passed through
+      # from the host when set.
       - VEIL_JOIN_TOKEN
     healthcheck:
       test: ["CMD", "/usr/local/bin/veil", "version"]
@@ -49,8 +50,9 @@ services:
     container_name: veil-panel
     restart: unless-stopped
     # The image runs as a non-root user, so the panel listens on 8443
-    # inside the container. VEIL_PANEL_URL is the URL nodes reach it at.
-    command: ["panel", "serve", "--listen", ":8443", "--public-url", "${VEIL_PANEL_URL:-}"]
+    # inside the container. Replace the placeholder URL with the one
+    # nodes reach the panel at: join tokens carry it.
+    command: ["panel", "serve", "--listen", ":8443", "--public-url", "https://panel.example.net:8443"]
     ports:
       - "${VEIL_PANEL_PORT:-8443}:8443/tcp"
     volumes:

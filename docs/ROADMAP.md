@@ -19,9 +19,9 @@ Where we are on the [roadmap](../PRD.md#18-roadmap):
       the target SNI, then run a Noise XK + VWP/1 session inside.
 - [x] **Phase 3** — Self-host UX (CLI half): SQLite-backed user store with
       quotas / expiry / status flags, `veil user` CRUD subcommands, an
-      embedded admin HTTP API protected by HTTP Basic auth backed by a
-      table of admin logins, a minimal HTML dashboard served from the same
-      binary (both replaced by the panel), and an
+      embedded admin HTTP API protected by HTTP Basic auth backed by an
+      `admin_users` table, a minimal HTML dashboard served from the same
+      binary (both since replaced by the panel), and an
       [INSTALL guide](INSTALL.md) walking through end-to-end bring-up.
 - [x] **Phase 3.5** — Operator polish: caddyserver/certmagic-backed
       ACME (Let's Encrypt) for WSS/Reality, per-user quota enforcement
