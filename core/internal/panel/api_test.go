@@ -299,8 +299,8 @@ func TestOversizedLinkKeepsKeyOutOfLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if log.Len() == 0 {
-		t.Fatal("QR failure not logged")
+	if !strings.Contains(log.String(), "link QR code failed") {
+		t.Fatalf("QR failure not logged: %q", log.String())
 	}
 	if strings.Contains(log.String(), res.Link[len(res.Link)-40:]) || strings.Contains(log.String(), cfg.StaticKeyInlineB64) {
 		t.Fatalf("log leaks the link or key: %s", log.String())

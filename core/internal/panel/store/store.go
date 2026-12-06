@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -73,8 +75,12 @@ type Store struct {
 }
 
 // Open opens (or creates) the panel database at path, migrating it to the
-// latest schema.
+// latest schema. A missing parent directory is created root-only (0700),
+// since the database holds sealed user keys and the admin password hash.
 func Open(path string) (*Store, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("panel store: %w", err)
+	}
 	db, err := sqlitedb.Open(path, migrations)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: %w", err)
