@@ -218,6 +218,9 @@ describe('Users page', () => {
     fireEvent.input(filter, { target: { value: '912c' } });
     await waitFor(() => expect(rows()).toHaveLength(1));
     expect(rowOf('family-tv')).toBeTruthy();
+
+    fireEvent.input(filter, { target: { value: 'nobody' } });
+    expect(await screen.findByText('No users match this filter')).toBeTruthy();
   });
 
   it('marks a user at 97% of their quota', async () => {
@@ -282,6 +285,16 @@ describe('Users page', () => {
     fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
     expect(strip().getByText('Throughput now')).toBeTruthy();
+  });
+
+  it('says so when the panel never answered', async () => {
+    serve(USERS).setOverviewStatus(502);
+    mount();
+    const notice = await screen.findByRole('status');
+    expect(within(notice).getByText('The panel is not answering.')).toBeTruthy();
+    expect(notice.textContent).not.toContain('These numbers');
+    expect(strip().getByText('Throughput now')).toBeTruthy();
+    expect(await screen.findByText('alice')).toBeTruthy();
   });
 
   it('opens the dialogs from the toolbar and the rows', async () => {

@@ -57,12 +57,14 @@
 }
 
 /* Usage by node: a tooltip from the cell's top left, 80ms intent delay in,
-   near instant out (transitions-dev 17 timings). */
+   near instant out (transitions-dev 17 timings). Hidden with display: none, so
+   the closed popovers of the last rows add no scroll below the table. */
 .pop {
   position: absolute;
   z-index: 2;
   top: calc(100% + var(--space-2));
   left: 0;
+  display: none;
   min-width: 200px;
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-control);
@@ -73,22 +75,29 @@
   pointer-events: none;
   scale: var(--scale-small);
   transform-origin: top left;
-  visibility: hidden;
   transition:
     opacity 50ms var(--ease-out),
     scale 50ms var(--ease-out),
-    visibility 0s linear 50ms;
+    display 50ms allow-discrete;
 }
 
 .usage:hover .pop,
 .usage:focus-visible .pop {
+  display: block;
   opacity: 1;
   scale: 1;
-  visibility: visible;
   transition:
     opacity var(--duration-quick) var(--ease-out) var(--duration-micro),
     scale var(--duration-quick) var(--ease-out) var(--duration-micro),
-    visibility 0s linear var(--duration-micro);
+    display 0s allow-discrete;
+}
+
+@starting-style {
+  .usage:hover .pop,
+  .usage:focus-visible .pop {
+    opacity: 0;
+    scale: var(--scale-small);
+  }
 }
 
 .pop-row,
@@ -109,7 +118,10 @@
     max-width: none;
   }
 
-  .pop {
+  /* Not on the phone. */
+  .usage .pop,
+  .usage:hover .pop,
+  .usage:focus-visible .pop {
     display: none;
   }
 }

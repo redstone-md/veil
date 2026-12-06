@@ -4,8 +4,8 @@ import type { NodeBytes, User } from '../api/types';
 import { bytesParts, formatBytes, formatLimit } from '../lib/format';
 import './usage-bar.css';
 
-/** Amber from here, red at the quota. */
-const NEAR = 0.9;
+/** Amber from this percent, red at the quota. */
+const NEAR_PCT = 90;
 
 /** Whole percent; never "100%" before the quota is actually reached. */
 function percent(ratio: number): number {
@@ -69,7 +69,8 @@ export function UsageCell({
 
   const ratio = quota > 0 ? user.used_bytes / quota : 1;
   const pct = percent(ratio);
-  const level = ratio >= 1 ? 'full' : ratio >= NEAR ? 'near' : '';
+  // From the printed percent, so the colour always agrees with the number.
+  const level = pct >= 100 ? 'full' : pct >= NEAR_PCT ? 'near' : '';
   // "41.2 of 300 GB" when both share a unit, "212 GB of 1 TB" otherwise.
   const figure = used.unit === bytesParts(quota).unit ? used.value : `${used.value} ${used.unit}`;
 
