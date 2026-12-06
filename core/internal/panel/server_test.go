@@ -98,3 +98,18 @@ func TestAPIAllowsGetWithoutJSONContentType(t *testing.T) {
 		t.Fatalf("HEAD /api/version = %d", rec.Code)
 	}
 }
+
+func TestUncleanPathsAre404WithEmptyBody(t *testing.T) {
+	p := newMaintainPanel(t)
+	combined, _ := p.handlers(testWeb, false)
+	public, ui := p.handlers(testWeb, true)
+
+	paths := []string{"/api//version", "/sync/v1//poll", "/assets/../index.html", "/assets/%2e%2e/index.html"}
+	for name, h := range map[string]http.Handler{"combined": combined, "public": public, "ui": ui} {
+		for _, path := range paths {
+			if rec := get(h, "GET", path); rec.Code != 404 || rec.Body.Len() != 0 {
+				t.Errorf("%s %s = %d %q, want empty 404", name, path, rec.Code, rec.Body)
+			}
+		}
+	}
+}

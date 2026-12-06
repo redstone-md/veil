@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 )
@@ -54,6 +55,23 @@ func routeByPrefix(fallback http.Handler, routes ...prefixRoute) http.Handler {
 	})
 }
 
+// cleanPathsOnly answers an empty 404 to any request whose decoded path is not
+// in canonical form (double slashes, dot segments), so no route sees it and
+// ServeMux never redirects. A trailing slash is canonical.
+func cleanPathsOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		clean := path.Clean(r.URL.Path)
+		if strings.HasSuffix(r.URL.Path, "/") && clean != "/" {
+			clean += "/"
+		}
+		if clean != r.URL.Path {
+			notFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // handlers builds the public handler and, when split, the UI handler.
 // Unsplit, the public handler serves everything and ui is nil. Every unknown
 // path answers an empty 404 so the panel reveals nothing to scanners.
@@ -62,9 +80,10 @@ func (p *Panel) handlers(web fs.FS, split bool) (public, ui http.Handler) {
 	api := prefixRoute{apiPrefix, p.apiHandler()}
 	spa := spaHandler(web)
 	if split {
-		return routeByPrefix(http.HandlerFunc(notFound), sync), routeByPrefix(spa, api)
+		return cleanPathsOnly(routeByPrefix(http.HandlerFunc(notFound), sync)),
+			cleanPathsOnly(routeByPrefix(spa, api))
 	}
-	return routeByPrefix(spa, sync, api), nil
+	return cleanPathsOnly(routeByPrefix(spa, sync, api)), nil
 }
 
 // Serve runs the panel until ctx is done: the listeners, the maintenance and
