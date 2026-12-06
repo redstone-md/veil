@@ -52,8 +52,9 @@ func Command() *cli.Command {
 				Required: true,
 			},
 			&cli.StringFlag{
-				Name:  "join",
-				Usage: "Join token from a panel; saved to panel_credential_path on first use",
+				Name:    "join",
+				Usage:   "Join token from a panel; saved to panel_credential_path on first use and ignored once joined",
+				Sources: cli.EnvVars("VEIL_JOIN_TOKEN"),
 			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
