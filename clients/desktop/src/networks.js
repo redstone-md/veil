@@ -3,7 +3,7 @@
 // these read and edit that string as a list. Pure, so it runs under
 // `npm test`.
 
-const INVALID = "Enter a network like 192.168.1.0/24.";
+const INVALID = "Enter an IPv4 network like 192.168.1.0/24.";
 
 /** The networks in a stored list, without comments or blank lines. */
 export function parseNetworks(stored) {
@@ -27,22 +27,10 @@ export function removeNetwork(stored, network) {
   return parseNetworks(stored).filter((n) => n !== network).join("\n");
 }
 
-// An IPv4 or IPv6 address with a prefix length, the form core reads.
+// An IPv4 address with a prefix length. The host installs bypass
+// routes for IPv4 only (src-tauri/src/tun.rs parse_cidr).
 function isNetwork(text) {
   const [addr, prefix, extra] = text.split("/");
-  if (extra !== undefined || !/^\d{1,3}$/.test(prefix ?? "")) return false;
-  const bits = Number(prefix);
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(addr)) {
-    return bits <= 32 && addr.split(".").every((octet) => Number(octet) <= 255);
-  }
-  return addr.includes(":") && bits <= 128 && isIPv6(addr);
-}
-
-function isIPv6(addr) {
-  try {
-    new URL(`http://[${addr}]`);
-    return true;
-  } catch {
-    return false;
-  }
+  if (extra !== undefined || !/^\d{1,2}$/.test(prefix ?? "") || Number(prefix) > 32) return false;
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(addr) && addr.split(".").every((octet) => Number(octet) <= 255);
 }
