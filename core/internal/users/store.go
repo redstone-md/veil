@@ -73,11 +73,13 @@ type Store struct {
 // schema is migrated to the latest version automatically.
 func Open(path string) (*Store, error) {
 	// Pragmas go in the DSN so every pooled connection gets them. WAL
-	// handles concurrent reads plus one writer and survives crashes;
-	// busy_timeout lets the panel poll loop and the usage flush write
-	// concurrently. The plain path (no "file:" prefix) keeps Windows
-	// drive paths working.
-	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"
+	// handles concurrent reads plus one writer and survives crashes.
+	// busy_timeout makes a writer wait for the write lock. It cannot help
+	// a deferred transaction that read first: if another writer commits
+	// before its first write, SQLite fails it at once (SQLITE_BUSY_SNAPSHOT),
+	// so _txlock=immediate takes the write lock at BEGIN instead. The plain
+	// path (no "file:" prefix) keeps Windows drive paths working.
+	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("users: open db: %w", err)
