@@ -108,13 +108,13 @@ unsafe extern "C" fn tun_event_trampoline(kind: c_int, json: *const c_char, user
     // from the Go scheduler thread (mirrors what veil_start does).
     tauri::async_runtime::spawn(async move {
         let _ = app.emit("veil-event", ev);
-        // P1 fail-safe: if the tunnel hits a fatal Error or an
-        // unexpected Disconnect while routes are still installed,
-        // tear the routes down ourselves. Without this the Wintun
-        // adapter stays as the OS default route and ALL outbound
-        // traffic blackholes — user loses internet entirely until
-        // they hit Disconnect manually.
-        if kind_i == 3 {
+        // Fail-safe: once libveil stops for good (Stopped, 6) while
+        // routes are still installed, tear them down ourselves.
+        // Without this the Wintun adapter stays the OS default route
+        // and all outbound traffic blackholes until the user hits
+        // Disconnect. Errors (3) and drops (2) are not final: core
+        // retries, and the server's bypass route keeps that working.
+        if kind_i == 6 {
             auto_teardown(&app).await;
         }
     });
@@ -133,9 +133,6 @@ async fn auto_teardown(app: &AppHandle) {
         // Run on blocking pool — tun_stop calls netsh / route which
         // would block the async runtime worker otherwise.
         let _ = tauri::async_runtime::spawn_blocking(move || tun_stop(session)).await;
-        // Tell the UI the session is gone so the orb flips out of
-        // "error" into a clean disconnected state.
-        let _ = app.emit("veil-event", UiEvent { kind: 2, ..Default::default() });
     }
 }
 

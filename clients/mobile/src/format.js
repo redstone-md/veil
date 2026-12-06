@@ -1,5 +1,5 @@
-// How the connect screen writes core's session metrics. Pure, so it
-// runs under `npm test` without React Native.
+// How the apps write core's session metrics. Pure, so it runs under
+// `npm test`. Twin of clients/desktop/src/format.js; keep the two in step.
 
 const pad2 = (n) => String(n).padStart(2, "0");
 

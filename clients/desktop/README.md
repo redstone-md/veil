@@ -7,14 +7,19 @@ re-implementing the C ABI.
 
 ## Status
 
-Alpha. Connect / disconnect, status indicator, live throughput
-chart, traffic counters, session latency (RTT from keep-alive pings),
-open-stream count, negotiated cipher, and paste-in config (veil://
-link or YAML) work. The live session fields come from libveil's
-metrics JSON via the 250 ms metrics poller in `src-tauri/src/lib.rs`.
-A failed connect shows libveil's own reason. libveil's session log
-goes to `veil.log` in the app data directory (`veil.log.1` holds the
-older part); Settings → Export log saves both as one file.
+Alpha. Connect / disconnect, servers added from a veil:// link or a
+client.yaml, and the live session (time connected, download and
+upload rates, latency from keep-alive pings) work. The live values
+come from libveil's metrics JSON via the 250 ms metrics poller in
+`src-tauri/src/lib.rs`. A failed connect shows libveil's own reason.
+libveil's session log goes to `veil.log` in the app data directory
+(`veil.log.1` holds the older part); Export log, in the Log tab or
+under a failed connect, saves both as one file.
+
+The window follows the mobile app's design. Wide, the connect column
+sits on the left and the Servers, Settings and Log tabs on the right;
+below 720 px it is the phone layout, where the server row and the
+app bar's log and gear buttons open those as pages.
 
 The Tauri host links libveil at runtime via the SDK's dynamic-load
 path; the desktop bundle MUST ship `libveil.{so,dylib,dll}`
@@ -60,7 +65,14 @@ clients/desktop/
 ├── vite.config.js          Vite config (port 1421)
 ├── index.html              SPA entry point
 ├── src/
-│   ├── main.js             SPA logic (status / config / connect / log)
+│   ├── main.js             boot, actions, core's events, window layout
+│   ├── views/              connect column and the Servers, Settings,
+│   │                       Networks and Log pages
+│   ├── dom.js, dialogs.js  Material 3 parts, dialogs, menus, snackbar
+│   ├── icons.js            Material Symbols path data
+│   ├── store.js            app state (zustand)
+│   ├── connectView.js,     pure logic with tests (npm test)
+│   │   networks.js, profiles.js, format.js, traffic.js
 │   └── style.css           styles
 └── src-tauri/
     ├── Cargo.toml          links the veil-rs SDK

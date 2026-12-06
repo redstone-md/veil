@@ -1,0 +1,62 @@
+// The Settings tab (a page of its own in a narrow window). Every row
+// here changes something; nothing is shown that does not.
+
+import { append, el, icon, listItem, segmented, smallButton, switchControl } from "../dom.js";
+import { parseNetworks } from "../networks.js";
+import { state } from "../store.js";
+
+const SHAPING = [
+  { value: "", label: "Off" },
+  { value: "browse", label: "Browsing" },
+  { value: "video", label: "Video" },
+  { value: "msg", label: "Messaging" },
+];
+const MODES = [
+  { value: "tun", label: "All apps" },
+  { value: "socks5", label: "Only proxy apps" },
+];
+const SOURCE_URL = "https://github.com/redstone-md/veil";
+
+export function renderSettings(host, app) {
+  const s = state.settings;
+  const networks = parseNetworks(s.bypassCidrs).length;
+
+  append(host,
+    el("div", { class: "subhead" }, "Connection"),
+    listItem({ lead: "login", headline: "Start Veil when you sign in",
+      trail: switchControl(s.autostart, app.setAutostart, "Start Veil when you sign in") }),
+    listItem({ lead: "language", headline: "Russian sites bypass the VPN",
+      support: state.directRequired ? "This server requires it" : "Takes effect on next connect",
+      trail: switchControl(s.ruDirect || state.directRequired, (v) => app.patchSettings({ ruDirect: v }),
+        "Russian sites bypass the VPN", state.directRequired) }),
+    listItem({ lead: "lan", headline: "What goes through the VPN", support: "Change it while disconnected" }),
+    segmented(MODES, s.mode, app.setMode, "What goes through the VPN"),
+    el("p", { class: "note" }, "All apps needs administrator rights. Proxy apps use SOCKS5 at 127.0.0.1:1080."),
+    s.mode === "tun" ? listItem({
+      lead: "alt_route", headline: "Networks that bypass the VPN",
+      support: networks === 1 ? "1 network" : `${networks} networks`,
+      trail: icon("chevron_right"), onClick: () => app.openSubpage("networks"),
+    }) : null,
+
+    el("div", { class: "subhead" }, "Traffic"),
+    listItem({ lead: "graphic_eq", headline: "Cover traffic", support: "Sends decoy requests while idle. Uses data.",
+      trail: switchControl(s.decoy, (v) => app.patchSettings({ decoy: v }), "Cover traffic") }),
+    listItem({ lead: "tune", headline: "Traffic shaping", support: "Hides the VPN's traffic pattern from blockers. Slightly slower." }),
+    segmented(SHAPING, s.mimicry || "", (v) => app.patchSettings({ mimicry: v }), "Traffic shaping"),
+
+    el("div", { class: "subhead" }, "About"),
+    updateRow(app),
+    listItem({ lead: "code", headline: "Source on GitHub", trail: icon("open_in_new"), onClick: () => app.openExternal(SOURCE_URL) }),
+  );
+}
+
+function updateRow(app) {
+  const u = state.update;
+  if (u?.update_available) {
+    return listItem({ lead: "upgrade", headline: "Update available",
+      support: `${u.current} → ${u.latest}`,
+      trail: smallButton("Restart and update", app.applyUpdate, { tonal: true }) });
+  }
+  return listItem({ lead: "info", headline: "Version", support: state.appVersion,
+    trail: smallButton("Check", () => app.checkUpdate()) });
+}
