@@ -71,18 +71,13 @@ func openStore(cmd *cli.Command) (*users.Store, error) {
 var errPanelManaged = errors.New("this node is managed by a panel; change users there")
 
 // openMutableStore opens the store for a command that changes users, and
-// refuses once the node has received a panel snapshot.
-func openMutableStore(ctx context.Context, cmd *cli.Command) (*users.Store, error) {
+// refuses once the node has joined a panel.
+func openMutableStore(cmd *cli.Command) (*users.Store, error) {
 	s, err := openStore(cmd)
 	if err != nil {
 		return nil, err
 	}
-	rev, err := s.Revision(ctx)
-	if err != nil {
-		_ = s.Close()
-		return nil, err
-	}
-	if rev > 0 {
+	if s.Replica() {
 		_ = s.Close()
 		return nil, errPanelManaged
 	}
@@ -99,7 +94,7 @@ func addCmd() *cli.Command {
 			&cli.StringFlag{Name: "pubkey", Usage: "Client Noise XK static public key (base64). When omitted, a fresh keypair is generated and the private key is printed once."},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			s, err := openMutableStore(ctx, cmd)
+			s, err := openMutableStore(cmd)
 			if err != nil {
 				return err
 			}
@@ -186,7 +181,7 @@ func revokeCmd() *cli.Command {
 			if id == "" {
 				return errors.New("user revoke: <id> is required")
 			}
-			s, err := openMutableStore(ctx, cmd)
+			s, err := openMutableStore(cmd)
 			if err != nil {
 				return err
 			}
@@ -211,7 +206,7 @@ func restoreCmd() *cli.Command {
 			if id == "" {
 				return errors.New("user restore: <id> is required")
 			}
-			s, err := openMutableStore(ctx, cmd)
+			s, err := openMutableStore(cmd)
 			if err != nil {
 				return err
 			}
@@ -239,7 +234,7 @@ func regenCmd() *cli.Command {
 			if id == "" {
 				return errors.New("user regen: <id> is required")
 			}
-			s, err := openMutableStore(ctx, cmd)
+			s, err := openMutableStore(cmd)
 			if err != nil {
 				return err
 			}
@@ -264,7 +259,7 @@ func deleteCmd() *cli.Command {
 			if id == "" {
 				return errors.New("user delete: <id> is required")
 			}
-			s, err := openMutableStore(ctx, cmd)
+			s, err := openMutableStore(cmd)
 			if err != nil {
 				return err
 			}
@@ -292,7 +287,7 @@ func setQuotaCmd() *cli.Command {
 			if id == "" {
 				return errors.New("user set-quota: <id> is required")
 			}
-			s, err := openMutableStore(ctx, cmd)
+			s, err := openMutableStore(cmd)
 			if err != nil {
 				return err
 			}
@@ -329,7 +324,7 @@ func setExpiryCmd() *cli.Command {
 			if id == "" {
 				return errors.New("user set-expiry: <id> is required")
 			}
-			s, err := openMutableStore(ctx, cmd)
+			s, err := openMutableStore(cmd)
 			if err != nil {
 				return err
 			}

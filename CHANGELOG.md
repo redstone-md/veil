@@ -48,7 +48,7 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   month. Only the panel changes a joined node's users, their status
   included. The new
   `public_host` names the host links point at when a transport listens
-  on a wildcard address. Once a node has had its first sync,
+  on a wildcard address. Once a node has joined a panel,
   `veil user` commands that change users refuse to run.
 - Installer: the server configuration step has an optional panel join
   token field, and the SSH install command takes the token. It writes
