@@ -169,6 +169,7 @@ Wants=network-online.target
 ExecStart=/usr/local/bin/veil panel serve --public-url https://panel.example.net --acme-email ops@example.net
 Restart=on-failure
 StateDirectory=veil
+StateDirectoryMode=0700
 
 [Install]
 WantedBy=multi-user.target

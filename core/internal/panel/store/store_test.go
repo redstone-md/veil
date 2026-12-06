@@ -42,6 +42,34 @@ func TestOpenCreatesMissingDirectory(t *testing.T) {
 	}
 }
 
+// The database holds sealed user keys and the admin password hash. It is
+// owner-only however the umask is set and whoever created the file, and so
+// are the -wal and -shm files SQLite creates with the database's mode.
+func TestOpenRestrictsDatabaseFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are POSIX")
+	}
+	path := filepath.Join(t.TempDir(), "panel.db")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	mustUser(t, s, "a", nil) // writes, so the WAL files exist
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s mode %v, want 0600", filepath.Base(p), fi.Mode().Perm())
+		}
+	}
+}
+
 func mustUser(t *testing.T, s *Store, name string, quota *int64) User {
 	t.Helper()
 	u, err := s.CreateUser(context.Background(), User{

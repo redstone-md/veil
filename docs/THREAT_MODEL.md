@@ -257,7 +257,7 @@ and of the [Veil Wire Protocol spec](PROTOCOL.md).
 
 | Threat | Adversary | Mitigation |
 |--------|-----------|------------|
-| Theft of `panel.key` with `panel.db` | A3, external | Together they expose every user's private key (see AS8). `panel.key` is written 0600; keep the state directory root-only (0700), as the panel creates it. Residual risk on a compromised panel host |
+| Theft of `panel.key` with `panel.db` | A3, external | Together they expose every user's private key (see AS8). `panel.key`, `panel-tls.key` and the database files are kept 0600, and a state directory the panel creates is root-only (0700), as is the one the documented systemd unit makes (`StateDirectoryMode=0700`). Residual risk on a compromised panel host |
 | Theft of `panel-tls.key` | A3, external | In self-signed mode nodes pin this key; whoever holds it can impersonate the panel to nodes and push user changes. Kept 0600 next to `panel.key` |
 | Theft of a node's `panel.json` | A3 | The node credential lets its holder poll as that node: read the user list with public keys and report usage. Removing the node in the panel revokes it |
 | Join token interception | external, misconfig | Single use, expires after 24 h. The token carries the panel's URL and, for a self-signed panel, its key pin, so a joining node only talks to that panel. Keep it out of world-readable files: the installer writes it to a root-only env file read as `VEIL_JOIN_TOKEN`, never to the unit's command line |

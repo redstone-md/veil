@@ -75,10 +75,14 @@ type Store struct {
 }
 
 // Open opens (or creates) the panel database at path, migrating it to the
-// latest schema. A missing parent directory is created root-only (0700),
-// since the database holds sealed user keys and the admin password hash.
+// latest schema. The database holds sealed user keys and the admin password
+// hash, so a missing parent directory is created root-only (0700) and the
+// database files are made owner-only (0600) whatever their mode was.
 func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("panel store: %w", err)
+	}
+	if err := restrictDBFiles(path); err != nil {
 		return nil, fmt.Errorf("panel store: %w", err)
 	}
 	db, err := sqlitedb.Open(path, migrations)
@@ -86,6 +90,26 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("panel store: %w", err)
 	}
 	return &Store{db: db}, nil
+}
+
+// restrictDBFiles creates the database file owner-only when it is missing
+// and sets an existing one, with its -wal and -shm files, to 0600. SQLite
+// would create the database under the umask, and creates the other two with
+// the database's mode.
+func restrictDBFiles(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		if err := os.Chmod(p, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // Close closes the underlying database handle.
