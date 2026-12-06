@@ -83,6 +83,25 @@ func TestLinkForWithoutReachableTransport(t *testing.T) {
 	}
 }
 
+// The address a node polled from is only a usable fallback when it is
+// public. Behind Docker NAT or with panel and node side by side it is a
+// private or loopback address, and a link pointing there would fail on
+// every client.
+func TestLinkForIgnoresNonPublicPollAddress(t *testing.T) {
+	info := realityNode()
+	info.PublicHost = ""
+	for _, remote := range []string{"127.0.0.1:40000", "[::1]:40000", "172.17.0.1:40000", "10.0.0.5:40000", "192.168.1.9:40000", "169.254.1.1:40000", "[fe80::1]:40000"} {
+		if _, err := linkFor(info, remote, "k"); !errors.Is(err, errNoTransport) {
+			t.Errorf("polled from %s: err = %v, want errNoTransport", remote, err)
+		}
+	}
+	// A public_host the operator set is used as given.
+	info.PublicHost = "10.0.0.5"
+	if _, err := linkFor(info, "127.0.0.1:40000", "k"); err != nil {
+		t.Errorf("explicit public_host: %v", err)
+	}
+}
+
 // A production-length link validates as a client config and its QR code
 // scans back to the same text.
 func TestProductionLinkValidatesAndScans(t *testing.T) {

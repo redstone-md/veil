@@ -68,9 +68,13 @@ Its database and keys live in the `panel-state` volume, which you
 should back up like `veil-state`.
 
 To join the server in this directory to a panel, add
-`user_db_path: /var/lib/veil/users.db` and
-`panel_credential_path: /var/lib/veil/panel.json` to `server.yaml`,
-then start it once with the token from the panel's Add node dialog:
+`user_db_path: /var/lib/veil/users.db`,
+`panel_credential_path: /var/lib/veil/panel.json` and `public_host`,
+the address clients reach this host at, to `server.yaml`. The panel
+puts that host in users' links; behind Docker's NAT it cannot learn it
+from the connection, and without it the panel cannot issue links for
+this node. Then start it once with the token from the panel's Add node
+dialog:
 
 ```bash
 VEIL_JOIN_TOKEN='vjt1.…' docker compose up -d veil

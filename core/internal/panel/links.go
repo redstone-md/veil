@@ -25,14 +25,15 @@ const msgNoLinkNode = "no node can serve links yet"
 
 // linkFor builds the veil:// link for a user's private key from what a node
 // reported about itself. A transport listening on a wildcard host is reached
-// at info.PublicHost, or else at the address the node polled from.
+// at info.PublicHost, or else at the address the node polled from when that
+// address is public.
 func linkFor(info panelsync.NodeInfo, remoteAddr, privB64 string) (string, error) {
 	if info.StaticPubkeyB64 == "" {
 		return "", errNoTransport
 	}
 	fallback := info.PublicHost
 	if fallback == "" {
-		fallback, _, _ = net.SplitHostPort(remoteAddr)
+		fallback = publicHostOf(remoteAddr)
 	}
 	cfg := config.ClientConfig{
 		ServerStaticKeyB64: info.StaticPubkeyB64,
@@ -57,6 +58,21 @@ func linkFor(info panelsync.NodeInfo, remoteAddr, privB64 string) (string, error
 		return "", errNoTransport
 	}
 	return sharelink.Encode(&cfg)
+}
+
+// publicHostOf returns the host of a poll's source address, or "" when it is
+// loopback, private or link-local. Such an address is what the panel sees
+// behind Docker NAT or beside the node, and clients could not dial it.
+func publicHostOf(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return ""
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+		return ""
+	}
+	return host
 }
 
 // reachable reports whether a client could dial addr: it names a host,
