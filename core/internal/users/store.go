@@ -72,24 +72,15 @@ type Store struct {
 // Open opens (or creates) a SQLite-backed user store at path. The
 // schema is migrated to the latest version automatically.
 func Open(path string) (*Store, error) {
-	db, err := sql.Open("sqlite", path)
+	// Pragmas go in the DSN so every pooled connection gets them. WAL
+	// handles concurrent reads plus one writer and survives crashes;
+	// busy_timeout lets the panel poll loop and the usage flush write
+	// concurrently. The plain path (no "file:" prefix) keeps Windows
+	// drive paths working.
+	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("users: open db: %w", err)
-	}
-	// SQLite WAL mode handles concurrent reads + a single writer
-	// well and survives crashes cleanly.
-	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("users: enable WAL: %w", err)
-	}
-	if _, err := db.Exec("PRAGMA foreign_keys=ON"); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("users: enable fk: %w", err)
-	}
-	// The panel poll loop and the usage flush write concurrently.
-	if _, err := db.Exec("PRAGMA busy_timeout = 5000"); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("users: busy timeout: %w", err)
 	}
 	s := &Store{db: db, path: path, accum: make(map[string]int64)}
 	if err := s.migrate(); err != nil {
