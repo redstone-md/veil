@@ -624,3 +624,21 @@ func TestUserListShowsUsageByNode(t *testing.T) {
 		t.Errorf("list: %+v", list)
 	}
 }
+
+// A node that reports no transports (an old or malformed one) is listed with
+// an empty list, which the web client maps over, never null.
+func TestNodeWithoutTransportsListsAnEmptyList(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	f.addNode(t, "bare", panelsync.NodeInfo{Version: "old"}, 0)
+	rec := f.call("GET", "/api/nodes", nil)
+	var nodes []struct {
+		Info struct {
+			Transports json.RawMessage `json:"transports"`
+		} `json:"info"`
+	}
+	mustDecode(t, rec, http.StatusOK, &nodes)
+	if len(nodes) != 1 || string(nodes[0].Info.Transports) != "[]" {
+		t.Fatalf("transports = %s, want []", rec.Body)
+	}
+}

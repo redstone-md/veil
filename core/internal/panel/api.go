@@ -356,6 +356,9 @@ func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
 		if p.online(n) {
 			state = stateOnline
 		}
+		if n.Info != nil && n.Info.Transports == nil {
+			n.Info.Transports = []panelsync.Transport{} // the client maps over it
+		}
 		out = append(out, nodeView{
 			ID: n.ID, Name: n.Name, State: state, CreatedAt: n.CreatedAt.Unix(), LastPoll: unixPtr(n.LastPoll),
 			RemoteAddr: n.RemoteAddr, Info: n.Info, RateBps: n.RateBps, UsedMonth: n.UsedMonth,
