@@ -139,6 +139,8 @@ button:disabled { cursor: default; }
 .item > .i:first-child { margin-left: 4px; color: var(--on-surface-variant); }
 .item > .i:last-child { color: var(--on-surface-variant); }
 .item.clickable { cursor: pointer; }
+.server-row { display: flex; align-items: center; gap: 4px; padding-right: 8px; }
+.server-row .item { flex: 1; min-width: 0; }
 .item .text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .item .headline { font-size: 15px; line-height: 22px; letter-spacing: 0.1px; overflow-wrap: anywhere; }
 .item .support { font-size: 13px; line-height: 18px; color: var(--on-surface-variant); overflow-wrap: anywhere; }

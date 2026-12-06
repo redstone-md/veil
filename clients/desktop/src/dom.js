@@ -47,12 +47,14 @@ export function icon(name, size = 20) {
  * An M3 list item: a leading icon name or element, headline, supporting
  * text and a trailing element. With onClick the row is focusable and
  * Enter or Space activates it; role and checked describe it (a radio
- * row in a list of servers).
+ * row in a list of servers), and tabbable false leaves it out of the
+ * Tab order (a radio group's other rows, reached with the arrows).
  */
-export function listItem({ lead, headline, support, trail, onClick, role, checked }) {
+export function listItem({ lead, headline, support, trail, onClick, role, checked, tabbable = true }) {
   const leading = typeof lead === "string" ? icon(lead) : lead;
   const props = onClick ? {
-    class: "item clickable", tabindex: "0", role: role || "button", "aria-checked": checked === undefined ? null : String(checked),
+    class: "item clickable", tabindex: tabbable ? "0" : "-1", role: role || "button",
+    "aria-checked": checked === undefined ? null : String(checked),
     onclick: onClick,
     onkeydown: (ev) => { if (ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); onClick(ev); } },
   } : { class: "item" };

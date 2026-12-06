@@ -9,6 +9,8 @@ import { state } from "../store.js";
 export function renderServers(host, app) {
   if (state.profiles.length === 0) return firstRun(host, app);
 
+  // One Tab stop for the group: the current server, or the first.
+  const tabStop = state.profiles.some((p) => p.id === state.activeId) ? state.activeId : state.profiles[0].id;
   const rows = state.profiles.map((p) => {
     const { address, transports } = serverSummary(p.config);
     const current = p.id === state.activeId;
@@ -19,19 +21,36 @@ export function renderServers(host, app) {
         { label: "Delete", icon: "delete", danger: true, onClick: () => app.deleteProfile(p) },
       ]);
     });
-    return listItem({
+    // The radio and the More button sit side by side: a radio holds no
+    // other control.
+    return el("div", { class: "server-row" }, listItem({
       lead: el("span", { class: "radio" + (current ? " on" : "") }),
       headline: p.name,
       support: [address, transports.join(", ")].filter(Boolean).join(" · "),
-      trail: more,
       role: "radio",
       checked: current,
+      tabbable: p.id === tabStop,
       onClick: () => app.selectProfile(p.id),
-    });
+    }), more);
   });
 
+  // Arrow keys move to the next or previous server and select it.
+  const group = el("div", {
+    role: "radiogroup", "aria-label": "Servers",
+    onkeydown: (ev) => {
+      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[ev.key];
+      const radios = [...group.querySelectorAll('[role="radio"]')];
+      const at = radios.indexOf(document.activeElement);
+      if (!step || at < 0) return;
+      ev.preventDefault();
+      const next = radios[(at + step + radios.length) % radios.length];
+      next.focus();
+      next.click();
+    },
+  }, rows);
+
   append(host,
-    el("div", { role: "radiogroup", "aria-label": "Servers" }, rows),
+    group,
     el("div", { class: "subhead" }, "Add a server"),
     listItem({ lead: "content_paste", headline: "Paste from clipboard", support: "A veil:// link you copied", onClick: app.pasteServer }),
     listItem({ lead: "edit_note", headline: "Enter a link or config", support: "A veil:// link or a client.yaml", onClick: app.openAddServer }),
