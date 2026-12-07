@@ -185,3 +185,20 @@ func TestIsKnownPreset(t *testing.T) {
 		}
 	}
 }
+
+func TestRUPresetCoversIPCheckServices(t *testing.T) {
+	have := map[string]bool{}
+	for _, d := range Presets["ru"].Domains {
+		have[d] = true
+	}
+	for _, d := range []string{"ipify.org", "2ip.io", "whoer.net", "ipinfo.io"} {
+		if !have[d] {
+			t.Errorf("preset:ru lacks IP-check service %s", d)
+		}
+	}
+	for _, d := range []string{"bgp.he.net", "httpbin.org"} {
+		if have[d] {
+			t.Errorf("preset:ru routes general tool %s direct", d)
+		}
+	}
+}

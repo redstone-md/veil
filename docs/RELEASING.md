@@ -32,6 +32,19 @@ users do not need to read this document.
   go test ./internal/route/...
   git commit -m "chore(route): refresh the Russian networks list" internal/route/ru_networks.txt
   ```
+- The IP-check services list is fresh. `preset:ru` also sends IP-echo,
+  geo-IP and VPN-detection sites direct, generated from the v2fly
+  `category-ip-geo-detect` list. Regenerate and commit it if it changed:
+
+  ```bash
+  D=https://raw.githubusercontent.com/v2fly/domain-list-community/master/data
+  mkdir -p /tmp/geo
+  for f in category-ip-geo-detect ipip test-ipv6; do curl -fsSLo /tmp/geo/$f $D/$f; done
+  cd core
+  go run ./internal/route/geodetect -o internal/route/ru_ipcheck.txt /tmp/geo/*
+  go test ./internal/route/...
+  git commit -m "chore(route): refresh the IP-check services list" internal/route/ru_ipcheck.txt
+  ```
 - The next version number is decided. Veil follows
   [Semantic Versioning](https://semver.org/); pre-1.0 releases
   are tagged `v0.MINOR.PATCH` with the strong pre-release
