@@ -35,7 +35,7 @@ type Maintenance struct {
 // passes midnight again; keeping the later period instead would skip the real
 // next reset after a clock that ran a month ahead.
 //
-// Then every user who is not revoked is settled (see settleStatus): expired
+// Then every user who is not revoked is settled (see SettleStatus): expired
 // past ExpiresAt, else quota_exceeded at or over the quota, else active. Past
 // node_usage rows are kept as history.
 //
@@ -104,7 +104,7 @@ func maintainTx(ctx context.Context, tx *sql.Tx, now time.Time) (Maintenance, er
 		if rollover {
 			next.Used = 0
 		}
-		next.Status = settleStatus(next, now)
+		next.Status = SettleStatus(next, now)
 		if next.Status == u.Status && next.Used == u.Used {
 			continue
 		}
@@ -121,12 +121,12 @@ func maintainTx(ctx context.Context, tx *sql.Tx, now time.Time) (Maintenance, er
 	return m, nil
 }
 
-// settleStatus derives u's status at now. Revoked is the operator's choice
+// SettleStatus derives u's status at now. Revoked is the operator's choice
 // and stays. Every other status is recomputed: expired once ExpiresAt has
 // passed, else quota_exceeded at or over Quota, else active. The rule works
 // both ways, so an extended expiry, a raised or cleared quota and the
 // monthly reset each let a user back in as promptly as they were shut out.
-func settleStatus(u User, now time.Time) users.Status {
+func SettleStatus(u User, now time.Time) users.Status {
 	switch {
 	case u.Status == users.StatusRevoked:
 		return users.StatusRevoked

@@ -176,7 +176,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 
 // UpdateUser applies fn to the stored user and writes the result back at a
 // new revision. ID, CreatedAt and Revision cannot be changed by fn. The
-// status written is settled at now (see settleStatus), so fn states the
+// status written is settled at now (see SettleStatus), so fn states the
 // operator's intent, active or revoked, and a quota or expiry change takes
 // effect at once. If fn returns an error nothing is written.
 func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn func(*User) error) (User, error) {
@@ -190,7 +190,7 @@ func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn fun
 			return err
 		}
 		u.ID = id
-		u.Status = settleStatus(u, now)
+		u.Status = SettleStatus(u, now)
 		if u.Revision, err = nextRevision(ctx, tx); err != nil {
 			return err
 		}

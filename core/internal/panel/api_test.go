@@ -22,6 +22,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/panel/store"
 	"github.com/redstone-md/veil/core/internal/panelsync"
 	"github.com/redstone-md/veil/core/internal/sharelink"
+	"github.com/redstone-md/veil/core/internal/users"
 )
 
 type apiFixture struct {
@@ -448,6 +449,31 @@ func TestPatchSettlesStatus(t *testing.T) {
 	patch(map[string]any{"status": "revoked", "expires_at": f.now.Add(-time.Hour).Unix()}, "revoked")
 	patch(map[string]any{"status": "active"}, "expired")
 	patch(map[string]any{"clear_expiry": true}, "active")
+}
+
+// A user created already past expiry, or with a quota of zero, is settled
+// at once like an edited one: nodes must not admit them until maintenance.
+func TestCreateSettlesStatus(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	for _, c := range []struct {
+		body map[string]any
+		want users.Status
+	}{
+		{map[string]any{"name": "past", "expires_at": f.now.Add(-time.Hour).Unix()}, users.StatusExpired},
+		{map[string]any{"name": "zero", "quota_bytes": 0}, users.StatusQuotaExceeded},
+		{map[string]any{"name": "fresh", "expires_at": f.now.Add(time.Hour).Unix()}, users.StatusActive},
+	} {
+		var u userView
+		mustDecode(t, f.call("POST", "/api/users", c.body), http.StatusCreated, &u)
+		stored, err := f.p.Store.GetUser(context.Background(), u.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u.Status != c.want || stored.Status != c.want {
+			t.Errorf("%v: status answered %s, stored %s; want %s", c.body, u.Status, stored.Status, c.want)
+		}
+	}
 }
 
 func TestResetKeyChangesPubkeyAndRevision(t *testing.T) {

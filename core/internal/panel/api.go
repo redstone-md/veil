@@ -220,6 +220,9 @@ func (p *Panel) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		t := time.Unix(*req.ExpiresAt, 0)
 		u.ExpiresAt = &t
 	}
+	// Settled as an edit is: a user created past expiry or at quota is not
+	// admitted until maintenance runs.
+	u.Status = store.SettleStatus(u, p.now())
 	u, err = p.Store.CreateUser(r.Context(), u)
 	if errors.Is(err, store.ErrDuplicateName) {
 		writeError(w, http.StatusConflict, "a user with this name already exists")
