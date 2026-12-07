@@ -19,8 +19,11 @@ type Props = {
  * back). Both labels share one grid cell, so the button keeps its width.
  */
 export function CopyButton({ text, label, class: className = 'btn', autofocus }: Props) {
+  // What the last copy wrote while "Copied" shows, null once it swaps back;
   // undefined until the first copy, so neither label animates on mount.
-  const [copied, setCopied] = useState<boolean>();
+  const [copiedText, setCopiedText] = useState<string | null>();
+  // Only for the text it was copied from: new text (another node's link) is not on the clipboard.
+  const copied = text !== undefined && copiedText === text;
   const [failed, setFailed] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -34,13 +37,13 @@ export function CopyButton({ text, label, class: className = 'btn', autofocus }:
       return;
     }
     setFailed(false);
-    setCopied(true);
+    setCopiedText(text);
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => setCopied(false), COPIED_MS);
+    timer.current = setTimeout(() => setCopiedText(null), COPIED_MS);
   };
 
   const swap = (shown: boolean) =>
-    copied === undefined ? undefined : shown ? 'swap-in' : 'swap-out';
+    copiedText === undefined ? undefined : shown ? 'swap-in' : 'swap-out';
 
   return (
     <>
@@ -55,7 +58,7 @@ export function CopyButton({ text, label, class: className = 'btn', autofocus }:
           <span class={swap(!copied)} aria-hidden={copied || undefined}>
             {label}
           </span>
-          <span class={swap(copied === true)} aria-hidden={!copied || undefined}>
+          <span class={swap(copied)} aria-hidden={!copied || undefined}>
             Copied
           </span>
         </span>

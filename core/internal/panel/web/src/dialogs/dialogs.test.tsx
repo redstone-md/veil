@@ -339,6 +339,21 @@ describe('Link', () => {
     expect(container.innerHTML).not.toContain(linkFor('n-fra'));
   });
 
+  it('drops "Copied" once the picked node changes the link', async () => {
+    serve();
+    mount();
+    await openRow('Link for alice');
+    const view = await dialog('Link for alice');
+    await within(view).findByText('veil://eyJz…-ams');
+    fireEvent.click(within(view).getByRole('button', { name: 'Copy link' }));
+    await within(view).findByRole('button', { name: 'Copied' });
+
+    fireEvent.change(within(view).getByLabelText('Node'), { target: { value: 'n-fra' } });
+    await within(view).findByText('veil://eyJz…-fra');
+    // At once, not when the label would have swapped back on its own.
+    expect(within(view).getByRole('button', { name: 'Copy link' })).toBeTruthy();
+  });
+
   it("shows the server's message in place of the QR code when no node can serve a link", async () => {
     serve();
     server.use(
