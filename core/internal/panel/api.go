@@ -334,9 +334,14 @@ type waitingNodeView struct {
 	ExpiresAt int64  `json:"expires_at"`
 }
 
-// online reports whether the node polled recently.
+// online reports whether the node polled recently. A poll in the future,
+// left by the clock stepping back, does not count.
 func (p *Panel) online(n store.Node) bool {
-	return n.LastPoll != nil && p.now().Sub(*n.LastPoll) <= onlineWithin
+	if n.LastPoll == nil {
+		return false
+	}
+	age := p.now().Sub(*n.LastPoll)
+	return age >= 0 && age <= onlineWithin
 }
 
 // allNodes returns every node the Nodes page lists: the joined ones, and the

@@ -507,6 +507,21 @@ func TestUnknownPath404(t *testing.T) {
 	}
 }
 
+// After the panel's clock steps back, a node's last poll lies in the future.
+// That proves nothing about the node, so it is offline until it polls again.
+func TestNodePolledInTheFutureIsOffline(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	f.addNode(t, "nl1", realityNode(), 0)
+	f.now = f.now.Add(-time.Hour)
+
+	var nodes []nodeView
+	mustDecode(t, f.call("GET", "/api/nodes", nil), http.StatusOK, &nodes)
+	if len(nodes) != 1 || nodes[0].State != stateOffline {
+		t.Fatalf("nodes: %+v, want the one node offline", nodes)
+	}
+}
+
 func TestNodesAndOverview(t *testing.T) {
 	f := newAPIFixture(t)
 	f.p.PublicURL = "https://panel.example"
