@@ -21,24 +21,25 @@ import (
 // answered by then is behind a path that swallows the traffic.
 const defaultHandshakeTimeout = 10 * time.Second
 
-// errHandshakeTimeout: the server did not finish the handshake within
-// the client's handshakeTimeout.
-var errHandshakeTimeout = errors.New("session handshake timed out")
+// ErrHandshakeTimeout: the server did not finish the handshake in time.
+var ErrHandshakeTimeout = errors.New("session handshake timed out")
 
-// handshake runs the session handshake over conn. Its reads have no
-// deadline of their own, so closing conn is what stops a server that
-// never answers: when ctx ends, or after handshakeTimeout, which then
-// fails with errHandshakeTimeout.
-func (c *Client) handshake(ctx context.Context, conn transport.Conn, staticKP *crypto.Keypair, serverPub []byte) (*session.Established, error) {
-	hsCtx, cancel := context.WithTimeoutCause(ctx, c.handshakeTimeout, errHandshakeTimeout)
+// Handshake runs the session handshake as the initiator over conn, for
+// the client and for a bridge's upstream. Its reads have no deadline of
+// their own, so closing conn is what stops a server that never answers:
+// when ctx ends, or after timeout, which then fails with
+// ErrHandshakeTimeout. A caller that gets ErrHandshakeTimeout should
+// hold the transport back (transport.FallbackDialer.HoldBack).
+func Handshake(ctx context.Context, conn transport.Conn, staticKP *crypto.Keypair, serverPub []byte, timeout time.Duration) (*session.Established, error) {
+	hsCtx, cancel := context.WithTimeoutCause(ctx, timeout, ErrHandshakeTimeout)
 	defer cancel()
 	stopClosing := context.AfterFunc(hsCtx, func() { _ = conn.Close() })
 	established, err := session.HandshakeAsInitiator(conn, *staticKP, serverPub)
 	if !stopClosing() {
 		// conn was closed under the handshake, even if it then
 		// finished: the session cannot run on it.
-		if errors.Is(context.Cause(hsCtx), errHandshakeTimeout) {
-			return nil, errHandshakeTimeout
+		if errors.Is(context.Cause(hsCtx), ErrHandshakeTimeout) {
+			return nil, ErrHandshakeTimeout
 		}
 		return nil, ctx.Err()
 	}

@@ -367,8 +367,8 @@ func (c *Client) reconnectLoop(
 		c.logger.Info("transport connected",
 			"transport", label, "remote", conn.RemoteAddr().String(), "attempt", attempt)
 
-		established, err := c.handshake(ctx, conn, staticKP, serverPub)
-		if errors.Is(err, errHandshakeTimeout) {
+		established, err := Handshake(ctx, conn, staticKP, serverPub, c.handshakeTimeout)
+		if errors.Is(err, ErrHandshakeTimeout) {
 			// The transport let the connection through and then carried
 			// nothing: try the others first next time.
 			fb.HoldBack(backend)
@@ -441,7 +441,7 @@ func (c *Client) reconnectLoop(
 			if cause := sess.CloseCause(); cause != nil {
 				err = cause
 			}
-			if lived < stableSession && froze(err) {
+			if lived < stableSession && Froze(err) {
 				// The path stopped carrying this transport soon after
 				// it connected; the next race tries the others first.
 				fb.HoldBack(backend)
@@ -492,7 +492,7 @@ const tcpBlockSuspect = 64 * 1024
 // diagnoseDeath turns a session death into an actionable hint for the
 // user, or "" when there is nothing specific to say.
 func diagnoseDeath(err error, received int64, lived time.Duration) string {
-	if !froze(err) {
+	if !Froze(err) {
 		return ""
 	}
 	if received <= tcpBlockSuspect {
@@ -505,9 +505,10 @@ func diagnoseDeath(err error, received int64, lived time.Duration) string {
 		"reconnecting", lived.Round(time.Second), received/1024)
 }
 
-// froze reports whether a session died because the path went silent,
-// as opposed to an error or a close either side chose.
-func froze(err error) bool {
+// Froze reports whether a session died because the path went silent,
+// as opposed to an error or a close either side chose. A session that
+// froze soon after it connected should have its transport held back.
+func Froze(err error) bool {
 	return errors.Is(err, session.ErrStalled) || errors.Is(err, session.ErrKeepAliveTimeout)
 }
 

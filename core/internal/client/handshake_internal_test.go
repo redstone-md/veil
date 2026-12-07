@@ -41,15 +41,14 @@ func handshakeKeys(t *testing.T) (*crypto.Keypair, []byte) {
 }
 
 // A server that never answers fails the handshake after
-// handshakeTimeout instead of holding Connecting forever.
+// the timeout instead of holding Connecting forever.
 func TestHandshakeTimesOutOnASilentPath(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		kp, serverPub := handshakeKeys(t)
-		c := &Client{handshakeTimeout: 10 * time.Second}
 		start := time.Now()
-		_, err := c.handshake(t.Context(), silentPeer(t), kp, serverPub)
-		if !errors.Is(err, errHandshakeTimeout) {
-			t.Fatalf("err = %v, want errHandshakeTimeout", err)
+		_, err := Handshake(t.Context(), silentPeer(t), kp, serverPub, 10*time.Second)
+		if !errors.Is(err, ErrHandshakeTimeout) {
+			t.Fatalf("err = %v, want ErrHandshakeTimeout", err)
 		}
 		if got := time.Since(start); got != 10*time.Second {
 			t.Errorf("gave up after %v, want 10s", got)
@@ -62,10 +61,9 @@ func TestHandshakeTimesOutOnASilentPath(t *testing.T) {
 func TestHandshakeStopsWithTheClient(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		kp, serverPub := handshakeKeys(t)
-		c := &Client{handshakeTimeout: 10 * time.Second}
 		ctx, cancel := context.WithCancel(t.Context())
 		time.AfterFunc(time.Second, cancel)
-		_, err := c.handshake(ctx, silentPeer(t), kp, serverPub)
+		_, err := Handshake(ctx, silentPeer(t), kp, serverPub, 10*time.Second)
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("err = %v, want context.Canceled", err)
 		}

@@ -31,6 +31,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   does on some Russian mobile networks, no longer wins every reconnect.
   It is tried only after the other transports fail, until a session
   stays up.
+- Bridges: the link from a bridge to its exit holds back a silent
+  transport the same way.
 
 ## [0.4.1] – 2026-12-07
 
