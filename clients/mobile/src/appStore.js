@@ -12,7 +12,7 @@ import { QueryClient, useQuery } from "@tanstack/react-query";
 
 import * as nativeStore from "./store";
 import * as veil from "./veil";
-import { prefillSelection } from "./excludedApps";
+import { prefillSelection, presetAdditions } from "./excludedApps";
 import { idleTunnel, isLive, reduceTunnel } from "./tunnelStatus";
 
 // The screen each screen's back arrow returns to; "connect" has none.
@@ -126,7 +126,7 @@ async function loadPersistedState() {
     settings,
     editor: profiles.find((p) => p.id === activeId)?.config || "",
   });
-  if (Platform.OS === "android" && !settings.excludedApps) await prefillExcludedApps();
+  if (Platform.OS === "android") await syncExcludedApps(settings);
 }
 
 // The tunnel outlives the app's JS: as the store loads, pick up one
@@ -140,12 +140,26 @@ async function restoreTunnel() {
 }
 restoreTunnel();
 
-// First run on Android: the installed apps from the built-in Russian
-// list bypass the VPN. Runs once; after that the list is the user's.
-// A failed app query saves nothing, so the next launch tries again.
-async function prefillExcludedApps() {
+// Android: the installed apps from the built-in Russian list bypass
+// the VPN. The first run ticks them all; each later start ticks only
+// the list entries added since (see presetAdditions), so the list is
+// otherwise the user's. A failed app query saves nothing, so the next
+// launch tries again.
+async function syncExcludedApps(settings) {
   const installed = await queryClient.fetchQuery(installedAppsQuery);
-  await patchSettings({ excludedApps: prefillSelection(installed) });
+  if (!settings.excludedApps) {
+    const selected = prefillSelection(installed);
+    await patchSettings({ excludedApps: selected, seenPresetApps: selected });
+    return;
+  }
+  const { selected, seen } = presetAdditions(
+    installed.map((a) => a.packageName),
+    settings.excludedApps,
+    settings.seenPresetApps,
+  );
+  if (seen.length !== settings.seenPresetApps.length) {
+    await patchSettings({ excludedApps: selected, seenPresetApps: seen });
+  }
 }
 
 export async function commitProfile(profile) {

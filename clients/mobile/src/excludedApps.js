@@ -22,8 +22,25 @@ export const RU_APPS = [
   "com.yandex.bank",                         // Yandex Pay
   "ru.nspk.mirpay",                          // Mir Pay
   "ru.yoo.money",                            // YooMoney
-  // government and transport
+  "ru.raiffeisennews",                       // Raiffeisenbank
+  "ru.rshb.dbo",                             // Rosselkhozbank
+  "ru.otpbank.mobile",                       // OTP Bank
+  "ru.ozon.fintech.finance",                 // Ozon Bank
+  "ru.sovcomcard.halva.v1",                  // Halva
+  "ru.letobank.Prometheus",                  // Leto Bank
+  "ru.simpls.brs2.mobbank",                  // BCS Bank
+  "ru.lewis.dbo",                            // Lewis
+  // government, tax and transport
   "ru.rostel",                               // Gosuslugi
+  "ru.gosuslugi.goskey",                     // Goskey
+  "ru.gosuslugi.auto",                       // Gosuslugi Avto
+  "ru.sigma.gisgkh",                         // GIS Housing and Utilities
+  "ru.fns.lkfl",                             // Federal Tax Service, individuals
+  "ru.gnivc.lkip",                           // Federal Tax Service, sole proprietors
+  "com.gnivts.selfemployed",                 // My Tax (self-employed)
+  "com.gnivts.ausn",                         // Simplified tax system (AUSN)
+  "ru.fns.billchecker",                      // Check Receipt (FTS)
+  "com.octopod.russianpost.client.android",  // Russian Post
   "ru.rzd.pass",                             // RZD
   // social, mail and video
   "com.vkontakte.android",                   // VK
@@ -56,6 +73,15 @@ const RU_APP_SET = new Set(RU_APPS);
 // The first-run selection: the installed apps from RU_APPS.
 export function prefillSelection(installed) {
   return installed.map((a) => a.packageName).filter((p) => RU_APP_SET.has(p));
+}
+
+// What the preset adds on a later start: installed RU_APPS entries not
+// in `seen` get ticked once and remembered, so an app the user unticks
+// is never ticked again, and one that is not installed yet is offered
+// when it is. `installed` is a list of package names.
+export function presetAdditions(installed, selected, seen) {
+  const added = installed.filter((p) => RU_APP_SET.has(p) && !seen.includes(p));
+  return { selected: [...selected, ...added], seen: [...seen, ...added] };
 }
 
 export function toggleApp(selected, packageName) {
