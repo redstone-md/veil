@@ -21,11 +21,16 @@ import (
 const maxBody = 32 << 20
 
 // pinnedClient talks to the panel the credential names, verified by its pin
-// when it has one.
+// when it has one. It never follows a redirect: a 307 would replay the join
+// secret or the node's bearer to wherever it points, so the 3xx is returned
+// as an answer and fails like any other non-2xx.
 func pinnedClient(c panelsync.Credential) *http.Client {
 	return &http.Client{
 		Timeout:   30 * time.Second,
 		Transport: &http.Transport{TLSClientConfig: c.TLSConfig()},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 }
 

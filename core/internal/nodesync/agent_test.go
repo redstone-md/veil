@@ -417,3 +417,27 @@ func TestEnrollStartsReplicaOverAndSavesCredential(t *testing.T) {
 		t.Fatalf("revision = %d, want 0 so the first poll is full", rev)
 	}
 }
+
+// A panel answering with a redirect does not get the join secret sent on to
+// wherever it points: a 307 would replay the POST body there.
+func TestJoinDoesNotFollowRedirects(t *testing.T) {
+	var followed bool
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == panelsync.JoinPath {
+			http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+			return
+		}
+		followed = true
+		_ = json.NewEncoder(w).Encode(panelsync.JoinResponse{NodeID: "n7", NodeSecret: "s7"})
+	}))
+	defer srv.Close()
+	sum := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
+	token := panelsync.JoinToken{URL: srv.URL, PinSHA256: hex.EncodeToString(sum[:]), Secret: "tok"}
+
+	if _, err := Join(context.Background(), token, nil); err == nil {
+		t.Fatal("join through a redirect succeeded")
+	}
+	if followed {
+		t.Fatal("the join request followed the redirect")
+	}
+}
