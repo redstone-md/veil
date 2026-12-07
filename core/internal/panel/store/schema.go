@@ -95,7 +95,7 @@ CREATE TABLE user_groups (
     PRIMARY KEY (user_id, group_id)
 );
 ALTER TABLE nodes ADD COLUMN group_id TEXT REFERENCES groups(id);
-ALTER TABLE nodes ADD COLUMN full_sync INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE nodes ADD COLUMN full_sync_rev INTEGER;          -- NULL = in sync, 0 = full snapshot owed, N = answered at revision N
 ALTER TABLE join_tokens ADD COLUMN group_id TEXT;
 ALTER TABLE users ADD COLUMN device_limit INTEGER;           -- NULL = panel default, 0 = unlimited
 CREATE TABLE devices (

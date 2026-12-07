@@ -209,9 +209,20 @@ func TestSetNodeGroupRequestsFullSync(t *testing.T) {
 	}
 }
 
-// A snapshot answered for the group the node was in must not clear the flag
-// set by a move that happened meanwhile.
-func TestClearFullSyncKeepsAFlagFromANewerMove(t *testing.T) {
+// nodeAt returns the only node.
+func nodeAt(t *testing.T, s *Store) Node {
+	t.Helper()
+	nodes, err := s.ListNodes(context.Background())
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("nodes = %+v, %v", nodes, err)
+	}
+	return nodes[0]
+}
+
+// A snapshot is owed until the node confirms one answered for the group it
+// is in now: an answer for its old group, or a confirmation of an answer a
+// newer move superseded, changes nothing.
+func TestFullSyncOwedUntilConfirmed(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
 	n := mustJoin(t, s)
@@ -222,17 +233,35 @@ func TestClearFullSyncKeepsAFlagFromANewerMove(t *testing.T) {
 	if err := s.SetNodeGroup(ctx, n.ID, fi.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ClearFullSync(ctx, n.ID, defaultGroup(t, s)); err != nil {
+	if err := s.FullSyncAnswered(ctx, n.ID, defaultGroup(t, s), 5); err != nil {
 		t.Fatal(err)
 	}
-	if nodes, err := s.ListNodes(ctx); err != nil || !nodes[0].FullSync {
-		t.Fatalf("after a stale clear: %+v, %v; want FullSync kept", nodes, err)
+	if got := nodeAt(t, s); !got.FullSync || got.FullSyncRev != 0 {
+		t.Fatalf("after an answer for the old group: %+v, want owed and unanswered", got)
 	}
-	if err := s.ClearFullSync(ctx, n.ID, fi.ID); err != nil {
+	if err := s.FullSyncAnswered(ctx, n.ID, fi.ID, 5); err != nil {
 		t.Fatal(err)
 	}
-	if nodes, err := s.ListNodes(ctx); err != nil || nodes[0].FullSync {
-		t.Fatalf("after clearing: %+v, %v; want FullSync off", nodes, err)
+	if got := nodeAt(t, s); !got.FullSync || got.FullSyncRev != 5 {
+		t.Fatalf("after answering: %+v, want owed, answered at 5", got)
+	}
+	if err := s.SetNodeGroup(ctx, n.ID, defaultGroup(t, s)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearFullSync(ctx, n.ID, 5); err != nil {
+		t.Fatal(err)
+	}
+	if got := nodeAt(t, s); !got.FullSync || got.FullSyncRev != 0 {
+		t.Fatalf("after confirming a superseded answer: %+v, want owed and unanswered", got)
+	}
+	if err := s.FullSyncAnswered(ctx, n.ID, defaultGroup(t, s), 9); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearFullSync(ctx, n.ID, 9); err != nil {
+		t.Fatal(err)
+	}
+	if got := nodeAt(t, s); got.FullSync {
+		t.Fatalf("after confirming: %+v, want in sync", got)
 	}
 }
 

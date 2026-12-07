@@ -330,6 +330,34 @@ func TestNodeMovedGroupGetsFullSnapshot(t *testing.T) {
 	}
 }
 
+// The full-sync requirement holds until the node confirms the snapshot by
+// polling from its revision: a node whose answer was lost asks again from
+// its pre-move revision and must get the snapshot again.
+func TestLostFullSnapshotIsSentAgain(t *testing.T) {
+	f := newSyncFixture(t)
+	g2 := f.addGroup(t, "G2")
+	f.addMember(t, "u1", defaultGroup(t, f.p.Store))
+	u2 := f.addMember(t, "u2", g2)
+	first := f.pollOK(t, panelsync.PollRequest{})
+	if err := f.p.Store.SetNodeGroup(context.Background(), f.nodeID, g2); err != nil {
+		t.Fatal(err)
+	}
+
+	lost := f.pollOK(t, panelsync.PollRequest{Revision: first.Revision})
+	retry := f.pollOK(t, panelsync.PollRequest{Revision: first.Revision})
+	if !lost.Full || !retry.Full || !slices.Equal(userIDs(retry), []string{u2.ID}) {
+		t.Fatalf("retry from the pre-move revision: users %v full %v, want the snapshot again", userIDs(retry), retry.Full)
+	}
+	confirmed := f.pollOK(t, panelsync.PollRequest{Revision: retry.Revision})
+	again := f.pollOK(t, panelsync.PollRequest{Revision: first.Revision})
+	if confirmed.Full || len(confirmed.Users) != 0 {
+		t.Fatalf("confirming poll: users %v full %v, want incremental", userIDs(confirmed), confirmed.Full)
+	}
+	if again.Full {
+		t.Fatal("a confirmed snapshot was owed again")
+	}
+}
+
 func TestPollRecordsDevicesAndRejectsOverLimit(t *testing.T) {
 	f := newSyncFixture(t)
 	ctx := context.Background()

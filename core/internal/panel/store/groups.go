@@ -139,20 +139,49 @@ func userGroups(ctx context.Context, q execer, userID string) ([]string, error) 
 	return m[userID], err
 }
 
-// SetNodeGroup moves a node to another group and flags it for a full sync,
-// since the users it should hold change wholesale. An unknown node or group
-// is ErrNotFound.
+// SetNodeGroup moves a node to another group and makes it owe a full sync,
+// since the users it should hold change wholesale. The move takes a new
+// revision, so the snapshot's revision is above any the node held before and
+// a node that lost the snapshot cannot pass for one that confirmed it. An
+// unknown node or group is ErrNotFound.
 func (s *Store) SetNodeGroup(ctx context.Context, nodeID, groupID string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if err := requireGroup(ctx, tx, groupID); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE nodes SET group_id = ?, full_sync = 1 WHERE id = ?`, groupID, nodeID)
+		res, err := tx.ExecContext(ctx, `UPDATE nodes SET group_id = ?, full_sync_rev = 0 WHERE id = ?`, groupID, nodeID)
 		if err != nil {
 			return fmt.Errorf("panel store: set node group: %w", err)
 		}
-		return notFoundIfZero(res)
+		if err := notFoundIfZero(res); err != nil {
+			return err
+		}
+		_, err = nextRevision(ctx, tx)
+		return err
 	})
+}
+
+// FullSyncAnswered records that a full snapshot of group groupID was
+// answered at revision rev. It does nothing when the node has since moved
+// to another group or owes no snapshot.
+func (s *Store) FullSyncAnswered(ctx context.Context, nodeID, groupID string, rev int64) error {
+	_, err := s.db.ExecContext(ctx, `
+UPDATE nodes SET full_sync_rev = ? WHERE id = ? AND group_id = ? AND full_sync_rev IS NOT NULL`, rev, nodeID, groupID)
+	if err != nil {
+		return fmt.Errorf("panel store: record full sync: %w", err)
+	}
+	return nil
+}
+
+// ClearFullSync drops a node's full-sync requirement once it confirms the
+// snapshot answered at revision answeredRev. It does nothing when a newer
+// move made the node owe another snapshot.
+func (s *Store) ClearFullSync(ctx context.Context, nodeID string, answeredRev int64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET full_sync_rev = NULL WHERE id = ? AND full_sync_rev = ?`, nodeID, answeredRev)
+	if err != nil {
+		return fmt.Errorf("panel store: clear full sync: %w", err)
+	}
+	return nil
 }
 
 // GetDefaults returns the panel-wide user defaults.

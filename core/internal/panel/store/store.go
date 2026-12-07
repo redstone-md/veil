@@ -74,7 +74,11 @@ type Node struct {
 	RateBps    float64 // bytes/s over the last poll interval
 	UsedMonth  int64
 	GroupID    string
-	FullSync   bool // its next poll gets a full snapshot
+	// FullSync: the node is owed a full snapshot of its group. FullSyncRev
+	// is the revision one was answered at, 0 = not yet; the node confirms it
+	// by polling from at least that revision, and until then gets it again.
+	FullSync    bool
+	FullSyncRev int64
 }
 
 // Store is the panel database handle.
@@ -426,7 +430,7 @@ func classifyUserErr(err error, u User) error {
 // --- nodes and joining ---
 
 const selectNodeSQL = `SELECT id, name, created_at, last_poll, last_seq, info, remote_addr, rate_bps, used_month,
-    COALESCE(group_id, ''), full_sync FROM nodes`
+    COALESCE(group_id, ''), full_sync_rev FROM nodes`
 
 // newSecret returns a random 32-byte secret as base64url (no padding) along
 // with the SHA-256 hash that is stored in its place.
@@ -642,16 +646,6 @@ func (s *Store) ListNodes(ctx context.Context) ([]Node, error) {
 	return out, rows.Err()
 }
 
-// ClearFullSync drops a node's full-sync flag once a snapshot of group
-// groupID is answered. The flag stays when the node has since moved to
-// another group, whose snapshot it still needs.
-func (s *Store) ClearFullSync(ctx context.Context, nodeID, groupID string) error {
-	if _, err := s.db.ExecContext(ctx, `UPDATE nodes SET full_sync = 0 WHERE id = ? AND group_id = ?`, nodeID, groupID); err != nil {
-		return fmt.Errorf("panel store: clear full sync: %w", err)
-	}
-	return nil
-}
-
 // DeleteNode removes a node and its per-node usage rows.
 func (s *Store) DeleteNode(ctx context.Context, id string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM nodes WHERE id = ?`, id)
@@ -667,9 +661,10 @@ func scanNode(r rowScanner) (Node, error) {
 		created  int64
 		lastPoll sql.NullInt64
 		info     sql.NullString
+		fullSync sql.NullInt64
 	)
 	err := r.Scan(&n.ID, &n.Name, &created, &lastPoll, &n.LastSeq, &info, &n.RemoteAddr, &n.RateBps, &n.UsedMonth,
-		&n.GroupID, &n.FullSync)
+		&n.GroupID, &fullSync)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Node{}, ErrNotFound
 	}
@@ -678,6 +673,7 @@ func scanNode(r rowScanner) (Node, error) {
 	}
 	n.CreatedAt = time.Unix(created, 0)
 	n.LastPoll = timeOrNil(lastPoll)
+	n.FullSync, n.FullSyncRev = fullSync.Valid, fullSync.Int64
 	if info.Valid {
 		n.Info = new(panelsync.NodeInfo)
 		if err := json.Unmarshal([]byte(info.String), n.Info); err != nil {

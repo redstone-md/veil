@@ -160,18 +160,7 @@ func (p *Panel) answerPoll(ctx context.Context, node store.Node, req panelsync.P
 		return panelsync.PollResponse{}, err
 	}
 
-	// A first sync asks from revision 0, which is already everything; so
-	// does a node that changed groups.
-	since := req.Revision
-	if node.FullSync {
-		since = 0
-	}
-	changed, deleted, rev, err := p.Store.Changes(ctx, since, node.GroupID)
-	if err == nil && since > rev {
-		// A node ahead of a restored panel: send everything.
-		since = 0
-		changed, deleted, rev, err = p.Store.Changes(ctx, 0, node.GroupID)
-	}
+	changed, deleted, rev, full, err := p.changesFor(ctx, node, req.Revision)
 	if err != nil {
 		return panelsync.PollResponse{}, err
 	}
@@ -187,16 +176,10 @@ func (p *Panel) answerPoll(ctx context.Context, node store.Node, req panelsync.P
 	if err != nil {
 		return panelsync.PollResponse{}, err
 	}
-	if node.FullSync {
-		if err := p.Store.ClearFullSync(ctx, node.ID, node.GroupID); err != nil {
-			return panelsync.PollResponse{}, err
-		}
-	}
-
 	resp := panelsync.PollResponse{
 		AckedSeq:        req.Seq,
 		Revision:        rev,
-		Full:            since == 0,
+		Full:            full,
 		Users:           records,
 		Deleted:         deleted,
 		PollAfterS:      pollAfterS,
@@ -208,6 +191,39 @@ func (p *Panel) answerPoll(ctx context.Context, node store.Node, req panelsync.P
 		resp.Directory = dir
 	}
 	return resp, nil
+}
+
+// changesFor collects the changes to the node's group's users since the
+// node's revision. A first sync asks from revision 0, which is already
+// everything. A node that changed groups is owed a full snapshot until it
+// polls from the revision one was answered at: a poll from an earlier
+// revision means the answer was lost, and gets the snapshot again.
+func (p *Panel) changesFor(ctx context.Context, node store.Node, since int64) (changed []store.User, deleted []string, rev int64, full bool, err error) {
+	owed := node.FullSync
+	if owed && node.FullSyncRev > 0 && since >= node.FullSyncRev {
+		if err := p.Store.ClearFullSync(ctx, node.ID, node.FullSyncRev); err != nil {
+			return nil, nil, 0, false, err
+		}
+		owed = false
+	}
+	if owed {
+		since = 0
+	}
+	changed, deleted, rev, err = p.Store.Changes(ctx, since, node.GroupID)
+	if err == nil && since > rev {
+		// A node ahead of a restored panel: send everything.
+		since = 0
+		changed, deleted, rev, err = p.Store.Changes(ctx, 0, node.GroupID)
+	}
+	if err != nil {
+		return nil, nil, 0, false, err
+	}
+	if owed {
+		if err := p.Store.FullSyncAnswered(ctx, node.ID, node.GroupID, rev); err != nil {
+			return nil, nil, 0, false, err
+		}
+	}
+	return changed, deleted, rev, since == 0, nil
 }
 
 // applyDevices records the devices a node saw and removes those it dropped,
