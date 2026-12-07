@@ -192,8 +192,8 @@ func (f *apiFixture) loginFrom(ip, password string) *httptest.ResponseRecorder {
 }
 
 // Guessing is bounded per address, and a refused attempt never reaches
-// bcrypt. There is no global cap: a flood from some addresses must not lock
-// the operator out from theirs. The limit lifts once the window passes.
+// bcrypt. A flood from some addresses does not spend the budget of others,
+// so it cannot lock the operator out from theirs. The limit lifts once the window passes.
 func TestLoginAttemptsAreLimitedPerAddress(t *testing.T) {
 	failedLoginDelay = 0
 	t.Cleanup(func() { failedLoginDelay = time.Second })

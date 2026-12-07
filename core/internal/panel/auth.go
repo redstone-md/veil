@@ -66,9 +66,9 @@ type loginBucket struct {
 
 // loginLimiter counts sign-in attempts per address bucket. An attempt with
 // any of its buckets full is refused before the password is checked; a
-// successful sign-in clears its buckets. There is deliberately no global
-// refusal, which would let a flood lock the operator out: failurePace slows
-// guessing in all and verifySlots bounds the CPU instead.
+// successful sign-in clears its buckets. Guessing from everywhere together
+// is paced by failurePace, which refuses only when the wait would pass its
+// bound, and verifySlots bounds the CPU.
 //
 // Buckets sit in a list ordered by last attempt, so expired ones are pruned
 // from the front a few per call, and past maxLoginAddrs the least recently

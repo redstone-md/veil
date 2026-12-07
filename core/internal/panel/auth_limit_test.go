@@ -41,9 +41,9 @@ func TestLoginAddressTableStaysBounded(t *testing.T) {
 	}
 }
 
-// Failed sign-ins from everywhere together are paced, never refused: past the
-// burst an attempt waits for a token, and a success gives its token back.
-func TestFailurePaceDelaysButNeverRefuses(t *testing.T) {
+// Failed sign-ins from everywhere together are paced: past the burst an
+// attempt waits for a token, and a success gives its token back.
+func TestFailurePaceDelaysPastTheBurst(t *testing.T) {
 	var p failurePace
 	now := time.Now()
 	for i := range loginFailBurst {
