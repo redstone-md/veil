@@ -3,6 +3,8 @@
 // and the credential a node keeps after joining.
 package panelsync
 
+import "github.com/redstone-md/veil/core/internal/config"
+
 // Sync API endpoints. Poll requests carry
 // "Authorization: Bearer <node_id>.<node_secret>".
 const (
@@ -19,6 +21,13 @@ type UserRecord struct {
 	Quota     *int64 `json:"quota_bytes,omitempty"`
 	Used      int64  `json:"used_bytes"`
 	ExpiresAt *int64 `json:"expires_at,omitempty"` // unix seconds
+	// Groups are the IDs of the user's groups; the directory maps each to
+	// the nodes the user may connect through.
+	Groups []string `json:"groups"`
+	// DeviceLimit is the user's effective device limit, 0 = unlimited.
+	DeviceLimit int `json:"device_limit"`
+	// Devices are the IDs (hex) of the user's accepted devices.
+	Devices []string `json:"devices"`
 }
 
 // Transport is one way clients can reach a node.
@@ -45,9 +54,17 @@ type PollRequest struct {
 	Seq      int64            `json:"seq,omitempty"` // 0 = no usage in this request
 	Usage    map[string]int64 `json:"usage,omitempty"`
 	Info     NodeInfo         `json:"info"`
+	// Devices the node saw connect since its last poll, and the devices it
+	// removed, for its own group's users only.
+	Devices        []DeviceSeen `json:"devices,omitempty"`
+	RemovedDevices []DeviceRef  `json:"removed_devices,omitempty"`
+	// DirectoryDigest is the digest of the directory the node holds; the
+	// panel resends the directory only when its own digest differs.
+	DirectoryDigest string `json:"directory_digest,omitempty"`
 }
 
-// PollResponse carries the user changes since the node's revision.
+// PollResponse carries the changes to the node's group's users since the
+// node's revision, the devices the panel refused, and the node directory.
 type PollResponse struct {
 	AckedSeq   int64        `json:"acked_seq"`
 	Revision   int64        `json:"revision"`
@@ -55,6 +72,15 @@ type PollResponse struct {
 	Users      []UserRecord `json:"users"`
 	Deleted    []string     `json:"deleted,omitempty"`
 	PollAfterS int          `json:"poll_after_s"`
+	// RejectedDevices are reported devices that found no free slot under
+	// their user's device limit; the node closes their sessions.
+	RejectedDevices []DeviceRef `json:"rejected_devices,omitempty"`
+	// Directory maps every group ID to the nodes of that group, and is sent
+	// only when DirectoryDigest differs from the request's.
+	Directory       map[string][]config.ClientNode `json:"directory,omitempty"`
+	DirectoryDigest string                         `json:"directory_digest"`
+	// Load maps each node ID to its live sessions.
+	Load map[string]int `json:"load"`
 }
 
 // JoinRequest exchanges the join token's secret for node credentials.

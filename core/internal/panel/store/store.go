@@ -282,16 +282,28 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	return queryUsers(ctx, s.db, selectUserSQL+` ORDER BY created_at, id`)
 }
 
-// Changes returns what changed after revision since, plus the current
-// revision. since == 0 means a full sync: every user and no tombstones.
-func (s *Store) Changes(ctx context.Context, since int64) (changed []User, deleted []string, revision int64, err error) {
+// Changes returns what changed after revision since for the nodes of group
+// groupID, plus the current revision. A changed user in the group is in
+// changed; one outside it is in deleted, so a node drops a user who left its
+// group (a user it never held is a no-op there). since == 0 means a full
+// sync: every user of the group and no deletions.
+func (s *Store) Changes(ctx context.Context, since int64, groupID string) (changed []User, deleted []string, revision int64, err error) {
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
 		var err error
 		if revision, err = currentRevision(ctx, tx); err != nil {
 			return err
 		}
-		if changed, err = queryUsers(ctx, tx, selectUserSQL+` WHERE revision > ? ORDER BY revision`, since); err != nil {
+		all, err := queryUsers(ctx, tx, selectUserSQL+` WHERE revision > ? ORDER BY revision`, since)
+		if err != nil {
 			return err
+		}
+		for _, u := range all {
+			switch {
+			case slices.Contains(u.Groups, groupID):
+				changed = append(changed, u)
+			case since > 0:
+				deleted = append(deleted, u.ID)
+			}
 		}
 		if since == 0 {
 			return nil
@@ -628,6 +640,16 @@ func (s *Store) ListNodes(ctx context.Context) ([]Node, error) {
 		out = append(out, n)
 	}
 	return out, rows.Err()
+}
+
+// ClearFullSync drops a node's full-sync flag once a snapshot of group
+// groupID is answered. The flag stays when the node has since moved to
+// another group, whose snapshot it still needs.
+func (s *Store) ClearFullSync(ctx context.Context, nodeID, groupID string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE nodes SET full_sync = 0 WHERE id = ? AND group_id = ?`, nodeID, groupID); err != nil {
+		return fmt.Errorf("panel store: clear full sync: %w", err)
+	}
+	return nil
 }
 
 // DeleteNode removes a node and its per-node usage rows.

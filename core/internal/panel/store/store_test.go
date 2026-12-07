@@ -126,7 +126,7 @@ func TestChangesSinceRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, deleted, rev, err := s.Changes(ctx, 0)
+	got, deleted, rev, err := s.Changes(ctx, 0, defaultGroup(t, s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestChangesSinceRevision(t *testing.T) {
 		t.Fatalf("updated user = %+v", got[0])
 	}
 
-	got, deleted, rev, err = s.Changes(ctx, mark)
+	got, deleted, rev, err = s.Changes(ctx, mark, defaultGroup(t, s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestChangesSinceRevision(t *testing.T) {
 		t.Fatalf("Changes(%d) = %v, %v, rev %d", mark, ids(got), deleted, rev)
 	}
 
-	got, deleted, _, err = s.Changes(ctx, rev)
+	got, deleted, _, err = s.Changes(ctx, rev, defaultGroup(t, s))
 	if err != nil || len(got) != 0 || len(deleted) != 0 {
 		t.Fatalf("Changes(current) = %v, %v, %v", ids(got), deleted, err)
 	}
@@ -579,7 +579,7 @@ func TestRecordPollMarksQuotaExceededAtomically(t *testing.T) {
 	quota := int64(100)
 	u := mustUser(t, s, "u", &quota)
 	n := mustJoin(t, s)
-	_, _, prev, _ := s.Changes(ctx, 0)
+	_, _, prev, _ := s.Changes(ctx, 0, defaultGroup(t, s))
 
 	ex, err := s.RecordPoll(ctx, n.ID, panelsync.PollRequest{Seq: 1, Usage: map[string]int64{u.ID: 100}}, "", time.Now())
 	if err != nil || !slices.Equal(ex, []string{u.ID}) {
@@ -589,7 +589,7 @@ func TestRecordPollMarksQuotaExceededAtomically(t *testing.T) {
 	if err != nil || got.Status != users.StatusQuotaExceeded || got.Revision <= u.Revision {
 		t.Fatalf("user = %+v, %v", got, err)
 	}
-	changed, _, _, err := s.Changes(ctx, prev)
+	changed, _, _, err := s.Changes(ctx, prev, defaultGroup(t, s))
 	if err != nil || !slices.Equal(ids(changed), []string{u.ID}) {
 		t.Fatalf("Changes(%d) = %v, %v", prev, ids(changed), err)
 	}

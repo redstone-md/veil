@@ -1,9 +1,11 @@
 package panel
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/redstone-md/veil/core/internal/panel/store"
@@ -123,7 +125,7 @@ func (p *Panel) handlePoll(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// RecordPoll marks quota crossings inside its transaction, so the
-	// Changes below already carries them.
+	// changes answerPoll collects already carry them.
 	exceeded, err := p.Store.RecordPoll(ctx, node.ID, req, r.RemoteAddr, p.now())
 	switch {
 	case errors.Is(err, store.ErrBadUsage):
@@ -138,37 +140,175 @@ func (p *Panel) handlePoll(w http.ResponseWriter, r *http.Request) {
 		p.logger().Info("user over quota", "user", uid, "node", node.ID)
 	}
 
-	// A first sync asks from revision 0, which is already everything.
-	changed, deleted, rev, err := p.Store.Changes(ctx, req.Revision)
-	full := req.Revision == 0
-	if err == nil && req.Revision > rev {
-		// A node ahead of a restored panel: send everything.
-		full = true
-		changed, deleted, rev, err = p.Store.Changes(ctx, 0)
-	}
+	resp, err := p.answerPoll(ctx, node, req)
 	if err != nil {
-		p.logger().Error("collect changes", "node", node.ID, "err", err)
+		p.logger().Error("answer poll", "node", node.ID, "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	resp := panelsync.PollResponse{
-		AckedSeq:   req.Seq,
-		Revision:   rev,
-		Full:       full,
-		Users:      make([]panelsync.UserRecord, 0, len(changed)),
-		Deleted:    deleted,
-		PollAfterS: pollAfterS,
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// answerPoll applies a node's device reports and collects what it needs: the
+// changes to its group's users, the directory when the node's copy is stale,
+// and the load of every node. Devices are recorded before removals, and both
+// before the changes, so the users they touch are in this answer.
+func (p *Panel) answerPoll(ctx context.Context, node store.Node, req panelsync.PollRequest) (panelsync.PollResponse, error) {
+	rejected, err := p.applyDevices(ctx, node, req)
+	if err != nil {
+		return panelsync.PollResponse{}, err
 	}
-	for _, u := range changed {
+
+	// A first sync asks from revision 0, which is already everything; so
+	// does a node that changed groups.
+	since := req.Revision
+	if node.FullSync {
+		since = 0
+	}
+	changed, deleted, rev, err := p.Store.Changes(ctx, since, node.GroupID)
+	if err == nil && since > rev {
+		// A node ahead of a restored panel: send everything.
+		since = 0
+		changed, deleted, rev, err = p.Store.Changes(ctx, 0, node.GroupID)
+	}
+	if err != nil {
+		return panelsync.PollResponse{}, err
+	}
+	records, err := p.userRecords(ctx, changed)
+	if err != nil {
+		return panelsync.PollResponse{}, err
+	}
+	dir, digest, err := p.directory(ctx)
+	if err != nil {
+		return panelsync.PollResponse{}, err
+	}
+	load, err := p.load(ctx)
+	if err != nil {
+		return panelsync.PollResponse{}, err
+	}
+	if node.FullSync {
+		if err := p.Store.ClearFullSync(ctx, node.ID, node.GroupID); err != nil {
+			return panelsync.PollResponse{}, err
+		}
+	}
+
+	resp := panelsync.PollResponse{
+		AckedSeq:        req.Seq,
+		Revision:        rev,
+		Full:            since == 0,
+		Users:           records,
+		Deleted:         deleted,
+		PollAfterS:      pollAfterS,
+		RejectedDevices: rejected,
+		DirectoryDigest: digest,
+		Load:            load,
+	}
+	if digest != req.DirectoryDigest {
+		resp.Directory = dir
+	}
+	return resp, nil
+}
+
+// applyDevices records the devices a node saw and removes those it dropped,
+// returning the ones refused for lack of a free slot. A node speaks only for
+// its own group's users: entries for other users, or without a device ID,
+// are ignored. Removing a device the panel does not know is not an error.
+func (p *Panel) applyDevices(ctx context.Context, node store.Node, req panelsync.PollRequest) ([]panelsync.DeviceRef, error) {
+	if len(req.Devices) == 0 && len(req.RemovedDevices) == 0 {
+		return nil, nil
+	}
+	member := map[string]bool{}
+	owns := func(userID, deviceID string) (bool, error) {
+		if deviceID == "" {
+			return false, nil
+		}
+		in, ok := member[userID]
+		if !ok {
+			groups, err := p.Store.UserGroups(ctx, userID)
+			if err != nil {
+				return false, err
+			}
+			in = slices.Contains(groups, node.GroupID)
+			member[userID] = in
+		}
+		return in, nil
+	}
+
+	var seen []panelsync.DeviceSeen
+	for _, d := range req.Devices {
+		ok, err := owns(d.UserID, d.ID)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			seen = append(seen, d)
+		}
+	}
+	rejected, err := p.Store.RecordDevices(ctx, node.ID, seen, p.now())
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range req.RemovedDevices {
+		ok, err := owns(d.UserID, d.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		if err := p.Store.RemoveDevice(ctx, d.UserID, d.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+	}
+	return rejected, nil
+}
+
+// userRecords turns users into their replicated form, with each user's
+// effective device limit and accepted devices.
+func (p *Panel) userRecords(ctx context.Context, us []store.User) ([]panelsync.UserRecord, error) {
+	out := make([]panelsync.UserRecord, 0, len(us))
+	if len(us) == 0 {
+		return out, nil
+	}
+	defaults, err := p.Store.GetDefaults(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range us {
+		devices, err := p.Store.ListDevices(ctx, u.ID)
+		if err != nil {
+			return nil, err
+		}
 		rec := panelsync.UserRecord{
 			ID: u.ID, Name: u.Name, PubkeyB64: u.PubkeyB64,
 			Status: string(u.Status), Quota: u.Quota, Used: u.Used,
+			Groups:      u.Groups,
+			DeviceLimit: store.EffectiveLimit(u, defaults),
+			Devices:     make([]string, 0, len(devices)),
 		}
 		if u.ExpiresAt != nil {
 			t := u.ExpiresAt.Unix()
 			rec.ExpiresAt = &t
 		}
-		resp.Users = append(resp.Users, rec)
+		for _, d := range devices {
+			rec.Devices = append(rec.Devices, d.ID)
+		}
+		out = append(out, rec)
 	}
-	writeJSON(w, http.StatusOK, resp)
+	return out, nil
+}
+
+// load maps every node that has reported to its live sessions.
+func (p *Panel) load(ctx context.Context) (map[string]int, error) {
+	nodes, err := p.Store.ListNodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]int, len(nodes))
+	for _, n := range nodes {
+		if n.Info != nil {
+			out[n.ID] = n.Info.Sessions
+		}
+	}
+	return out, nil
 }

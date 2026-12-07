@@ -7,7 +7,6 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
-	"net"
 	"net/http"
 
 	"github.com/boombuler/barcode"
@@ -24,66 +23,17 @@ var errNoTransport = errors.New("panel: node has no reachable transport")
 const msgNoLinkNode = "no node can serve links yet"
 
 // linkFor builds the veil:// link for a user's private key from what a node
-// reported about itself. A transport listening on a wildcard host is reached
-// at info.PublicHost, or else at the address the node polled from when that
-// address is public.
+// reported about itself, reaching the node as nodeEntry does.
 func linkFor(info panelsync.NodeInfo, remoteAddr, privB64 string) (string, error) {
-	if info.StaticPubkeyB64 == "" {
+	entry, ok := nodeEntry(store.Node{Info: &info, RemoteAddr: remoteAddr}, "")
+	if !ok {
 		return "", errNoTransport
 	}
-	fallback := info.PublicHost
-	if fallback == "" {
-		fallback = publicHostOf(remoteAddr)
-	}
-	cfg := config.ClientConfig{
-		ServerStaticKeyB64: info.StaticPubkeyB64,
+	return sharelink.Encode(&config.ClientConfig{
+		Servers:            entry.Servers,
+		ServerStaticKeyB64: entry.ServerStaticKeyB64,
 		StaticKeyInlineB64: privB64,
-	}
-	for _, t := range info.Transports {
-		addr := t.Addr
-		if !reachable(addr) {
-			_, port, err := net.SplitHostPort(addr)
-			if err != nil || fallback == "" {
-				continue
-			}
-			addr = net.JoinHostPort(fallback, port)
-		}
-		cs := config.ClientServer{Type: config.TransportType(t.Type), Addr: addr, SNI: t.SNI, Path: t.Path}
-		if cs.Type == config.TransportReality {
-			cs.Fingerprint = "rotate"
-		}
-		cfg.Servers = append(cfg.Servers, cs)
-	}
-	if len(cfg.Servers) == 0 {
-		return "", errNoTransport
-	}
-	return sharelink.Encode(&cfg)
-}
-
-// publicHostOf returns the host of a poll's source address, or "" when it is
-// loopback, private or link-local. Such an address is what the panel sees
-// behind Docker NAT or beside the node, and clients could not dial it.
-func publicHostOf(remoteAddr string) string {
-	host, _, err := net.SplitHostPort(remoteAddr)
-	if err != nil {
-		return ""
-	}
-	ip := net.ParseIP(host)
-	if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
-		return ""
-	}
-	return host
-}
-
-// reachable reports whether a client could dial addr: it names a host,
-// not a wildcard listen such as ":443" or "0.0.0.0:443".
-func reachable(addr string) bool {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil || host == "" {
-		return false
-	}
-	ip := net.ParseIP(host)
-	return ip == nil || !ip.IsUnspecified()
+	})
 }
 
 // errQRTooLong: the text does not fit the largest QR code. qr.Encode

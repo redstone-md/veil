@@ -208,3 +208,52 @@ func TestSetNodeGroupRequestsFullSync(t *testing.T) {
 		t.Errorf("moved node = %+v, want group %s with FullSync", nodes[0], g.ID)
 	}
 }
+
+// A snapshot answered for the group the node was in must not clear the flag
+// set by a move that happened meanwhile.
+func TestClearFullSyncKeepsAFlagFromANewerMove(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	n := mustJoin(t, s)
+	fi, err := s.CreateGroup(ctx, "Finland", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetNodeGroup(ctx, n.ID, fi.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearFullSync(ctx, n.ID, defaultGroup(t, s)); err != nil {
+		t.Fatal(err)
+	}
+	if nodes, err := s.ListNodes(ctx); err != nil || !nodes[0].FullSync {
+		t.Fatalf("after a stale clear: %+v, %v; want FullSync kept", nodes, err)
+	}
+	if err := s.ClearFullSync(ctx, n.ID, fi.ID); err != nil {
+		t.Fatal(err)
+	}
+	if nodes, err := s.ListNodes(ctx); err != nil || nodes[0].FullSync {
+		t.Fatalf("after clearing: %+v, %v; want FullSync off", nodes, err)
+	}
+}
+
+func TestChangesFiltersByGroup(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	fi, err := s.CreateGroup(ctx, "Finland", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := mustUser(t, s, "in", nil)
+	out := mustUser(t, s, "out", nil)
+	if err := s.SetUserGroups(ctx, out.ID, []string{fi.ID}); err != nil {
+		t.Fatal(err)
+	}
+	changed, deleted, _, err := s.Changes(ctx, 0, defaultGroup(t, s))
+	if err != nil || !slices.Equal(ids(changed), []string{in.ID}) || len(deleted) != 0 {
+		t.Fatalf("full Changes = %v, %v, %v; want only %s", ids(changed), deleted, err, in.ID)
+	}
+	changed, deleted, _, err = s.Changes(ctx, in.Revision, defaultGroup(t, s))
+	if err != nil || len(changed) != 0 || !slices.Equal(deleted, []string{out.ID}) {
+		t.Fatalf("incremental Changes = %v, %v, %v; want %s deleted", ids(changed), deleted, err, out.ID)
+	}
+}

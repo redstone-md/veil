@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 type syncFixture struct {
 	p      *Panel
 	h      http.Handler
+	nodeID string
 	bearer string
 }
 
@@ -49,6 +51,7 @@ func newSyncFixture(t *testing.T) *syncFixture {
 	rec := f.do(t, panelsync.JoinPath, "", panelsync.JoinRequest{Secret: secret})
 	var res panelsync.JoinResponse
 	decode(t, rec, http.StatusOK, &res)
+	f.nodeID = res.NodeID
 	f.bearer = "Bearer " + res.NodeID + "." + res.NodeSecret
 	return f
 }
@@ -245,5 +248,151 @@ func TestSyncWrongMethodAndBadJoinBodyAreEmpty404(t *testing.T) {
 	f.h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, panelsync.JoinPath, strings.NewReader("not json")))
 	if rec.Code != http.StatusNotFound || rec.Body.Len() != 0 {
 		t.Errorf("bad join body: status %d body %q, want empty 404", rec.Code, rec.Body)
+	}
+}
+
+// addGroup creates a group and returns its ID.
+func (f *syncFixture) addGroup(t *testing.T, name string) string {
+	t.Helper()
+	g, err := f.p.Store.CreateGroup(context.Background(), name, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g.ID
+}
+
+// addMember creates a user in the given groups.
+func (f *syncFixture) addMember(t *testing.T, name string, groups ...string) store.User {
+	t.Helper()
+	u, err := f.p.Store.CreateUser(context.Background(), store.User{Name: name, PubkeyB64: "pk-" + name, PrivkeySealed: []byte("x"), Groups: groups})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+func userIDs(resp panelsync.PollResponse) []string {
+	out := []string{}
+	for _, u := range resp.Users {
+		out = append(out, u.ID)
+	}
+	return out
+}
+
+func TestPollSendsOnlyTheNodesGroup(t *testing.T) {
+	f := newSyncFixture(t)
+	g1, g2 := defaultGroup(t, f.p.Store), f.addGroup(t, "G2")
+	u1 := f.addMember(t, "u1", g1)
+	f.addMember(t, "u2", g2)
+
+	resp := f.pollOK(t, panelsync.PollRequest{})
+	if !resp.Full || !slices.Equal(userIDs(resp), []string{u1.ID}) {
+		t.Fatalf("full poll users = %v (full %v), want only %s", userIDs(resp), resp.Full, u1.ID)
+	}
+	if got := resp.Users[0].Groups; !slices.Equal(got, []string{g1}) {
+		t.Errorf("u1 groups = %v, want [%s]", got, g1)
+	}
+}
+
+func TestUserLeavingGroupIsDeletedOnTheNode(t *testing.T) {
+	f := newSyncFixture(t)
+	g2 := f.addGroup(t, "G2")
+	u1 := f.addMember(t, "u1", defaultGroup(t, f.p.Store))
+	first := f.pollOK(t, panelsync.PollRequest{})
+
+	if err := f.p.Store.SetUserGroups(context.Background(), u1.ID, []string{g2}); err != nil {
+		t.Fatal(err)
+	}
+	resp := f.pollOK(t, panelsync.PollRequest{Revision: first.Revision})
+	if resp.Full || len(resp.Users) != 0 || !slices.Equal(resp.Deleted, []string{u1.ID}) {
+		t.Fatalf("after leaving: users %v deleted %v full %v, want u1 deleted", userIDs(resp), resp.Deleted, resp.Full)
+	}
+}
+
+func TestNodeMovedGroupGetsFullSnapshot(t *testing.T) {
+	f := newSyncFixture(t)
+	g2 := f.addGroup(t, "G2")
+	f.addMember(t, "u1", defaultGroup(t, f.p.Store))
+	u2 := f.addMember(t, "u2", g2)
+	first := f.pollOK(t, panelsync.PollRequest{})
+
+	if err := f.p.Store.SetNodeGroup(context.Background(), f.nodeID, g2); err != nil {
+		t.Fatal(err)
+	}
+	moved := f.pollOK(t, panelsync.PollRequest{Revision: first.Revision})
+	if !moved.Full || !slices.Equal(userIDs(moved), []string{u2.ID}) {
+		t.Fatalf("after move: users %v full %v, want full snapshot of u2", userIDs(moved), moved.Full)
+	}
+	next := f.pollOK(t, panelsync.PollRequest{Revision: moved.Revision})
+	if next.Full || len(next.Users) != 0 {
+		t.Fatalf("poll after the snapshot: users %v full %v, want incremental", userIDs(next), next.Full)
+	}
+}
+
+func TestPollRecordsDevicesAndRejectsOverLimit(t *testing.T) {
+	f := newSyncFixture(t)
+	ctx := context.Background()
+	g1, g2 := defaultGroup(t, f.p.Store), f.addGroup(t, "G2")
+	if err := f.p.Store.SetDefaults(ctx, store.Defaults{GroupID: g1, DeviceLimit: 1}); err != nil {
+		t.Fatal(err)
+	}
+	u1 := f.addMember(t, "u1", g1)
+	u2 := f.addMember(t, "u2", g2)
+
+	resp := f.pollOK(t, panelsync.PollRequest{Devices: []panelsync.DeviceSeen{
+		{UserID: u1.ID, ID: "aa01", Name: "Pixel"},
+		{UserID: u1.ID, ID: "aa02", Name: "iPad"},
+		{UserID: u1.ID, ID: "", Name: "no id"},
+		{UserID: u2.ID, ID: "bb01", Name: "not this node's user"},
+	}})
+	want := []panelsync.DeviceRef{{UserID: u1.ID, ID: "aa02"}}
+	if !slices.Equal(resp.RejectedDevices, want) {
+		t.Fatalf("rejected = %v, want %v", resp.RejectedDevices, want)
+	}
+	rec := findUser(resp, u1.ID)
+	if rec == nil || !slices.Equal(rec.Devices, []string{"aa01"}) || rec.DeviceLimit != 1 {
+		t.Fatalf("u1 record = %+v, want device aa01 and limit 1", rec)
+	}
+	if devs, err := f.p.Store.ListDevices(ctx, u2.ID); err != nil || len(devs) != 0 {
+		t.Fatalf("u2 devices = %v, %v; another group's node must not record them", devs, err)
+	}
+}
+
+func TestPollRemovesDevices(t *testing.T) {
+	f := newSyncFixture(t)
+	u1 := f.addMember(t, "u1", defaultGroup(t, f.p.Store))
+	first := f.pollOK(t, panelsync.PollRequest{Devices: []panelsync.DeviceSeen{{UserID: u1.ID, ID: "aa01", Name: "Pixel"}}})
+	if rec := findUser(first, u1.ID); rec == nil || !slices.Equal(rec.Devices, []string{"aa01"}) {
+		t.Fatalf("u1 record = %+v, want device aa01", rec)
+	}
+
+	resp := f.pollOK(t, panelsync.PollRequest{Revision: first.Revision, RemovedDevices: []panelsync.DeviceRef{
+		{UserID: u1.ID, ID: "aa01"},
+		{UserID: u1.ID, ID: "unknown"},
+	}})
+	rec := findUser(resp, u1.ID)
+	if rec == nil || rec.Devices == nil || len(rec.Devices) != 0 {
+		t.Fatalf("u1 record after removal = %+v, want an empty device list", rec)
+	}
+}
+
+func TestDirectorySentOnlyWhenChanged(t *testing.T) {
+	f := newSyncFixture(t)
+	info := realityNode()
+	info.Sessions = 4
+	first := f.pollOK(t, panelsync.PollRequest{Info: info})
+	nodes := first.Directory[defaultGroup(t, f.p.Store)]
+	if len(nodes) != 1 || nodes[0].ID != f.nodeID || nodes[0].Group != "Default" ||
+		nodes[0].ServerStaticKeyB64 != info.StaticPubkeyB64 || len(nodes[0].Servers) != 1 ||
+		nodes[0].Servers[0].Addr != "nl1.example:443" {
+		t.Fatalf("directory = %+v", first.Directory)
+	}
+	if first.DirectoryDigest == "" || first.Load[f.nodeID] != 4 {
+		t.Fatalf("digest %q load %v", first.DirectoryDigest, first.Load)
+	}
+
+	again := f.pollOK(t, panelsync.PollRequest{Revision: first.Revision, Info: info, DirectoryDigest: first.DirectoryDigest})
+	if again.Directory != nil || again.DirectoryDigest != first.DirectoryDigest || again.Load[f.nodeID] != 4 {
+		t.Fatalf("unchanged directory: %+v digest %q load %v", again.Directory, again.DirectoryDigest, again.Load)
 	}
 }

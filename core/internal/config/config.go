@@ -312,6 +312,17 @@ func (s *ClientServer) InsecureSkipVerify() bool {
 	return *s.Insecure
 }
 
+// ClientNode is one node of a client's directory: the panel lists the
+// nodes of every group, and a client may connect through those of its
+// user's groups. ID is the node's panel ID and Group its group's name.
+type ClientNode struct {
+	ID                 string         `yaml:"id"`
+	Name               string         `yaml:"name"`
+	Group              string         `yaml:"group"`
+	ServerStaticKeyB64 string         `yaml:"server_static_key_b64"`
+	Servers            []ClientServer `yaml:"servers"`
+}
+
 // ClientConfig describes a client connecting to one or more servers.
 type ClientConfig struct {
 	// Servers lists every reachable server endpoint, in preference
