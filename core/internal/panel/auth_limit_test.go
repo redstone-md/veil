@@ -47,18 +47,18 @@ func TestFailurePaceDelaysButNeverRefuses(t *testing.T) {
 	var p failurePace
 	now := time.Now()
 	for i := range loginFailBurst {
-		if d := p.reserve(now); d != 0 {
-			t.Fatalf("attempt %d within the burst waits %v", i+1, d)
+		if d, ok := p.reserve(now); d != 0 || !ok {
+			t.Fatalf("attempt %d within the burst: wait %v ok %v", i+1, d, ok)
 		}
 	}
-	if d := p.reserve(now); d != time.Second/loginFailRate {
-		t.Fatalf("first attempt past the burst waits %v, want %v", d, time.Second/loginFailRate)
+	if d, ok := p.reserve(now); d != time.Second/loginFailRate || !ok {
+		t.Fatalf("first attempt past the burst: wait %v ok %v, want %v", d, ok, time.Second/loginFailRate)
 	}
 	p.refund()
-	if d := p.reserve(now); d != time.Second/loginFailRate {
+	if d, _ := p.reserve(now); d != time.Second/loginFailRate {
 		t.Fatalf("after a refund the next waits %v, want %v", d, time.Second/loginFailRate)
 	}
-	if d := p.reserve(now.Add(time.Minute)); d != 0 {
+	if d, _ := p.reserve(now.Add(time.Minute)); d != 0 {
 		t.Fatalf("after the bucket refilled: waits %v", d)
 	}
 }
@@ -79,5 +79,56 @@ func TestLoginPastTheBurstWaitsThenAnswers(t *testing.T) {
 	}
 	if waited := time.Since(start); waited < time.Second/loginFailRate/2 {
 		t.Fatalf("answered after %v, want it paced", waited)
+	}
+}
+
+// A bucket trimmed to nothing while another key refuses the attempt must not
+// stay behind empty: the next prune would read its last attempt and panic.
+func TestExpiredBucketBehindPruneLimitDoesNotPanic(t *testing.T) {
+	var l loginLimiter
+	t0 := time.Now()
+	for i := range loginPrunePerCall { // fills the prune budget of a later call
+		l.take(addrKeys(fmt.Sprintf("10.0.0.%d", i)), t0)
+	}
+	a := addrKeys("10.0.1.1")
+	l.take(a, t0)
+	full := addrKeys("10.0.2.1")
+	for range loginAttemptsPerIP {
+		l.take(full, t0.Add(10*time.Second))
+	}
+	later := t0.Add(loginWindow + time.Second)
+	if l.take(append(a, full...), later) {
+		t.Fatal("attempt counted against a full bucket admitted")
+	}
+	if !l.take(addrKeys("10.0.3.1"), later) {
+		t.Fatal("fresh address refused")
+	}
+	if _, ok := l.byKey[a[0].key]; ok {
+		t.Fatal("expired bucket kept")
+	}
+}
+
+// Under a flood the wait never passes maxLoginWait: an attempt that would
+// have to wait longer is refused without taking a token, so no backlog builds
+// that a later sign-in would queue behind.
+func TestFailurePaceBoundsTheBacklog(t *testing.T) {
+	var p failurePace
+	now := time.Now()
+	accepted := 0
+	for range 1000 {
+		d, ok := p.reserve(now)
+		if d > maxLoginWait {
+			t.Fatalf("wait %v past the %v bound", d, maxLoginWait)
+		}
+		if ok {
+			accepted++
+		}
+	}
+	if want := loginFailBurst + int(maxLoginWait/(time.Second/loginFailRate)); accepted != want {
+		t.Fatalf("%d attempts accepted at one instant, want %d", accepted, want)
+	}
+	// One token's time later the flood has not deepened the queue.
+	if d, ok := p.reserve(now.Add(time.Second / loginFailRate)); !ok || d != maxLoginWait {
+		t.Fatalf("after one interval: wait %v ok %v, want %v", d, ok, maxLoginWait)
 	}
 }

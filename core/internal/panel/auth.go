@@ -34,8 +34,9 @@ const (
 	loginAttemptsPer48 = 20
 	loginFailRate      = 2
 	loginFailBurst     = 20
-	maxLoginAddrs      = 10_000 // address buckets held at most
-	loginPrunePerCall  = 16     // expired buckets dropped per attempt, at most
+	maxLoginWait       = 3 * time.Second // longest an attempt waits its turn
+	maxLoginAddrs      = 10_000          // address buckets held at most
+	loginPrunePerCall  = 16              // expired buckets dropped per attempt, at most
 )
 
 // addrKey is one bucket an attempt counts against, with its limit.
@@ -92,19 +93,21 @@ func (l *loginLimiter) take(keys []addrKey, now time.Time) bool {
 		if front == nil {
 			break
 		}
-		b := front.Value.(*loginBucket)
-		if b.attempts[len(b.attempts)-1].After(cutoff) {
+		if b := front.Value.(*loginBucket); len(b.attempts) > 0 && b.attempts[len(b.attempts)-1].After(cutoff) {
 			break
 		}
 		l.remove(front)
 	}
 	for _, k := range keys {
-		if e, ok := l.byKey[k.key]; ok {
-			b := e.Value.(*loginBucket)
-			b.attempts = since(b.attempts, cutoff)
-			if len(b.attempts) >= k.limit {
-				return false
-			}
+		e, ok := l.byKey[k.key]
+		if !ok {
+			continue
+		}
+		b := e.Value.(*loginBucket)
+		if b.attempts = since(b.attempts, cutoff); len(b.attempts) == 0 {
+			l.remove(e) // never keep an empty bucket
+		} else if len(b.attempts) >= k.limit {
+			return false
 		}
 	}
 	for _, k := range keys {
@@ -151,10 +154,11 @@ func since(ts []time.Time, cutoff time.Time) []time.Time {
 // failurePace is a token bucket over every sign-in attempt: loginFailBurst
 // tokens, refilled at loginFailRate a second. An attempt takes a token before
 // its password check and a success gives it back, so only failures use the
-// bucket up. Once it is empty an attempt waits for its token rather than
-// being refused: a guesser on any number of addresses gets about
-// loginFailRate guesses a second, and nobody is locked out. The zero value
-// is ready to use.
+// bucket up. Once it is empty an attempt waits for its token, up to
+// maxLoginWait; one that would wait longer is refused without taking a
+// token, so a flood never builds a queue that later sign-ins wait behind. A
+// guesser on any number of addresses gets about loginFailRate guesses a
+// second. The zero value is ready to use.
 type failurePace struct {
 	mu      sync.Mutex
 	started bool
@@ -162,8 +166,9 @@ type failurePace struct {
 	last    time.Time
 }
 
-// reserve takes a token at now and returns how long to wait before using it.
-func (p *failurePace) reserve(now time.Time) time.Duration {
+// reserve takes a token at now and returns how long to wait before using
+// it, or ok false, taking nothing, when that wait would pass maxLoginWait.
+func (p *failurePace) reserve(now time.Time) (wait time.Duration, ok bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.started {
@@ -173,11 +178,12 @@ func (p *failurePace) reserve(now time.Time) time.Duration {
 		p.tokens = min(loginFailBurst, p.tokens+now.Sub(p.last).Seconds()*loginFailRate)
 		p.last = now
 	}
-	p.tokens--
-	if p.tokens >= 0 {
-		return 0
+	wait = time.Duration(max(0, 1-p.tokens) * float64(time.Second) / loginFailRate)
+	if wait > maxLoginWait {
+		return 0, false
 	}
-	return time.Duration(-p.tokens * float64(time.Second) / loginFailRate)
+	p.tokens--
+	return wait, true
 }
 
 // refund gives back a token reserve took: the sign-in succeeded, or its
@@ -188,8 +194,8 @@ func (p *failurePace) refund() {
 	p.tokens = min(loginFailBurst, p.tokens+1)
 }
 
-// wait sleeps for d, or reports false when ctx ends first.
-func wait(ctx context.Context, d time.Duration) bool {
+// sleepCtx sleeps for d, or reports false when ctx ends first.
+func sleepCtx(ctx context.Context, d time.Duration) bool {
 	if d <= 0 {
 		return true
 	}
@@ -228,6 +234,12 @@ func (v *verifySlots) acquire(ctx context.Context) bool {
 
 // release frees a slot taken by acquire.
 func (v *verifySlots) release() { <-v.slots }
+
+// refuseLogin answers a sign-in over a limit, before any password check.
+func refuseLogin(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", strconv.Itoa(int(loginWindow/time.Second)))
+	writeError(w, http.StatusTooManyRequests, "Too many sign-in attempts. Try again in a minute.")
+}
 
 // clientIP is the address a request came from, without its port.
 func clientIP(r *http.Request) string {
@@ -302,13 +314,17 @@ func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, keys := r.Context(), addrKeys(clientIP(r))
 	if !p.logins.take(keys, p.now()) {
-		w.Header().Set("Retry-After", strconv.Itoa(int(loginWindow/time.Second)))
-		writeError(w, http.StatusTooManyRequests, "Too many sign-in attempts. Try again in a minute.")
+		refuseLogin(w)
 		return
 	}
 	// Past the burst, wait for this attempt's turn; a client that gives up
 	// returns its token.
-	if !wait(ctx, p.pace.reserve(p.now())) || !p.verifies.acquire(ctx) {
+	turn, ok := p.pace.reserve(p.now())
+	if !ok {
+		refuseLogin(w)
+		return
+	}
+	if !sleepCtx(ctx, turn) || !p.verifies.acquire(ctx) {
 		p.pace.refund()
 		return
 	}
