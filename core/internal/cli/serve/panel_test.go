@@ -36,10 +36,21 @@ func newJoinFixture(t *testing.T, cred panelsync.Credential) *joinFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.store.Close() })
-	if _, err := f.store.ApplyReplica(context.Background(), true, nil, nil, 9); err != nil {
+	alice := users.ReplicaUser{ID: "u1", Name: "alice", PubkeyB64: "k1", Status: users.StatusActive}
+	if _, err := f.store.ApplyReplica(context.Background(), true, []users.ReplicaUser{alice}, nil, 9); err != nil {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// userCount is how many users the node would admit.
+func (f *joinFixture) userCount(t *testing.T) int {
+	t.Helper()
+	list, err := f.store.ListUsers(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(list)
 }
 
 func (f *joinFixture) credentialUnchanged(t *testing.T) {
@@ -88,13 +99,15 @@ func TestTokenForTheSamePanelIsKeptForRejoin(t *testing.T) {
 		t.Fatalf("rejoin token = %+v, want %+v", rejoin, token)
 	}
 	f.credentialUnchanged(t)
-	if rev, _ := f.store.Revision(context.Background()); rev != 9 {
-		t.Fatalf("revision = %d, want it kept at 9", rev)
+	if rev, _ := f.store.Revision(context.Background()); rev != 9 || f.userCount(t) != 1 {
+		t.Fatalf("revision = %d, users %d; want both kept", rev, f.userCount(t))
 	}
 }
 
 // A token that names another panel, by URL or by pin, moves the node there at
-// once, and its first poll is a full snapshot of the new panel.
+// once, and its first poll is a full snapshot of the new panel. The old
+// panel's users are gone before then: an unreachable new panel must not
+// leave them admitted.
 func TestTokenForAnotherPanelJoinsIt(t *testing.T) {
 	ctx := context.Background()
 	url, pin := joinServer(t)
@@ -110,6 +123,9 @@ func TestTokenForAnotherPanelJoinsIt(t *testing.T) {
 	if rev, _ := f.store.Revision(ctx); rev != 0 {
 		t.Fatalf("revision = %d, want 0", rev)
 	}
+	if n := f.userCount(t); n != 0 {
+		t.Fatalf("%d users of the old panel kept", n)
+	}
 }
 
 // Moving to another panel that refuses the token keeps the node on the panel
@@ -122,6 +138,9 @@ func TestFailedMoveKeepsTheSavedCredential(t *testing.T) {
 		t.Fatalf("failed move aborted startup: %v", err)
 	}
 	f.credentialUnchanged(t)
+	if n := f.userCount(t); n != 1 {
+		t.Fatalf("%d users after a failed move, want the current panel's 1", n)
+	}
 }
 
 // A container or unit can pass the token through the environment instead of

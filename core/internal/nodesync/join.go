@@ -98,13 +98,25 @@ func Join(ctx context.Context, token panelsync.JoinToken, client *http.Client) (
 // token, starts store over as that panel's replica so the first poll fetches
 // a full snapshot, and saves the credential at path. The store is reset
 // before the credential is saved, so a crash between the two never leaves a
-// new credential paired with the old panel's revision.
+// new credential paired with the old panel's revision. The users stay until
+// that snapshot: it is for a first join and for joining the same panel again.
 func Enroll(ctx context.Context, token panelsync.JoinToken, store *users.Store, path string) (panelsync.Credential, error) {
+	return enroll(ctx, token, path, store.BeginReplica)
+}
+
+// Move is Enroll for a node leaving its panel for another: the old panel's
+// users are dropped with the reset, so they are not admitted while the new
+// panel has not answered.
+func Move(ctx context.Context, token panelsync.JoinToken, store *users.Store, path string) (panelsync.Credential, error) {
+	return enroll(ctx, token, path, store.SwitchReplica)
+}
+
+func enroll(ctx context.Context, token panelsync.JoinToken, path string, reset func(context.Context) error) (panelsync.Credential, error) {
 	cred, err := Join(ctx, token, nil)
 	if err != nil {
 		return panelsync.Credential{}, err
 	}
-	if err := store.BeginReplica(ctx); err != nil {
+	if err := reset(ctx); err != nil {
 		return panelsync.Credential{}, err
 	}
 	if err := cred.Save(path); err != nil {

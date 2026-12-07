@@ -251,8 +251,10 @@ unit by replacing the token in `/etc/veil/join.env`: when the panel
 refuses the saved credential, the node joins with the token it was
 started with. A token from a different panel, one with another URL or
 certificate pin, moves the node there at its next start, and if that
-join fails the node stays on the panel it has. Either way the first
-sync after joining is a full copy of the new panel's users.
+join fails the node stays on the panel it has. A move drops the old
+panel's users at once, so the node admits no one until the new panel
+answers. Either way the first sync after joining is a full copy of the
+new panel's users.
 
 ---
 

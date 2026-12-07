@@ -294,13 +294,33 @@ func (s *Store) Revision(ctx context.Context) (int64, error) {
 // BeginReplica prepares the store for a panel the node has just joined: it
 // becomes a replica, and the applied revision goes back to 0 so the first
 // poll fetches a full snapshot. Without that, a node moving to another panel
-// would ask for a delta against the old panel's numbering.
+// would ask for a delta against the old panel's numbering. The users stay
+// until that snapshot replaces them, so a node joining the same panel again
+// keeps serving them.
 func (s *Store) BeginReplica(ctx context.Context) error {
+	return s.beginReplica(ctx, false)
+}
+
+// SwitchReplica is BeginReplica for a node moving to another panel: it also
+// drops the old panel's users and the usage not yet reported to it, so none
+// of those users can connect while the new panel has not answered.
+func (s *Store) SwitchReplica(ctx context.Context) error {
+	return s.beginReplica(ctx, true)
+}
+
+func (s *Store) beginReplica(ctx context.Context, dropUsers bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("users: begin replica: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if dropUsers {
+		for _, table := range []string{"usage_outbox", "users"} {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table); err != nil {
+				return fmt.Errorf("users: drop %s: %w", table, err)
+			}
+		}
+	}
 	if err := setMeta(ctx, tx, map[string]int64{metaRevision: 0, metaReplica: 1}); err != nil {
 		return err
 	}

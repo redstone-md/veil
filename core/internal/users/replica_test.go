@@ -318,3 +318,29 @@ func TestBeginReplicaForcesFullSnapshot(t *testing.T) {
 		t.Fatal("replica flag lost on reopen")
 	}
 }
+
+// Moving to another panel drops the old panel's users and the usage not yet
+// reported to it: none of them may connect while the new panel has not
+// answered. The store starts over as the new panel's replica.
+func TestSwitchReplicaDropsTheOldPanelsUsers(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	seedU1(t, s)
+	accumulateAndFlush(t, s, "u1", 300)
+	if _, err := s.TakeUsageBatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.SwitchReplica(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := s.ListUsers(ctx); err != nil || len(list) != 0 {
+		t.Fatalf("users = %v, %v; want none", list, err)
+	}
+	if b, err := s.TakeUsageBatch(ctx); err != nil || b.Bytes != nil {
+		t.Fatalf("usage batch = %+v, %v; want nothing to report", b, err)
+	}
+	if rev, err := s.Revision(ctx); err != nil || rev != 0 || !s.Replica() {
+		t.Fatalf("revision %d, %v, replica %v; want 0 and a replica", rev, err, s.Replica())
+	}
+}

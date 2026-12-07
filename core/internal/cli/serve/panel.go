@@ -34,8 +34,8 @@ func checkPanelConfig(cfg *config.ServerConfig, joinToken string) error {
 // joinPanel applies the join token the node was started with. A node with
 // no saved credential joins with it, and fails to start if it cannot. A node
 // that has one keeps it, except when the token names another panel (its URL
-// or certificate pin differ): the node then moves there, or stays where it
-// is if the move fails. A token for the panel the node already uses is
+// or certificate pin differ): the node then moves there, dropping the old
+// panel's users, or stays where it is with them if the move fails. A token for the panel the node already uses is
 // returned as rejoin, for the agent to redeem if that panel refuses the
 // saved credential; a node removed in the panel and added again comes back
 // that way. A restart with a spent or unreadable token therefore keeps
@@ -51,7 +51,7 @@ func joinPanel(ctx context.Context, cfg *config.ServerConfig, store *users.Store
 		if err != nil {
 			return nil, err
 		}
-		return nil, enroll(ctx, cfg, store, token)
+		return nil, join(ctx, cfg, store, token, nodesync.Enroll)
 	case err != nil:
 		return nil, err
 	}
@@ -62,7 +62,7 @@ func joinPanel(ctx context.Context, cfg *config.ServerConfig, store *users.Store
 	}
 	if !samePanel(cred, token) {
 		slog.Info("join token names another panel; moving to it", "from", cred.URL, "to", token.URL)
-		if err := enroll(ctx, cfg, store, token); err != nil {
+		if err := join(ctx, cfg, store, token, nodesync.Move); err != nil {
 			slog.Error("could not join the other panel; staying on the current one", "url", cred.URL, "err", err)
 		}
 		return nil, nil
@@ -72,9 +72,12 @@ func joinPanel(ctx context.Context, cfg *config.ServerConfig, store *users.Store
 	return &token, nil
 }
 
-// enroll joins the panel token names and saves the credential.
-func enroll(ctx context.Context, cfg *config.ServerConfig, store *users.Store, token panelsync.JoinToken) error {
-	cred, err := nodesync.Enroll(ctx, token, store, cfg.PanelCredentialPath)
+// joinWith is nodesync.Enroll or nodesync.Move.
+type joinWith func(context.Context, panelsync.JoinToken, *users.Store, string) (panelsync.Credential, error)
+
+// join joins the panel token names with how and saves the credential.
+func join(ctx context.Context, cfg *config.ServerConfig, store *users.Store, token panelsync.JoinToken, how joinWith) error {
+	cred, err := how(ctx, token, store, cfg.PanelCredentialPath)
 	if err != nil {
 		return err
 	}
