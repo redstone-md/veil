@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -125,6 +126,22 @@ func TestTokenForAnotherPanelJoinsIt(t *testing.T) {
 	}
 	if n := f.userCount(t); n != 0 {
 		t.Fatalf("%d users of the old panel kept", n)
+	}
+}
+
+// A replica whose credential file is gone holds some panel's users, maybe
+// another's than the token names, so joining drops them as a move does.
+func TestJoinWithoutCredentialDropsAReplicasUsers(t *testing.T) {
+	url, pin := joinServer(t)
+	f := newJoinFixture(t, panelsync.Credential{URL: "https://old.example", NodeID: "n1", NodeSecret: "s"})
+	if err := os.Remove(f.cfg.PanelCredentialPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := joinPanel(context.Background(), f.cfg, f.store, panelsync.JoinToken{URL: url, PinSHA256: pin, Secret: "new"}.Encode()); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.userCount(t); n != 0 {
+		t.Fatalf("%d users of the previous panel kept", n)
 	}
 }
 

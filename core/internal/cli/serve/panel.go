@@ -51,7 +51,13 @@ func joinPanel(ctx context.Context, cfg *config.ServerConfig, store *users.Store
 		if err != nil {
 			return nil, err
 		}
-		return nil, join(ctx, cfg, store, token, nodesync.Enroll)
+		// A replica that lost its credential holds some panel's users,
+		// perhaps not this one's: drop them as a move does.
+		var how joinWith = nodesync.Enroll
+		if store.Replica() {
+			how = nodesync.Move
+		}
+		return nil, join(ctx, cfg, store, token, how)
 	case err != nil:
 		return nil, err
 	}
