@@ -56,7 +56,7 @@ func serveCmd() *cli.Command {
 			dbFlag(),
 			&cli.StringFlag{Name: "secret", Usage: "Path to the key that seals user keys at rest", Value: "/var/lib/veil/panel.key"},
 			&cli.StringFlag{Name: "listen", Usage: "Public HTTPS address", Value: ":443"},
-			&cli.StringFlag{Name: "public-url", Usage: "URL nodes reach the panel at, e.g. https://panel.example", Required: true},
+			&cli.StringFlag{Name: "public-url", Usage: "HTTPS URL nodes reach the panel at, e.g. https://panel.example", Required: true},
 			&cli.StringFlag{Name: "acme-email", Usage: "Get a Let's Encrypt certificate for the --public-url domain, registered to this email"},
 			&cli.StringFlag{Name: "tls-cert", Usage: "TLS certificate file (with --tls-key)"},
 			&cli.StringFlag{Name: "tls-key", Usage: "TLS private key file (with --tls-cert)"},

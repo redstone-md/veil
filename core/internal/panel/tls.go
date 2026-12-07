@@ -78,10 +78,16 @@ func LoadTLS(o TLSOptions) (*tls.Config, string, error) {
 	}
 }
 
+// publicHost is the host of the https URL nodes reach the panel at. Join
+// tokens carry that URL and nodes send their secrets to it, so any other
+// scheme is refused.
 func publicHost(publicURL string) (string, error) {
 	u, err := url.Parse(publicURL)
 	if err != nil || u.Hostname() == "" {
 		return "", fmt.Errorf("--public-url %q is not a valid URL", publicURL)
+	}
+	if u.Scheme != "https" {
+		return "", fmt.Errorf("--public-url %q must start with https://: the panel serves nodes over TLS only", publicURL)
 	}
 	return u.Hostname(), nil
 }

@@ -62,3 +62,14 @@ func TestCertFlagsComeAsAPair(t *testing.T) {
 		}
 	}
 }
+
+// Join tokens carry the public URL and nodes send their secrets to it, so it
+// must be https: a plain-HTTP URL would also never reach the TLS listener.
+func TestPublicURLMustBeHTTPS(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "panel.key")
+	for _, u := range []string{"http://panel.example", "panel.example:443", "ftp://panel.example"} {
+		if _, _, err := LoadTLS(TLSOptions{PublicURL: u, SecretPath: secret}); err == nil {
+			t.Errorf("--public-url %q accepted", u)
+		}
+	}
+}
