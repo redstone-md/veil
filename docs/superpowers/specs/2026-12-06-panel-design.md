@@ -209,3 +209,119 @@ Removed together with `veil admin` in the release that ships the panel
 Poll interval, the exact sync message shapes, the panel database schema,
 how the join secret is exchanged for the node credential, the UI
 component structure, and test seams, within the decisions above.
+
+## Groups, multi-node links and device limits (owners, 2026-12-08)
+
+Steps 2 and 3 above, plus server groups and a per-user device limit,
+ship together in one release. Decided with the owners in a design
+interview; the "my call" items are the builder's.
+
+### Russian apps and IP-check services
+
+- The Android preset of apps that bypass the VPN (`RU_APPS`) grows by
+  the FNS apps («Мой налог» `com.gnivts.selfemployed`, «Налоги ФЛ»,
+  «ЛК предпринимателя», ...), Госуслуги Авто / Дом / Госключ, Почта
+  России and the banks confirmed in Google Play or RuStore. The list is
+  ours, curated by hand, with legiz-ru/mihomo-rule-sets
+  `ru-app-list.yaml` as the reference. Entries added to the preset
+  later are added once to existing installs; an app the user unticked
+  stays unticked.
+- IP-check and geo-IP services (what-is-my-IP pages, IP echo APIs,
+  VPN-detection services) join the `ru` preset: the client sends them
+  direct, the exit refuses them. Apps that look up "their" IP see the
+  Russian one, and the exit's address does not leak through them. The
+  list is generated at build time from v2fly domain-list-community
+  `category-ip-geo-detect` (MIT), minus a short list of general tools
+  (bgp.he.net, httpbin.org and the like), as `route/rugen` generates
+  the RU networks.
+
+### Groups
+
+- A group is a set of nodes, as Remnawave's squads: "Germany",
+  "Finland". A node is in exactly one group; a user can be in several.
+- A node only knows the users of its group. The panel sends a node the
+  users in its group; a user leaving the group reaches that node as a
+  deletion, and a node moved to another group gets a full snapshot.
+- The panel gains a Groups page: create, rename, delete (only when no
+  node is in it), and the panel-wide defaults: the group new users get
+  and the default device limit (my call: defaults live on this page,
+  the panel has no Settings page). The Add node dialog picks the
+  node's group; the node page can move it. The user editor picks the
+  user's groups.
+- Migration: a "Default" group holding every node and every user, and
+  set as the default for new users, so nothing changes until the
+  operator makes more groups.
+
+### Multi-node links
+
+- A link carries every node of the user's groups: for each, its name,
+  its group, its server static key and its endpoints, plus the user's
+  one key, which every node accepts. `ClientConfig` gains `Nodes`; a
+  config with the old top-level `Servers` and `ServerStaticKeyB64` is
+  one unnamed node, so YAML profiles and old links keep working.
+- Old apps cannot read the new links and show their existing "this
+  link has no server key" error. Accepted: there are almost no users,
+  and the device limit needs a new app anyway.
+- Links stay current without a subscription URL: once connected to any
+  node, the client asks it for the current node list of its groups and,
+  when it changed, the app stores the new link in place of the old one.
+  The panel stays closed to users.
+
+### Choosing a node
+
+- The user picks Auto or a group, not a node. Inside a group the client
+  measures each node's latency and takes the least loaded of the nodes
+  within an acceptable latency of the best (my call: best + 50% or
+  +40 ms), at random among equals so clients spread out. Load is the
+  node's live session count, which the panel passes with the node
+  list.
+- The client stays on its node while it works. When the node cannot be
+  reached on any transport, its handshake times out, or its sessions
+  freeze soon after connecting, the client moves to the next node in
+  the group (step 3). The transport choice applies within a node.
+- Auto does the same across all the user's groups, preferring the
+  lowest latency.
+- Pinning one node is in advanced settings, for diagnosis.
+
+### Device limit
+
+- As Remnawave's HWID limit: each user has a limit on devices, a
+  panel-wide default with a per-user override or "unlimited".
+- A device is identified by a stable platform ID: ANDROID_ID on
+  Android, a random ID kept in the Keychain on iOS (it survives a
+  reinstall), the OS machine ID on desktop. Core sends a hash of it
+  with the user's public key, so the same phone is not linkable across
+  subscriptions, together with a display name (model, OS, app version).
+  It travels in handshake msg3 as a new caps flag and section; older
+  nodes ignore it.
+- A known device connects as usual. An unknown one takes a free slot.
+  When there is none, the node admits it to a limited session that
+  carries no traffic, only the control requests below, and the app
+  shows "Device limit reached" with the user's devices and Remove
+  buttons. The same Devices screen is in the app's settings.
+- The user removes a device from the app, the operator from the user's
+  page in the panel. Removing frees the slot and closes that device's
+  sessions on every node within one poll; it is not a ban, the device
+  can take a free slot again.
+- The limit is per user across all nodes. Two new devices on two nodes
+  within the same poll interval can exceed it by one; the panel keeps
+  the earlier and drops the later on the next sync, which closes its
+  session. Accepted, as for quotas.
+- An app that sends no device ID cannot connect as a user who has a
+  limit; users without a limit are not affected.
+
+### Control requests
+
+The client and the node exchange small requests over a control stream
+inside the session (a new stream type), so they work wherever the VPN
+does: the session state (full or limited by the device limit), the
+current node list, the user's devices, and removing a device. Hosts
+reach them through new libveil calls and events.
+
+### Process
+
+Spec, then a plan; one PR with a commit per part; TDD at the agreed
+seams; the app and panel screens designed with the interface-design,
+frontend-design, impeccable and better-ui skills; make-native before a
+two-axis review; then a release and new app builds. Deploying nodes is
+asked for separately.
