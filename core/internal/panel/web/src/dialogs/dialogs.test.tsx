@@ -411,6 +411,28 @@ describe('Edit', () => {
     ]);
   });
 
+  it("does not undo another admin's change that a refresh brought in while it was open", async () => {
+    const seen = serve();
+    const { client } = mount();
+    await openRow('Edit alice');
+    const form = await dialog('Edit alice');
+
+    // Another admin revokes alice and lifts her quota; the next poll shows it.
+    server.use(
+      http.get('/api/users', () =>
+        HttpResponse.json([
+          { ...ALICE, status: 'revoked', quota_bytes: 200 * GB, used_bytes: 98 * GB },
+        ]),
+      ),
+    );
+    await client.refetchQueries({ queryKey: ['users'] });
+    await within(form).findByText('98.0 GB used so far in December');
+    fireEvent.submit(form.querySelector('form') ?? form);
+
+    await waitFor(() => expect(useUi.getState().dialog).toBeNull());
+    expect(writes(seen)).toEqual([]);
+  });
+
   it('resets the key only after confirmation, once, then offers the new link', async () => {
     const seen = serve();
     mount();

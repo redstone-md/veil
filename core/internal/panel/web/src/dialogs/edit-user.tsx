@@ -30,9 +30,9 @@ const draftOf = (user: User): Draft => ({
 });
 
 /**
- * Only what the operator changed, so Save never rewrites the rest: an
- * untouched expiry keeps its exact time, an expired user keeps their status.
- * Undefined while a field does not parse.
+ * Only what the operator changed from user, the user the draft started from,
+ * so Save never rewrites the rest: an untouched expiry keeps its exact time,
+ * an expired user keeps their status. Undefined while a field does not parse.
  */
 function changes(user: User, draft: Draft): PatchUserBody | undefined {
   const bytes = quotaBytes(draft.quota);
@@ -64,12 +64,15 @@ export function EditUser({ user }: { user: User }) {
   const patch = usePatchUser();
   const openDialog = useUi((s) => s.openDialog);
   const closeDialog = useUi((s) => s.closeDialog);
-  // From the user as the dialog opened; later polls do not overwrite what the operator typed.
-  const [draft, setDraft] = useState(() => draftOf(user));
+  // The user as the dialog opened. The draft starts from it and Save sends only
+  // what differs from it, so later polls neither overwrite what the operator
+  // typed nor get undone by it (another admin's revoke stays).
+  const [opened] = useState(user);
+  const [draft, setDraft] = useState(() => draftOf(opened));
 
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
-    const body = changes(user, draft);
+    const body = changes(opened, draft);
     if (body === undefined) return;
     if (Object.keys(body).length === 0) {
       closeDialog();
