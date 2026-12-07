@@ -34,8 +34,17 @@ func Open(path string, migrations []string) (*sql.DB, error) {
 	return db, nil
 }
 
+// migrate applies the pending migrations in one write transaction. It is
+// BEGIN IMMEDIATE (see the DSN), so the version is read under the write lock:
+// processes opening the database at once take turns, and each applies only
+// what the one before it left.
 func migrate(db *sql.DB, migrations []string) error {
-	if _, err := db.Exec(`
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("sqlitedb: begin migrations: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`
 CREATE TABLE IF NOT EXISTS migrations (
     version    INTEGER PRIMARY KEY,
     applied_at INTEGER NOT NULL
@@ -43,7 +52,7 @@ CREATE TABLE IF NOT EXISTS migrations (
 		return fmt.Errorf("sqlitedb: ensure migrations table: %w", err)
 	}
 	var current int
-	if err := db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM migrations`).Scan(&current); err != nil {
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM migrations`).Scan(&current); err != nil {
 		return fmt.Errorf("sqlitedb: read schema version: %w", err)
 	}
 	for i, stmt := range migrations {
@@ -51,24 +60,18 @@ CREATE TABLE IF NOT EXISTS migrations (
 		if v <= current {
 			continue
 		}
-		tx, err := db.Begin()
-		if err != nil {
-			return fmt.Errorf("sqlitedb: begin migration v%d: %w", v, err)
-		}
 		if _, err := tx.Exec(stmt); err != nil {
-			_ = tx.Rollback()
 			return fmt.Errorf("sqlitedb: apply migration v%d: %w", v, err)
 		}
 		if _, err := tx.Exec(
 			`INSERT INTO migrations(version, applied_at) VALUES (?, ?)`,
 			v, time.Now().Unix(),
 		); err != nil {
-			_ = tx.Rollback()
 			return fmt.Errorf("sqlitedb: record migration v%d: %w", v, err)
 		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("sqlitedb: commit migration v%d: %w", v, err)
-		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("sqlitedb: commit migrations: %w", err)
 	}
 	return nil
 }

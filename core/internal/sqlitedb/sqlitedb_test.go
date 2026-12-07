@@ -82,3 +82,38 @@ func TestWriteTransactionsSerialize(t *testing.T) {
 		t.Fatalf("concurrent writer: %v", err)
 	}
 }
+
+// Processes opening a database at once after an upgrade must not both apply
+// the new migration: the second would fail on a table that already exists.
+func TestConcurrentOpensMigrateOnce(t *testing.T) {
+	upgraded := append(testMigrations[:1:1], `CREATE TABLE extra (id INTEGER PRIMARY KEY);`)
+	for round := 0; round < 5; round++ {
+		path := filepath.Join(t.TempDir(), "t.db")
+		db, err := Open(path, testMigrations)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		const openers = 8
+		errs := make(chan error, openers)
+		start := make(chan struct{})
+		for i := 0; i < openers; i++ {
+			go func() {
+				<-start
+				db, err := Open(path, upgraded)
+				if err == nil {
+					err = db.Close()
+				}
+				errs <- err
+			}()
+		}
+		close(start)
+		for i := 0; i < openers; i++ {
+			if err := <-errs; err != nil {
+				t.Fatalf("round %d: concurrent open: %v", round, err)
+			}
+		}
+	}
+}
