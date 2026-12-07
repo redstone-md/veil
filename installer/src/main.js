@@ -6,8 +6,9 @@
 //   - First run: full-bleed Welcome chooser (VPS / Edge / Docker compose).
 //   - Deploy flows render with shared wizard chrome (header eyebrow + step nav).
 //
-// Users are managed in the Veil panel (`veil panel serve`), not here: a
-// deployed node joins a panel with the token from the panel's Nodes page.
+// Users are managed in the Veil panel (`veil panel serve`), not here. The
+// wizard does not join a node to a panel yet: ssh_install takes a join token,
+// but the wizard does not call it (see sshInstall).
 
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -416,12 +417,6 @@ function renderDeploySSHConfig(host) {
   host.append(el("div", { class: "card tight" },
     configField("decoy", "Splice target", ssh.decoy, "www.microsoft.com:443"),
     el("div", { style: "font-size:11px;color:var(--textMute);margin-top:2px" }, "Probes without a valid auth tag get a real TLS response from this host."),
-  ));
-
-  host.append(el("div", { class: "eyebrow", style: "margin-top:6px" }, "PANEL"));
-  host.append(el("div", { class: "card tight" },
-    sshField("panel_join_token", "Panel join token (optional)", ssh.panel_join_token, "vjt1.…", true),
-    el("div", { style: "font-size:11px;color:var(--textMute);margin-top:2px" }, "From Add node in your panel. Leave it empty to manage users on the server itself."),
   ));
 
   host.append(el("div", { class: "row between" },

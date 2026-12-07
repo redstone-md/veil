@@ -32,7 +32,6 @@ const initial = {
       domain: "", admin_email: "",
       transports: { reality: true, wss: true, quic: true, masque: false },
       decoy: "www.microsoft.com:443",
-      panel_join_token: "",
       progressSteps: [],
     },
     edge: {
