@@ -429,3 +429,33 @@ func TestDirectorySentOnlyWhenChanged(t *testing.T) {
 		t.Fatalf("unchanged directory: %+v digest %q load %v", again.Directory, again.DirectoryDigest, again.Load)
 	}
 }
+
+// A new default device limit reaches nodes for the users who follow the
+// default; users with their own limit, and a new default group, change
+// nothing there.
+func TestDefaultLimitChangeReachesNodes(t *testing.T) {
+	f := newSyncFixture(t)
+	ctx := context.Background()
+	g1, g2 := defaultGroup(t, f.p.Store), f.addGroup(t, "G2")
+	follows := f.addMember(t, "follows", g1)
+	own := 2
+	if _, err := f.p.Store.CreateUser(ctx, store.User{Name: "own", PubkeyB64: "pk-own", PrivkeySealed: []byte("x"), DeviceLimit: &own}); err != nil {
+		t.Fatal(err)
+	}
+	first := f.pollOK(t, panelsync.PollRequest{})
+
+	if err := f.p.Store.SetDefaults(ctx, store.Defaults{GroupID: g1, DeviceLimit: 5}); err != nil {
+		t.Fatal(err)
+	}
+	resp := f.pollOK(t, panelsync.PollRequest{Revision: first.Revision})
+	if !slices.Equal(userIDs(resp), []string{follows.ID}) || resp.Users[0].DeviceLimit != 5 {
+		t.Fatalf("after a new default limit: %+v, want only %s with limit 5", resp.Users, follows.ID)
+	}
+
+	if err := f.p.Store.SetDefaults(ctx, store.Defaults{GroupID: g2, DeviceLimit: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if next := f.pollOK(t, panelsync.PollRequest{Revision: resp.Revision}); len(next.Users) != 0 || len(next.Deleted) != 0 {
+		t.Fatalf("after a new default group: users %v deleted %v, want nothing", userIDs(next), next.Deleted)
+	}
+}

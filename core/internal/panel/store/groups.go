@@ -189,8 +189,10 @@ func (s *Store) GetDefaults(ctx context.Context) (Defaults, error) {
 	return getDefaults(ctx, s.db)
 }
 
-// SetDefaults replaces the panel-wide user defaults. An unknown group is
-// ErrNotFound and a negative limit ErrBadLimit.
+// SetDefaults replaces the panel-wide user defaults. A new device limit
+// gives every user without their own a new revision, so nodes pick up the
+// limit; a new default group concerns only users created later. An unknown
+// group is ErrNotFound and a negative limit ErrBadLimit.
 func (s *Store) SetDefaults(ctx context.Context, d Defaults) error {
 	if err := checkLimit(&d.DeviceLimit); err != nil {
 		return err
@@ -199,7 +201,16 @@ func (s *Store) SetDefaults(ctx context.Context, d Defaults) error {
 		if err := requireGroup(ctx, tx, d.GroupID); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `
+		old, err := getDefaults(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if old.DeviceLimit != d.DeviceLimit {
+			if err := bumpDefaultLimitUsers(ctx, tx); err != nil {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(ctx, `
 INSERT INTO settings(key, value) VALUES ('default_group', ?), ('default_device_limit', ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, d.GroupID, strconv.Itoa(d.DeviceLimit))
 		if err != nil {
@@ -207,6 +218,19 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`, d.GroupID, strconv.Itoa(
 		}
 		return nil
 	})
+}
+
+// bumpDefaultLimitUsers gives every user who follows the default device
+// limit the next revision.
+func bumpDefaultLimitUsers(ctx context.Context, tx *sql.Tx) error {
+	rev, err := nextRevision(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET revision = ? WHERE device_limit IS NULL`, rev); err != nil {
+		return fmt.Errorf("panel store: bump default-limit users: %w", err)
+	}
+	return nil
 }
 
 func getDefaults(ctx context.Context, q execer) (Defaults, error) {
