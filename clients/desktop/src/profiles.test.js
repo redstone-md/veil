@@ -47,6 +47,11 @@ test("a config offers each of its transports once, in link order", () => {
   assert.deepEqual(transportsOf("garbage"), []);
 });
 
+test("a YAML config's quoted transport types count", () => {
+  const yaml = "servers:\n  - type: \"reality\"\n    addr: a:443\n  - type: 'quic'\n    addr: a:18443\n";
+  assert.deepEqual(transportsOf(yaml), ["reality", "quic"]);
+});
+
 test("the transport core gets is the user's choice only when the server offers it", () => {
   assert.equal(chosenTransport("reality", twoTransports), "reality");
   assert.equal(chosenTransport("wss", twoTransports), "");

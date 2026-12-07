@@ -20,7 +20,7 @@ function servers(config) {
     }
   }
   const addrs = [...config.matchAll(/addr:\s*([^\s\n]+)/g)].map((m) => m[1].replace(/['"]/g, ""));
-  const types = [...config.matchAll(/type:\s*(\w+)/g)].map((m) => m[1]);
+  const types = [...config.matchAll(/type:\s*["']?(\w+)/g)].map((m) => m[1]);
   return types.map((type, i) => ({ type, addr: addrs[i] || "" }));
 }
 
