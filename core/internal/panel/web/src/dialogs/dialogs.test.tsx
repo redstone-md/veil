@@ -267,6 +267,11 @@ describe('Add user', () => {
       target: { value: '1,5' },
     });
     expect(form.checkValidity()).toBe(true);
+    // A figure too large to send is flagged in the field, not sent as "No limit".
+    fireEvent.input(within(form).getByLabelText('Quota in gigabytes'), {
+      target: { value: '9'.repeat(400) },
+    });
+    expect(form.checkValidity()).toBe(false);
   });
 
   it("shows the server's error in the dialog and keeps it open", async () => {

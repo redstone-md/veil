@@ -2,10 +2,16 @@
 // types and what the API stores (bytes and unix seconds).
 
 const GB = 1e9;
-const DECIMAL = /^\d+(?:[.,]\d+)?$/;
+/**
+ * Decimal gigabytes, for the quota field's pattern too. Under a million GB,
+ * so the bytes stay a safe integer: a longer figure would round, or reach
+ * Infinity, which JSON sends as null, "No limit".
+ */
+export const GB_PATTERN = String.raw`\d{1,6}(?:[.,]\d{1,9})?`;
+const DECIMAL = new RegExp(`^${GB_PATTERN}$`);
 const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-/** Decimal gigabytes ("50", "1,5") as whole bytes; undefined unless a plain non-negative number. */
+/** Decimal gigabytes ("50", "1,5") as whole bytes; undefined unless GB_PATTERN matches. */
 export function parseGigabytes(text: string): number | undefined {
   const trimmed = text.trim();
   if (!DECIMAL.test(trimmed)) return undefined;

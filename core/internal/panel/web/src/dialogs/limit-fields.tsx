@@ -1,15 +1,13 @@
 import type { ComponentChildren } from 'preact';
 import { useId } from 'preact/hooks';
 
-import { dayOf, endOfDay, gigabytesOf, parseGigabytes } from '../lib/limits';
+import { dayOf, endOfDay, GB_PATTERN, gigabytesOf, parseGigabytes } from '../lib/limits';
 
 /** The quota as the form holds it: the radio, and the typed figure kept while "No limit" is on. */
 export type QuotaDraft = { limited: boolean; gb: string };
 /** The expiry as the form holds it: the radio, and the picked day ("2026-12-12"). */
 export type ExpiryDraft = { expires: boolean; day: string };
 
-/** Decimal gigabytes, as parseGigabytes reads them. */
-const GB_PATTERN = String.raw`\d+([.,]\d+)?`;
 // Preact writes a removed pattern as an empty one, which only an empty value matches.
 const ANY = '.*';
 

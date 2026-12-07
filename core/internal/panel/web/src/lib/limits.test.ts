@@ -12,6 +12,13 @@ describe('limits', () => {
     expect(parseGigabytes('-5')).toBeUndefined();
   });
 
+  it('refuses a figure too large to send as whole bytes', () => {
+    expect(parseGigabytes('999999')).toBe(999_999e9);
+    expect(parseGigabytes('1000000')).toBeUndefined();
+    // Past Number.MAX_VALUE: Infinity, which JSON would send as null, "No limit".
+    expect(parseGigabytes('9'.repeat(400))).toBeUndefined();
+  });
+
   it('writes a quota back as gigabytes', () => {
     expect(gigabytesOf(100e9)).toBe('100');
     expect(gigabytesOf(1.5e12)).toBe('1500');
