@@ -16,6 +16,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+## [0.4.1] – 2026-12-07
+
 ### Fixed
 
 - Opening the panel while signed out no longer shows the empty
@@ -841,7 +843,8 @@ Release-pipeline iterations on top of alpha.1.
 
 ---
 
-[Unreleased]: https://github.com/redstone-md/veil/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/redstone-md/veil/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/redstone-md/veil/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/redstone-md/veil/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/redstone-md/veil/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/redstone-md/veil/compare/v0.2.1...v0.3.0
