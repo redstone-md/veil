@@ -1,13 +1,11 @@
 import type { ComponentChildren } from 'preact';
-import { useState } from 'preact/hooks';
 
-import { ApiError } from '../api/client';
 import { useOverview } from '../api/queries';
 import type { Overview } from '../api/types';
 import { bytesParts, formatClock, monthName, rateParts } from '../lib/format';
 import { LiveNumber } from './live-number';
-import { PendingLabel } from './pending-label';
 import { Sparkline } from './sparkline';
+import { notAnswering, StaleNotice } from './stale-notice';
 import './live-strip.css';
 
 /** caution: amber value (a node offline). alert: red value (needs action now). */
@@ -94,41 +92,6 @@ function LiveStrip({ overview: ov, updatedAt, stale }: Props) {
         tone={ov && ov.users_at_quota > 0 ? 'alert' : undefined}
       />
     </section>
-  );
-}
-
-/** A 401 signs the operator out; anything else means the panel is not answering. */
-function notAnswering(error: Error | null): boolean {
-  return error !== null && !(error instanceof ApiError && error.status === 401);
-}
-
-function StaleNotice({
-  since,
-  onRetry,
-}: {
-  /** The time of the last good data, unix seconds; none if there never was any. */
-  since: number | undefined;
-  onRetry: () => Promise<unknown>;
-}) {
-  const [retrying, setRetrying] = useState(false);
-  return (
-    <div class="stale-notice" role="status">
-      <span>
-        The panel is not answering.
-        {since !== undefined && ` These numbers are from ${formatClock(since)}.`}
-      </span>
-      <button
-        class="btn"
-        type="button"
-        disabled={retrying}
-        onClick={() => {
-          setRetrying(true);
-          void onRetry().finally(() => setRetrying(false));
-        }}
-      >
-        <PendingLabel pending={retrying} idle="Retry" busy="Retrying" />
-      </button>
-    </div>
   );
 }
 

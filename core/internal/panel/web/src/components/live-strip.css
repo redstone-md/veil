@@ -86,18 +86,6 @@
 }
 
 /* Panel not answering. */
-.stale-notice {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  margin-top: var(--space-6);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-5);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-surface);
-  background: var(--surface);
-}
-
 /* Narrower desktops: throughput on its own line above the four counts. */
 @media (max-width: 1240px) {
   .strip {

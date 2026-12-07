@@ -238,6 +238,32 @@ describe('Nodes page', () => {
     ).toBeTruthy();
   });
 
+  it('says so when the panel never answered, and keeps saying so while retrying', async () => {
+    serve();
+    server.use(http.get('/api/nodes', () => new HttpResponse(null, { status: 502 })));
+    mount();
+    const notice = await screen.findByRole('status');
+    expect(within(notice).getByText('The panel is not answering.')).toBeTruthy();
+
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    server.use(
+      http.get('/api/nodes', async () => {
+        await answered;
+        return HttpResponse.json(NODES);
+      }),
+    );
+    fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }));
+    expect(await within(notice).findByRole('button', { name: 'Retrying' })).toBeTruthy();
+    // Still there once the refetch has started and the page has rendered it.
+    await waitFor(() => expect(client?.isFetching()).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByRole('status')).toBe(notice);
+    answer();
+    await screen.findByText('ams-1');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   it('leaves the rows alone when a refetch changes nothing', async () => {
     // Observes Preact's diff hook (calls through) and counts real renders of
     // the row function; a memo bail-out does not render it.

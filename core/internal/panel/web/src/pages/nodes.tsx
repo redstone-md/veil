@@ -1,6 +1,7 @@
 import { useNodes, useVersion } from '../api/queries';
 import type { Node, Version } from '../api/types';
 import { NodeRow } from '../components/node-row';
+import { StaleNotice } from '../components/stale-notice';
 import { useClock } from '../lib/clock';
 import { formatDate, monthName } from '../lib/format';
 import { useUi } from '../state/ui';
@@ -114,7 +115,11 @@ function PanelInfo({ build }: { build: Version | undefined }) {
  * or the panel's version change; each row re-renders only for its own node.
  */
 export function Nodes() {
-  const list = useNodes().data;
+  const nodes = useNodes();
+  const list = nodes.data;
+  // Failed since the last answer, if any. Not nodes.error: a refetch with no
+  // data yet clears it, so the notice would vanish on every retry.
+  const stale = nodes.errorUpdatedAt > nodes.dataUpdatedAt;
   const build = useVersion().data;
   const openDialog = useUi((s) => s.openDialog);
   const addNode = () => openDialog({ kind: 'add-node' });
@@ -127,6 +132,12 @@ export function Nodes() {
           Add node
         </button>
       </div>
+      {stale && (
+        <StaleNotice
+          since={list && Math.floor(nodes.dataUpdatedAt / 1000)}
+          onRetry={nodes.refetch}
+        />
+      )}
       {list?.length === 0 ? (
         <EmptyNodes onAdd={addNode} />
       ) : (
