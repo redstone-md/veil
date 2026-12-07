@@ -1,0 +1,67 @@
+/* Copy success (system.md): the label swaps "Copy link" to "Copied" and back.
+   transitions-dev text states swap, done with keyframes so it needs no reflow:
+   the old label exits up with a blur, then the new one rises in. */
+
+.swap-label {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.swap-label > * {
+  grid-area: 1 / 1;
+}
+
+.swap-label > [aria-hidden='true'] {
+  opacity: 0;
+}
+
+.swap-label > .swap-out {
+  animation: swap-out var(--duration-quick) var(--ease-in-out) both;
+}
+
+.swap-label > .swap-in {
+  animation: swap-in var(--duration-quick) var(--ease-in-out) var(--duration-quick) both;
+}
+
+@keyframes swap-out {
+  from {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+
+  to {
+    opacity: 0;
+    filter: blur(var(--blur-small));
+    transform: translateY(calc(var(--distance-micro) * -1));
+  }
+}
+
+@keyframes swap-in {
+  from {
+    opacity: 0;
+    filter: blur(var(--blur-small));
+    transform: translateY(var(--distance-micro));
+  }
+
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+}
+
+.copy-failed {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--bad);
+  font-size: var(--text-13);
+  line-height: var(--leading-13);
+}
+
+/* The label switches at once. */
+@media (prefers-reduced-motion: reduce) {
+  .swap-label > * {
+    animation: none !important;
+  }
+}

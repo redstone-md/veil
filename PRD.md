@@ -326,7 +326,7 @@ below is the source of truth for everything else.
 Modes (selected via subcommand):
 - `veil serve` — server mode (accepts incoming connections, tunnels traffic).
 - `veil connect <config>` — client mode (local SOCKS5/HTTP proxy + outbound VWP).
-- `veil admin` — embedded admin Web UI server (TLS, auth, bound 127.0.0.1 by default).
+- `veil panel` — web panel for users, quotas and nodes; nodes join it with `veil serve --join` (TLS, auth; the operator UI can be bound to localhost).
 - `veil config <subcmd>` — config generation, validation, QR encode, sub-user management.
 - `veil doctor` — diagnostics: probe network, verify cert, check transport availability.
 - `veil version` / `veil update` — version check, self-update.
@@ -336,7 +336,7 @@ Internal modules:
 - `crypto/` — Noise framework, key management, ACME client.
 - `dpi/` — uTLS fingerprints, decoy engine, SNI pool, mimicry profiles.
 - `proxy/` — SOCKS5/HTTP local proxy, traffic routing.
-- `admin/` — embedded HTTP server, web UI assets, auth.
+- `panel/` — the panel: HTTP API, node sync, embedded web UI, auth.
 - `users/` — user CRUD, quota, expiry, revocation (SQLite/Postgres).
 - `metrics/` — Prometheus exporter, slog handlers.
 - `update/` — self-update with cosign verification.

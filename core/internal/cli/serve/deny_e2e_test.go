@@ -296,7 +296,7 @@ authorized_keys_path: %q
 `, freePort(t), keyPath, auth, policy))
 
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err := run(ctx, cfg)
+		err := run(ctx, cfg, "")
 		cancel()
 		key, _, _ := strings.Cut(policy, ":")
 		if err == nil || !strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), culprit) {

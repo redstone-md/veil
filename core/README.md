@@ -1,7 +1,7 @@
 # veil/core
 
 The Veil protocol core: a single Go binary that acts as server,
-client, admin server, and CLI.
+client, panel, and CLI.
 
 This is the implementation of the [Veil Wire Protocol v1](../docs/PROTOCOL.md).
 
@@ -26,7 +26,9 @@ internal/
   transport/              transport adapters (QUIC, TLS-Reality, WSS, MASQUE)
   dpi/                    SNI pool, decoy engine, mimicry profiles, uTLS
   auth/                   authorized_keys (hot-reloaded) and user-store backends
-  admin/                  embedded HTTP admin server
+  panel/                  the panel: operator API, node sync, embedded web UI
+  panelsync/              join token and sync types shared by panel and node
+  nodesync/               node side of the sync: join, poll, apply users
   users/                  user CRUD, quota, persistence
   update/                 self-update with signature verification
   diag/                   VEIL_PPROF_ADDR / VEIL_LOG_LEVEL

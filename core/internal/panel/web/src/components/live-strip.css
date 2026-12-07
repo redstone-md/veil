@@ -1,0 +1,140 @@
+/* One borderless strip: throughput wider than the four counts, hairlines between. */
+.strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) repeat(4, minmax(0, 1fr));
+}
+
+.strip-cell {
+  padding: 2px var(--space-6) var(--space-1);
+  border-left: 1px solid var(--line);
+}
+
+.strip-cell:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.strip-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-2);
+  font-size: var(--text-13);
+  line-height: var(--leading-13);
+}
+
+.strip-value {
+  margin-top: var(--space-1);
+  font: 600 var(--text-28) / var(--leading-28) var(--sans);
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.strip-unit {
+  margin-left: var(--space-2);
+  color: var(--text-2);
+  font: 400 var(--text-14) / var(--leading-14) var(--sans);
+  letter-spacing: 0;
+}
+
+.strip-caption {
+  margin-top: var(--space-1);
+  color: var(--text-3);
+  font-size: var(--text-13);
+}
+
+.alert .strip-value {
+  color: var(--bad);
+}
+
+.caution .strip-value {
+  color: var(--warn);
+}
+
+.alert .strip-unit,
+.caution .strip-unit {
+  color: var(--text-2);
+}
+
+.strip-live-body {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-7);
+  margin-top: var(--space-1);
+}
+
+.strip-live-body .strip-value {
+  min-width: 132px;
+  margin-top: 0;
+}
+
+/* The signature: filled orange while the numbers are fresh, hollow once the panel stops answering. */
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  transition:
+    background-color 250ms ease-in-out,
+    box-shadow 250ms ease-in-out;
+}
+
+.live-dot.stale {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--text-3);
+}
+
+/* Panel not answering. */
+/* Narrower desktops: throughput on its own line above the four counts. */
+@media (max-width: 1240px) {
+  .strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    row-gap: var(--space-5);
+  }
+
+  .strip .strip-live {
+    grid-column: 1 / -1;
+    padding: 0 0 var(--space-5);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .strip-live-body {
+    justify-content: space-between;
+  }
+
+  .strip-cell:nth-child(2) {
+    padding-left: 0;
+    border-left: 0;
+  }
+}
+
+/* Phone: throughput, then the counts two by two. */
+@media (max-width: 900px) {
+  .strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .strip-cell {
+    padding: 0 0 0 var(--space-4);
+  }
+
+  .strip-cell:nth-child(even) {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .strip-label {
+    white-space: nowrap;
+  }
+
+  .strip-cell:not(.strip-live) .strip-value {
+    font-size: var(--text-20);
+    line-height: var(--leading-20);
+    white-space: normal;
+  }
+
+  .strip-cell:not(.strip-live) .strip-unit {
+    font-size: var(--text-13);
+  }
+}

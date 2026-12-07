@@ -1,0 +1,203 @@
+/* The nodes table and the panel's build below it, ported from
+   docs/design/panel/styles.css (the nodes page block). The table frame,
+   rows, status and cards come from styles/table.css. */
+
+.nodes .row {
+  grid-template-columns: minmax(130px, 1fr) 188px 128px 64px 96px 128px 228px 88px;
+  column-gap: var(--space-4);
+}
+
+.nodes .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.nodes .unit-s {
+  color: var(--text-2);
+}
+
+.nodes .health,
+.nodes .ver {
+  display: flex;
+  flex-direction: column;
+  white-space: nowrap;
+}
+
+.nodes .health .note {
+  margin-left: var(--space-4);
+  color: var(--text-3);
+}
+
+.nodes .health .note.bad {
+  color: var(--bad);
+}
+
+.nodes .is-offline .row-name,
+.nodes .is-waiting .row-name {
+  color: var(--text-2);
+}
+
+.nodes .tports {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-3);
+  color: var(--text-2);
+  font-size: var(--text-13);
+  white-space: nowrap;
+}
+
+.nodes .tports b {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.panel-info {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-12);
+  margin-top: var(--space-9);
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--line);
+}
+
+.panel-info-title {
+  margin: 0;
+  font: 600 var(--text-14) / var(--leading-14) var(--sans);
+}
+
+.facts {
+  display: flex;
+  gap: var(--space-12);
+  margin: 0;
+}
+
+.facts dt {
+  color: var(--text-2);
+  font-size: var(--text-13);
+}
+
+.facts dd {
+  margin: 2px 0 0;
+  font-weight: 500;
+  line-height: var(--leading-14);
+}
+
+.facts .mono {
+  font: 400 var(--text-13) / var(--leading-14) var(--mono);
+}
+
+/* Narrower desktops: the same columns, tighter. Health, version and the
+   headers wrap; the dot stays beside the first line of a wrapped status. */
+@media (max-width: 1240px) {
+  .nodes .row {
+    grid-template-columns: minmax(80px, 1fr) 150px 112px 56px 80px 96px minmax(72px, 1.2fr) 80px;
+    column-gap: var(--space-3);
+  }
+
+  .nodes .row-head .cell,
+  .nodes .health,
+  .nodes .health .status,
+  .nodes .ver {
+    white-space: normal;
+  }
+
+  .nodes .health .status {
+    align-items: flex-start;
+  }
+
+  .nodes .health .dot {
+    margin-top: 6px;
+  }
+}
+
+/* Cards: name, health, the three figures, transports, then version beside the actions. */
+@media (max-width: 900px) {
+  .nodes .row {
+    grid-template-areas:
+      'who who who'
+      'health health health'
+      'ns nt nu'
+      'tp tp tp'
+      'ver ver acts';
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: var(--space-3);
+    padding-bottom: var(--space-2);
+  }
+
+  .nodes .who {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    grid-area: who;
+  }
+
+  .nodes .health {
+    grid-area: health;
+  }
+
+  .nodes .n-s {
+    grid-area: ns;
+  }
+
+  .nodes .n-t {
+    grid-area: nt;
+  }
+
+  .nodes .n-u {
+    grid-area: nu;
+  }
+
+  .nodes .tports {
+    grid-area: tp;
+  }
+
+  .nodes .acts {
+    grid-area: acts;
+  }
+
+  .nodes .num {
+    text-align: left;
+  }
+
+  .nodes .num::before,
+  .nodes .ver::before {
+    display: block;
+    color: var(--text-3);
+    font-size: var(--text-13);
+    content: attr(data-k);
+  }
+
+  .nodes .ver {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-self: center;
+    column-gap: var(--space-2);
+    font-size: var(--text-13);
+    grid-area: ver;
+  }
+
+  .nodes .ver::before {
+    display: inline;
+  }
+
+  .nodes .is-waiting .num,
+  .nodes .is-waiting .tports,
+  .nodes .is-waiting .ver {
+    display: none;
+  }
+
+  .nodes .row.is-waiting {
+    grid-template-areas:
+      'who who who'
+      'health health acts';
+  }
+
+  .panel-info {
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .facts {
+    gap: var(--space-8);
+  }
+}

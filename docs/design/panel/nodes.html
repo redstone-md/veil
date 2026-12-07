@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Nodes · Veil panel</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="top-in">
+      <a class="brand" href="index.html" aria-label="Veil panel"><svg class="mark" viewBox="4 6 40 38.4" aria-hidden="true"><path fill="currentColor" d="M17.32 36.4 14.83 30H36.17L33.68 36.4ZM18.93 44.4 16.44 38H31.56L29.07 44.4ZM44 6 41.51 12.4H30.6L33 6ZM4 6H15L17.4 12.4H6.49ZM42.89 14 40.4 20.4H29.6L32 14ZM11.6 20.4 9.11 14H20L22.4 20.4ZM36.78 22 34.29 28.4H23.6L26 22ZM11.71 28.4 9.22 22H20L22.4 28.4Z"/></svg><span>Veil</span></a>
+      <nav aria-label="Sections"><a href="index.html">Users</a><a href="nodes.html" aria-current="page">Nodes</a></nav>
+      <span class="host">panel.veil.example</span>
+      <button class="btn quiet signout"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 2.5h-4v11h4M10.5 5l3 3-3 3M13.5 8h-7"/></svg><span>Sign out</span></button>
+    </div>
+  </header>
+  <main>
+    <div class="bar-row">
+      <h1>Nodes <span class="count">5</span></h1>
+      <button class="btn primary">Add node</button>
+    </div>
+    <div class="table nodes" role="table" aria-label="Nodes">
+      <div class="row head" role="row">
+        <div class="c">Node</div><div class="c">Health</div><div class="c">Version</div><div class="c num">Sessions</div><div class="c num">Throughput</div><div class="c num">Usage in December</div><div class="c">Transports</div><div class="c"></div>
+      </div>
+      <div class="row is-online" role="row">
+        <div class="c who"><span class="name">ams-1</span><span class="uid">nl1.veil.example</span></div>
+        <div class="c health ok"><span class="hl"><i class="dot"></i>Online</span><small>polled 3 s ago</small></div>
+        <div class="c ver" data-k="Version"><span>v0.4.1</span></div>
+        <div class="c num n-s" data-k="Sessions">4</div>
+        <div class="c num n-t" data-k="Throughput">1.42 <span class="unit-s">MB/s</span></div>
+        <div class="c num n-u" data-k="December">812 GB</div>
+        <div class="c tports"><span><b>reality</b> 443</span><span><b>wss</b> 8443</span><span><b>quic</b> 443</span></div>
+        <div class="c acts">
+          
+          <button class="ib" title="Remove" aria-label="Remove ams-1"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.5v4.5M9.4 6.5v4.5"/></svg></button>
+        </div>
+      </div>
+      <div class="row is-online" role="row">
+        <div class="c who"><span class="name">fra-1</span><span class="uid">de1.veil.example</span></div>
+        <div class="c health ok"><span class="hl"><i class="dot"></i>Online</span><small>polled 2 s ago</small></div>
+        <div class="c ver" data-k="Version"><span>v0.4.1</span></div>
+        <div class="c num n-s" data-k="Sessions">2</div>
+        <div class="c num n-t" data-k="Throughput">0.71 <span class="unit-s">MB/s</span></div>
+        <div class="c num n-u" data-k="December">468 GB</div>
+        <div class="c tports"><span><b>reality</b> 443</span><span><b>quic</b> 443</span><span><b>masque</b> 4433</span></div>
+        <div class="c acts">
+          
+          <button class="ib" title="Remove" aria-label="Remove fra-1"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.5v4.5M9.4 6.5v4.5"/></svg></button>
+        </div>
+      </div>
+      <div class="row is-online" role="row">
+        <div class="c who"><span class="name">hel-1</span><span class="uid">fi1.veil.example</span></div>
+        <div class="c health ok"><span class="hl"><i class="dot"></i>Online</span><small>polled 4 s ago</small></div>
+        <div class="c ver" data-k="Version"><span>v0.4.0</span><small class="warn">older than the panel</small></div>
+        <div class="c num n-s" data-k="Sessions">1</div>
+        <div class="c num n-t" data-k="Throughput">0.18 <span class="unit-s">MB/s</span></div>
+        <div class="c num n-u" data-k="December">201 GB</div>
+        <div class="c tports"><span><b>reality</b> 443</span><span><b>wss</b> 8443</span></div>
+        <div class="c acts">
+          
+          <button class="ib" title="Remove" aria-label="Remove hel-1"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.5v4.5M9.4 6.5v4.5"/></svg></button>
+        </div>
+      </div>
+      <div class="row is-offline" role="row">
+        <div class="c who"><span class="name">ist-1</span><span class="uid">tr1.veil.example</span></div>
+        <div class="c health bad"><span class="hl"><i class="dot"></i>Offline</span><small>for 2 h</small></div>
+        <div class="c ver" data-k="Version"><span>v0.4.1</span></div>
+        <div class="c num n-s" data-k="Sessions"><span class="dim">–</span></div>
+        <div class="c num n-t" data-k="Throughput"><span class="dim">–</span></div>
+        <div class="c num n-u" data-k="December">54.4 GB</div>
+        <div class="c tports"><span><b>reality</b> 443</span><span><b>quic</b> 443</span></div>
+        <div class="c acts">
+          
+          <button class="ib" title="Remove" aria-label="Remove ist-1"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.5v4.5M9.4 6.5v4.5"/></svg></button>
+        </div>
+      </div>
+      <div class="row is-waiting" role="row">
+        <div class="c who"><span class="name">waw-1</span><span class="uid">No host yet</span></div>
+        <div class="c health off"><span class="hl"><i class="dot"></i>Waiting for first connection</span><small>join token expires in 23 h</small></div>
+        <div class="c ver" data-k="Version"><span class="dim">–</span></div>
+        <div class="c num n-s" data-k="Sessions"><span class="dim">–</span></div>
+        <div class="c num n-t" data-k="Throughput"><span class="dim">–</span></div>
+        <div class="c num n-u" data-k="December"><span class="dim">–</span></div>
+        <div class="c tports"><span class="dim">–</span></div>
+        <div class="c acts">
+          <button class="ib" title="New join command" aria-label="New join command for waw-1"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5 6.5 8 3 11.5M8.5 12H13"/></svg></button>
+          <button class="ib" title="Remove" aria-label="Remove waw-1"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.5v4.5M9.4 6.5v4.5"/></svg></button>
+        </div>
+      </div>
+    </div>
+    <section class="panel-info" aria-label="Panel">
+      <h2>Panel</h2>
+      <dl class="facts">
+        <div><dt>Version</dt><dd>v0.4.1</dd></div>
+        <div><dt>Commit</dt><dd class="mono">4c1e9a2</dd></div>
+        <div><dt>Built</dt><dd>4 Dec 2026</dd></div>
+      </dl>
+    </section>
+  </main>
+
+</body>
+</html>

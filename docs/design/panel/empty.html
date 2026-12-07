@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Users · Veil panel</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="top-in">
+      <a class="brand" href="index.html" aria-label="Veil panel"><svg class="mark" viewBox="4 6 40 38.4" aria-hidden="true"><path fill="currentColor" d="M17.32 36.4 14.83 30H36.17L33.68 36.4ZM18.93 44.4 16.44 38H31.56L29.07 44.4ZM44 6 41.51 12.4H30.6L33 6ZM4 6H15L17.4 12.4H6.49ZM42.89 14 40.4 20.4H29.6L32 14ZM11.6 20.4 9.11 14H20L22.4 20.4ZM36.78 22 34.29 28.4H23.6L26 22ZM11.71 28.4 9.22 22H20L22.4 28.4Z"/></svg><span>Veil</span></a>
+      <nav aria-label="Sections"><a href="index.html" aria-current="page">Users</a><a href="nodes.html">Nodes</a></nav>
+      <span class="host">panel.veil.example</span>
+      <button class="btn quiet signout"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 2.5h-4v11h4M10.5 5l3 3-3 3M13.5 8h-7"/></svg><span>Sign out</span></button>
+    </div>
+  </header>
+  <main>
+    <section class="strip" aria-label="Live">
+      <div class="live">
+        <div class="k"><i class="pulse"></i>Throughput now</div>
+        <div class="live-body">
+          <div class="v">0.00<span class="u">MB/s</span></div>
+          <svg class="spark" viewBox="0 0 140 36" role="img" aria-label="No traffic in the last two minutes"><rect x="0" y="34" width="140" height="2" rx="1"/></svg>
+        </div>
+        <div class="s">All nodes, last 2 minutes</div>
+      </div>
+      <div class="stat">
+        <div class="k">Nodes online</div>
+        <div class="v">0<span class="u">of 0</span></div>
+      </div>
+      <div class="stat">
+        <div class="k">Active users</div>
+        <div class="v">0<span class="u">of 0</span></div>
+      </div>
+      <div class="stat">
+        <div class="k">Usage in December</div>
+        <div class="v">0<span class="u">GB</span></div>
+      </div>
+      <div class="stat">
+        <div class="k">At quota</div>
+        <div class="v">0<span class="u">no quotas set</span></div>
+      </div>
+    </section>
+    <div class="bar-row">
+      <h1>Users <span class="count">0</span></h1>
+      <label class="search"><input type="search" placeholder="Filter by name or ID" aria-label="Filter users"></label>
+      <button class="btn primary">Add user</button>
+    </div>
+    <div class="empty">
+      <h2>No users yet</h2>
+      <p>Add a user and the panel creates their key and a link. They open the link, or scan its QR code, in the Veil app.</p>
+      <button class="btn primary">Add user</button>
+    </div>
+  </main>
+
+</body>
+</html>

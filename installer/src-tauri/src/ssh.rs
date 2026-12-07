@@ -13,8 +13,7 @@
 //   * upload_file: SCP-like upload via SFTP (russh's sftp client).
 //   * install: a higher-level helper that uploads the bundled
 //     `veil` binary, writes /etc/veil/server.yaml + a systemd unit,
-//     creates an admin login + the first user, and starts the
-//     service.
+//     optionally joins the node to a panel, and starts the service.
 //
 // All futures spawn on the Tauri runtime's tokio executor; the
 // Tauri command handlers are async and propagate Result<_, String>
@@ -176,7 +175,7 @@ pub async fn upload_file(
     // sftp subsystem may be disabled on minimal sshd configs and
     // the cat path works against any POSIX shell.
     let mut channel = session.channel_open_session().await?;
-    let cmd = format!("cat > '{}' && chmod {:o} '{}'", remote_path, mode, remote_path);
+    let cmd = upload_cmd(remote_path, mode);
     channel.exec(true, cmd.as_str()).await?;
     channel.data(contents).await?;
     channel.eof().await?;
@@ -204,6 +203,19 @@ pub async fn upload_file(
     Ok(())
 }
 
+/// The shell command upload_file runs: it writes stdin to a fresh temp file
+/// next to remote_path (mktemp creates it 0600), sets its mode, then renames it
+/// over remote_path. An existing file's loose mode never applies to the new
+/// contents, a failure leaves the old file untouched and removes the temp one,
+/// and a running binary is replaced rather than written into.
+fn upload_cmd(remote_path: &str, mode: u32) -> String {
+    format!(
+        "umask 077 && tmp=$(mktemp '{remote_path}.XXXXXX') && \
+         {{ cat > \"$tmp\" && chmod {mode:o} \"$tmp\" && mv -f \"$tmp\" '{remote_path}' \
+         || {{ rm -f \"$tmp\"; exit 1; }}; }}"
+    )
+}
+
 /// Higher-level deployment driver.
 ///
 /// Steps:
@@ -211,7 +223,9 @@ pub async fn upload_file(
 ///   2. mkdir /etc/veil /var/lib/veil.
 ///   3. upload the bundled `veil` binary to /usr/local/bin/veil.
 ///   4. write /etc/veil/server.yaml with the provided contents.
-///   5. write a systemd unit (`veil.service`) that runs `veil serve`.
+///   4b. (with a panel join token) write the token to /etc/veil/join.env.
+///   5. write a systemd unit (`veil.service`) that runs `veil serve`,
+///      loading that file into its environment when there is one.
 ///   5b. (optional, default on) kernel network tuning — BBR + fq and
 ///       socket buffers sized for long-haul paths. Best-effort: hosts
 ///       that forbid sysctl writes (OpenVZ / LXC) just skip it.
@@ -238,6 +252,10 @@ pub struct InstallPlan {
     /// Apply the kernel network tuning in SYSCTL_TUNING (default true).
     #[serde(default = "default_true")]
     pub tune_network: bool,
+    /// A panel join token (`vjt1.…`). When set, the node joins that panel on
+    /// its first start and syncs its users from it.
+    #[serde(default)]
+    pub panel_join_token: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -271,6 +289,9 @@ net.ipv4.ip_local_port_range = 10240 65535
 
 pub async fn install(plan: InstallPlan) -> Result<Vec<InstallStep>> {
     use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+
+    let join_env = join_env(plan.panel_join_token.as_deref())?;
+    let server_yaml = node_config(&plan.server_yaml, join_env.is_some());
 
     let mut session = connect(&plan.target).await?;
     let mut steps: Vec<InstallStep> = Vec::new();
@@ -316,18 +337,28 @@ pub async fn install(plan: InstallPlan) -> Result<Vec<InstallStep>> {
     upload_file(
         &mut session,
         "/etc/veil/server.yaml",
-        plan.server_yaml.as_bytes(),
+        server_yaml.as_bytes(),
         0o600,
     )
     .await?;
     steps.push(InstallStep {
         label: "write /etc/veil/server.yaml".to_string(),
         ok: true,
-        detail: format!("{} bytes", plan.server_yaml.len()),
+        detail: format!("{} bytes", server_yaml.len()),
     });
 
+    // 4b. panel join token, readable by root only
+    if let Some(env) = &join_env {
+        upload_file(&mut session, JOIN_ENV_PATH, env.as_bytes(), 0o600).await?;
+        steps.push(InstallStep {
+            label: "write panel join token".to_string(),
+            ok: true,
+            detail: JOIN_ENV_PATH.to_string(),
+        });
+    }
+
     // 5. systemd unit
-    let unit = SYSTEMD_UNIT_TEMPLATE.to_string();
+    let unit = systemd_unit(join_env.is_some());
     upload_file(
         &mut session,
         "/etc/systemd/system/veil.service",
@@ -404,14 +435,81 @@ pub async fn install(plan: InstallPlan) -> Result<Vec<InstallStep>> {
     Ok(steps)
 }
 
-/// Use the same systemd unit shape as the manual deployment recipe.
-const SYSTEMD_UNIT_TEMPLATE: &str = r#"[Unit]
+/// Where a joined node keeps its panel credential.
+const PANEL_CREDENTIAL_PATH: &str = "/var/lib/veil/panel.json";
+
+/// Holds the join token as VEIL_JOIN_TOKEN, which `veil serve` reads from its
+/// environment. The unit file and process command lines are readable by any
+/// local user; this file is root-only.
+const JOIN_ENV_PATH: &str = "/etc/veil/join.env";
+
+/// The user database a joined node keeps the panel's users in, when
+/// server.yaml names none.
+const USER_DB_PATH: &str = "/var/lib/veil/users.db";
+
+/// The env file line for a join token, after checking it is one: `vjt1.`
+/// then base64url, so it cannot break out of the line. A missing or blank
+/// token means a standalone node and gives `None`.
+fn join_env(token: Option<&str>) -> Result<Option<String>> {
+    let Some(token) = token.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    let body = token
+        .strip_prefix("vjt1.")
+        .ok_or_else(|| anyhow!("panel join token: expected a vjt1. token"))?;
+    if body.is_empty()
+        || !body
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        bail!("panel join token: not a valid token");
+    }
+    Ok(Some(format!("VEIL_JOIN_TOKEN={token}\n")))
+}
+
+/// server.yaml for the node. A node joining a panel needs somewhere to keep
+/// its credential and the users it syncs; keys the operator set stay as they
+/// are.
+fn node_config(server_yaml: &str, join: bool) -> String {
+    let mut yaml = server_yaml.to_string();
+    if !join {
+        return yaml;
+    }
+    let has_key = |key: &str| {
+        server_yaml
+            .lines()
+            .any(|l| l.strip_prefix(key).is_some_and(|rest| rest.starts_with(':')))
+    };
+    if !yaml.is_empty() && !yaml.ends_with('\n') {
+        yaml.push('\n');
+    }
+    if !has_key("user_db_path") {
+        yaml.push_str(&format!("user_db_path: {USER_DB_PATH}\n"));
+    }
+    if !has_key("panel_credential_path") {
+        yaml.push_str(&format!("panel_credential_path: {PANEL_CREDENTIAL_PATH}\n"));
+    }
+    yaml
+}
+
+/// The systemd unit, in the same shape as the manual deployment recipe. A
+/// joining node loads its token from JOIN_ENV_PATH into the environment, so it
+/// stays off the command line; once joined, `veil serve` keeps its saved
+/// credential and ignores the spent token on later starts.
+fn systemd_unit(join: bool) -> String {
+    let env = if join {
+        format!("EnvironmentFile={JOIN_ENV_PATH}\n")
+    } else {
+        String::new()
+    };
+    format!(
+        r#"[Unit]
 Description=Veil VPN server
 After=network.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/veil serve --config /etc/veil/server.yaml
+{env}ExecStart=/usr/local/bin/veil serve --config /etc/veil/server.yaml
 Restart=on-failure
 RestartSec=5s
 AmbientCapabilities=CAP_NET_BIND_SERVICE
@@ -427,5 +525,71 @@ LimitNOFILE=65535
 
 [Install]
 WantedBy=multi-user.target
-"#;
+"#
+    )
+}
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOKEN: &str = "vjt1.eyJ1IjoiaHR0cHM6Ly9wYW5lbC5leGFtcGxlIn0";
+
+    #[test]
+    fn standalone_node_is_unchanged() {
+        let yaml = "transports: []\n";
+        assert_eq!(node_config(yaml, false), yaml);
+        let unit = systemd_unit(false);
+        assert!(unit.contains("ExecStart=/usr/local/bin/veil serve --config /etc/veil/server.yaml\n"));
+        assert!(!unit.contains("EnvironmentFile") && !unit.contains("--join"));
+    }
+
+    #[test]
+    fn joining_node_reads_its_token_from_the_root_only_file() {
+        let unit = systemd_unit(true);
+        assert!(unit.contains("EnvironmentFile=/etc/veil/join.env\n"));
+        assert!(unit.contains("ExecStart=/usr/local/bin/veil serve --config /etc/veil/server.yaml\n"));
+        assert!(!unit.contains("--join"), "the token must stay out of argv");
+        assert_eq!(
+            join_env(Some(&format!(" {TOKEN}\n"))).unwrap(),
+            Some(format!("VEIL_JOIN_TOKEN={TOKEN}\n"))
+        );
+    }
+
+    #[test]
+    fn blank_token_means_no_panel() {
+        for blank in [None, Some(""), Some("  \n")] {
+            assert_eq!(join_env(blank).unwrap(), None, "{blank:?}");
+        }
+    }
+
+    #[test]
+    fn join_env_rejects_what_is_not_a_token() {
+        for bad in ["vjt1.", "abc", "vjt1.abc\nEVIL=1", "vjt1.a b", "vjt1.ab=="] {
+            assert!(join_env(Some(bad)).is_err(), "{bad:?} accepted");
+        }
+    }
+
+    #[test]
+    fn upload_never_writes_the_target_in_place() {
+        let cmd = upload_cmd("/etc/veil/join.env", 0o600);
+        assert!(cmd.contains("tmp=$(mktemp '/etc/veil/join.env.XXXXXX')"), "{cmd}");
+        assert!(!cmd.contains("> '/etc/veil/join.env'"), "{cmd}");
+        let chmod = cmd.find("chmod 600 \"$tmp\"").expect("chmod of the temp file");
+        let rename = cmd.find("mv -f \"$tmp\" '/etc/veil/join.env'").expect("rename into place");
+        assert!(chmod < rename, "the mode is set before the file takes the name");
+    }
+
+    #[test]
+    fn joining_node_config_gets_credential_and_user_db() {
+        let yaml = node_config("static_key_path: /var/lib/veil/server.key", true);
+        assert_eq!(
+            yaml,
+            "static_key_path: /var/lib/veil/server.key\n\
+             user_db_path: /var/lib/veil/users.db\n\
+             panel_credential_path: /var/lib/veil/panel.json\n"
+        );
+        let own = "user_db_path: /srv/users.db\npanel_credential_path: /srv/panel.json\n";
+        assert_eq!(node_config(own, true), own);
+    }
+}

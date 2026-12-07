@@ -9,8 +9,8 @@
 
 // Command veil is the single-binary entry point for the Veil VPN core.
 //
-// It dispatches to subcommands for server, client, admin, configuration,
-// diagnostics, and version operations.
+// It dispatches to subcommands for the server, the client, user management,
+// the panel, updates, and version information.
 package main
 
 import (

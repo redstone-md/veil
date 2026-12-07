@@ -44,6 +44,47 @@ below the line. `docker compose logs veil` shows the algorithm on the
 
 (Phase 2 will replace the manual restart with a runtime reload signal.)
 
+## Panel
+
+The same image runs the Veil panel, which keeps users and quotas for
+any number of nodes (see `docs/INSTALL.md`, steps 2b and 2d). The
+`panel` service is off by default. First replace the placeholder
+`https://panel.example.net:8443` in its `command` in `compose.yml` with
+the URL nodes will reach the panel at, since every join token carries
+it. Then enable the profile, create the admin login and start it:
+
+```bash
+docker compose --profile panel run --rm panel panel admin create --username admin
+docker compose --profile panel up -d panel
+docker compose logs panel
+```
+
+The image runs as a non-root user, so the panel listens on 8443 inside
+the container, published on the host as `VEIL_PANEL_PORT` (8443 by
+default); a URL without a port needs `VEIL_PANEL_PORT=443`. With no
+certificate options the panel makes a self-signed certificate and logs
+its `pin_sha256`; join tokens carry the pin, so nodes trust it as is.
+Its database and keys live in the `panel-state` volume, which you
+should back up like `veil-state`.
+
+To join the server in this directory to a panel, add
+`user_db_path: /var/lib/veil/users.db`,
+`panel_credential_path: /var/lib/veil/panel.json` and `public_host`,
+the address clients reach this host at, to `server.yaml`. The panel
+puts that host in users' links; behind Docker's NAT it cannot learn it
+from the connection, and without it the panel cannot issue links for
+this node. Then start it once with the token from the panel's Add node
+dialog:
+
+```bash
+VEIL_JOIN_TOKEN='vjt1.…' docker compose up -d veil
+```
+
+The node saves its credential in `veil-state`. On later starts it
+keeps that credential, so it does not matter whether the variable is
+still set. A node removed in the panel comes back when you add it
+again and restart it with the new token in `VEIL_JOIN_TOKEN`.
+
 ## Image source
 
 The image is built from the repository root using

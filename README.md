@@ -65,8 +65,8 @@ instead of one connection per user. Blind *tunnel* mode keeps traffic end-to-end
 <td valign="top">
 
 **🏠 Yours, end to end**<br>
-One static Go binary: server, client, admin web UI, user quotas. No accounts, no telemetry,
-no central control plane. Desktop, mobile, CLI and a stable C API.
+One static Go binary: server, client, and a web panel for users and quotas across your nodes.
+No accounts, no telemetry, no control plane but your own. Desktop, mobile, CLI and a stable C API.
 
 </td>
 </tr>
@@ -84,9 +84,16 @@ no central control plane. Desktop, mobile, CLI and a stable C API.
 <p align="center"><sub>Desktop client (Tauri): live throughput, RTT, open streams, negotiated cipher; profiles from <code>veil://</code> links; system-wide TUN or per-app SOCKS5.</sub></p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/admin-dashboard.png" alt="Admin web UI — overview with live throughput, usage and quotas" width="920">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshots/panel-users-light.png">
+    <img src="docs/assets/screenshots/panel-users-dark.png" alt="Veil panel — users with live throughput, monthly usage, quotas and expiry" width="920">
+  </picture>
 </p>
-<p align="center"><sub>Built-in admin web UI (<code>veil admin serve</code>): live aggregate throughput, monthly usage, per-user quotas and expiry, QR share links.</sub></p>
+<p align="center">
+  <img src="docs/assets/screenshots/panel-nodes.png" alt="Veil panel — nodes with health, version and last poll" width="49%">
+  <img src="docs/assets/screenshots/panel-link.png" alt="Veil panel — a user's link with its QR code" width="49%">
+</p>
+<p align="center"><sub>The panel (<code>veil panel serve</code>): users, usage and quotas counted across every node, nodes joined with a one-time command, and each user's link and QR code for the node you pick.</sub></p>
 
 ## 📈 Performance
 
@@ -152,10 +159,10 @@ install, paste the `veil://…` link your operator gave you, click Connect.
 **Operators — running your own Veil server:**
 
 → Download the Veil **Installer** from the same release page (look for the
-`Veil.Installer_*` artefacts). It walks you through SSH bring-up, edge-worker
-deployment, and ongoing user / quota management against an existing server.
+`Veil.Installer_*` artefacts). It walks you through SSH bring-up and edge-worker
+deployment; users and quotas live in your panel (`veil panel serve`).
 
-**Power users / CI / SDK:** the `veil` CLI (server + client + admin in one static
+**Power users / CI / SDK:** the `veil` CLI (server + client + panel in one static
 Go binary) is attached to every release as `veil-{linux,darwin,windows}-{amd64,arm64}`,
 plus a `libveil` shared library + `veil.h` header if you want to embed the protocol
 directly via the Rust / Python / Swift SDK bindings.
@@ -246,7 +253,7 @@ anti-censorship core.
 | Native multiplexed bridges / cascades       |  ✅  |   ❌    |   ❌    |    🟡     |
 | uTLS browser fingerprint mimicry            |  ✅  |   ❌    |   ❌    |    ✅     |
 | Dynamic SNI pool · decoy traffic            |  ✅  |   ❌    |   ❌    |    ❌     |
-| Per-user quotas + admin web UI              |  ✅  |   🟡    |   🟡    |    ❌     |
+| Per-user quotas + web panel                 |  ✅  |   🟡    |   🟡    |    ❌     |
 | Zero phone-home / no central control        |  ✅  |   ✅    |   ❌    |    ✅     |
 | Stable C API for third-party apps           |  🟡  |   ❌    |   ❌    |    🟡     |
 
@@ -282,7 +289,7 @@ APIs, configuration formats and the wire protocol may change until v1.0.
 ## 🗂 Repository layout
 
 ```
-core/         Single-binary Go core: server, client, admin, CLI, C API (libveil)
+core/         Single-binary Go core: server, client, panel, CLI, C API (libveil)
 clients/      Desktop (Tauri) and mobile (React Native + native tunnels) apps
 installer/    Tauri GUI for one-click server deployment
 deploy/       Docker, edge-function and package-manager recipes

@@ -1,0 +1,213 @@
+/* Design tokens from docs/design/panel/system.md. Light is the base, dark
+   follows prefers-color-scheme. Motion tokens follow the transitions-dev
+   scale; components reference them by name. */
+
+@font-face {
+  font-family: 'Inter Tight';
+  src: url('../fonts/inter-tight.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('../fonts/jetbrains-mono.woff2') format('woff2');
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+
+  --bg: #f3f4f6;
+  --surface: #ffffff;
+  --sunken: #eceef1;
+  --hover: #f6f7f9;
+  --line: #dfe2e7;
+  --line-strong: #c3c8cf;
+  --text: #111418;
+  --text-2: #4d5560;
+  --text-3: #656d79;
+  --accent: #ff5a36;
+  --accent-hover: #ff6a49;
+  --on-accent: #111418;
+  --ok: #1f7a45;
+  --warn: #8a5300;
+  --warn-fill: #d08a00;
+  --bad: #b3261e;
+  --bad-fill: #c8382e;
+  --on-bad: #ffffff;
+  --meter: #7b838e;
+  --track: #e4e7eb;
+  --scrim: rgba(17, 20, 24, 0.45);
+  --shadow: 0 1px 2px rgba(17, 20, 24, 0.06), 0 12px 32px rgba(17, 20, 24, 0.14);
+
+  --sans: 'Inter Tight', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+
+  /* Type scale (size / line height). */
+  --text-12: 12px;
+  --leading-12: 16px;
+  --text-13: 13px;
+  --leading-13: 20px;
+  --text-14: 14px;
+  --leading-14: 20px;
+  --text-16: 16px;
+  --leading-16: 24px;
+  --text-18: 18px;
+  --leading-18: 24px;
+  --text-20: 20px;
+  --leading-20: 28px;
+  --text-28: 28px;
+  --leading-28: 36px;
+
+  /* Spacing: multiples of 4. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-9: 36px;
+  --space-12: 48px;
+  --space-14: 56px;
+  --space-16: 64px;
+
+  /* Page side padding; 16 on the phone. */
+  --page-pad: 32px;
+
+  /* Radii. */
+  --radius-bar: 2px;
+  --radius-control: 8px;
+  --radius-surface: 12px;
+  --radius-dialog: 16px;
+
+  /* Motion: the shared scale from transitions-dev _root.css, copied as is. */
+  /* Durations */
+  --duration-stagger: 40ms; /* per-item stagger offset */
+  --duration-micro: 80ms; /* tooltip/path delay, shake segment, large stagger */
+  --duration-quick: 150ms; /* modal/dropdown close, text swap, tooltip appear */
+  --duration-fast: 250ms; /* icon swap, dropdown/modal open, tabs sliding, page slide */
+  --duration-medium: 350ms; /* panel close, toast close */
+  --duration-slow: 400ms; /* panel open, skeleton content reveal, input clear */
+  --duration-very-slow: 500ms; /* emphasis moments, badge appear, text reveal, success check */
+  /* Easings */
+  --ease-smooth-out: cubic-bezier(
+    0.22,
+    1,
+    0.36,
+    1
+  ); /* modal/dropdown/panel open + close, page slide, resize, position change */
+  --ease-in-out: ease-in-out; /* icon swap, text swap, text reveal, skeleton reveal */
+  --ease-out: ease-out; /* tooltip open / close */
+  --ease-linear: linear; /* shimmer, skeleton pulse, spinner */
+  --ease-bounce: cubic-bezier(0.34, 1.36, 0.64, 1); /* badge pop open */
+  --ease-bounce-strong: cubic-bezier(0.34, 3.85, 0.64, 1); /* bouncy hover-out (avatar return) */
+  /* Distances */
+  --distance-micro: 4px; /* text swap */
+  --distance-small: 6px; /* error shake (small segment) */
+  --distance-base: 8px; /* badge diagonal reveal, page slide, error shake (large segment) */
+  --distance-medium: 12px; /* text reveal */
+  --distance-large: 30px; /* check badge appear */
+  /* Scales */
+  --scale-large: 0.96; /* modal open / close */
+  --scale-medium: 0.97; /* dropdown open */
+  --scale-small: 0.98; /* tooltip open */
+  --scale-tiny: 0.99; /* dropdown close */
+  /* Blur */
+  --blur-small: 2px; /* panel reveal, icon swap, text swap, skeleton reveal, number pop-in */
+  --blur-medium: 3px; /* page slide, text reveal */
+  --blur-large: 8px; /* success check open */
+
+  /* Number subtle change (transitions-dev 36): live figures in the strip and the nodes table. */
+  --subtle-dur: 455ms;
+  --subtle-distance: 0.14em;
+  --subtle-blur: 0.042em;
+  --subtle-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111418;
+    --surface: #181c21;
+    --sunken: #0d0f12;
+    --hover: #1e2329;
+    --line: #272c33;
+    --line-strong: #3a414a;
+    --text: #eceef1;
+    --text-2: #aab1bb;
+    --text-3: #8b939e;
+    --ok: #6fca90;
+    --warn: #ecb548;
+    --warn-fill: #e0a52c;
+    --bad: #ff8b7b;
+    --bad-fill: #ef6351;
+    --on-bad: #111418;
+    --meter: #8b939e;
+    --track: #2a3037;
+    --scrim: rgba(0, 0, 0, 0.6);
+    --shadow: 0 0 0 1px #2f353d, 0 16px 40px rgba(0, 0, 0, 0.5);
+  }
+}
+
+@media (max-width: 760px) {
+  :root {
+    --page-pad: 16px;
+  }
+}
+
+/* Dialogs and the popover fade only; numbers and labels switch at once.
+   Colour transitions stay (the 80ms hover and the live dot). */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --scale-large: 1;
+    --scale-medium: 1;
+    --scale-small: 1;
+    --scale-tiny: 1;
+    --distance-micro: 0px;
+    --distance-small: 0px;
+    --distance-base: 0px;
+    --distance-medium: 0px;
+    --distance-large: 0px;
+    --blur-small: 0px;
+    --blur-medium: 0px;
+    --blur-large: 0px;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 var(--text-14) / var(--leading-14) var(--sans);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Text for screen readers only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

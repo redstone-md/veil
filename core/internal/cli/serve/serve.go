@@ -51,16 +51,24 @@ func Command() *cli.Command {
 				Usage:    "Path to the server YAML configuration file",
 				Required: true,
 			},
+			&cli.StringFlag{
+				Name:    "join",
+				Usage:   "Join token from a panel. Used when the node has no panel_credential_path file yet, when it names another panel, or when the panel refuses the saved credential; ignored otherwise",
+				Sources: cli.EnvVars("VEIL_JOIN_TOKEN"),
+			},
 		},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			return run(ctx, cmd.String("config"))
+			return run(ctx, cmd.String("config"), cmd.String("join"))
 		},
 	}
 }
 
-func run(ctx context.Context, cfgPath string) error {
+func run(ctx context.Context, cfgPath, joinToken string) error {
 	cfg, err := config.LoadServer(cfgPath)
 	if err != nil {
+		return err
+	}
+	if err := checkPanelConfig(cfg, joinToken); err != nil {
 		return err
 	}
 	deny, denyPolicy, err := buildDeny(cfg)
@@ -84,6 +92,10 @@ func run(ctx context.Context, cfgPath string) error {
 	if store != nil {
 		defer store.Close()
 	}
+	rejoin, err := joinPanel(ctx, cfg, store, joinToken)
+	if err != nil {
+		return err
+	}
 
 	acmeMgr, err := buildACME(cfg)
 	if err != nil {
@@ -94,10 +106,14 @@ func run(ctx context.Context, cfgPath string) error {
 		staticKP:      *staticKP,
 		authn:         authn,
 		store:         store,
+		sessions:      users.NewSessions(),
 		acceptTunnels: cfg.TunnelsAccepted(),
 		allowPrivate:  cfg.AllowPrivateTargets,
 		deny:          deny,
 		denyPolicy:    denyPolicy,
+	}
+	if err := startPanelAgent(ctx, cfg, srv, staticKP.Public, rejoin); err != nil {
+		return err
 	}
 	var br *bridge
 	if len(cfg.Upstreams) > 0 {
@@ -307,6 +323,7 @@ type server struct {
 	staticKP      crypto.Keypair
 	authn         auth.Authenticator
 	store         *users.Store
+	sessions      *users.Sessions      // live sessions per user, for revocation
 	upstream      forward.StreamOpener // bridge relay mode; nil = dial targets here
 	direct        *route.Rules
 	acceptTunnels bool
@@ -329,7 +346,7 @@ func (s *server) serveConn(ctx context.Context, conn transport.Conn) {
 }
 
 func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
-	staticKP, authn, store := s.staticKP, s.authn, s.store
+	staticKP, authn := s.staticKP, s.authn
 	defer conn.Close()
 	logger := slog.With("peer", conn.RemoteAddr().String())
 
@@ -355,23 +372,17 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 	}
 	logger.Info("client authenticated")
 
-	var acc *users.Accountant
-	if store != nil && res.UserID != "" {
-		u, err := store.GetUser(ctx, res.UserID)
-		if err == nil {
-			acc = users.NewAccountant(store, u, logger)
-			if acc.QuotaExceeded() {
-				logger.Warn("session refused: user already over quota")
-				return
-			}
-		}
+	connCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	acc, remove, err := s.admit(ctx, res, peerB64, cancel, logger)
+	if err != nil {
+		logger.Warn("session refused", "err", err)
+		return
 	}
+	defer remove()
 
 	secure := session.NewSecureChannel(conn, established)
 	sess := session.New(secure, session.Options{Role: session.RoleServer, Logger: logger})
-
-	connCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
 
 	runErr := make(chan error, 1)
 	go func() { runErr <- sess.Run() }()
@@ -410,7 +421,7 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 		if err != nil {
 			logger.Info("forward ended", "err", err)
 		}
-	case <-ctx.Done():
+	case <-connCtx.Done(): // cancelled by ctx or by Sessions.Close
 	}
 	_ = sess.Close()
 	if acc != nil {
@@ -418,6 +429,38 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 		acc.FlushFinal(flushCtx)
 		fcancel()
 	}
+}
+
+// admit registers a session that authn has verified, so revoking the user
+// can cut it, then reads the user again. A poll can revoke, delete or re-key
+// the user between the auth check and the registration, too late to close a
+// session it cannot see yet; checking after registering means a change
+// applied before the check refuses the session here, and one applied after
+// it closes the registered session. It returns the session's accountant (nil
+// without a user store) and the func that unregisters it.
+func (s *server) admit(ctx context.Context, res *auth.Result, peerB64 string, cancel context.CancelFunc, logger *slog.Logger) (*users.Accountant, func(), error) {
+	if res.UserID == "" {
+		return nil, func() {}, nil
+	}
+	remove := s.sessions.Add(res.UserID, cancel)
+	if s.store == nil {
+		return nil, remove, nil
+	}
+	u, err := s.store.GetUser(ctx, res.UserID)
+	switch {
+	case err != nil:
+		remove()
+		return nil, nil, fmt.Errorf("look up user: %w", err)
+	case u.Status != users.StatusActive || u.PubkeyB64 != peerB64:
+		remove()
+		return nil, nil, errors.New("user changed during the handshake")
+	}
+	acc := users.NewAccountant(s.store, u, logger)
+	if acc.QuotaExceeded() {
+		remove()
+		return nil, nil, errors.New("user already over quota")
+	}
+	return acc, remove, nil
 }
 
 // handshakeTimeout bounds the Noise XK handshake per connection.

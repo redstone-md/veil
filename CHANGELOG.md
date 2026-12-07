@@ -16,6 +16,59 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Added
+
+- The panel, `veil panel serve`: one web console for many nodes. It
+  holds the users with their keys, quotas and expiry dates, and the
+  list of nodes. Usage is added up across nodes, so a 50 GB quota is
+  50 GB in total, and quotas reset on the first of each month (UTC).
+  The Users page shows live throughput and the month's usage, and
+  gives each user's `veil://` link and QR code for the node you pick;
+  the Nodes page shows each node's health, version and last poll. The
+  interface comes in light and dark with a phone layout, and loads
+  nothing from other hosts. Sign-ins are managed with
+  `veil panel admin create` and `admin passwd`, and each address gets
+  5 sign-in attempts a minute, with failed sign-ins from all addresses
+  paced to 2 a second. The panel takes its
+  certificate from Let's Encrypt (`--acme-email`) or from files
+  (`--tls-cert`, `--tls-key`), or makes a self-signed one that nodes
+  pin, and `--ui-listen` keeps the interface on a local address. Users'
+  private keys are encrypted at rest with a key the panel creates on
+  first start.
+- Nodes join a panel. The panel's Add node dialog gives a join command
+  that works once within 24 hours, and `veil serve --join <token>` (or
+  `VEIL_JOIN_TOKEN`) trades it for a credential saved at the new
+  `panel_credential_path`. Later starts keep the saved credential and
+  use the token only if the panel refuses that credential, which is how
+  a node removed and added again comes back, or if the token names
+  another panel, which moves the node there. A joined
+  node polls the panel over HTTPS every few seconds and opens no new
+  port. It keeps serving on the last state it received while the panel
+  is unreachable, and closes a user's open sessions when the
+  panel revokes them, expires them or finds them over quota, and when
+  the monthly reset arrives, so they reconnect counting from the new
+  month. Only the panel changes a joined node's users, their status
+  included. The new
+  `public_host` names the host links point at when a transport listens
+  on a wildcard address. Once a node has joined a panel,
+  `veil user` commands that change users refuse to run.
+- Installer: the server configuration step has an optional panel join
+  token field, and the SSH install command takes the token. It writes
+  the token to a root-only file the systemd unit loads as
+  `VEIL_JOIN_TOKEN`, so the token stays off the command line, and adds
+  `panel_credential_path` to `server.yaml`; a blank token installs a
+  standalone node. The wizard does not run the SSH install yet.
+
+### Removed
+
+- `veil admin` and the per-node admin page it served, together with
+  the installer's screens for managing a deployed server. To move over,
+  run `veil panel serve`, add your users there, and join each node
+  with the command from Add node (`docs/INSTALL.md`, steps 2b and 2d).
+  On its first sync a node replaces its own users with the panel's, and
+  the panel issues every user a new key, so hand out the new links.
+  Nodes that stay standalone keep `veil user`.
+
 ## [0.3.1] – 2026-12-06
 
 ### Changed

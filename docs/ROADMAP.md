@@ -21,8 +21,8 @@ Where we are on the [roadmap](../PRD.md#18-roadmap):
       quotas / expiry / status flags, `veil user` CRUD subcommands, an
       embedded admin HTTP API protected by HTTP Basic auth backed by an
       `admin_users` table, a minimal HTML dashboard served from the same
-      binary, and an [INSTALL guide](INSTALL.md) walking through
-      end-to-end bring-up.
+      binary (both since replaced by the panel), and an
+      [INSTALL guide](INSTALL.md) walking through end-to-end bring-up.
 - [x] **Phase 3.5** — Operator polish: caddyserver/certmagic-backed
       ACME (Let's Encrypt) for WSS/Reality, per-user quota enforcement
       in the data path (in-flight cutoff, monthly reset), polished
@@ -168,6 +168,14 @@ Where we are on the [roadmap](../PRD.md#18-roadmap):
       pre-GA verification checklist.
 - [x] **Phase 6.6a** — tagged releases end-to-end through the full
       release pipeline (v0.1.0-alpha.1 onward; latest v0.1.1).
+- [x] **Panel, step 1** — `veil panel serve`: one web console for
+      users, quotas and nodes. Nodes join with `veil serve --join`,
+      poll the panel over HTTPS and keep serving on their last state
+      when it is down; usage and quotas count across nodes. Replaces
+      the per-node admin page and its CLI command.
+- [ ] **Panel, step 2** — one link per user that carries every node.
+- [ ] **Panel, step 3** — clients fall back across the nodes in a link
+      when one is blocked.
 - [ ] **Phase 6.6b** — external security audit kickoff (depends on
       funding).
 

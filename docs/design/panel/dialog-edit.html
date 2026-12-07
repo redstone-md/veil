@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Users · Veil panel</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="top-in">
+      <a class="brand" href="index.html" aria-label="Veil panel"><svg class="mark" viewBox="4 6 40 38.4" aria-hidden="true"><path fill="currentColor" d="M17.32 36.4 14.83 30H36.17L33.68 36.4ZM18.93 44.4 16.44 38H31.56L29.07 44.4ZM44 6 41.51 12.4H30.6L33 6ZM4 6H15L17.4 12.4H6.49ZM42.89 14 40.4 20.4H29.6L32 14ZM11.6 20.4 9.11 14H20L22.4 20.4ZM36.78 22 34.29 28.4H23.6L26 22ZM11.71 28.4 9.22 22H20L22.4 28.4Z"/></svg><span>Veil</span></a>
+      <nav aria-label="Sections"><a href="index.html" aria-current="page">Users</a><a href="nodes.html">Nodes</a></nav>
+      <span class="host">panel.veil.example</span>
+      <button class="btn quiet signout"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 2.5h-4v11h4M10.5 5l3 3-3 3M13.5 8h-7"/></svg><span>Sign out</span></button>
+    </div>
+  </header>
+  <main>
+    <section class="strip" aria-label="Live">
+      <div class="live">
+        <div class="k"><i class="pulse"></i>Throughput now</div>
+        <div class="live-body">
+          <div class="v">2.31<span class="u">MB/s</span></div>
+          <svg class="spark" viewBox="0 0 140 36" role="img" aria-label="Throughput over the last two minutes"><rect x="0" y="21" width="8" height="15" rx="1.5"/><rect x="12" y="16" width="8" height="20" rx="1.5"/><rect x="24" y="8" width="8" height="28" rx="1.5"/><rect x="36" y="13" width="8" height="23" rx="1.5"/><rect x="48" y="24" width="8" height="12" rx="1.5"/><rect x="60" y="26" width="8" height="10" rx="1.5"/><rect x="72" y="19" width="8" height="17" rx="1.5"/><rect x="84" y="3" width="8" height="33" rx="1.5"/><rect x="96" y="0" width="8" height="36" rx="1.5"/><rect x="108" y="6" width="8" height="30" rx="1.5"/><rect x="120" y="15" width="8" height="21" rx="1.5"/><rect x="132" y="12" width="8" height="24" rx="1.5" class="now"/></svg>
+        </div>
+        <div class="s">All nodes, last 2 minutes</div>
+      </div>
+      <div class="stat caution">
+        <div class="k">Nodes online</div>
+        <div class="v">3<span class="u">of 5</span></div>
+      </div>
+      <div class="stat">
+        <div class="k">Active users</div>
+        <div class="v">7<span class="u">of 10</span></div>
+      </div>
+      <div class="stat">
+        <div class="k">Usage in December</div>
+        <div class="v">1.50<span class="u">TB</span></div>
+      </div>
+      <div class="stat alert">
+        <div class="k">At quota</div>
+        <div class="v">1<span class="u">of 7 with a quota</span></div>
+      </div>
+    </section>
+    <div class="bar-row">
+      <h1>Users <span class="count">10</span></h1>
+      <label class="search"><input type="search" placeholder="Filter by name or ID" aria-label="Filter users"></label>
+      <button class="btn primary">Add user</button>
+    </div>
+    <div class="table" role="table" aria-label="Users">
+      <div class="row head" role="row">
+        <div class="c">User</div><div class="c">Usage in December</div><div class="c">Status</div><div class="c">Expires</div><div class="c">Last seen</div><div class="c"></div>
+      </div>
+      <div class="row" role="row">
+        <div class="c who"><span class="name">alice</span><span class="uid">fcaf6190</span></div>
+        <div class="c usage "><div class="usage-line"><span><b>41.2</b> of 300 GB</span><span class="pct">14%</span></div>
+        <div class="bar" role="img" aria-label="14% of quota used"><i style="width:14%"></i></div></div>
+        <div class="c status ok"><i class="dot"></i>Active</div>
+        <div class="c expires" data-k="Expires"><span>9 Jan 2027</span></div>
+        <div class="c seen" data-k="Last seen"><span>2 min ago</span></div>
+        <div class="c acts">
+          <button class="ib" title="Link and QR code" aria-label="Link for alice"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h4.5v4.5H2zM9.5 2H14v4.5H9.5zM2 9.5h4.5V14H2zM9.5 9.5h1.75v1.75H9.5zM12.25 12.25H14V14h-1.75zM12.25 9.5H14M9.5 13.9v-.9"/></svg></button>
+          <button class="ib" title="Edit" aria-label="Edit alice"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.6 2.9l2.5 2.5M2.5 13.5l.6-3.1 7.9-7.9a1.2 1.2 0 0 1 1.7 0l.8.8a1.2 1.2 0 0 1 0 1.7l-7.9 7.9z"/></svg></button>
+          <button class="ib" title="Delete" aria-label="Delete alice"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.5v4.5M9.4 6.5v4.5"/></svg></button>
+        </div>
+      </div>
+      <div class="row" role="row">
+        <div class="c who"><span class="name">bob-laptop</span><span class="uid">a39f4263</span></div>
+        <div class="c usage"><div class="usage-line"><span><b>18.6 GB</b></span><span class="dim">No limit</span></div></div>
+        <div class="c status ok"><i class="dot"></i>Active</div>
+        <div class="c expires" data-k="Expires"><span class="dim">Never</span></div>
+        <div class="c seen" data-k="Last seen"><span>14 min ago</span></div>
+        <div class="c acts">
+          <button class="ib" title="Link and QR code" aria-label="Link for bob-laptop"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h4.5v4.5H2zM9.5 2H14v4.5H9.5zM2 9.5h4.5V14H2zM9.5 9.5h1.75v1.75H9.5zM12.25 12.25H14V14h-1.75zM12.25 9.5H14M9.5 13.9v-.9"/></svg></button>
+          <button class="ib" title="Edit" aria-label="Edit bob-laptop"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.6 2.9l2.5 2.5M2.5 13.5l.6-3.1 7.9-7.9a1.2 1.2 0 0 1 1.7 0l.8.8a1.2 1.2 0 0 1 0 1.7l-7.9 7.9z"/></svg></button>
+          <button class="ib" title="Delete" aria-label="Delete bob-laptop"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.5v4.5M9.4 6.5v4.5"/></svg></button>
+        </div>
+      </div>
+      <div class="row" role="row">
+        <div class="c who"><span class="name">family-tv</span><span class="uid">912c7221</span></div>
+        <div class="c usage near"><div class="usage-line"><span><b>97.0</b> of 100 GB</span><span class="pct">97%</span></div>
+        <div class="bar" role="img" aria-label="97% of quota used"><i style="width:97%"></i></div></div>
+        <div class="c status ok"><i class="dot"></i>Active</div>
+        <div class="c expires" data-k="Expires"><span>12 Dec 2026</span><small class="warn">in 6 days</small></div>
+        <div class="c seen" data-k="Last seen"><span>1 min ago</span></div>
+        <div class="c acts">
+          <button class="ib" title="Link and QR code" aria-label="Link for family-tv"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h4.5v4.5H2zM9.5 2H14v4.5H9.5zM2 9.5h4.5V14H2zM9.5 9.5h1.75v1.75H9.5zM12.25 12.25H14V14h-1.75zM12.25 9.5H14M9.5 13.9v-.9"/></svg></button>
+          <button class="ib" title="Edit" aria-label="Edit family-tv"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.6 2.9l2.5 2.5M2.5 13.5l.6-3.1 7.9-7.9a1.2 1.2 0 0 1 1.7 0l.8.8a1.2 1.2 0 0 1 0 1.7l-7.9 7.9z"/></svg></button>
+          <button class="ib" title="Delete" aria-label="Delete family-tv"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.5v4.5M9.4 6.5v4.5"/></svg></button>
+        </div>
+      </div>
+      <div class="row" role="row">
+        <div class="c who"><span class="name">office-msk</span><span class="uid">09952885</span></div>
+        <div class="c usage "><div class="usage-line"><span><b>212 GB</b> of 1 TB</span><span class="pct">21%</span></div>
+        <div class="bar" role="img" aria-label="21% of quota used"><i style="width:21%"></i></div></div>
+        <div class="c status ok"><i class="dot"></i>Active</div>
+        <div class="c expires" data-k="Expires"><span>28 Feb 2027</span></div>
+        <div class="c seen" data-k="Last seen"><span>3 min ago</span></div>
+        <div class="c acts">
+          <button class="ib" title="Link and QR code" aria-label="Link for office-msk"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h4.5v4.5H2zM9.5 2H14v4.5H9.5zM2 9.5h4.5V14H2zM9.5 9.5h1.75v1.75H9.5zM12.25 12.25H14V14h-1.75zM12.25 9.5H14M9.5 13.9v-.9"/></svg></button>
+          <button class="ib" title="Edit" aria-label="Edit office-msk"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.6 2.9l2.5 2.5M2.5 13.5l.6-3.1 7.9-7.9a1.2 1.2 0 0 1 1.7 0l.8.8a1.2 1.2 0 0 1 0 1.7l-7.9 7.9z"/></svg></button>
+          <button class="ib" title="Delete" aria-label="Delete office-msk"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.5v4.5M9.4 6.5v4.5"/></svg></button>
+        </div>
+      </div>
+      <div class="row" role="row">
+        <div class="c who"><span class="name">bridge-msk</span><span class="uid">24666450</span></div>
+        <div class="c usage"><div class="usage-line"><span><b>1.12 TB</b></span><span class="dim">No limit</span></div></div>
+        <div class="c status ok"><i class="dot"></i>Active</div>
+        <div class="c expires" data-k="Expires"><span class="dim">Never</span></div>
+        <div class="c seen" data-k="Last seen"><span>Just now</span></div>
+        <div class="c acts">
+          <button class="ib" title="Link and QR code" aria-label="Link for bridge-msk"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h4.5v4.5H2zM9.5 2H14v4.5H9.5zM2 9.5h4.5V14H2zM9.5 9.5h1.75v1.75H9.5zM12.25 12.25H14V14h-1.75zM12.25 9.5H14M9.5 13.9v-.9"/></svg></button>
+          <button class="ib" title="Edit" aria-label="Edit bridge-msk"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.6 2.9l2.5 2.5M2.5 13.5l.6-3.1 7.9-7.9a1.2 1.2 0 0 1 1.7 0l.8.8a1.2 1.2 0 0 1 0 1.7l-7.9 7.9z"/></svg></button>
+          <button class="ib" title="Delete" aria-label="Delete bridge-msk"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.5v4.5M9.4 6.5v4.5"/></svg></button>
+        </div>
+      </div>
+      <div class="row" role="row">
+        <div class="c who"><span class="name">guest-week</span><span class="uid">1ace931f</span></div>
+        <div class="c usage full"><div class="usage-line"><span><b>10.0</b> of 10 GB</span><span class="pct">100%</span></div>
+        <div class="bar" role="img" aria-label="100% of quota used"><i style="width:100%"></i></div></div>
+        <div class="c status bad"><i class="dot"></i>Over quota</div>
+        <div class="c expires" data-k="Expires"><span>9 Dec 2026</span><small class="warn">in 3 days</small></div>
+        <div class="c seen" data-k="Last seen"><span>3 h ago</span></div>
+        <div class="c acts">
+          <button class="ib" title="Link and QR code" aria-label="Link for guest-week"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h4.5v4.5H2zM9.5 2H14v4.5H9.5zM2 9.5h4.5V14H2zM9.5 9.5h1.75v1.75H9.5zM12.25 12.25H14V14h-1.75zM12.25 9.5H14M9.5 13.9v-.9"/></svg></button>
+          <button class="ib" title="Edit" aria-label="Edit guest-week"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.6 2.9l2.5 2.5M2.5 13.5l.6-3.1 7.9-7.9a1.2 1.2 0 0 1 1.7 0l.8.8a1.2 1.2 0 0 1 0 1.7l-7.9 7.9z"/></svg></button>
+          <button class="ib" title="Delete" aria-label="Delete guest-week"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.5v4.5M9.4 6.5v4.5"/></svg></button>
+        </div>
+      </div>
+      <div class="row" role="row">
+        <div class="c who"><span class="name">dmitry-phone</span><span class="uid">6275e532</span></div>
+        <div class="c usage "><div class="usage-line"><span><b>3.1</b> of 50 GB</span><span class="pct">6%</span></div>
+        <div class="bar" role="img" aria-label="6% of quota used"><i style="width:6%"></i></div></div>
+        <div class="c status bad"><i class="dot"></i>Expired</div>
+        <div class="c expires" data-k="Expires"><span>5 Dec 2026</span><small class="bad">yesterday</small></div>
+        <div class="c seen" data-k="Last seen"><span>Yesterday</span></div>
+        <div class="c acts">
+          <button class="ib" title="Link and QR code" aria-label="Link for dmitry-phone"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h4.5v4.5H2zM9.5 2H14v4.5H9.5zM2 9.5h4.5V14H2zM9.5 9.5h1.75v1.75H9.5zM12.25 12.25H14V14h-1.75zM12.25 9.5H14M9.5 13.9v-.9"/></svg></button>
+          <button class="ib" title="Edit" aria-label="Edit dmitry-phone"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.6 2.9l2.5 2.5M2.5 13.5l.6-3.1 7.9-7.9a1.2 1.2 0 0 1 1.7 0l.8.8a1.2 1.2 0 0 1 0 1.7l-7.9 7.9z"/></svg></button>
+          <button class="ib" title="Delete" aria-label="Delete dmitry-phone"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.5v4.5M9.4 6.5v4.5"/></svg></button>
+        </div>
+      </div>
+      <div class="row is-off" role="row">
+        <div class="c who"><span class="name">old-tablet</span><span class="uid">681f1d26</span></div>
+        <div class="c usage "><div class="usage-line"><span><b>0</b> of 20 GB</span><span class="pct">0%</span></div>
+        <div class="bar" role="img" aria-label="0% of quota used"><i style="width:0%"></i></div></div>
+        <div class="c status off"><i class="dot"></i>Disabled</div>
+        <div class="c expires" data-k="Expires"><span class="dim">Never</span></div>
+        <div class="c seen" data-k="Last seen"><span>19 Oct 2026</span></div>
+        <div class="c acts">
+          <button class="ib" title="Link and QR code" aria-label="Link for old-tablet"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h4.5v4.5H2zM9.5 2H14v4.5H9.5zM2 9.5h4.5V14H2zM9.5 9.5h1.75v1.75H9.5zM12.25 12.25H14V14h-1.75zM12.25 9.5H14M9.5 13.9v-.9"/></svg></button>
+          <button class="ib" title="Edit" aria-label="Edit old-tablet"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.6 2.9l2.5 2.5M2.5 13.5l.6-3.1 7.9-7.9a1.2 1.2 0 0 1 1.7 0l.8.8a1.2 1.2 0 0 1 0 1.7l-7.9 7.9z"/></svg></button>
+          <button class="ib" title="Delete" aria-label="Delete old-tablet"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.5v4.5M9.4 6.5v4.5"/></svg></button>
+        </div>
+      </div>
+      <div class="row" role="row">
+        <div class="c who"><span class="name">mira-iphone</span><span class="uid">c07b52de</span></div>
+        <div class="c usage "><div class="usage-line"><span><b>0</b> of 50 GB</span><span class="pct">0%</span></div>
+        <div class="bar" role="img" aria-label="0% of quota used"><i style="width:0%"></i></div></div>
+        <div class="c status ok"><i class="dot"></i>Active</div>
+        <div class="c expires" data-k="Expires"><span>6 Mar 2027</span></div>
+        <div class="c seen" data-k="Last seen"><span class="dim">Never</span></div>
+        <div class="c acts">
+          <button class="ib" title="Link and QR code" aria-label="Link for mira-iphone"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h4.5v4.5H2zM9.5 2H14v4.5H9.5zM2 9.5h4.5V14H2zM9.5 9.5h1.75v1.75H9.5zM12.25 12.25H14V14h-1.75zM12.25 9.5H14M9.5 13.9v-.9"/></svg></button>
+          <button class="ib" title="Edit" aria-label="Edit mira-iphone"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.6 2.9l2.5 2.5M2.5 13.5l.6-3.1 7.9-7.9a1.2 1.2 0 0 1 1.7 0l.8.8a1.2 1.2 0 0 1 0 1.7l-7.9 7.9z"/></svg></button>
+          <button class="ib" title="Delete" aria-label="Delete mira-iphone"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.5v4.5M9.4 6.5v4.5"/></svg></button>
+        </div>
+      </div>
+      <div class="row" role="row">
+        <div class="c who"><span class="name">you</span><span class="uid">fa5dca3a</span></div>
+        <div class="c usage"><div class="usage-line"><span><b>6.3 GB</b></span><span class="dim">No limit</span></div></div>
+        <div class="c status ok"><i class="dot"></i>Active</div>
+        <div class="c expires" data-k="Expires"><span class="dim">Never</span></div>
+        <div class="c seen" data-k="Last seen"><span>6 min ago</span></div>
+        <div class="c acts">
+          <button class="ib" title="Link and QR code" aria-label="Link for you"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h4.5v4.5H2zM9.5 2H14v4.5H9.5zM2 9.5h4.5V14H2zM9.5 9.5h1.75v1.75H9.5zM12.25 12.25H14V14h-1.75zM12.25 9.5H14M9.5 13.9v-.9"/></svg></button>
+          <button class="ib" title="Edit" aria-label="Edit you"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.6 2.9l2.5 2.5M2.5 13.5l.6-3.1 7.9-7.9a1.2 1.2 0 0 1 1.7 0l.8.8a1.2 1.2 0 0 1 0 1.7l-7.9 7.9z"/></svg></button>
+          <button class="ib" title="Delete" aria-label="Delete you"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.5v4.5M9.4 6.5v4.5"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </main>
+  <div class="scrim">
+    <form class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-t">
+      <h2 id="dlg-t">Edit family-tv</h2>
+
+      <fieldset>
+        <legend>Access</legend>
+        <div class="seg">
+          <label><input type="radio" name="st" checked><span>Active</span></label>
+          <label><input type="radio" name="st"><span>Disabled</span></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Monthly quota</legend>
+        <div class="opt">
+          <label class="radio"><input type="radio" name="q"><span>No limit</span></label>
+          <label class="radio"><input type="radio" name="q" checked><span>Limit to</span></label>
+          <span class="input unit"><input type="text" inputmode="decimal" value="100" aria-label="Quota in gigabytes"><em>GB</em></span>
+        </div>
+        <p class="hint warn">97.0 GB used so far in December</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Expiry</legend>
+        <div class="opt">
+          <label class="radio"><input type="radio" name="e"><span>Never</span></label>
+          <label class="radio"><input type="radio" name="e" checked><span>On</span></label>
+          <span class="input date"><input type="text" value="12 Dec 2026" placeholder="Date" aria-label="Expiry date"></span>
+        </div>
+      </fieldset>
+
+      <div class="danger">
+        <div>
+          <div class="danger-t">Reset key</div>
+          <p class="hint">For a lost device. It disconnects every device of this user until they get a new link.</p>
+        </div>
+        <button type="button" class="btn warn-out">Reset key</button>
+      </div>
+
+      <div class="foot"><button type="button" class="btn">Cancel</button><button type="button" class="btn primary">Save</button></div>
+    </form>
+  </div>
+</body>
+</html>

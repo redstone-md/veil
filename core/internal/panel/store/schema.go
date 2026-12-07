@@ -1,0 +1,83 @@
+package store
+
+// migrations is the ordered list of panel schema versions. Each entry is
+// applied exactly once; existing entries MUST NOT be edited once released.
+var migrations = []string{
+	// v1 — initial schema. Times are unix seconds.
+	`
+CREATE TABLE meta (
+    key   TEXT    PRIMARY KEY,
+    value INTEGER NOT NULL
+);
+INSERT INTO meta(key, value) VALUES ('revision', 0);
+
+CREATE TABLE users (
+    id             TEXT    PRIMARY KEY,
+    name           TEXT    NOT NULL UNIQUE,
+    pubkey_b64     TEXT    NOT NULL UNIQUE,
+    privkey_sealed BLOB    NOT NULL,
+    created_at     INTEGER NOT NULL,
+    expires_at     INTEGER,
+    quota          INTEGER,                       -- bytes per month, NULL = unlimited
+    used           INTEGER NOT NULL DEFAULT 0,    -- current month, all nodes
+    last_seen      INTEGER,
+    status         TEXT    NOT NULL,
+    revision       INTEGER NOT NULL
+);
+CREATE INDEX idx_users_revision ON users(revision);
+
+-- Deleted users, so nodes can drop them on an incremental sync.
+CREATE TABLE tombstones (
+    id       TEXT    PRIMARY KEY,
+    revision INTEGER NOT NULL
+);
+CREATE INDEX idx_tombstones_revision ON tombstones(revision);
+
+CREATE TABLE nodes (
+    id          TEXT    PRIMARY KEY,
+    name        TEXT    NOT NULL,
+    created_at  INTEGER NOT NULL,
+    secret_hash BLOB    NOT NULL,                 -- SHA-256 of the node secret
+    last_poll   INTEGER,
+    last_seq    INTEGER NOT NULL DEFAULT 0,
+    info        TEXT,                             -- JSON panelsync.NodeInfo
+    remote_addr TEXT    NOT NULL DEFAULT '',
+    rate_bps    REAL    NOT NULL DEFAULT 0,
+    used_month  INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE node_usage (
+    node_id TEXT    NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    user_id TEXT    NOT NULL,
+    month   TEXT    NOT NULL,                     -- YYYY-MM, UTC
+    bytes   INTEGER NOT NULL,
+    PRIMARY KEY (node_id, user_id, month)
+);
+
+CREATE TABLE join_tokens (
+    secret_hash BLOB    PRIMARY KEY,              -- SHA-256 of the token secret
+    name        TEXT    NOT NULL,
+    created_at  INTEGER NOT NULL,
+    expires_at  INTEGER NOT NULL,
+    used_at     INTEGER,
+    node_id     TEXT
+);
+
+CREATE TABLE admins (
+    username      TEXT    PRIMARY KEY,
+    password_hash BLOB    NOT NULL,               -- bcrypt
+    created_at    INTEGER NOT NULL
+);
+`,
+	// v2 — month the usage counters belong to, as YYYYMM. 0 means unknown.
+	`
+INSERT INTO meta(key, value) VALUES ('period', 0);
+`,
+	// v3 — a stable ID per join token, so the API can list, re-issue and
+	// delete one that no node has redeemed yet. IDs start with "join-".
+	`
+ALTER TABLE join_tokens ADD COLUMN id TEXT;
+UPDATE join_tokens SET id = 'join-' || lower(hex(randomblob(16)));
+CREATE UNIQUE INDEX idx_join_tokens_id ON join_tokens(id);
+`,
+}
