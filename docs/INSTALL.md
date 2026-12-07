@@ -179,10 +179,13 @@ WantedBy=multi-user.target
 systemctl enable --now veil-panel
 ```
 
-Sign in, add your users on the Users page, and continue with step 2c
-to start a node.
+Sign in, add your users on the Users page, and continue with step 2d
+to join a node and start it with its join token.
 
 ### 2c. Start the server
+
+A node that joins a panel starts with its join token instead: run the
+command in step 2d, not this one.
 
 ```bash
 veil serve --config /etc/veil/server.yaml
