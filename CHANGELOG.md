@@ -16,6 +16,13 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Opening the panel while signed out no longer shows the empty
+  Users page before the sign-in form. The panel now sends a signed-out
+  visitor to `/login` and a signed-in one from `/login` to the Users
+  page, so the first screen is the right one.
+
 ## [0.4.0] – 2026-12-07
 
 ### Added
