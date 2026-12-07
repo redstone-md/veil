@@ -54,7 +54,7 @@ const waitForSession = 5 * time.Second
 // Dialer produces one transport connection to the exit; satisfied by
 // *transport.FallbackDialer (staggered multi-transport dial).
 type Dialer interface {
-	Dial(ctx context.Context) (transport.Conn, string, error)
+	Dial(ctx context.Context) (transport.Conn, transport.Backend, error)
 }
 
 // Pool is a set of multiplexed sessions to one exit server.
@@ -196,10 +196,11 @@ func (p *Pool) keep(ctx context.Context, m *member) {
 func (p *Pool) connect(ctx context.Context) (*session.Session, string, error) {
 	dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	conn, label, err := p.dialer.Dial(dctx)
+	conn, backend, err := p.dialer.Dial(dctx)
 	if err != nil {
 		return nil, "", err
 	}
+	label := backend.Label
 	// Bound the handshake: a path that accepts TCP but never answers
 	// (e.g. TSPU blackholing) must not hang the member forever.
 	t := time.AfterFunc(20*time.Second, func() { _ = conn.Close() })

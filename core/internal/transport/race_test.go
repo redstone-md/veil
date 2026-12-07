@@ -77,13 +77,13 @@ func TestFallbackDialer_FirstListedWinsWithinAttemptDelay(t *testing.T) {
 		d.Add("quic", "10.0.0.1:443", quic)
 
 		start := time.Now()
-		conn, label, err := d.Dial(t.Context())
+		conn, won, err := d.Dial(t.Context())
 		if err != nil {
 			t.Fatalf("dial: %v", err)
 		}
 		defer conn.Close()
-		if label != "reality" {
-			t.Errorf("winner = %q, want reality", label)
+		if won.Label != "reality" {
+			t.Errorf("winner = %q, want reality", won.Label)
 		}
 		if got := time.Since(start); got != 2*rtt {
 			t.Errorf("dial took %v, want %v", got, 2*rtt)
@@ -103,13 +103,13 @@ func TestFallbackDialer_FailureStartsNextAtOnce(t *testing.T) {
 		d.Add("quic", "10.0.0.1:443", quic)
 
 		start := time.Now()
-		conn, label, err := d.Dial(t.Context())
+		conn, won, err := d.Dial(t.Context())
 		if err != nil {
 			t.Fatalf("dial: %v", err)
 		}
 		defer conn.Close()
-		if label != "quic" {
-			t.Errorf("winner = %q, want quic", label)
+		if won.Label != "quic" {
+			t.Errorf("winner = %q, want quic", won.Label)
 		}
 		if got := quic.startedAt.Load().Sub(start); got != 30*time.Millisecond {
 			t.Errorf("quic started after %v, want 30ms (when reality failed)", got)
@@ -126,13 +126,13 @@ func TestFallbackDialer_HungFirstLetsNextWinAfterDelay(t *testing.T) {
 		d.Add("quic", "10.0.0.1:443", quic)
 
 		start := time.Now()
-		conn, label, err := d.Dial(t.Context())
+		conn, won, err := d.Dial(t.Context())
 		if err != nil {
 			t.Fatalf("dial: %v", err)
 		}
 		defer conn.Close()
-		if label != "quic" {
-			t.Errorf("winner = %q, want quic", label)
+		if won.Label != "quic" {
+			t.Errorf("winner = %q, want quic", won.Label)
 		}
 		if got, want := time.Since(start), transport.AttemptDelay+rtt; got != want {
 			t.Errorf("dial took %v, want %v", got, want)
@@ -154,13 +154,13 @@ func TestFallbackDialer_LateLoserIsClosed(t *testing.T) {
 		d.Add("reality", "10.0.0.1:443", reality)
 		d.Add("quic", "10.0.0.1:443", quic)
 
-		conn, label, err := d.Dial(t.Context())
+		conn, won, err := d.Dial(t.Context())
 		if err != nil {
 			t.Fatalf("dial: %v", err)
 		}
 		defer conn.Close()
-		if label != "reality" {
-			t.Fatalf("winner = %q, want reality", label)
+		if won.Label != "reality" {
+			t.Fatalf("winner = %q, want reality", won.Label)
 		}
 		time.Sleep(time.Second)
 		late := quic.conn.Load()
@@ -186,6 +186,92 @@ func TestFallbackDialer_AllFailReturnsLastErrorWithoutWaiting(t *testing.T) {
 		}
 		if got := time.Since(start); got != 20*time.Millisecond {
 			t.Errorf("gave up after %v, want 20ms", got)
+		}
+	})
+}
+
+// raceWith adds Reality, then QUIC, to a fresh dialer. QUIC answers
+// first, as on a path that slows TCP down.
+func raceWith(reality, quic *stubDialer) *transport.FallbackDialer {
+	d := transport.NewFallback(nil)
+	d.Add("reality", "10.0.0.1:443", reality)
+	d.Add("quic", "10.0.0.1:18443", quic)
+	return d
+}
+
+// A held-back backend that answers first still waits for the others to
+// fail, however late that is.
+func TestFallbackDialer_HeldBackStartsOnlyAfterTheOthersFail(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reality := &stubDialer{delay: 4 * rtt}
+		quic := &stubDialer{delay: rtt}
+		d := raceWith(reality, quic)
+		conn, won, err := d.Dial(t.Context())
+		if err != nil || won.Label != "quic" {
+			t.Fatalf("first dial: %v, winner %q, want quic", err, won.Label)
+		}
+		conn.Close()
+		d.HoldBack(won)
+
+		quic.startedAt.Store(nil)
+		conn, won, err = d.Dial(t.Context())
+		if err != nil || won.Label != "reality" {
+			t.Fatalf("held-back dial: %v, winner %q, want reality", err, won.Label)
+		}
+		conn.Close()
+		if quic.startedAt.Load() != nil {
+			t.Error("held-back quic started while reality was still dialing")
+		}
+
+		reality.delay, reality.err = 5*time.Second, errors.New("timeout")
+		start := time.Now()
+		conn, won, err = d.Dial(t.Context())
+		if err != nil || won.Label != "quic" {
+			t.Fatalf("after reality fails: %v, winner %q, want quic", err, won.Label)
+		}
+		conn.Close()
+		if got := quic.startedAt.Load().Sub(start); got != 5*time.Second {
+			t.Errorf("held-back quic started after %v, want 5s (when reality failed)", got)
+		}
+	})
+}
+
+// With every backend held back the race is the usual one, and Release
+// returns held-back backends to their places.
+func TestFallbackDialer_AllHeldBackOrReleasedRaceAsUsual(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, release := range []bool{false, true} {
+			reality := &stubDialer{delay: rtt}
+			quic := &stubDialer{delay: time.Hour}
+			d := raceWith(reality, quic)
+			conn, won, err := d.Dial(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn.Close()
+			d.HoldBack(won) // reality
+
+			reality.delay, quic.delay = time.Hour, rtt
+			conn, won, err = d.Dial(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn.Close()
+			if release {
+				d.Release()
+			} else {
+				d.HoldBack(won) // quic: now both are
+			}
+
+			start := time.Now()
+			conn, won, err = d.Dial(t.Context())
+			if err != nil {
+				t.Fatalf("release %v: %v", release, err)
+			}
+			conn.Close()
+			if want := transport.AttemptDelay + rtt; won.Label != "quic" || time.Since(start) != want {
+				t.Errorf("release %v: %q won after %v, want quic after %v", release, won.Label, time.Since(start), want)
+			}
 		}
 	})
 }

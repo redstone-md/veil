@@ -81,6 +81,10 @@ type Client struct {
 	recvBudget uint32                          // session.Options.RecvBudget
 	router     atomic.Pointer[outbound.Router] // set by Run
 
+	// handshakeTimeout bounds the session handshake over a connected
+	// transport (defaultHandshakeTimeout unless a test sets it).
+	handshakeTimeout time.Duration
+
 	mu      sync.Mutex
 	cancel  context.CancelFunc
 	running atomic.Bool
@@ -211,7 +215,7 @@ func New(cfg *config.ClientConfig, logger *slog.Logger, listener Listener) *Clie
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Client{cfg: cfg, logger: logger, listener: listener}
+	return &Client{cfg: cfg, logger: logger, listener: listener, handshakeTimeout: defaultHandshakeTimeout}
 }
 
 // SetDirectDialer replaces how flows routed around the tunnel are
@@ -344,7 +348,7 @@ func (c *Client) reconnectLoop(
 			return nil
 		}
 		attempt++
-		conn, label, err := fb.Dial(ctx)
+		conn, backend, err := fb.Dial(ctx)
 		if err != nil {
 			c.logger.Warn("reconnect: transport dial failed",
 				"err", err, "backoff", backoff, "attempt", attempt)
@@ -355,6 +359,7 @@ func (c *Client) reconnectLoop(
 			backoff = nextBackoff(backoff, maxBackoff)
 			continue
 		}
+		label := backend.Label
 		c.emit(Event{
 			Type: EventTransportSwitch, Transport: label,
 			Remote: conn.RemoteAddr().String(),
@@ -362,11 +367,13 @@ func (c *Client) reconnectLoop(
 		c.logger.Info("transport connected",
 			"transport", label, "remote", conn.RemoteAddr().String(), "attempt", attempt)
 
-		// The handshake's reads have no deadline of their own: closing
-		// conn once ctx ends is what stops a server that never answers.
-		stopClosing := context.AfterFunc(ctx, func() { _ = conn.Close() })
-		established, err := session.HandshakeAsInitiator(conn, *staticKP, serverPub)
-		stopClosing()
+		established, err := c.handshake(ctx, conn, staticKP, serverPub)
+		if errors.Is(err, errHandshakeTimeout) {
+			// The transport let the connection through and then carried
+			// nothing: try the others first next time.
+			fb.HoldBack(backend)
+			err = fmt.Errorf("no answer from the server over %s in %s", label, c.handshakeTimeout)
+		}
 		if err != nil {
 			c.logger.Warn("reconnect: handshake failed",
 				"err", err, "backoff", backoff)
@@ -423,13 +430,21 @@ func (c *Client) reconnectLoop(
 			_ = sess.Close()
 			_ = conn.Close()
 			c.emit(Event{Type: EventDisconnected, Transport: label})
-			if time.Since(sessStart) >= stableSession {
+			lived := time.Since(sessStart)
+			if lived >= stableSession {
 				// The session was healthy for a while: this is a
-				// fresh outage, start the backoff ladder over.
+				// fresh outage, start the backoff ladder over, with
+				// every transport back in its place.
 				backoff = minBackoff
+				fb.Release()
 			}
 			if cause := sess.CloseCause(); cause != nil {
 				err = cause
+			}
+			if lived < stableSession && froze(err) {
+				// The path stopped carrying this transport soon after
+				// it connected; the next race tries the others first.
+				fb.HoldBack(backend)
 			}
 			if hint := diagnoseDeath(err, sess.BytesReceived(), time.Since(sessStart)); hint != "" {
 				c.logger.Warn(hint)
@@ -477,7 +492,7 @@ const tcpBlockSuspect = 64 * 1024
 // diagnoseDeath turns a session death into an actionable hint for the
 // user, or "" when there is nothing specific to say.
 func diagnoseDeath(err error, received int64, lived time.Duration) string {
-	if !errors.Is(err, session.ErrStalled) && !errors.Is(err, session.ErrKeepAliveTimeout) {
+	if !froze(err) {
 		return ""
 	}
 	if received <= tcpBlockSuspect {
@@ -488,6 +503,12 @@ func diagnoseDeath(err error, received int64, lived time.Duration) string {
 	}
 	return fmt.Sprintf("connection froze after %s (%d KB received): the path stopped passing traffic, "+
 		"reconnecting", lived.Round(time.Second), received/1024)
+}
+
+// froze reports whether a session died because the path went silent,
+// as opposed to an error or a close either side chose.
+func froze(err error) bool {
+	return errors.Is(err, session.ErrStalled) || errors.Is(err, session.ErrKeepAliveTimeout)
 }
 
 // stableSession is how long a session must survive before its loss
