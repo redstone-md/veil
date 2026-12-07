@@ -19,7 +19,8 @@ const (
 
 // syncHandler serves the node-facing API: POST /sync/v1/join exchanges a join
 // token for node credentials, POST /sync/v1/poll takes a node's usage and
-// answers with the user changes since its revision.
+// devices and answers with the changes to its group's users since its
+// revision, the node directory and the load of every node.
 //
 // To anyone holding neither a join token nor a node credential it answers an
 // empty 404, as for any unknown path: a wrong method, a join body that is not
