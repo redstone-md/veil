@@ -65,3 +65,32 @@ func TestLoadOrCreateSecret(t *testing.T) {
 		t.Fatal("wrong-sized secret file accepted")
 	}
 }
+
+// A key restored or copied with loose permissions is narrowed to its owner
+// when the panel loads it: the sealing secret opens every stored user key,
+// and the TLS key would let a local user impersonate the pinned panel.
+func TestLoadedKeysAreRestrictedToTheOwner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes are a Unix notion")
+	}
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "panel.key")
+	if err := os.WriteFile(secret, bytes.Repeat([]byte{1}, secretSize), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreateSecret(secret); err != nil {
+		t.Fatal(err)
+	}
+	selfSigned(t, secret, "https://panel.example") // creates panel-tls.key
+	tlsKey := filepath.Join(dir, selfSignedKeyFile)
+	if err := os.Chmod(tlsKey, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	selfSigned(t, secret, "https://panel.example")
+	for _, path := range []string{secret, tlsKey} {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: mode %v, %v; want 0600", path, info.Mode().Perm(), err)
+		}
+	}
+}

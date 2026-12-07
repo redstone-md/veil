@@ -137,7 +137,7 @@ func selfSignedTLS(keyPath, host string) (*tls.Config, string, error) {
 // loadOrCreateTLSKey reads the ECDSA P-256 key at path (PEM), creating it
 // with mode 0600 when the file does not exist.
 func loadOrCreateTLSKey(path string) (*ecdsa.PrivateKey, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := readKeyFile(path)
 	switch {
 	case err == nil:
 		block, _ := pem.Decode(raw)

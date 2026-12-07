@@ -8,8 +8,10 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 const secretSize = 32 // AES-256
@@ -19,7 +21,7 @@ const secretSize = 32 // AES-256
 // of the wrong size is an error rather than being overwritten, since that
 // would orphan every sealed key.
 func LoadOrCreateSecret(path string) ([]byte, error) {
-	b, err := os.ReadFile(path)
+	b, err := readKeyFile(path)
 	if err == nil {
 		return checkSecret(b, path)
 	}
@@ -36,7 +38,7 @@ func LoadOrCreateSecret(path string) ([]byte, error) {
 	// O_EXCL: if another process created the file first, use its secret.
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, os.ErrExist) {
-		b, err := os.ReadFile(path)
+		b, err := readKeyFile(path)
 		if err != nil {
 			return nil, fmt.Errorf("panel: read secret: %w", err)
 		}
@@ -61,6 +63,25 @@ func LoadOrCreateSecret(path string) ([]byte, error) {
 		return nil, fmt.Errorf("panel: write secret: %w", err)
 	}
 	return secret, nil
+}
+
+// readKeyFile reads a file of key material. On Unix it first takes group and
+// other access away if the file has any, as a restored or copied key may: a
+// key readable by every local user is no secret.
+func readKeyFile(path string) ([]byte, error) {
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, err
+		}
+		if perm := info.Mode().Perm(); perm&0o077 != 0 {
+			if err := os.Chmod(path, perm&^0o077); err != nil {
+				return nil, fmt.Errorf("panel: restrict %s to its owner: %w", path, err)
+			}
+			slog.Warn("key file was readable by other users; restricted it to its owner", "path", path, "mode", perm)
+		}
+	}
+	return os.ReadFile(path)
 }
 
 func checkSecret(b []byte, path string) ([]byte, error) {
