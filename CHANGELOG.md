@@ -16,6 +16,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+## [0.4.0] – 2026-12-07
+
 ### Added
 
 - The panel, `veil panel serve`: one web console for many nodes. It
@@ -52,12 +54,12 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   `public_host` names the host links point at when a transport listens
   on a wildcard address. Once a node has joined a panel,
   `veil user` commands that change users refuse to run.
-- Installer: the server configuration step has an optional panel join
-  token field, and the SSH install command takes the token. It writes
-  the token to a root-only file the systemd unit loads as
-  `VEIL_JOIN_TOKEN`, so the token stays off the command line, and adds
-  `panel_credential_path` to `server.yaml`; a blank token installs a
-  standalone node. The wizard does not run the SSH install yet.
+- Installer: the SSH install command takes an optional panel join
+  token. It writes the token to a root-only file the systemd unit loads
+  as `VEIL_JOIN_TOKEN`, so the token stays off the command line, and
+  adds `panel_credential_path` to `server.yaml`; a blank token installs
+  a standalone node. The wizard does not run the SSH install yet, so it
+  shows no field for the token.
 
 ### Removed
 
@@ -832,7 +834,8 @@ Release-pipeline iterations on top of alpha.1.
 
 ---
 
-[Unreleased]: https://github.com/redstone-md/veil/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/redstone-md/veil/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/redstone-md/veil/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/redstone-md/veil/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/redstone-md/veil/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/redstone-md/veil/compare/v0.2.0...v0.2.1
