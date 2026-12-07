@@ -98,7 +98,7 @@ func runServe(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 
 	p := &panel.Panel{Store: s, Secret: secret, PublicURL: cmd.String("public-url"), PinSHA256: pin}
 	if ui := cmd.String("ui-listen"); ui != "" && !loopbackListen(ui) {
@@ -143,7 +143,7 @@ func adminCmd(name, usage, prompt string, apply func(*store.Store, context.Conte
 			if err != nil {
 				return err
 			}
-			defer s.Close()
+			defer func() { _ = s.Close() }()
 			if err := apply(s, ctx, cmd.String("username"), pw); err != nil {
 				return err
 			}
