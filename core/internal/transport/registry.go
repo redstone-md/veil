@@ -157,6 +157,12 @@ const AttemptDelay = 250 * time.Millisecond
 // transport carries the session whenever it is healthy, and a blocked
 // one costs only AttemptDelay.
 //
+// A backend that connects but then carries nothing (a censor that lets
+// the handshake through and drops the rest) would win every race and
+// fail every time. The caller holds such a backend back with HoldBack:
+// it then starts only once every other backend has failed, until
+// Release. When every backend is held back, none is.
+//
 // Once a winner is picked it is held for the lifetime of the session:
 // no mid-flight transport switching, since that would interrupt
 // long-lived flows (game sessions, video calls) for marginal latency
@@ -165,12 +171,23 @@ const AttemptDelay = 250 * time.Millisecond
 type FallbackDialer struct {
 	logger  *slog.Logger
 	options []dialerOption
+
+	mu   sync.Mutex
+	held map[int]bool // option index -> held back
 }
 
 type dialerOption struct {
 	label  string
 	addr   string
 	dialer Dialer
+}
+
+// Backend names the backend that won a Dial: its transport label and
+// address, and which of the added backends it is, for HoldBack.
+type Backend struct {
+	Label string
+	Addr  string
+	index int
 }
 
 // NewFallback constructs an empty fall-back dialer.
@@ -187,51 +204,97 @@ func (f *FallbackDialer) Add(label, addr string, d Dialer) {
 	f.options = append(f.options, dialerOption{label: label, addr: addr, dialer: d})
 }
 
+// HoldBack makes later Dials start b only after every other backend
+// has failed.
+func (f *FallbackDialer) HoldBack(b Backend) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.held == nil {
+		f.held = make(map[int]bool)
+	}
+	f.held[b.index] = true
+	f.logger.Info("transport held back", "transport", b.Label, "addr", b.Addr)
+}
+
+// Release returns every held-back backend to its place in the order.
+func (f *FallbackDialer) Release() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	clear(f.held)
+}
+
+// order is the sequence one Dial tries: the backends not held back, in
+// the order added, then the held-back ones. ready counts the first
+// group. With every backend held back, none is.
+func (f *FallbackDialer) order() (order []int, ready int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.held) >= len(f.options) {
+		clear(f.held)
+	}
+	var later []int
+	for i := range f.options {
+		if f.held[i] {
+			later = append(later, i)
+		} else {
+			order = append(order, i)
+		}
+	}
+	return append(order, later...), len(order)
+}
+
 // dialResult carries the outcome of one dial attempt.
 type dialResult struct {
-	conn  Conn
-	label string
-	addr  string
-	err   error
+	conn    Conn
+	backend Backend
+	err     error
 }
 
 // Dial runs the staggered race described on FallbackDialer and
-// returns the winning connection and its backend label. Losing
-// attempts are cancelled via the shared context; any connection they
-// produce after the race is closed by the drain goroutine.
-func (f *FallbackDialer) Dial(ctx context.Context) (Conn, string, error) {
+// returns the winning connection and its backend. Losing attempts are
+// cancelled via the shared context; any connection they produce after
+// the race is closed by the drain goroutine.
+func (f *FallbackDialer) Dial(ctx context.Context) (Conn, Backend, error) {
 	if len(f.options) == 0 {
-		return nil, "", errors.New("transport: no backends configured")
+		return nil, Backend{}, errors.New("transport: no backends configured")
 	}
 
 	raceCtx, cancel := context.WithCancel(ctx)
 	defer cancel() // stops the attempts still running once Dial returns
 	results := make(chan dialResult, len(f.options))
 
+	order, ready := f.order()
 	stagger := time.NewTimer(AttemptDelay)
 	defer stagger.Stop()
 	started, pending := 0, 0
 	// startNext launches the next backend and restarts the delay
 	// that the one after it waits for.
 	startNext := func() {
-		opt := f.options[started]
+		i := order[started]
+		opt := f.options[i]
 		started++
 		pending++
 		stagger.Reset(AttemptDelay)
 		f.logger.Info("transport dial", "transport", opt.label, "addr", opt.addr)
+		b := Backend{Label: opt.label, Addr: opt.addr, index: i}
 		go func() {
 			conn, err := opt.dialer.Dial(raceCtx, opt.addr)
-			results <- dialResult{conn: conn, label: opt.label, addr: opt.addr, err: err}
+			results <- dialResult{conn: conn, backend: b, err: err}
 		}()
+	}
+	// mayStart reports whether the next backend may start now: a
+	// held-back one waits until every attempt before it has failed.
+	mayStart := func() bool {
+		return started < len(order) && (started != ready || pending == 0)
 	}
 	startNext()
 
 	var lastErr error
 	for {
-		// A nil channel never fires: with nothing left to start, only
+		// A nil channel never fires: with nothing that may start, only
 		// results and ctx matter.
 		var next <-chan time.Time
-		if started < len(f.options) {
+		if mayStart() {
 			next = stagger.C
 		}
 		select {
@@ -240,24 +303,24 @@ func (f *FallbackDialer) Dial(ctx context.Context) (Conn, string, error) {
 		case r := <-results:
 			pending--
 			if r.err == nil {
-				f.logger.Info("transport race won", "transport", r.label, "addr", r.addr)
+				f.logger.Info("transport race won", "transport", r.backend.Label, "addr", r.backend.Addr)
 				go drainAndClose(results, pending)
-				return r.conn, r.label, nil
+				return r.conn, r.backend, nil
 			}
 			f.logger.Warn("transport dial failed",
-				"transport", r.label, "addr", r.addr, "err", r.err)
+				"transport", r.backend.Label, "addr", r.backend.Addr, "err", r.err)
 			lastErr = r.err
 			if ctx.Err() != nil {
 				continue // the ctx case returns; start nothing new
 			}
-			if started < len(f.options) {
+			if mayStart() {
 				startNext()
 			} else if pending == 0 {
-				return nil, "", fmt.Errorf("all transports failed: %w", lastErr)
+				return nil, Backend{}, fmt.Errorf("all transports failed: %w", lastErr)
 			}
 		case <-ctx.Done():
 			go drainAndClose(results, pending)
-			return nil, "", ctx.Err()
+			return nil, Backend{}, ctx.Err()
 		}
 	}
 }

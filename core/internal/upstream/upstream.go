@@ -52,9 +52,13 @@ const DefaultConnections = 2
 const waitForSession = 5 * time.Second
 
 // Dialer produces one transport connection to the exit; satisfied by
-// *transport.FallbackDialer (staggered multi-transport dial).
+// *transport.FallbackDialer (staggered multi-transport dial). HoldBack
+// and Release move a transport that went silent behind the others and
+// back, as the client does.
 type Dialer interface {
-	Dial(ctx context.Context) (transport.Conn, string, error)
+	Dial(ctx context.Context) (transport.Conn, transport.Backend, error)
+	HoldBack(b transport.Backend)
+	Release()
 }
 
 // Pool is a set of multiplexed sessions to one exit server.
@@ -153,7 +157,7 @@ func (p *Pool) keep(ctx context.Context, m *member) {
 	backoff := minBackoff
 	log := p.logger.With("member", m.idx)
 	for ctx.Err() == nil {
-		sess, label, err := p.connect(ctx)
+		sess, backend, err := p.connect(ctx)
 		if err != nil {
 			log.Warn("upstream connect failed", "err", err, "backoff", backoff)
 			if !sleep(ctx, backoff) {
@@ -163,7 +167,7 @@ func (p *Pool) keep(ctx context.Context, m *member) {
 			continue
 		}
 		up := time.Now()
-		log.Info("upstream session up", "transport", label, "cipher", sess.Cipher().String())
+		log.Info("upstream session up", "transport", backend.Label, "cipher", sess.Cipher().String())
 		m.sess.Store(sess)
 		p.signalReady()
 
@@ -183,6 +187,11 @@ func (p *Pool) keep(ctx context.Context, m *member) {
 		}
 		if time.Since(up) >= stable {
 			backoff = minBackoff
+			p.dialer.Release()
+		} else if client.Froze(err) {
+			// The path stopped carrying this transport soon after it
+			// connected; the next dial tries the others first.
+			p.dialer.HoldBack(backend)
 		}
 		log.Warn("upstream session lost, reconnecting", "err", err,
 			"lived", time.Since(up).Round(time.Second), "backoff", backoff)
@@ -193,27 +202,31 @@ func (p *Pool) keep(ctx context.Context, m *member) {
 	}
 }
 
-func (p *Pool) connect(ctx context.Context) (*session.Session, string, error) {
+// upstreamHandshakeTimeout bounds the session handshake to the exit: a
+// path that accepts the connection but never answers (e.g. TSPU
+// blackholing) must not hang the member forever.
+const upstreamHandshakeTimeout = 20 * time.Second
+
+func (p *Pool) connect(ctx context.Context) (*session.Session, transport.Backend, error) {
 	dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	conn, label, err := p.dialer.Dial(dctx)
+	conn, backend, err := p.dialer.Dial(dctx)
 	if err != nil {
-		return nil, "", err
+		return nil, backend, err
 	}
-	// Bound the handshake: a path that accepts TCP but never answers
-	// (e.g. TSPU blackholing) must not hang the member forever.
-	t := time.AfterFunc(20*time.Second, func() { _ = conn.Close() })
-	est, err := session.HandshakeAsInitiator(conn, p.key, p.serverPub)
-	t.Stop()
+	est, err := client.Handshake(ctx, conn, &p.key, p.serverPub, upstreamHandshakeTimeout)
+	if errors.Is(err, client.ErrHandshakeTimeout) {
+		p.dialer.HoldBack(backend)
+	}
 	if err != nil {
 		_ = conn.Close()
-		return nil, "", fmt.Errorf("handshake: %w", err)
+		return nil, backend, fmt.Errorf("handshake over %s: %w", backend.Label, err)
 	}
 	sess := session.New(session.NewSecureChannel(conn, est), session.Options{
 		Role:   session.RoleClient,
 		Logger: p.logger,
 	})
-	return sess, label, nil
+	return sess, backend, nil
 }
 
 func (p *Pool) signalReady() {

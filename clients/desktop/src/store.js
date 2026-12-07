@@ -29,6 +29,9 @@ const initial = {
     // Traffic shaping and cover traffic (see ./traffic.js), both off.
     mimicry: "",
     decoy: false,
+    // The transport to use on servers that offer several, "" to race
+    // them all (see chosenTransport in ./profiles.js).
+    transport: "",
     // "tun" (All apps) by default; "socks5" (Only proxy apps, on
     // 127.0.0.1:1080) needs no administrator rights, and the elevation
     // prompt offers it when the user declines UAC.

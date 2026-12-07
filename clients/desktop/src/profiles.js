@@ -20,7 +20,7 @@ function servers(config) {
     }
   }
   const addrs = [...config.matchAll(/addr:\s*([^\s\n]+)/g)].map((m) => m[1].replace(/['"]/g, ""));
-  const types = [...config.matchAll(/type:\s*(\w+)/g)].map((m) => m[1]);
+  const types = [...config.matchAll(/type:\s*["']?(\w+)/g)].map((m) => m[1]);
   return types.map((type, i) => ({ type, addr: addrs[i] || "" }));
 }
 
@@ -29,6 +29,17 @@ export function serverSummary(config) {
   const list = servers(config);
   return { address: list[0]?.addr || "", transports: list.map((s) => transportLabel(s.type)) };
 }
+
+/** The transports a config offers, each once, in link order (core's names). */
+export const transportsOf = (config) => [...new Set(servers(config).map((s) => s.type).filter(Boolean))];
+
+/**
+ * The transport to ask core for: the user's choice when this config
+ * offers it, else "" (core races every endpoint). Core refuses a
+ * transport the profile lacks, so a choice made for another server
+ * never reaches it.
+ */
+export const chosenTransport = (choice, config) => (choice && transportsOf(config).includes(choice) ? choice : "");
 
 /** Every server's host, once each: TUN mode routes them around the tunnel. */
 export function serverHosts(config) {

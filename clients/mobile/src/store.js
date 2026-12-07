@@ -35,6 +35,9 @@ export const DEFAULT_SETTINGS = {
   // Traffic shaping and cover traffic (see ./traffic.js), both off.
   mimicry: "",
   decoy: false,
+  // The transport to use on servers that offer several, "" to race
+  // them all (see chosenTransport in ./shareLink.js).
+  transport: "",
   // Russian sites dial from the user's own address (preset:ru), so
   // the exit's IP never reaches them.
   ruDirect: true,

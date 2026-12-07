@@ -46,6 +46,21 @@ export function parseShareLink(text) {
 /** The first server's host:port in a profile's link, "" if it holds none. */
 export const serverAddress = (config) => parseShareLink(config).addresses?.[0] ?? "";
 
+/** The transports a profile's link offers, each once, in link order (core's names). */
+export function transportsOf(config) {
+  if (!parseShareLink(config).link) return [];
+  const servers = field(decodeConfig(LINK.exec(config)[1]), "Servers");
+  return [...new Set(servers.map((s) => field(s, "Type")))];
+}
+
+/**
+ * The transport to ask core for: the user's choice when this profile
+ * offers it, else "" (core races every endpoint). Core refuses a
+ * transport the profile lacks, so a choice made for another server
+ * never reaches it.
+ */
+export const chosenTransport = (choice, config) => (choice && transportsOf(config).includes(choice) ? choice : "");
+
 // What core's ClientConfig.Validate would refuse. The key must be
 // inline: a link never names a key file.
 function configError({ Servers, ServerStaticKeyB64, StaticKeyInlineB64 }) {

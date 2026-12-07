@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { parseShareLink, serverAddress } from "./shareLink.js";
+import { chosenTransport, parseShareLink, serverAddress, transportsOf } from "./shareLink.js";
 
 // A veil:// link as the admin panel builds it (sharelink.Encode in core):
 // the ClientConfig as JSON with Go's field names, base64url without padding.
@@ -88,4 +88,25 @@ test("an old admin-panel link asks for a new one", () => {
 test("a profile is shown by its first server's address, and by none when its config is no link", () => {
   assert.equal(serverAddress(link), "203.0.113.7:443");
   assert.equal(serverAddress("Servers:\n  - Type: quic"), "");
+});
+
+const twoTransports = linkFor({
+  ...config,
+  Servers: [
+    { Type: "reality", Addr: "203.0.113.7:443" },
+    { Type: "quic", Addr: "203.0.113.7:18443" },
+    { Type: "reality", Addr: "203.0.113.8:443" },
+  ],
+});
+
+test("a profile offers each of its transports once, in link order", () => {
+  assert.deepEqual(transportsOf(twoTransports), ["reality", "quic"]);
+  assert.deepEqual(transportsOf(link), ["reality"]);
+  assert.deepEqual(transportsOf("no link here"), []);
+});
+
+test("the transport core gets is the user's choice only when the profile offers it", () => {
+  assert.equal(chosenTransport("quic", twoTransports), "quic");
+  assert.equal(chosenTransport("quic", link), "");
+  assert.equal(chosenTransport("", twoTransports), "");
 });

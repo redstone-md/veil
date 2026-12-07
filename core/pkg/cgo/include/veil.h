@@ -101,15 +101,20 @@ typedef void (*VeilEventCallback)(
  *               VEIL_ERR_ALREADY_RUNNING once started, or
  *               VEIL_ERR_BAD_HANDLE.
  *
- * veil_set_traffic_options — set the user's traffic shaping and cover
- *               traffic on a handle before veil_start, over the
- *               profile's own. options_json is
- *               {"mimicry":"browse","decoy":true}: mimicry is a profile
- *               ("", "browse", "video", "messaging", "search"; the apps'
- *               setting value "msg" is "messaging"), decoy turns cover
- *               traffic on; a key left out is off. Returns
+ * veil_set_traffic_options — set the user's traffic shaping, cover
+ *               traffic and transport on a handle before veil_start,
+ *               over the profile's own. options_json is
+ *               {"mimicry":"browse","decoy":true,"transport":"reality"}:
+ *               mimicry is a profile ("", "browse", "video",
+ *               "messaging", "search"; the apps' setting value "msg"
+ *               is "messaging"), decoy turns cover traffic on,
+ *               transport keeps only the profile's endpoints of that
+ *               type ("reality", "quic", ...); a key left out is off,
+ *               and no transport races every endpoint. Each call
+ *               starts from the profile, not the last call. Returns
  *               VEIL_OK, VEIL_ERR_INVALID_CONFIG for a payload that
- *               doesn't parse or an unknown profile,
+ *               doesn't parse, an unknown profile or a transport the
+ *               profile has no endpoint for,
  *               VEIL_ERR_ALREADY_RUNNING once started, or
  *               VEIL_ERR_BAD_HANDLE.
  *

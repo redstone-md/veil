@@ -74,7 +74,7 @@ class VeilVpnService : VpnService() {
         const val EXTRA_CONFIG = "config_text"
         /** Boolean: Russian sites bypass the VPN (preset:ru direct). */
         const val EXTRA_RU_DIRECT = "ru_direct"
-        /** String: veil_set_traffic_options JSON (traffic shaping, cover traffic). */
+        /** String: veil_set_traffic_options JSON (traffic shaping, cover traffic, transport). */
         const val EXTRA_TRAFFIC_OPTIONS = "traffic_options"
         /** Traffic options with both off. */
         const val TRAFFIC_OFF = "{}"

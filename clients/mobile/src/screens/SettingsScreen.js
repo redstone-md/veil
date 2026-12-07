@@ -5,6 +5,8 @@ import { Linking, Platform, ScrollView, StyleSheet } from "react-native";
 import { nativeApplicationVersion } from "expo-application";
 
 import { patchSettings, useMetrics, useStore } from "../appStore";
+import { chosenTransport, transportsOf } from "../shareLink";
+import { transportLabel } from "../tunnelStatus";
 import { Row, Subheader, SwitchRow } from "../ui/list";
 import { SegmentedButtons } from "../ui/SegmentedButtons";
 import { useLogExport } from "../ui/useLogExport";
@@ -39,6 +41,7 @@ export function SettingsScreen() {
                trailing="external" onPress={openVpnSettings} />
         )}
         <RuDirectRow />
+        <TransportRow />
         {isAndroid && <ExcludedAppsRow />}
 
         <Subheader>Traffic</Subheader>
@@ -78,6 +81,27 @@ function RuDirectRow() {
       value={ruDirect || directRequired} disabled={directRequired}
       onValueChange={(v) => patchSettings({ ruDirect: v })}
     />
+  );
+}
+
+// The active server's transports to choose from, when it has more than
+// one: Auto races them all, a choice keeps only that one.
+function TransportRow() {
+  const config = useStore((s) => s.editor);
+  const choice = useStore((s) => s.settings.transport);
+  const transports = transportsOf(config);
+  if (transports.length < 2) return null;
+  const options = [{ value: "", label: "Auto" }, ...transports.map((t) => ({ value: t, label: transportLabel(t) }))];
+  return (
+    <>
+      <Row leading="transport" title="Transport" description="Auto tries each and keeps the one that answers" />
+      <SegmentedButtons
+        style={styles.segments}
+        options={options}
+        value={chosenTransport(choice, config)}
+        onValueChange={(v) => patchSettings({ transport: v })}
+      />
+    </>
   );
 }
 

@@ -317,7 +317,9 @@ type ClientConfig struct {
 	// Servers lists every reachable server endpoint, in preference
 	// order. The client starts them one after another, a short delay
 	// apart (see transport.FallbackDialer), and the first endpoint
-	// that completes a handshake wins.
+	// that completes a handshake wins. One that connected and then
+	// went silent is tried only after the others fail, until a
+	// session stays up.
 	Servers []ClientServer `yaml:"servers"`
 
 	// ServerStaticKeyB64 is the server's known long-term Noise XK

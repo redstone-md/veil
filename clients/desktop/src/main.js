@@ -17,7 +17,7 @@ import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 
 import { state, set, subscribeAll, throughput, liveStats } from "./store.js";
 import { migrateSettings } from "./traffic.js";
-import { serverHosts, serverSummary, transportLabel } from "./profiles.js";
+import { chosenTransport, serverHosts, serverSummary, transportLabel } from "./profiles.js";
 import { parseNetworks } from "./networks.js";
 import { el, iconButton } from "./dom.js";
 import { dialogOpen, openModal, toast } from "./dialogs.js";
@@ -313,8 +313,12 @@ async function connect() {
   }
 
   const directRules = state.settings.ruDirect ? RU_DIRECT_RULES : null;
-  // veil_set_traffic_options takes the settings' values as stored.
-  const traffic = { mimicry: state.settings.mimicry, decoy: state.settings.decoy };
+  // veil_set_traffic_options takes the settings' values as stored; the
+  // transport only when this server offers it.
+  const traffic = {
+    mimicry: state.settings.mimicry, decoy: state.settings.decoy,
+    transport: chosenTransport(state.settings.transport, cfg),
+  };
   const mode = state.settings.mode;
   const started = mode === "tun"
     ? invoke("tun_start", { args: {

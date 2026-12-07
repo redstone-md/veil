@@ -17,6 +17,7 @@ export const ICONS = {
   apps: "apps",
   decoy: "waveform",
   shaping: "tune-variant",
+  transport: "swap-horizontal",
   log: "file-document-outline",
   source: "code-tags",
   version: "information-outline",
