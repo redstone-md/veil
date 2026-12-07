@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 	"github.com/redstone-md/veil/core/internal/panelsync"
 	"github.com/redstone-md/veil/core/internal/users"
@@ -389,6 +390,10 @@ func TestDirectorySentOnlyWhenChanged(t *testing.T) {
 	}
 	if first.DirectoryDigest == "" || first.Load[f.nodeID] != 4 {
 		t.Fatalf("digest %q load %v", first.DirectoryDigest, first.Load)
+	}
+	// A node recomputes the digest from the directory it decoded.
+	if got := config.DirectoryDigest(first.Directory); got != first.DirectoryDigest {
+		t.Fatalf("digest of the decoded directory %q, panel sent %q", got, first.DirectoryDigest)
 	}
 
 	again := f.pollOK(t, panelsync.PollRequest{Revision: first.Revision, Info: info, DirectoryDigest: first.DirectoryDigest})
