@@ -23,14 +23,22 @@ func WebAssets() fs.FS {
 }
 
 // spaRoutes are the client-side routes that all serve index.html.
-var spaRoutes = map[string]bool{"/": true, "/users": true, "/nodes": true, "/login": true}
+var spaRoutes = map[string]bool{"/": true, "/users": true, "/nodes": true, loginPage: true}
 
-const assetsPrefix = "/assets/"
+const (
+	assetsPrefix = "/assets/"
+	loginPage    = "/login"
+)
 
 // spaHandler serves the single-page app from web: index.html for the app's
 // routes (never cached, so a new build is picked up at once) and files under
 // /assets/ (hashed names, cached forever). Everything else is an empty 404.
-func spaHandler(web fs.FS) http.Handler {
+//
+// The page routes follow the session, so the app opens on the right screen
+// without first asking the API: signed out, every route but /login redirects
+// there; signed in, /login redirects home. The app reads its starting state
+// from the path it lands on.
+func spaHandler(web fs.FS, signedIn func(*http.Request) bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			notFound(w, r)
@@ -41,6 +49,11 @@ func spaHandler(web fs.FS) http.Handler {
 		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 		switch {
 		case spaRoutes[r.URL.Path]:
+			if to := pageFor(r.URL.Path, signedIn(r)); to != r.URL.Path {
+				w.Header().Set("Cache-Control", "no-store")
+				http.Redirect(w, r, to, http.StatusFound)
+				return
+			}
 			w.Header().Set("Cache-Control", "no-cache")
 			serveFile(w, r, web, "index.html")
 		case strings.HasPrefix(r.URL.Path, assetsPrefix):
@@ -50,6 +63,19 @@ func spaHandler(web fs.FS) http.Handler {
 			notFound(w, r)
 		}
 	})
+}
+
+// pageFor is where a request for the page route path belongs: /login while
+// signed out, and anywhere but /login once signed in.
+func pageFor(path string, signedIn bool) string {
+	switch {
+	case !signedIn:
+		return loginPage
+	case path == loginPage:
+		return "/"
+	default:
+		return path
+	}
 }
 
 // serveFile writes the regular file name from web, or an empty 404.

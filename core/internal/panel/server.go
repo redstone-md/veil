@@ -80,7 +80,7 @@ func cleanPathsOnly(next http.Handler) http.Handler {
 func (p *Panel) handlers(web fs.FS, split bool) (public, ui http.Handler) {
 	sync := prefixRoute{syncPrefix, p.syncHandler()}
 	api := prefixRoute{apiPrefix, p.apiHandler()}
-	spa := spaHandler(web)
+	spa := spaHandler(web, p.hasSession)
 	if split {
 		return cleanPathsOnly(routeByPrefix(http.HandlerFunc(notFound), sync)),
 			cleanPathsOnly(routeByPrefix(spa, api))

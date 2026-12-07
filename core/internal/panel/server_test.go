@@ -22,6 +22,11 @@ var testWeb = fstest.MapFS{
 	"assets/dir/x.css": {Data: []byte("a{}")},
 }
 
+// spa serves testWeb as if the visitor were signed in or out.
+func spa(signedIn bool) http.Handler {
+	return spaHandler(testWeb, func(*http.Request) bool { return signedIn })
+}
+
 func get(h http.Handler, method, path string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
@@ -59,8 +64,8 @@ func TestPublicListenerHidesUIWhenUIListenSet(t *testing.T) {
 	if rec := get(ui, "GET", "/api/version"); rec.Code != 200 {
 		t.Errorf("ui /api/version = %d", rec.Code)
 	}
-	if rec := get(ui, "GET", "/"); rec.Code != 200 {
-		t.Errorf("ui / = %d", rec.Code)
+	if rec := get(ui, "GET", "/login"); rec.Code != 200 {
+		t.Errorf("ui /login = %d", rec.Code)
 	}
 	if code := joinStatus(t, p, ui); code != http.StatusNotFound {
 		t.Errorf("ui serves sync: join = %d", code)
@@ -89,7 +94,7 @@ func TestCombinedHandlerRoutesAndHidesUnknownPaths(t *testing.T) {
 
 // The app cannot be framed by another site (clickjacking).
 func TestSPAForbidsFraming(t *testing.T) {
-	h := spaHandler(testWeb)
+	h := spa(true)
 	for _, path := range []string{"/", "/users"} {
 		rec := get(h, "GET", path)
 		if xfo, csp := rec.Header().Get("X-Frame-Options"), rec.Header().Get("Content-Security-Policy"); xfo != "DENY" || csp != "frame-ancestors 'none'" {
@@ -118,9 +123,8 @@ func TestHTTPServerTimeouts(t *testing.T) {
 }
 
 func TestSPARoutesServeIndexWithNoCache(t *testing.T) {
-	h := spaHandler(testWeb)
 	for _, path := range []string{"/", "/users", "/nodes", "/login"} {
-		rec := get(h, "GET", path)
+		rec := get(spa(path != "/login"), "GET", path)
 		body, _ := io.ReadAll(rec.Body)
 		if rec.Code != 200 || !strings.Contains(string(body), "Veil panel") {
 			t.Errorf("%s = %d %q", path, rec.Code, body)
@@ -131,8 +135,47 @@ func TestSPARoutesServeIndexWithNoCache(t *testing.T) {
 	}
 }
 
+// The page routes follow the session, so the app opens on the right screen
+// without a round trip to the API.
+func TestSPARoutesFollowTheSession(t *testing.T) {
+	cases := []struct {
+		signedIn bool
+		path     string
+		want     string
+	}{
+		{false, "/", "/login"},
+		{false, "/nodes", "/login"},
+		{true, "/login", "/"},
+	}
+	for _, c := range cases {
+		rec := get(spa(c.signedIn), "GET", c.path)
+		if loc := rec.Header().Get("Location"); rec.Code != http.StatusFound || loc != c.want {
+			t.Errorf("signed in %v, %s = %d to %q, want 302 to %q", c.signedIn, c.path, rec.Code, loc, c.want)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("signed in %v, %s Cache-Control = %q", c.signedIn, c.path, cc)
+		}
+	}
+	// Assets load either way; the sign-in page needs them.
+	if rec := get(spa(false), "GET", "/assets/app-1.js"); rec.Code != 200 {
+		t.Errorf("signed out asset = %d", rec.Code)
+	}
+}
+
+// The cookie a login sets is what the page routes go by.
+func TestLoginSessionOpensThePages(t *testing.T) {
+	f := newAPIFixture(t)
+	f.h, _ = f.p.handlers(testWeb, false)
+	f.login(t)
+	for path, want := range map[string]int{"/": 200, "/nodes": 200, "/login": 302} {
+		if rec := f.call("GET", path, nil); rec.Code != want {
+			t.Errorf("signed in %s = %d, want %d", path, rec.Code, want)
+		}
+	}
+}
+
 func TestSPAServesAssetsImmutable(t *testing.T) {
-	rec := get(spaHandler(testWeb), "GET", "/assets/app-1.js")
+	rec := get(spa(true), "GET", "/assets/app-1.js")
 	if rec.Code != 200 || rec.Body.String() != "console.log(1)" {
 		t.Fatalf("asset = %d %q", rec.Code, rec.Body)
 	}
@@ -144,7 +187,7 @@ func TestSPAServesAssetsImmutable(t *testing.T) {
 // The panel may be reached inside a tailnet with no way out, so the built UI
 // must load its scripts, styles and fonts from the panel itself.
 func TestBuiltUILoadsNothingFromOtherHosts(t *testing.T) {
-	h := spaHandler(WebAssets())
+	h := spaHandler(WebAssets(), func(*http.Request) bool { return true })
 	external := regexp.MustCompile(`(https?:)?//[a-zA-Z0-9.-]+\.[a-z]{2,}`)
 	localRef := regexp.MustCompile(`["'(](/assets/[^"')\s]+)`)
 
