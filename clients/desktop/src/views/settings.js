@@ -3,6 +3,7 @@
 
 import { append, el, icon, listItem, segmented, smallButton, switchControl } from "../dom.js";
 import { parseNetworks } from "../networks.js";
+import { chosenTransport, transportLabel, transportsOf } from "../profiles.js";
 import { state } from "../store.js";
 
 const SHAPING = [
@@ -29,6 +30,7 @@ export function renderSettings(host, app) {
       support: state.directRequired ? "This server requires it" : "Takes effect on next connect",
       trail: switchControl(s.ruDirect || state.directRequired, (v) => app.patchSettings({ ruDirect: v }),
         "Russian sites bypass the VPN", state.directRequired) }),
+    transportRow(app),
     listItem({ lead: "lan", headline: "What goes through the VPN", support: "Change it while disconnected" }),
     segmented(MODES, s.mode, app.setMode, "What goes through the VPN"),
     el("p", { class: "note" }, "All apps needs administrator rights. Proxy apps use SOCKS5 at 127.0.0.1:1080."),
@@ -48,6 +50,19 @@ export function renderSettings(host, app) {
     updateRow(app),
     listItem({ lead: "code", headline: "Source on GitHub", trail: icon("open_in_new"), onClick: () => app.openExternal(SOURCE_URL) }),
   );
+}
+
+// The active server's transports to choose from, when it has more than
+// one: Auto races them all, a choice keeps only that one.
+function transportRow(app) {
+  const config = state.profiles.find((p) => p.id === state.activeId)?.config || "";
+  const transports = transportsOf(config);
+  if (transports.length < 2) return null;
+  const options = [{ value: "", label: "Auto" }, ...transports.map((t) => ({ value: t, label: transportLabel(t) }))];
+  return [
+    listItem({ lead: "dns", headline: "Transport", support: "Auto tries each and keeps the one that answers" }),
+    segmented(options, chosenTransport(state.settings.transport, config), (v) => app.patchSettings({ transport: v }), "Transport"),
+  ];
 }
 
 function updateRow(app) {

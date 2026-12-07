@@ -15,6 +15,7 @@
 import { NativeEventEmitter, NativeModules, Platform, Share } from "react-native";
 
 import { composeLogExport } from "./logExport";
+import { chosenTransport } from "./shareLink";
 
 const { VeilBridge } = NativeModules;
 
@@ -37,17 +38,16 @@ export const errorText = (e) => (e instanceof Error ? e.message : String(e));
  * the core sends Russian sites (preset:ru, by domain and network)
  * around the tunnel. mimicry and decoy, as settings store them, reach
  * core as traffic options (veil_set_traffic_options), over the
- * profile's own. On Android, the apps
+ * profile's own, and so does transport when this profile offers it. On Android, the apps
  * named in excludedApps (package names) bypass the VPN entirely; iOS
  * ignores the list.
  * Returns a Promise that resolves once the native side has accepted the
  * request; runtime state surfaces through onEvent().
  */
-export async function start(configText, { ruDirect = true, excludedApps = [], mimicry = "", decoy = false } = {}) {
+export async function start(configText, { ruDirect = true, excludedApps = [], mimicry = "", decoy = false, transport = "" } = {}) {
   if (!VeilBridge) throw new Error("Veil native bridge not available");
-  return VeilBridge.start(configText, {
-    ruDirect, excludedApps, trafficOptions: JSON.stringify({ mimicry, decoy }),
-  });
+  const trafficOptions = { mimicry, decoy, transport: chosenTransport(transport, configText) };
+  return VeilBridge.start(configText, { ruDirect, excludedApps, trafficOptions: JSON.stringify(trafficOptions) });
 }
 
 /**

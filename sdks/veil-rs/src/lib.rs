@@ -232,16 +232,19 @@ pub struct DirectRules {
     pub direct_cidrs: Vec<String>,
 }
 
-/// The user's traffic shaping and cover traffic, over the profile's
-/// own. `mimicry` is a profile (`""` for off, `"browse"`, `"video"`,
-/// `"messaging"` or the apps' `"msg"`, `"search"`); `decoy` turns cover
-/// traffic on.
+/// The user's traffic shaping, cover traffic and transport, over the
+/// profile's own. `mimicry` is a profile (`""` for off, `"browse"`,
+/// `"video"`, `"messaging"` or the apps' `"msg"`, `"search"`); `decoy`
+/// turns cover traffic on; `transport` (`"reality"`, `"quic"`, ...)
+/// keeps only the profile's endpoints of that type, `""` races them all.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct TrafficOptions {
     #[serde(default)]
     pub mimicry: String,
     #[serde(default)]
     pub decoy: bool,
+    #[serde(default)]
+    pub transport: String,
 }
 
 /// libveil version metadata.
@@ -303,8 +306,8 @@ impl Veil {
         }
     }
 
-    /// Set the user's traffic shaping and cover traffic before `start`,
-    /// over the profile's own.
+    /// Set the user's traffic shaping, cover traffic and transport
+    /// before `start`, over the profile's own.
     pub fn set_traffic_options(&self, options: &TrafficOptions) -> Result<(), Error> {
         let json = serde_json::to_string(options)?;
         let cstr = CString::new(json)

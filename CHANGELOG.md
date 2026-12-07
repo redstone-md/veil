@@ -16,6 +16,22 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Added
+
+- Apps: a Transport choice in Settings for servers that offer more
+  than one (Auto, Reality, QUIC). Auto races them as before; a choice
+  connects over that transport only.
+
+### Fixed
+
+- Client: a server that accepts the connection and then never answers
+  no longer leaves the app on "Connecting" for good. The handshake now
+  gives up after 10 seconds with "no answer from the server".
+- Client: a transport that connects but then carries nothing, as QUIC
+  does on some Russian mobile networks, no longer wins every reconnect.
+  It is tried only after the other transports fail, until a session
+  stays up.
+
 ## [0.4.1] – 2026-12-07
 
 ### Fixed

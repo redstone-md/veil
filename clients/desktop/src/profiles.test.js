@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { serverHosts, serverSummary } from "./profiles.js";
+import { chosenTransport, serverHosts, serverSummary, transportsOf } from "./profiles.js";
 
 const link = (config) => "veil://" + Buffer.from(JSON.stringify(config)).toString("base64url");
 
@@ -39,4 +39,16 @@ test("a share link's field names are read whatever their case, as core reads the
   const link = "veil://" + btoa(JSON.stringify({ servers: [{ type: "quic", addr: "95.216.14.70:443" }] }));
   assert.deepEqual(serverSummary(link), { address: "95.216.14.70:443", transports: ["QUIC"] });
   assert.deepEqual(serverHosts(link), ["95.216.14.70"]);
+});
+
+test("a config offers each of its transports once, in link order", () => {
+  const twice = link({ Servers: [{ Type: "quic", Addr: "a:1" }, { Type: "reality", Addr: "b:2" }, { Type: "quic", Addr: "c:3" }] });
+  assert.deepEqual(transportsOf(twice), ["quic", "reality"]);
+  assert.deepEqual(transportsOf("garbage"), []);
+});
+
+test("the transport core gets is the user's choice only when the server offers it", () => {
+  assert.equal(chosenTransport("reality", twoTransports), "reality");
+  assert.equal(chosenTransport("wss", twoTransports), "");
+  assert.equal(chosenTransport("", twoTransports), "");
 });

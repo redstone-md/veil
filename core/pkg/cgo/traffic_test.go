@@ -8,6 +8,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/redstone-md/veil/core/internal/config"
@@ -68,5 +69,38 @@ func TestSetTrafficOptionsRejects(t *testing.T) {
 	}
 	if cfg.Mimicry != "video" || cfg.Decoy.Enabled {
 		t.Fatalf("profile changed: mimicry %q, decoy %+v", cfg.Mimicry, cfg.Decoy)
+	}
+}
+
+// TestSetTrafficOptionsTransport: a chosen transport keeps only the
+// profile's endpoints of that type; one the profile lacks is an error
+// that leaves the profile as it was.
+func TestSetTrafficOptionsTransport(t *testing.T) {
+	both := []config.ClientServer{
+		{Type: config.TransportReality, Addr: "203.0.113.7:443"},
+		{Type: config.TransportQUIC, Addr: "203.0.113.7:18443"},
+	}
+	for _, tc := range []struct {
+		transport string
+		want      []config.ClientServer
+	}{
+		{"", both},
+		{"reality", both[:1]},
+		{"quic", both[1:]},
+	} {
+		cfg := config.ClientConfig{Servers: both}
+		if err := setTrafficOptions(&cfg, `{"transport":"`+tc.transport+`"}`); err != nil {
+			t.Errorf("%q: %v", tc.transport, err)
+		} else if !slices.Equal(cfg.Servers, tc.want) {
+			t.Errorf("%q kept %+v, want %+v", tc.transport, cfg.Servers, tc.want)
+		}
+	}
+
+	cfg := config.ClientConfig{Servers: both[:1], Mimicry: "video"}
+	if err := setTrafficOptions(&cfg, `{"transport":"wss"}`); err == nil {
+		t.Error("a transport the profile lacks was accepted")
+	}
+	if len(cfg.Servers) != 1 || cfg.Mimicry != "video" {
+		t.Errorf("profile changed: %+v", cfg)
 	}
 }
