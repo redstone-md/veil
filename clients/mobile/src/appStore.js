@@ -12,7 +12,7 @@ import { QueryClient, useQuery } from "@tanstack/react-query";
 
 import * as nativeStore from "./store";
 import * as veil from "./veil";
-import { prefillSelection, presetAdditions } from "./excludedApps";
+import { PRESET_BASELINE, prefillSelection, presetAdditions } from "./excludedApps";
 import { idleTunnel, isLive, reduceTunnel } from "./tunnelStatus";
 
 // The screen each screen's back arrow returns to; "connect" has none.
@@ -155,9 +155,9 @@ async function syncExcludedApps(settings) {
   const { selected, seen } = presetAdditions(
     installed.map((a) => a.packageName),
     settings.excludedApps,
-    settings.seenPresetApps,
+    settings.seenPresetApps ?? PRESET_BASELINE,
   );
-  if (seen.length !== settings.seenPresetApps.length) {
+  if (!settings.seenPresetApps || seen.length !== settings.seenPresetApps.length) {
     await patchSettings({ excludedApps: selected, seenPresetApps: seen });
   }
 }

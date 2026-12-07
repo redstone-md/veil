@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { RU_APPS, presetAdditions } from "./excludedApps.js";
+import { PRESET_BASELINE, RU_APPS, presetAdditions } from "./excludedApps.js";
 
 const [a, b] = ["ru.ozon.app.android", "com.wildberries.ru"];
 
@@ -33,4 +33,13 @@ test("a preset app that is not installed is not marked seen", () => {
 
 test("installed apps outside the preset are left alone", () => {
   assert.deepEqual(presetAdditions(["org.example.app"], [], []), { selected: [], seen: [] });
+});
+
+test("an install from before the preset ticks only the apps added since", () => {
+  const unticked = "ru.sberbankmobile";
+  const added = "ru.fns.lkfl";
+  const selected = PRESET_BASELINE.filter((p) => p !== unticked);
+  const result = presetAdditions([unticked, added], selected, PRESET_BASELINE);
+  assert.ok(!result.selected.includes(unticked));
+  assert.ok(result.selected.includes(added));
 });

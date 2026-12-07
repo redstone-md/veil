@@ -44,8 +44,8 @@ export const DEFAULT_SETTINGS = {
   // excludedApps (Android): package names that bypass the VPN. Absent
   // until the first-run prefill writes it, so it has no default here.
   // seenPresetApps: the built-in Russian apps already offered (ticked
-  // once), so one the user unticks is never ticked again.
-  seenPresetApps: [],
+  // once), so one the user unticks is never ticked again. Absent on an
+  // install that predates it; see syncExcludedApps.
 };
 
 // Stored settings, migrated, over the defaults, so a setting added

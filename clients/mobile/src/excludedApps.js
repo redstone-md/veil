@@ -68,6 +68,46 @@ export const RU_APPS = [
   "ru.cian.main",                            // Cian
 ];
 
+// The 34 entries RU_APPS held before presetAdditions existed: an install
+// that predates it counts these as already offered, so an app the user
+// unticked then stays unticked.
+export const PRESET_BASELINE = [
+  "ru.ozon.app.android",
+  "com.wildberries.ru",
+  "ru.beru.android",
+  "com.avito.android",
+  "ru.sberbankmobile",
+  "com.idamob.tinkoff.android",
+  "ru.vtb24.mobilebanking.android",
+  "ru.alfabank.mobile.android",
+  "ru.gazprombank.android.mobilebank.app",
+  "com.yandex.bank",
+  "ru.nspk.mirpay",
+  "ru.yoo.money",
+  "ru.rostel",
+  "ru.rzd.pass",
+  "com.vkontakte.android",
+  "com.vk.vkvideo",
+  "ru.ok.android",
+  "ru.mail.mailapp",
+  "ru.oneme.app",
+  "ru.rutube.app",
+  "ru.yandex.yandexmaps",
+  "ru.yandex.yandexnavi",
+  "ru.yandex.taxi",
+  "ru.yandex.music",
+  "ru.yandex.disk",
+  "ru.yandex.mail",
+  "ru.kinopoisk",
+  "ru.mts.mymts",
+  "ru.megafon.mlk",
+  "ru.beeline.services",
+  "ru.tele2.mytele2",
+  "ru.dublgis.dgismobile",
+  "ru.hh.android",
+  "ru.cian.main",
+];
+
 const RU_APP_SET = new Set(RU_APPS);
 
 // The first-run selection: the installed apps from RU_APPS.
