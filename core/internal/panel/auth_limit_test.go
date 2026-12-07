@@ -132,3 +132,26 @@ func TestFailurePaceBoundsTheBacklog(t *testing.T) {
 		t.Fatalf("after one interval: wait %v ok %v, want %v", d, ok, maxLoginWait)
 	}
 }
+
+// An attempt the global pace refuses spends nothing of its address's budget:
+// during a flood the operator retrying from their address must not lock
+// themselves out for the window.
+func TestPaceRefusalSpendsNoAddressBudget(t *testing.T) {
+	failedLoginDelay = 0
+	t.Cleanup(func() { failedLoginDelay = time.Second })
+	f := newAPIFixture(t)
+	for { // a flood elsewhere has used up the pace
+		if _, ok := f.p.pace.reserve(f.now); !ok {
+			break
+		}
+	}
+	for range 2 * loginAttemptsPerIP {
+		if rec := f.loginFrom("198.51.100.9", "hunter2"); rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("status %d during the flood, want 429", rec.Code)
+		}
+	}
+	f.now = f.now.Add(15 * time.Second) // the pace refills; the address window has not passed
+	if rec := f.loginFrom("198.51.100.9", "hunter2"); rec.Code != http.StatusNoContent {
+		t.Fatalf("after the flood: %d, want 204", rec.Code)
+	}
+}

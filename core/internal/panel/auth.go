@@ -312,18 +312,21 @@ func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	ctx, keys := r.Context(), addrKeys(clientIP(r))
-	if !p.logins.take(keys, p.now()) {
+	// The global pace goes first, so an attempt it refuses spends nothing of
+	// its address's budget; one its address refuses returns the pace token.
+	ctx, keys, now := r.Context(), addrKeys(clientIP(r)), p.now()
+	turn, ok := p.pace.reserve(now)
+	if !ok {
+		refuseLogin(w)
+		return
+	}
+	if !p.logins.take(keys, now) {
+		p.pace.refund()
 		refuseLogin(w)
 		return
 	}
 	// Past the burst, wait for this attempt's turn; a client that gives up
 	// returns its token.
-	turn, ok := p.pace.reserve(p.now())
-	if !ok {
-		refuseLogin(w)
-		return
-	}
 	if !sleepCtx(ctx, turn) || !p.verifies.acquire(ctx) {
 		p.pace.refund()
 		return
