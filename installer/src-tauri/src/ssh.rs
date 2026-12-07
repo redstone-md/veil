@@ -174,10 +174,8 @@ pub async fn upload_file(
     // Use the cat-redirect idiom rather than russh-sftp because the
     // sftp subsystem may be disabled on minimal sshd configs and
     // the cat path works against any POSIX shell.
-    // umask 077 keeps a new file private until chmod sets its mode, so a
-    // secret is never briefly world-readable.
     let mut channel = session.channel_open_session().await?;
-    let cmd = format!("umask 077 && cat > '{}' && chmod {:o} '{}'", remote_path, mode, remote_path);
+    let cmd = upload_cmd(remote_path, mode);
     channel.exec(true, cmd.as_str()).await?;
     channel.data(contents).await?;
     channel.eof().await?;
@@ -203,6 +201,19 @@ pub async fn upload_file(
         );
     }
     Ok(())
+}
+
+/// The shell command upload_file runs: it writes stdin to a fresh temp file
+/// next to remote_path (mktemp creates it 0600), sets its mode, then renames it
+/// over remote_path. An existing file's loose mode never applies to the new
+/// contents, a failure leaves the old file untouched and removes the temp one,
+/// and a running binary is replaced rather than written into.
+fn upload_cmd(remote_path: &str, mode: u32) -> String {
+    format!(
+        "umask 077 && tmp=$(mktemp '{remote_path}.XXXXXX') && \
+         {{ cat > \"$tmp\" && chmod {mode:o} \"$tmp\" && mv -f \"$tmp\" '{remote_path}' \
+         || {{ rm -f \"$tmp\"; exit 1; }}; }}"
+    )
 }
 
 /// Higher-level deployment driver.
@@ -557,6 +568,16 @@ mod tests {
         for bad in ["vjt1.", "abc", "vjt1.abc\nEVIL=1", "vjt1.a b", "vjt1.ab=="] {
             assert!(join_env(Some(bad)).is_err(), "{bad:?} accepted");
         }
+    }
+
+    #[test]
+    fn upload_never_writes_the_target_in_place() {
+        let cmd = upload_cmd("/etc/veil/join.env", 0o600);
+        assert!(cmd.contains("tmp=$(mktemp '/etc/veil/join.env.XXXXXX')"), "{cmd}");
+        assert!(!cmd.contains("> '/etc/veil/join.env'"), "{cmd}");
+        let chmod = cmd.find("chmod 600 \"$tmp\"").expect("chmod of the temp file");
+        let rename = cmd.find("mv -f \"$tmp\" '/etc/veil/join.env'").expect("rename into place");
+        assert!(chmod < rename, "the mode is set before the file takes the name");
     }
 
     #[test]
