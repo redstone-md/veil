@@ -31,8 +31,10 @@ type trafficOptionsJSON struct {
 var mimicrySettings = map[string]mimicry.Profile{"msg": mimicry.ProfileMessaging}
 
 // setTrafficOptions writes the payload's choice over the profile's own.
-// An unknown mimicry value is an error and leaves cfg as it was.
-func setTrafficOptions(cfg *config.ClientConfig, payload string) error {
+// servers is the profile's full list, which a chosen transport narrows,
+// so a later call can choose again or go back to every endpoint. An
+// unknown mimicry value is an error and leaves cfg as it was.
+func setTrafficOptions(cfg *config.ClientConfig, servers []config.ClientServer, payload string) error {
 	var in trafficOptionsJSON
 	if err := json.Unmarshal([]byte(payload), &in); err != nil {
 		return fmt.Errorf("traffic options payload: %w", err)
@@ -44,11 +46,11 @@ func setTrafficOptions(cfg *config.ClientConfig, payload string) error {
 	if !profile.Known() {
 		return fmt.Errorf("unknown mimicry profile %q", in.Mimicry)
 	}
-	servers, err := serversOver(cfg.Servers, in.Transport)
+	kept, err := serversOver(servers, in.Transport)
 	if err != nil {
 		return err
 	}
-	cfg.Servers = servers
+	cfg.Servers = kept
 	cfg.Mimicry = string(profile)
 	cfg.Decoy.Enabled = in.Decoy
 	return nil

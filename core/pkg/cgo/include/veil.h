@@ -110,7 +110,8 @@ typedef void (*VeilEventCallback)(
  *               is "messaging"), decoy turns cover traffic on,
  *               transport keeps only the profile's endpoints of that
  *               type ("reality", "quic", ...); a key left out is off,
- *               and no transport races every endpoint. Returns
+ *               and no transport races every endpoint. Each call
+ *               starts from the profile, not the last call. Returns
  *               VEIL_OK, VEIL_ERR_INVALID_CONFIG for a payload that
  *               doesn't parse, an unknown profile or a transport the
  *               profile has no endpoint for,

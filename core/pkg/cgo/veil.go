@@ -85,6 +85,9 @@ import (
 type instance struct {
 	cfg    *config.ClientConfig
 	logger *slog.Logger
+	// servers is the profile's own list; a transport choice in
+	// veil_set_traffic_options narrows cfg.Servers from it.
+	servers []config.ClientServer
 
 	// The host's event callback. cbMu is held for reading across each
 	// call into it, so dropCallback waits out a call in progress.
@@ -210,7 +213,7 @@ func create(payload string) (uint64, error) {
 	}
 	journal.Redact(cfg.StaticKeyInlineB64)
 	logger.Info("libveil: config loaded", "version", buildinfo.Version, "servers", len(cfg.Servers))
-	return newHandle(&instance{cfg: cfg, logger: logger}), nil
+	return newHandle(&instance{cfg: cfg, logger: logger, servers: cfg.Servers}), nil
 }
 
 // veil_set_log_path — also append the journal to the file at path,
@@ -292,7 +295,7 @@ func veil_set_traffic_options(handle C.uint64_t, optionsJSON *C.char) C.int {
 	if inst.running.Load() {
 		return fail(C.VEIL_ERR_ALREADY_RUNNING, "traffic options", errRunning)
 	}
-	if err := setTrafficOptions(inst.cfg, C.GoString(optionsJSON)); err != nil {
+	if err := setTrafficOptions(inst.cfg, inst.servers, C.GoString(optionsJSON)); err != nil {
 		return fail(C.VEIL_ERR_INVALID_CONFIG, "traffic options", err)
 	}
 	return C.VEIL_OK
