@@ -25,6 +25,7 @@ type Panel struct {
 	sessions sessions
 	logins   loginLimiter
 	verifies verifySlots
+	pace     failurePace
 	rates    rateRing
 }
 

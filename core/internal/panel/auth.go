@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"container/list"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -23,51 +24,119 @@ const (
 // failedLoginDelay slows password guessing; a variable so tests can skip it.
 var failedLoginDelay = time.Second
 
-// Sign-in attempts allowed from one address per loginWindow.
+// Sign-in limits. Each address may try loginAttemptsPerIP times per
+// loginWindow: an IPv4 address on its own, an IPv6 address as its /64 and,
+// more loosely, as its /48. Failures from everywhere together are paced at
+// loginFailRate a second after a burst of loginFailBurst.
 const (
 	loginWindow        = time.Minute
 	loginAttemptsPerIP = 5
+	loginAttemptsPer48 = 20
+	loginFailRate      = 2
+	loginFailBurst     = 20
+	maxLoginAddrs      = 10_000 // address buckets held at most
+	loginPrunePerCall  = 16     // expired buckets dropped per attempt, at most
 )
 
-// loginLimiter bounds sign-in attempts from one address over the last
-// loginWindow; an IPv6 address counts as its /64, which one host usually
-// holds whole. An attempt over the limit is refused before the password is
-// checked. There is deliberately no global cap, which would let a flood lock
-// the operator out; verifySlots bounds the CPU instead. A successful sign-in
-// clears its address's count. The zero value is ready to use.
-type loginLimiter struct {
-	mu     sync.Mutex
-	byAddr map[string][]time.Time
+// addrKey is one bucket an attempt counts against, with its limit.
+type addrKey struct {
+	key   string
+	limit int
 }
 
-// take records an attempt from addr at now, or reports false when addr has
-// reached the limit.
-func (l *loginLimiter) take(addr string, now time.Time) bool {
+// addrKeys returns the buckets an attempt from ip counts against: the IPv4
+// address, or the /64 and the /48 of an IPv6 one.
+func addrKeys(ip string) []addrKey {
+	parsed := net.ParseIP(ip)
+	if parsed == nil || parsed.To4() != nil {
+		return []addrKey{{ip, loginAttemptsPerIP}}
+	}
+	return []addrKey{
+		{parsed.Mask(net.CIDRMask(64, 128)).String() + "/64", loginAttemptsPerIP},
+		{parsed.Mask(net.CIDRMask(48, 128)).String() + "/48", loginAttemptsPer48},
+	}
+}
+
+// loginBucket is one key's attempts within the window, oldest first.
+type loginBucket struct {
+	key      string
+	attempts []time.Time
+}
+
+// loginLimiter counts sign-in attempts per address bucket. An attempt with
+// any of its buckets full is refused before the password is checked; a
+// successful sign-in clears its buckets. There is deliberately no global
+// refusal, which would let a flood lock the operator out: failurePace slows
+// guessing in all and verifySlots bounds the CPU instead.
+//
+// Buckets sit in a list ordered by last attempt, so expired ones are pruned
+// from the front a few per call, and past maxLoginAddrs the least recently
+// used is evicted. The zero value is ready to use.
+type loginLimiter struct {
+	mu    sync.Mutex
+	byKey map[string]*list.Element // of *loginBucket
+	lru   list.List                // least recently used at the front
+}
+
+// take records an attempt at now against keys, or reports false when one of
+// them is full.
+func (l *loginLimiter) take(keys []addrKey, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.byKey == nil {
+		l.byKey = make(map[string]*list.Element)
+	}
 	cutoff := now.Add(-loginWindow)
-	for a, ts := range l.byAddr {
-		if ts = since(ts, cutoff); len(ts) == 0 {
-			delete(l.byAddr, a)
-		} else {
-			l.byAddr[a] = ts
+	for range loginPrunePerCall {
+		front := l.lru.Front()
+		if front == nil {
+			break
+		}
+		b := front.Value.(*loginBucket)
+		if b.attempts[len(b.attempts)-1].After(cutoff) {
+			break
+		}
+		l.remove(front)
+	}
+	for _, k := range keys {
+		if e, ok := l.byKey[k.key]; ok {
+			b := e.Value.(*loginBucket)
+			b.attempts = since(b.attempts, cutoff)
+			if len(b.attempts) >= k.limit {
+				return false
+			}
 		}
 	}
-	if len(l.byAddr[addr]) >= loginAttemptsPerIP {
-		return false
+	for _, k := range keys {
+		e, ok := l.byKey[k.key]
+		if !ok {
+			if l.lru.Len() >= maxLoginAddrs {
+				l.remove(l.lru.Front())
+			}
+			e = l.lru.PushBack(&loginBucket{key: k.key})
+			l.byKey[k.key] = e
+		}
+		b := e.Value.(*loginBucket)
+		b.attempts = append(b.attempts, now)
+		l.lru.MoveToBack(e)
 	}
-	if l.byAddr == nil {
-		l.byAddr = make(map[string][]time.Time)
-	}
-	l.byAddr[addr] = append(l.byAddr[addr], now)
 	return true
 }
 
-// clear forgets addr's attempts after it signed in.
-func (l *loginLimiter) clear(addr string) {
+func (l *loginLimiter) remove(e *list.Element) {
+	delete(l.byKey, e.Value.(*loginBucket).key)
+	l.lru.Remove(e)
+}
+
+// clear forgets the attempts in keys after a successful sign-in.
+func (l *loginLimiter) clear(keys []addrKey) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.byAddr, addr)
+	for _, k := range keys {
+		if e, ok := l.byKey[k.key]; ok {
+			l.remove(e)
+		}
+	}
 }
 
 // since drops the times at or before cutoff from ts, which is in order.
@@ -77,6 +146,61 @@ func since(ts []time.Time, cutoff time.Time) []time.Time {
 		i++
 	}
 	return ts[i:]
+}
+
+// failurePace is a token bucket over every sign-in attempt: loginFailBurst
+// tokens, refilled at loginFailRate a second. An attempt takes a token before
+// its password check and a success gives it back, so only failures use the
+// bucket up. Once it is empty an attempt waits for its token rather than
+// being refused: a guesser on any number of addresses gets about
+// loginFailRate guesses a second, and nobody is locked out. The zero value
+// is ready to use.
+type failurePace struct {
+	mu      sync.Mutex
+	started bool
+	tokens  float64
+	last    time.Time
+}
+
+// reserve takes a token at now and returns how long to wait before using it.
+func (p *failurePace) reserve(now time.Time) time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.started {
+		p.started, p.tokens, p.last = true, loginFailBurst, now
+	}
+	if now.After(p.last) {
+		p.tokens = min(loginFailBurst, p.tokens+now.Sub(p.last).Seconds()*loginFailRate)
+		p.last = now
+	}
+	p.tokens--
+	if p.tokens >= 0 {
+		return 0
+	}
+	return time.Duration(-p.tokens * float64(time.Second) / loginFailRate)
+}
+
+// refund gives back a token reserve took: the sign-in succeeded, or its
+// client stopped waiting.
+func (p *failurePace) refund() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.tokens = min(loginFailBurst, p.tokens+1)
+}
+
+// wait sleeps for d, or reports false when ctx ends first.
+func wait(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return true
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // maxConcurrentVerifies bounds the password checks running at once. Each
@@ -105,18 +229,13 @@ func (v *verifySlots) acquire(ctx context.Context) bool {
 // release frees a slot taken by acquire.
 func (v *verifySlots) release() { <-v.slots }
 
-// clientAddr is the limiter's key for a request's source: the IPv4 address,
-// or the /64 of an IPv6 one.
-func clientAddr(r *http.Request) string {
+// clientIP is the address a request came from, without its port.
+func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		host = r.RemoteAddr
+		return r.RemoteAddr
 	}
-	ip := net.ParseIP(host)
-	if ip == nil || ip.To4() != nil {
-		return host
-	}
-	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+	return host
 }
 
 // sessions are the signed-in operators, held in memory: a panel restart signs
@@ -181,16 +300,19 @@ func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	addr := clientAddr(r)
-	if !p.logins.take(addr, p.now()) {
+	ctx, keys := r.Context(), addrKeys(clientIP(r))
+	if !p.logins.take(keys, p.now()) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(loginWindow/time.Second)))
 		writeError(w, http.StatusTooManyRequests, "Too many sign-in attempts. Try again in a minute.")
 		return
 	}
-	if !p.verifies.acquire(r.Context()) {
-		return // the client went away while waiting its turn
+	// Past the burst, wait for this attempt's turn; a client that gives up
+	// returns its token.
+	if !wait(ctx, p.pace.reserve(p.now())) || !p.verifies.acquire(ctx) {
+		p.pace.refund()
+		return
 	}
-	err := p.Store.VerifyAdmin(r.Context(), req.Username, req.Password)
+	err := p.Store.VerifyAdmin(ctx, req.Username, req.Password)
 	p.verifies.release()
 	switch {
 	case errors.Is(err, store.ErrBadCredentials):
@@ -201,7 +323,8 @@ func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "verify admin", err)
 		return
 	}
-	p.logins.clear(addr)
+	p.pace.refund()
+	p.logins.clear(keys)
 	token, err := p.sessions.open(p.now())
 	if err != nil {
 		p.fail(w, "open session", err)

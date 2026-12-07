@@ -28,7 +28,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   interface comes in light and dark with a phone layout, and loads
   nothing from other hosts. Sign-ins are managed with
   `veil panel admin create` and `admin passwd`, and each address gets
-  5 sign-in attempts a minute. The panel takes its
+  5 sign-in attempts a minute, with failed sign-ins from all addresses
+  paced to 2 a second. The panel takes its
   certificate from Let's Encrypt (`--acme-email`) or from files
   (`--tls-cert`, `--tls-key`), or makes a self-signed one that nodes
   pin, and `--ui-listen` keeps the interface on a local address. Users'

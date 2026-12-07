@@ -1,0 +1,83 @@
+package panel
+
+import (
+	"fmt"
+	"net/http"
+	"testing"
+	"time"
+)
+
+// A /48 is one network's allocation: its /64s share a larger bucket, so
+// rotating through them buys a guesser little.
+func TestLoginLimitAggregatesIPv6By48(t *testing.T) {
+	var l loginLimiter
+	now := time.Now()
+	for i := range loginAttemptsPer48 {
+		if !l.take(addrKeys(fmt.Sprintf("2001:db8:5:%x::1", i)), now) {
+			t.Fatalf("attempt %d from a fresh /64 refused", i+1)
+		}
+	}
+	if l.take(addrKeys("2001:db8:5:ffff::1"), now) {
+		t.Fatal("another /64 in the full /48 admitted")
+	}
+	if !l.take(addrKeys("2001:db8:6::1"), now) {
+		t.Fatal("another /48 refused")
+	}
+	l.clear(addrKeys("2001:db8:5:ffff::1"))
+	if !l.take(addrKeys("2001:db8:5:ffff::1"), now) {
+		t.Fatal("a successful sign-in did not clear its /48")
+	}
+}
+
+// The address table never grows past its cap, however many addresses try.
+func TestLoginAddressTableStaysBounded(t *testing.T) {
+	var l loginLimiter
+	now := time.Now()
+	for i := range maxLoginAddrs + 500 {
+		l.take(addrKeys(fmt.Sprintf("10.%d.%d.%d", i>>16&255, i>>8&255, i&255)), now)
+	}
+	if n := len(l.byKey); n > maxLoginAddrs {
+		t.Fatalf("%d addresses held, cap %d", n, maxLoginAddrs)
+	}
+}
+
+// Failed sign-ins from everywhere together are paced, never refused: past the
+// burst an attempt waits for a token, and a success gives its token back.
+func TestFailurePaceDelaysButNeverRefuses(t *testing.T) {
+	var p failurePace
+	now := time.Now()
+	for i := range loginFailBurst {
+		if d := p.reserve(now); d != 0 {
+			t.Fatalf("attempt %d within the burst waits %v", i+1, d)
+		}
+	}
+	if d := p.reserve(now); d != time.Second/loginFailRate {
+		t.Fatalf("first attempt past the burst waits %v, want %v", d, time.Second/loginFailRate)
+	}
+	p.refund()
+	if d := p.reserve(now); d != time.Second/loginFailRate {
+		t.Fatalf("after a refund the next waits %v, want %v", d, time.Second/loginFailRate)
+	}
+	if d := p.reserve(now.Add(time.Minute)); d != 0 {
+		t.Fatalf("after the bucket refilled: waits %v", d)
+	}
+}
+
+// Through the handler: past the burst a guess is answered, slowly, not
+// refused.
+func TestLoginPastTheBurstWaitsThenAnswers(t *testing.T) {
+	failedLoginDelay = 0
+	t.Cleanup(func() { failedLoginDelay = time.Second })
+	f := newAPIFixture(t)
+	for i := range loginFailBurst {
+		f.loginFrom(fmt.Sprintf("198.51.100.%d", i), "nope")
+	}
+	start := time.Now()
+	rec := f.loginFrom("192.0.2.77", "nope")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status %d, want 401 after waiting", rec.Code)
+	}
+	if waited := time.Since(start); waited < time.Second/loginFailRate/2 {
+		t.Fatalf("answered after %v, want it paced", waited)
+	}
+}

@@ -211,7 +211,8 @@ func TestLoginAttemptsAreLimitedPerAddress(t *testing.T) {
 	if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), `"error"`) {
 		t.Fatalf("over the per-address limit: %d %q, want 429 with an error", rec.Code, rec.Body)
 	}
-	for i := range 30 { // many addresses guessing at once
+	for i := range 30 { // many addresses guessing at once, at the global pace
+		f.now = f.now.Add(time.Second / loginFailRate)
 		f.loginFrom("203.0.113."+strconv.Itoa(i), "nope")
 	}
 	if rec := f.loginFrom("198.51.100.2", "hunter2"); rec.Code != http.StatusNoContent {
