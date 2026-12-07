@@ -16,6 +16,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+## [0.5.0] – 2026-12-07
+
 ### Added
 
 - Apps: a Transport choice in Settings for servers that offer more
@@ -861,7 +863,8 @@ Release-pipeline iterations on top of alpha.1.
 
 ---
 
-[Unreleased]: https://github.com/redstone-md/veil/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/redstone-md/veil/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/redstone-md/veil/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/redstone-md/veil/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/redstone-md/veil/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/redstone-md/veil/compare/v0.3.0...v0.3.1
