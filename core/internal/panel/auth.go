@@ -339,6 +339,8 @@ func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	case err != nil:
+		// Not a guess, so it spends nothing of the pace.
+		p.pace.refund()
 		p.fail(w, "verify admin", err)
 		return
 	}

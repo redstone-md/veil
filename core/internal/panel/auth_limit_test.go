@@ -155,3 +155,19 @@ func TestPaceRefusalSpendsNoAddressBudget(t *testing.T) {
 		t.Fatalf("after the flood: %d, want 204", rec.Code)
 	}
 }
+
+// A sign-in that fails for a reason other than the password, a database
+// error here, is not a guess: it gives its pace token back, so an outage
+// does not slow the sign-ins that follow it.
+func TestFailedVerifyReturnsThePaceToken(t *testing.T) {
+	f := newAPIFixture(t)
+	if err := f.p.Store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.loginFrom("198.51.100.9", "hunter2"); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d with the database closed, want 500", rec.Code)
+	}
+	if got := f.p.pace.tokens; got != loginFailBurst {
+		t.Fatalf("pace holds %v tokens, want the full %v", got, float64(loginFailBurst))
+	}
+}
