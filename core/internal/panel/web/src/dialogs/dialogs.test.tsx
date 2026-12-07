@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/preact-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { LocationProvider } from 'preact-iso';
@@ -520,6 +520,30 @@ describe('Dialog', () => {
     await waitFor(() => expect(nativeDialog()).toBeNull());
     expect(useUi.getState().dialog).toBeNull();
     expect(document.activeElement).toBe(opener);
+  });
+
+  it('ignores the close event of its previous showing after a quick reopen', async () => {
+    serve();
+    mount();
+    await openRow('Edit alice');
+    await dialog('Edit alice');
+    const el = nativeDialog();
+    if (!el) throw new Error('no dialog');
+
+    // A browser delivers close as a later task: hold it back, as if it had not arrived yet.
+    let late: Event | undefined;
+    const holdBack = (event: Event) => {
+      late = event;
+      event.stopImmediatePropagation();
+    };
+    document.addEventListener('close', holdBack, { capture: true, once: true });
+    // Not awaited: the reopen lands before the close transition's end unmounts the dialog.
+    void act(() => useUi.getState().closeDialog());
+    void act(() => useUi.getState().openDialog({ kind: 'edit-user', id: ALICE.id }));
+    expect(late).toBeDefined();
+
+    el.dispatchEvent(new Event('close'));
+    expect(useUi.getState().dialog).toEqual({ kind: 'edit-user', id: ALICE.id });
   });
 
   it('closes forms and the link on a backdrop click, but not confirmations', async () => {

@@ -60,6 +60,9 @@ export function Dialog({ open, step, alert, fit, onDismiss, onExited, children }
   const ref = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const pressedBackdrop = useRef(false);
+  // Set while the close event of our own close() is on its way: browsers
+  // deliver it as a later task, maybe after the dialog has opened again.
+  const closing = useRef(false);
   const titleId = useId();
 
   // Syncs the native element, which lives outside Preact's state, with `open`.
@@ -76,7 +79,10 @@ export function Dialog({ open, step, alert, fit, onDismiss, onExited, children }
       return;
     }
     // Already closed when the browser did it itself (onClose reported it).
-    if (el.open) el.close();
+    if (el.open) {
+      closing.current = true;
+      el.close();
+    }
     if (opener.current?.isConnected) opener.current.focus();
     // The close transition keeps the element visible (display and overlay are discrete).
     let current = true;
@@ -98,8 +104,12 @@ export function Dialog({ open, step, alert, fit, onDismiss, onExited, children }
         event.preventDefault();
         onDismiss();
       }}
-      // Closed by the browser itself (a second Escape cannot always be cancelled).
-      onClose={() => open && onDismiss()}
+      // Closed by the browser itself (a second Escape cannot always be cancelled),
+      // not by the effect above.
+      onClose={() => {
+        if (closing.current) closing.current = false;
+        else onDismiss();
+      }}
       // The body fills the box, so only the backdrop targets the <dialog> itself.
       onPointerDown={(event) => (pressedBackdrop.current = event.target === event.currentTarget)}
       onClick={(event) => {
