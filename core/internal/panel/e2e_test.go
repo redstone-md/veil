@@ -92,7 +92,7 @@ func TestPanelAndNodeEndToEnd(t *testing.T) {
 	var created struct {
 		Token string `json:"token"`
 	}
-	call("POST", "/api/nodes", map[string]string{"name": "nl1"}, &created)
+	call("POST", "/api/nodes", map[string]string{"name": "nl1", "group_id": defaultGroup(t, ps)}, &created)
 	token, err := panelsync.DecodeJoinToken(created.Token)
 	if err != nil {
 		t.Fatal(err)

@@ -29,7 +29,7 @@ const (
 // route and method answers 404 with an empty body; every route but login and
 // version needs a session.
 //
-// CSRF: every POST, PATCH and DELETE must declare Content-Type
+// CSRF: every POST, PUT, PATCH and DELETE must declare Content-Type
 // application/json. A cross-site form cannot send that without a CORS
 // preflight, and the session cookie is SameSite=Strict, so together they keep
 // other sites from driving the API with the operator's session.
@@ -45,8 +45,17 @@ func (p *Panel) apiHandler() http.Handler {
 	mux.HandleFunc("POST /api/users/{id}/reset-key", p.handleResetKey)
 	mux.HandleFunc("DELETE /api/users/{id}", p.handleDeleteUser)
 	mux.HandleFunc("GET /api/users/{id}/link", p.handleUserLink)
+	mux.HandleFunc("GET /api/users/{id}/devices", p.handleListDevices)
+	mux.HandleFunc("DELETE /api/users/{id}/devices/{device}", p.handleRemoveDevice)
+	mux.HandleFunc("GET /api/groups", p.handleListGroups)
+	mux.HandleFunc("POST /api/groups", p.handleCreateGroup)
+	mux.HandleFunc("PATCH /api/groups/{id}", p.handleRenameGroup)
+	mux.HandleFunc("DELETE /api/groups/{id}", p.handleDeleteGroup)
+	mux.HandleFunc("GET /api/defaults", p.handleGetDefaults)
+	mux.HandleFunc("PUT /api/defaults", p.handlePutDefaults)
 	mux.HandleFunc("GET /api/nodes", p.handleListNodes)
 	mux.HandleFunc("POST /api/nodes", p.handleCreateNode)
+	mux.HandleFunc("PATCH /api/nodes/{id}", p.handlePatchNode)
 	mux.HandleFunc("DELETE /api/nodes/{id}", p.handleDeleteNode)
 	mux.HandleFunc("POST /api/nodes/{id}/join-command", p.handleNewJoinCommand)
 
@@ -123,6 +132,9 @@ type userView struct {
 	LastSeen    *int64            `json:"last_seen,omitempty"`
 	Status      users.Status      `json:"status"`
 	UsageByNode []store.NodeBytes `json:"usage_by_node"`
+	Groups      []string          `json:"groups"`
+	DeviceLimit *int              `json:"device_limit"` // null = the panel default
+	Devices     int               `json:"devices"`
 }
 
 func unixPtr(t *time.Time) *int64 {
@@ -133,14 +145,17 @@ func unixPtr(t *time.Time) *int64 {
 	return &s
 }
 
-func toUserView(u store.User, usage []store.NodeBytes) userView {
+func toUserView(u store.User, usage []store.NodeBytes, devices int) userView {
 	if usage == nil {
 		usage = []store.NodeBytes{}
+	}
+	if u.Groups == nil {
+		u.Groups = []string{}
 	}
 	return userView{
 		ID: u.ID, Name: u.Name, CreatedAt: u.CreatedAt.Unix(), ExpiresAt: unixPtr(u.ExpiresAt),
 		QuotaBytes: u.Quota, UsedBytes: u.Used, LastSeen: unixPtr(u.LastSeen),
-		Status: u.Status, UsageByNode: usage,
+		Status: u.Status, UsageByNode: usage, Groups: u.Groups, DeviceLimit: u.DeviceLimit, Devices: devices,
 	}
 }
 
@@ -156,7 +171,12 @@ func (p *Panel) writeUser(w http.ResponseWriter, r *http.Request, status int, u 
 		p.fail(w, "usage by node", err)
 		return
 	}
-	writeJSON(w, status, toUserView(u, usage[u.ID]))
+	devices, err := p.Store.ListDevices(r.Context(), u.ID)
+	if err != nil {
+		p.fail(w, "list devices", err)
+		return
+	}
+	writeJSON(w, status, toUserView(u, usage[u.ID], len(devices)))
 }
 
 func (p *Panel) handleListUsers(w http.ResponseWriter, r *http.Request) {
@@ -172,7 +192,12 @@ func (p *Panel) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]userView, 0, len(list))
 	for _, u := range list {
-		out = append(out, toUserView(u, usage[u.ID]))
+		devices, err := p.Store.ListDevices(r.Context(), u.ID)
+		if err != nil {
+			p.fail(w, "list devices", err)
+			return
+		}
+		out = append(out, toUserView(u, usage[u.ID], len(devices)))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -195,9 +220,11 @@ func validQuota(q *int64) bool { return q == nil || *q >= 0 }
 
 func (p *Panel) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name       string `json:"name"`
-		QuotaBytes *int64 `json:"quota_bytes"`
-		ExpiresAt  *int64 `json:"expires_at"`
+		Name        string   `json:"name"`
+		QuotaBytes  *int64   `json:"quota_bytes"`
+		ExpiresAt   *int64   `json:"expires_at"`
+		Groups      []string `json:"groups"`
+		DeviceLimit *int     `json:"device_limit"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -210,12 +237,15 @@ func (p *Panel) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "quota_bytes cannot be negative")
 		return
 	}
+	if !p.checkGroupsAndLimit(w, r.Context(), req.Groups, req.DeviceLimit) {
+		return
+	}
 	pub, sealed, err := p.newKeyPair()
 	if err != nil {
 		p.fail(w, "generate user key", err)
 		return
 	}
-	u := store.User{Name: req.Name, PubkeyB64: pub, PrivkeySealed: sealed, Quota: req.QuotaBytes}
+	u := store.User{Name: req.Name, PubkeyB64: pub, PrivkeySealed: sealed, Quota: req.QuotaBytes, Groups: req.Groups, DeviceLimit: req.DeviceLimit}
 	if req.ExpiresAt != nil {
 		t := time.Unix(*req.ExpiresAt, 0)
 		u.ExpiresAt = &t
@@ -242,6 +272,10 @@ func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		ClearQuota  bool          `json:"clear_quota"`
 		ExpiresAt   *int64        `json:"expires_at"`
 		ClearExpiry bool          `json:"clear_expiry"`
+
+		Groups           []string `json:"groups"`
+		DeviceLimit      *int     `json:"device_limit"`
+		ClearDeviceLimit bool     `json:"clear_device_limit"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -254,7 +288,19 @@ func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "quota_bytes cannot be negative")
 		return
 	}
-	u, err := p.Store.UpdateUser(r.Context(), r.PathValue("id"), p.now(), func(u *store.User) error {
+	if !p.checkGroupsAndLimit(w, r.Context(), req.Groups, req.DeviceLimit) {
+		return
+	}
+	id := r.PathValue("id")
+	// Groups are set first and on their own: UpdateUser's callback cannot
+	// change them. Both inputs are checked above, so the edit that follows
+	// does not refuse.
+	if req.Groups != nil {
+		if !p.storeOK(w, "set user groups", p.Store.SetUserGroups(r.Context(), id, req.Groups)) {
+			return
+		}
+	}
+	u, err := p.Store.UpdateUser(r.Context(), id, p.now(), func(u *store.User) error {
 		if req.Status != nil {
 			u.Status = *req.Status
 		}
@@ -270,6 +316,12 @@ func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		case req.ExpiresAt != nil:
 			t := time.Unix(*req.ExpiresAt, 0)
 			u.ExpiresAt = &t
+		}
+		switch {
+		case req.ClearDeviceLimit:
+			u.DeviceLimit = nil
+		case req.DeviceLimit != nil:
+			u.DeviceLimit = req.DeviceLimit
 		}
 		return nil
 	})
@@ -325,6 +377,7 @@ type nodeView struct {
 	Info       *panelsync.NodeInfo `json:"info,omitempty"`
 	RateBps    float64             `json:"rate_bps"`
 	UsedMonth  int64               `json:"used_month"`
+	GroupID    string              `json:"group_id"`
 }
 
 type waitingNodeView struct {
@@ -355,6 +408,20 @@ func (p *Panel) allNodes(ctx context.Context) ([]store.Node, []store.JoinToken, 
 	return nodes, pending, err
 }
 
+func (p *Panel) toNodeView(n store.Node) nodeView {
+	state := stateOffline
+	if p.online(n) {
+		state = stateOnline
+	}
+	if n.Info != nil && n.Info.Transports == nil {
+		n.Info.Transports = []panelsync.Transport{} // the client maps over it
+	}
+	return nodeView{
+		ID: n.ID, Name: n.Name, State: state, CreatedAt: n.CreatedAt.Unix(), LastPoll: unixPtr(n.LastPoll),
+		RemoteAddr: n.RemoteAddr, Info: n.Info, RateBps: n.RateBps, UsedMonth: n.UsedMonth, GroupID: n.GroupID,
+	}
+}
+
 func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	nodes, pending, err := p.allNodes(r.Context())
 	if err != nil {
@@ -363,17 +430,7 @@ func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]any, 0, len(nodes)+len(pending))
 	for _, n := range nodes {
-		state := stateOffline
-		if p.online(n) {
-			state = stateOnline
-		}
-		if n.Info != nil && n.Info.Transports == nil {
-			n.Info.Transports = []panelsync.Transport{} // the client maps over it
-		}
-		out = append(out, nodeView{
-			ID: n.ID, Name: n.Name, State: state, CreatedAt: n.CreatedAt.Unix(), LastPoll: unixPtr(n.LastPoll),
-			RemoteAddr: n.RemoteAddr, Info: n.Info, RateBps: n.RateBps, UsedMonth: n.UsedMonth,
-		})
+		out = append(out, p.toNodeView(n))
 	}
 	for _, jt := range pending {
 		out = append(out, waitingNodeView{ID: jt.ID, Name: jt.Name, State: stateWaiting, ExpiresAt: jt.ExpiresAt.Unix()})
@@ -394,7 +451,8 @@ func (p *Panel) writeJoinCommand(w http.ResponseWriter, status int, secret strin
 
 func (p *Panel) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name string `json:"name"`
+		Name    string `json:"name"`
+		GroupID string `json:"group_id"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -403,13 +461,16 @@ func (p *Panel) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "name is required")
 		return
 	}
-	defaults, err := p.Store.GetDefaults(r.Context())
-	if err != nil {
-		p.fail(w, "read defaults", err)
+	if req.GroupID == "" {
+		writeError(w, http.StatusBadRequest, errGroupRequired)
 		return
 	}
 	now := p.now()
-	secret, err := p.Store.CreateJoinToken(r.Context(), req.Name, defaults.GroupID, joinTokenTTL, now)
+	secret, err := p.Store.CreateJoinToken(r.Context(), req.Name, req.GroupID, joinTokenTTL, now)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusBadRequest, errUnknownGroup)
+		return
+	}
 	if err != nil {
 		p.fail(w, "create join token", err)
 		return
@@ -481,7 +542,7 @@ func (p *Panel) fleetRate(nodes []store.Node) (online int, bps float64) {
 // isStateChanging reports whether method is one the API treats as a write,
 // and so guards against cross-site requests.
 func isStateChanging(method string) bool {
-	return method == http.MethodPost || method == http.MethodPatch || method == http.MethodDelete
+	return method == http.MethodPost || method == http.MethodPatch || method == http.MethodPut || method == http.MethodDelete
 }
 
 // RunSampler records the fleet's throughput every sampleInterval, for the

@@ -13,27 +13,13 @@ import (
 	"github.com/boombuler/barcode/qr"
 
 	"github.com/redstone-md/veil/core/internal/config"
-	"github.com/redstone-md/veil/core/internal/panel/store"
-	"github.com/redstone-md/veil/core/internal/panelsync"
 	"github.com/redstone-md/veil/core/internal/sharelink"
 )
 
-var errNoTransport = errors.New("panel: node has no reachable transport")
-
-const msgNoLinkNode = "no node can serve links yet"
-
-// linkFor builds the veil:// link for a user's private key from what a node
-// reported about itself, reaching the node as nodeEntry does.
-func linkFor(info panelsync.NodeInfo, remoteAddr, privB64 string) (string, error) {
-	entry, ok := nodeEntry(store.Node{Info: &info, RemoteAddr: remoteAddr}, "")
-	if !ok {
-		return "", errNoTransport
-	}
-	return sharelink.Encode(&config.ClientConfig{
-		Servers:            entry.Servers,
-		ServerStaticKeyB64: entry.ServerStaticKeyB64,
-		StaticKeyInlineB64: privB64,
-	})
+// linkFor builds the veil:// link for a user's private key carrying nodes,
+// each with its own endpoints and key.
+func linkFor(nodes []config.ClientNode, privB64 string) (string, error) {
+	return sharelink.Encode(&config.ClientConfig{Nodes: nodes, StaticKeyInlineB64: privB64})
 }
 
 // errQRTooLong: the text does not fit the largest QR code. qr.Encode
@@ -66,8 +52,9 @@ func qrPNG(text string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// handleUserLink answers GET /api/users/{id}/link?node={id}: the user's link
-// for the named node, or for the first online node that can serve one.
+// handleUserLink answers GET /api/users/{id}/link: one link carrying every
+// node of the user's groups that clients can connect through, in group order
+// and then node order. 409 no_nodes when there is none.
 func (p *Panel) handleUserLink(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	u, err := p.Store.GetUser(ctx, r.PathValue("id"))
@@ -79,53 +66,30 @@ func (p *Panel) handleUserLink(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "unseal user key", err)
 		return
 	}
-	privB64 := base64.StdEncoding.EncodeToString(priv)
-
-	nodes, err := p.Store.ListNodes(ctx)
+	dir, _, err := p.directory(ctx)
 	if err != nil {
-		p.fail(w, "list nodes", err)
+		p.fail(w, "build directory", err)
 		return
 	}
-	var candidates []store.Node
-	if want := r.URL.Query().Get("node"); want != "" {
-		for _, n := range nodes {
-			if n.ID == want {
-				candidates = append(candidates, n)
-			}
-		}
-		if len(candidates) == 0 {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-	} else {
-		for _, n := range nodes {
-			if p.online(n) {
-				candidates = append(candidates, n)
-			}
-		}
+	var nodes []config.ClientNode
+	for _, gid := range u.Groups {
+		nodes = append(nodes, dir[gid]...)
 	}
-	for _, n := range candidates {
-		if n.Info == nil {
-			continue
-		}
-		link, err := linkFor(*n.Info, n.RemoteAddr, privB64)
-		if errors.Is(err, errNoTransport) {
-			continue
-		}
-		if err != nil {
-			p.fail(w, "build link", err)
-			return
-		}
-		img, err := qrPNG(link)
-		if err != nil { // the link text is still usable without its QR
-			p.logger().Warn("link QR code failed", "err", err, "link_len", len(link))
-		}
-		writeJSON(w, http.StatusOK, struct {
-			NodeID string `json:"node_id"`
-			Link   string `json:"link"`
-			QRPNG  []byte `json:"qr_png,omitempty"`
-		}{n.ID, link, img})
+	if len(nodes) == 0 {
+		writeError(w, http.StatusConflict, errNoNodes)
 		return
 	}
-	writeError(w, http.StatusConflict, msgNoLinkNode)
+	link, err := linkFor(nodes, base64.StdEncoding.EncodeToString(priv))
+	if err != nil {
+		p.fail(w, "build link", err)
+		return
+	}
+	img, err := qrPNG(link)
+	if err != nil { // the link text is still usable without its QR
+		p.logger().Warn("link QR code failed", "err", err, "link_len", len(link))
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Link  string `json:"link"`
+		QRPNG []byte `json:"qr_png,omitempty"`
+	}{link, img})
 }

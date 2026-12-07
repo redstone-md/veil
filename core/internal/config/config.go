@@ -333,6 +333,10 @@ type ClientConfig struct {
 	// session stays up.
 	Servers []ClientServer `yaml:"servers"`
 
+	// Nodes lists the nodes of a multi-node link, each with its own
+	// endpoints and key. A config uses either Servers or Nodes.
+	Nodes []ClientNode `yaml:"nodes"`
+
 	// ServerStaticKeyB64 is the server's known long-term Noise XK
 	// public key, base64-encoded. This is the authentication anchor;
 	// changing it changes the server's identity.
