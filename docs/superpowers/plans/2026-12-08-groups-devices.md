@@ -87,9 +87,9 @@
   - `type Group struct{ ID, Name string; CreatedAt int64 }`
   - `CreateGroup(ctx, name string, now time.Time) (Group, error)`, `RenameGroup(ctx, id, name string) error`, `DeleteGroup(ctx, id string) error` (returns `ErrGroupNotEmpty` while a node is in it), `ListGroups(ctx) ([]Group, error)`
   - `SetUserGroups(ctx, userID string, groupIDs []string) error` (bumps the user's revision), `UserGroups(ctx, userID) ([]string, error)`
-  - `SetNodeGroup(ctx, nodeID, groupID string) error` (sets `nodes.full_sync = 1`)
+  - `SetNodeGroup(ctx, nodeID, groupID string) error` (owes the node a full snapshot: `nodes.full_sync_rev`, NULL = in sync, 0 = owed, N = answered at revision N, cleared once the node polls from ≥ N)
   - `type Defaults struct{ GroupID string; DeviceLimit int }`, `GetDefaults(ctx) (Defaults, error)`, `SetDefaults(ctx, Defaults) error`
-  - `User.DeviceLimit *int`, `User.Groups []string`; `Node.GroupID string`, `Node.FullSync bool`
+  - `User.DeviceLimit *int`, `User.Groups []string`; `Node.GroupID string`
   - `CreateJoinToken(ctx, name, groupID string, ttl, now)` — the redeemed node gets that group
   - `type Device struct{ UserID, ID, Name, LastNodeID string; FirstSeen, LastSeen int64 }`
   - `ListDevices(ctx, userID) ([]Device, error)`, `RemoveDevice(ctx, userID, deviceID string) error` (bumps revision)
@@ -110,7 +110,7 @@
   CREATE TABLE user_groups (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       group_id TEXT NOT NULL REFERENCES groups(id), PRIMARY KEY (user_id, group_id));
   ALTER TABLE nodes ADD COLUMN group_id TEXT REFERENCES groups(id);
-  ALTER TABLE nodes ADD COLUMN full_sync INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE nodes ADD COLUMN full_sync_rev INTEGER;             -- NULL in sync, 0 owed, N answered at N
   ALTER TABLE join_tokens ADD COLUMN group_id TEXT;
   ALTER TABLE users ADD COLUMN device_limit INTEGER;           -- NULL = panel default, 0 = unlimited
   CREATE TABLE devices (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -151,7 +151,7 @@
   - `TestDirectorySentOnlyWhenChanged`: first poll has `Directory`; a poll with the returned digest has none; `Load` is always present.
   - `TestNodesDigestStable` (config): same nodes → same digest; a changed addr → different.
 - [ ] **Step 2: Run, expect FAIL.** `go test ./internal/panel/... ./internal/config/`
-- [ ] **Step 3: Implement.** `Changes(ctx, since int64, groupID string)`: changed users in the group → `changed`; changed users not in it → `deleted` too; tombstones as before. `handlePoll` uses the node's group, honours and clears `FullSync`, calls `RecordDevices` and `RemoveDevice` before `Changes`. Directory covers every group (nodes resolve per user from `Groups`). `linkFor` becomes a thin caller of `nodeEntry` (Task 5 finishes it).
+- [ ] **Step 3: Implement.** `Changes(ctx, since int64, groupID string)`: changed users in the group → `changed`; changed users not in it → `deleted` too; tombstones as before. `handlePoll` uses the node's group, resends a full snapshot while `full_sync_rev` is owed or unconfirmed, calls `RecordDevices` and `RemoveDevice` before `Changes`. Directory covers every group (nodes resolve per user from `Groups`). `linkFor` becomes a thin caller of `nodeEntry` (Task 5 finishes it).
 - [ ] **Step 4: Run, expect PASS.**
 - [ ] **Step 5: Commit** `feat(panel): sync users, devices and the node directory per group`
 
