@@ -89,7 +89,7 @@ func (f *apiFixture) login(t *testing.T) {
 func (f *apiFixture) addNode(t *testing.T, name string, info panelsync.NodeInfo, rate float64) store.Node {
 	t.Helper()
 	ctx := context.Background()
-	secret, err := f.p.Store.CreateJoinToken(ctx, name, time.Hour, f.now)
+	secret, err := f.p.Store.CreateJoinToken(ctx, name, defaultGroup(t, f.p.Store), time.Hour, f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +409,7 @@ func TestLinkWithoutNodes409(t *testing.T) {
 	check("/api/users/" + u.ID + "/link")
 
 	// A node that never reported transports cannot serve links either, named or not.
-	secret, _ := f.p.Store.CreateJoinToken(context.Background(), "bare", time.Hour, f.now)
+	secret, _ := f.p.Store.CreateJoinToken(context.Background(), "bare", defaultGroup(t, f.p.Store), time.Hour, f.now)
 	bare, _, _ := f.p.Store.RedeemJoinToken(context.Background(), secret, f.now)
 	check("/api/users/" + u.ID + "/link?node=" + bare.ID)
 
@@ -703,7 +703,7 @@ func TestOverviewCountsWaitingNodes(t *testing.T) {
 	f := newAPIFixture(t)
 	f.login(t)
 	ctx := context.Background()
-	if _, err := f.p.Store.CreateJoinToken(ctx, "lapsed", time.Hour, f.now.Add(-2*time.Hour)); err != nil {
+	if _, err := f.p.Store.CreateJoinToken(ctx, "lapsed", defaultGroup(t, f.p.Store), time.Hour, f.now.Add(-2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	f.addNode(t, "stale", realityNode(), 0)

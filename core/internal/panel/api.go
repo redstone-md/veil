@@ -403,8 +403,13 @@ func (p *Panel) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "name is required")
 		return
 	}
+	defaults, err := p.Store.GetDefaults(r.Context())
+	if err != nil {
+		p.fail(w, "read defaults", err)
+		return
+	}
 	now := p.now()
-	secret, err := p.Store.CreateJoinToken(r.Context(), req.Name, joinTokenTTL, now)
+	secret, err := p.Store.CreateJoinToken(r.Context(), req.Name, defaults.GroupID, joinTokenTTL, now)
 	if err != nil {
 		p.fail(w, "create join token", err)
 		return

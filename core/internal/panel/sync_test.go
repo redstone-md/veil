@@ -22,6 +22,16 @@ type syncFixture struct {
 	bearer string
 }
 
+// defaultGroup is the group new users and nodes join unless told otherwise.
+func defaultGroup(t *testing.T, s *store.Store) string {
+	t.Helper()
+	d, err := s.GetDefaults(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d.GroupID
+}
+
 func newSyncFixture(t *testing.T) *syncFixture {
 	t.Helper()
 	s, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
@@ -32,7 +42,7 @@ func newSyncFixture(t *testing.T) *syncFixture {
 	p := &Panel{Store: s, Secret: []byte("test-secret")}
 	f := &syncFixture{p: p, h: p.syncHandler()}
 
-	secret, err := s.CreateJoinToken(context.Background(), "n1", time.Hour, time.Now())
+	secret, err := s.CreateJoinToken(context.Background(), "n1", defaultGroup(t, s), time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +155,7 @@ func TestPollWithoutValidCredentialIsEmpty404(t *testing.T) {
 
 func TestJoinSecondUse410(t *testing.T) {
 	f := newSyncFixture(t)
-	secret, err := f.p.Store.CreateJoinToken(context.Background(), "n2", time.Hour, time.Now())
+	secret, err := f.p.Store.CreateJoinToken(context.Background(), "n2", defaultGroup(t, f.p.Store), time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +173,7 @@ func TestJoinSecondUse410(t *testing.T) {
 
 func TestJoinExpiredToken410(t *testing.T) {
 	f := newSyncFixture(t)
-	secret, err := f.p.Store.CreateJoinToken(context.Background(), "late", time.Minute, time.Now())
+	secret, err := f.p.Store.CreateJoinToken(context.Background(), "late", defaultGroup(t, f.p.Store), time.Minute, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

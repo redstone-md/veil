@@ -38,7 +38,7 @@ func get(h http.Handler, method, path string) *httptest.ResponseRecorder {
 // served.
 func joinStatus(t *testing.T, p *Panel, h http.Handler) int {
 	t.Helper()
-	secret, err := p.Store.CreateJoinToken(context.Background(), "probe", time.Hour, time.Now())
+	secret, err := p.Store.CreateJoinToken(context.Background(), "probe", defaultGroup(t, p.Store), time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

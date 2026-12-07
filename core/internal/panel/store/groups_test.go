@@ -1,0 +1,210 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/redstone-md/veil/core/internal/sqlitedb"
+)
+
+// A panel upgraded from v3 keeps working unchanged: every user and node lands
+// in one "Default" group, which new users also get.
+func TestMigrationPutsEverythingInDefault(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "panel.db")
+	old, err := sqlitedb.Open(path, migrations[:3])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.ExecContext(ctx, `
+INSERT INTO users (id, name, pubkey_b64, privkey_sealed, created_at, status, revision)
+VALUES ('u1', 'alice', 'pk-a', x'00', 1, 'active', 1), ('u2', 'bob', 'pk-b', x'00', 2, 'active', 2);
+INSERT INTO nodes (id, name, created_at, secret_hash) VALUES ('n1', 'de-1', 1, x'00');`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	groups, err := s.ListGroups(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 1 || groups[0].Name != "Default" {
+		t.Fatalf("groups = %+v, want one Default", groups)
+	}
+	def := groups[0].ID
+	us, err := s.ListUsers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(us) != 2 {
+		t.Fatalf("users = %d, want 2", len(us))
+	}
+	for _, u := range us {
+		if !slices.Equal(u.Groups, []string{def}) {
+			t.Errorf("user %s groups = %v, want [%s]", u.Name, u.Groups, def)
+		}
+	}
+	nodes, err := s.ListNodes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nodes) != 1 || nodes[0].GroupID != def {
+		t.Errorf("nodes = %+v, want n1 in %s", nodes, def)
+	}
+	d, err := s.GetDefaults(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d != (Defaults{GroupID: def, DeviceLimit: 3}) {
+		t.Errorf("defaults = %+v, want {%s 3}", d, def)
+	}
+}
+
+func TestDeleteGroupWithNodesIsRefused(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	now := time.Now()
+	g, err := s.CreateGroup(ctx, "Germany", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := s.CreateJoinToken(ctx, "de-1", g.ID, time.Hour, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _, err := s.RedeemJoinToken(ctx, secret, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.GroupID != g.ID {
+		t.Fatalf("joined node group = %q, want %q", n.GroupID, g.ID)
+	}
+
+	if err := s.DeleteGroup(ctx, g.ID); !errors.Is(err, ErrGroupNotEmpty) {
+		t.Fatalf("delete group with a node: %v, want ErrGroupNotEmpty", err)
+	}
+	if err := s.DeleteNode(ctx, n.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteGroup(ctx, g.ID); err != nil {
+		t.Fatalf("delete emptied group: %v", err)
+	}
+}
+
+// Deleting a group takes its users out of it at a new revision and drops the
+// join tokens still waiting to bring a node into it. The default group stays.
+func TestDeleteGroupReleasesMembersAndWaitingNodes(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	now := time.Now()
+	def := defaultGroup(t, s)
+	g, err := s.CreateGroup(ctx, "Finland", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := mustUser(t, s, "alice", nil)
+	if err := s.SetUserGroups(ctx, u.ID, []string{def, g.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateJoinToken(ctx, "fi-1", g.ID, time.Hour, now); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.GetUser(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.DeleteGroup(ctx, def); !errors.Is(err, ErrDefaultGroup) {
+		t.Fatalf("delete default group: %v, want ErrDefaultGroup", err)
+	}
+	if err := s.DeleteGroup(ctx, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.GetUser(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(after.Groups, []string{def}) || after.Revision <= before.Revision {
+		t.Errorf("member after delete: groups %v rev %d, want [%s] above %d", after.Groups, after.Revision, def, before.Revision)
+	}
+	if pending, err := s.PendingJoinTokens(ctx, now); err != nil || len(pending) != 0 {
+		t.Errorf("pending tokens = %v, %v; want none", pending, err)
+	}
+}
+
+func TestNewUserGetsDefaultGroup(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	d, err := s.GetDefaults(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := mustUser(t, s, "alice", nil)
+	if !slices.Equal(u.Groups, []string{d.GroupID}) {
+		t.Errorf("created user groups = %v, want [%s]", u.Groups, d.GroupID)
+	}
+	got, err := s.GetUser(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Groups, []string{d.GroupID}) {
+		t.Errorf("stored user groups = %v, want [%s]", got.Groups, d.GroupID)
+	}
+}
+
+// Changing a user's groups changes what nodes must hold, so it takes a new
+// revision.
+func TestSetUserGroupsBumpsRevision(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	u := mustUser(t, s, "alice", nil)
+	g, err := s.CreateGroup(ctx, "Finland", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetUserGroups(ctx, u.ID, []string{g.ID}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetUser(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Groups, []string{g.ID}) || got.Revision <= u.Revision {
+		t.Errorf("after SetUserGroups: groups %v rev %d, want [%s] above %d", got.Groups, got.Revision, g.ID, u.Revision)
+	}
+	if err := s.SetUserGroups(ctx, u.ID, []string{"grp-missing"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown group: %v, want ErrNotFound", err)
+	}
+}
+
+func TestSetNodeGroupRequestsFullSync(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	n := mustJoin(t, s)
+	g, err := s.CreateGroup(ctx, "Finland", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetNodeGroup(ctx, n.ID, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	nodes, err := s.ListNodes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nodes[0].GroupID != g.ID || !nodes[0].FullSync {
+		t.Errorf("moved node = %+v, want group %s with FullSync", nodes[0], g.ID)
+	}
+}

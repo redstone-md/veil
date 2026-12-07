@@ -74,3 +74,18 @@ type JoinResponse struct {
 type SeqConflict struct {
 	LastSeq int64 `json:"last_seq"`
 }
+
+// DeviceSeen is a device a node saw connect as a user: its stable ID (a hash
+// of the platform ID), its display name and when it was seen (unix seconds).
+type DeviceSeen struct {
+	UserID string `json:"user_id"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	SeenAt int64  `json:"seen_at"`
+}
+
+// DeviceRef names one device of one user.
+type DeviceRef struct {
+	UserID string `json:"user_id"`
+	ID     string `json:"id"`
+}

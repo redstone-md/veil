@@ -80,4 +80,42 @@ ALTER TABLE join_tokens ADD COLUMN id TEXT;
 UPDATE join_tokens SET id = 'join-' || lower(hex(randomblob(16)));
 CREATE UNIQUE INDEX idx_join_tokens_id ON join_tokens(id);
 `,
+	// v4 — groups of nodes, per-user device limits and the devices seen.
+	// A node is in one group, a user in any number. Everything existing
+	// goes into a "Default" group, which is also the group new users get.
+	`
+CREATE TABLE groups (
+    id         TEXT    PRIMARY KEY,
+    name       TEXT    NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE user_groups (
+    user_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL REFERENCES groups(id),
+    PRIMARY KEY (user_id, group_id)
+);
+ALTER TABLE nodes ADD COLUMN group_id TEXT REFERENCES groups(id);
+ALTER TABLE nodes ADD COLUMN full_sync INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE join_tokens ADD COLUMN group_id TEXT;
+ALTER TABLE users ADD COLUMN device_limit INTEGER;           -- NULL = panel default, 0 = unlimited
+CREATE TABLE devices (
+    user_id    TEXT    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id         TEXT    NOT NULL,
+    name       TEXT    NOT NULL,
+    first_seen INTEGER NOT NULL,
+    last_seen  INTEGER NOT NULL,
+    last_node  TEXT    NOT NULL DEFAULT '',
+    PRIMARY KEY (user_id, id)
+);
+CREATE TABLE settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+INSERT INTO groups(id, name, created_at) VALUES ('grp-' || lower(hex(randomblob(16))), 'Default', unixepoch());
+INSERT INTO user_groups(user_id, group_id) SELECT id, (SELECT id FROM groups) FROM users;
+UPDATE nodes SET group_id = (SELECT id FROM groups);
+UPDATE join_tokens SET group_id = (SELECT id FROM groups);
+INSERT INTO settings(key, value) VALUES ('default_group', (SELECT id FROM groups)), ('default_device_limit', '3');
+`,
 }
