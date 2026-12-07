@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Credential is what a node keeps after joining a panel.
@@ -68,8 +69,9 @@ func (c Credential) TLSConfig() *tls.Config {
 		return cfg
 	}
 	// The pin replaces chain verification: skip the default check and compare
-	// the leaf's public key hash instead.
-	want := []byte(c.PinSHA256)
+	// the leaf's public key hash instead. Hex compares in lower case: a pin
+	// in capitals names the same key.
+	want := []byte(strings.ToLower(c.PinSHA256))
 	cfg.InsecureSkipVerify = true
 	cfg.VerifyPeerCertificate = func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 		if len(rawCerts) == 0 {

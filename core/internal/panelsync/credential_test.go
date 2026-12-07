@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -58,6 +59,18 @@ func TestTLSConfigPinRejectsOtherCert(t *testing.T) {
 	}
 	if err := get(bad); err == nil {
 		t.Fatal("wrong pin connected")
+	}
+}
+
+// Hex is case-insensitive, and so is the node's notion of the same panel: a
+// pin typed in capitals still matches the certificate.
+func TestTLSConfigPinIgnoresCase(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	defer srv.Close()
+	sum := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
+	verify := Credential{PinSHA256: strings.ToUpper(hex.EncodeToString(sum[:]))}.TLSConfig().VerifyPeerCertificate
+	if err := verify([][]byte{srv.Certificate().Raw}, nil); err != nil {
+		t.Fatalf("upper-case pin: %v", err)
 	}
 }
 
