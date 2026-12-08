@@ -77,7 +77,9 @@ func (c *Client) RemoveDevice(ctx context.Context, id string) error {
 	}
 	own := c.isOwnDevice(id)
 	err := controlOver(sess).RemoveDevice(ctx, id)
-	if err != nil && !(own && errors.Is(err, control.ErrNoAnswer) && ctx.Err() == nil) {
+	// Removing this device ends the session before the answer arrives.
+	cutOff := own && errors.Is(err, control.ErrNoAnswer) && ctx.Err() == nil
+	if err != nil && !cutOff {
 		return err
 	}
 	if own {
