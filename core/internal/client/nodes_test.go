@@ -293,8 +293,9 @@ func TestBrokenNodesArePassedOver(t *testing.T) {
 	}
 }
 
-// An old one-server config fails to start with the errors it always had.
-func TestPrepareKeepsTheOneServerErrors(t *testing.T) {
+// A one-server config whose node does not build fails to start, naming
+// what failed: its key or its transports.
+func TestPrepareNamesWhatFailed(t *testing.T) {
 	good, _ := keyed(t, testNode("x", ""))
 	cases := map[string]config.ClientConfig{
 		"server static key: ": {ServerStaticKeyB64: "not base64!", Servers: good[0].Servers},
