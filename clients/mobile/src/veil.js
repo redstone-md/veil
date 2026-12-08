@@ -15,7 +15,7 @@
 import { NativeEventEmitter, NativeModules, Platform, Share } from "react-native";
 
 import { composeLogExport } from "./logExport";
-import { chosenTransport } from "./shareLink";
+import { chosenTransport, nodeChoice } from "./shareLink";
 
 const { VeilBridge } = NativeModules;
 
@@ -34,20 +34,51 @@ export const errorText = (e) => (e instanceof Error ? e.message : String(e));
 
 /**
  * Start a Veil session with the supplied veil:// link, JSON or YAML
- * config text and the user's settings. With ruDirect (on unless false),
- * the core sends Russian sites (preset:ru, by domain and network)
- * around the tunnel. mimicry and decoy, as settings store them, reach
- * core as traffic options (veil_set_traffic_options), over the
- * profile's own, and so does transport when this profile offers it. On Android, the apps
- * named in excludedApps (package names) bypass the VPN entirely; iOS
- * ignores the list.
+ * config text, the user's settings and the profile's choices
+ * ({ group, pinnedNode }). With ruDirect (on unless false), the core
+ * sends Russian sites (preset:ru, by domain and network) around the
+ * tunnel. mimicry and decoy, as settings store them, reach core as
+ * traffic options (veil_set_traffic_options), over the profile's own;
+ * so do the transport, group and pinned node while this profile has
+ * them. On Android, the apps named in excludedApps (package names)
+ * bypass the VPN entirely; iOS ignores the list. The native side names
+ * this device to core itself (veil_set_device), so the platform's ID
+ * never passes through JS.
  * Returns a Promise that resolves once the native side has accepted the
  * request; runtime state surfaces through onEvent().
  */
-export async function start(configText, { ruDirect = true, excludedApps = [], mimicry = "", decoy = false, transport = "" } = {}) {
+export async function start(
+  configText,
+  { ruDirect = true, excludedApps = [], mimicry = "", decoy = false, transport = "" } = {},
+  choices = {},
+) {
   if (!VeilBridge) throw new Error("Veil native bridge not available");
-  const trafficOptions = { mimicry, decoy, transport: chosenTransport(transport, configText) };
+  const trafficOptions = {
+    mimicry, decoy,
+    transport: chosenTransport(transport, configText, choices),
+    ...nodeChoice(choices, configText),
+  };
   return VeilBridge.start(configText, { ruDirect, excludedApps, trafficOptions: JSON.stringify(trafficOptions) });
+}
+
+/**
+ * The user's devices as the session's node lists them: [{ id, name,
+ * last_seen, current }]. Rejects with the reason when there is no
+ * session or the node does not answer (within 15 s).
+ */
+export async function devices() {
+  if (!VeilBridge) throw new Error("Veil native bridge not available");
+  return JSON.parse(await VeilBridge.devices());
+}
+
+/**
+ * Frees device id's slot. Removing this device signs it out: core ends
+ * the session (STOPPED). Removing another from a session held at the
+ * device limit reconnects it.
+ */
+export async function removeDevice(id) {
+  if (!VeilBridge) throw new Error("Veil native bridge not available");
+  return VeilBridge.removeDevice(id);
 }
 
 /**

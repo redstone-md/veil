@@ -4,15 +4,22 @@
 // Native.
 //
 // Actions:
-//   { kind: "start" } / { kind: "stop" }  the user's connect / disconnect
+//   { kind: "start", profileId, group }   the user's connect, with the
+//                                         profile and group ("" Auto) it asks for
+//   { kind: "stop" }                      the user's disconnect
 //   { kind: "fail", message }             the platform refused to start
 //   { kind: "event", event }              a veil-event payload: libveil's
 //                                         event, or the host's STOPPED
 //   { kind: "metrics", metrics }          a veil_get_metrics poll
-//   { kind: "restore", metrics }          the same, read once at launch
+//   { kind: "restore", metrics, profileId } the same, read once at launch,
+//                                         with the profile last connected
+//   { kind: "signOut" } / { kind: "signOutFailed" }  this device's removal
+//                                         from the user's devices, asked
+//                                         for and refused
 //
 // "connected" comes only from core: its CONNECTED event, or metrics
-// saying a session is up. Core's ERROR and DISCONNECTED are not the end,
+// saying a session is up. "limited" is a session the user's device
+// limit holds: up, carrying no traffic, until a device is removed. Core's ERROR and DISCONNECTED are not the end,
 // since core keeps retrying; the tunnel is down only on STOPPED.
 
 import { ICONS } from "./ui/icons.js";
@@ -26,14 +33,31 @@ export const EVENT_TYPES = {
   TRANSPORT_SWITCH: 5,
   // The tunnel is down for good; message, when set, says why.
   STOPPED: 6,
+  // The user's device limit holds the session (once per session).
+  DEVICE_LIMIT: 7,
+  // The panel's new link for the profile, the user's key in it: the
+  // app stores it and passes it nowhere else (see appStore).
+  PROFILE_UPDATE: 8,
+  // message "1" (or "" from an older core): no server for the chosen
+  // group, core waits for one; "0": there is one again.
+  NO_NODES: 9,
 };
 
-export const idleTunnel = { phase: "idle", stage: "", error: "", transport: "", remote: "" };
+// profileId and group: what the session started with. noNodes: core has
+// no server to try. signingOut: this device is being removed, so the
+// session's end is a sign-out.
+export const idleTunnel = {
+  phase: "idle", stage: "", error: "", transport: "", remote: "",
+  profileId: null, group: "", noNodes: false, signingOut: false,
+};
 
 export function reduceTunnel(state, action) {
   switch (action.kind) {
     case "start":
-      return { ...idleTunnel, phase: "connecting", stage: "Starting the tunnel" };
+      return {
+        ...idleTunnel, phase: "connecting", stage: "Starting the tunnel",
+        profileId: action.profileId ?? null, group: action.group ?? "",
+      };
     case "stop":
       return idleTunnel;
     case "fail":
@@ -42,9 +66,13 @@ export function reduceTunnel(state, action) {
       // Only a session the user wants up speaks for the tunnel.
       return isLive(state) ? applyEvent(state, action.event) : state;
     case "metrics":
-      return state.phase === "connecting" && action.metrics.connected ? connected(state, action.metrics) : state;
+      return isLive(state) ? applyMetrics(state, action.metrics) : state;
     case "restore":
-      return state.phase === "idle" ? restore(action.metrics) : state;
+      return state.phase === "idle" ? restore(action.metrics, action.profileId ?? null) : state;
+    case "signOut":
+      return isLive(state) ? { ...state, signingOut: true } : state;
+    case "signOutFailed":
+      return { ...state, signingOut: false };
     default:
       return state;
   }
@@ -60,8 +88,14 @@ function applyEvent(state, e) {
       return { ...state, phase: "connecting", stage: "Reconnecting" };
     case EVENT_TYPES.ERROR:
       return { ...state, error: e.message };
+    case EVENT_TYPES.DEVICE_LIMIT:
+      return limited(state);
+    case EVENT_TYPES.NO_NODES:
+      return { ...state, noNodes: e.message !== "0" };
     case EVENT_TYPES.STOPPED:
-      // A stop the user asked for has already made the tunnel idle.
+      // A stop the user asked for has already made the tunnel idle; a
+      // sign-out ends the session as one.
+      if (state.signingOut) return idleTunnel;
       if (e.message) return failed(e.message);
       return state.phase === "connecting" ? failed("The tunnel stopped before it connected") : idleTunnel;
     default:
@@ -69,14 +103,25 @@ function applyEvent(state, e) {
   }
 }
 
-function restore(metrics) {
-  if (metrics.connected) return connected(idleTunnel, metrics);
-  if (metrics.running) return { ...idleTunnel, phase: "connecting", stage: "Reconnecting" };
+// A poll connects a session still connecting, and holds one whose
+// device-limit event the app missed (its JS restarted).
+function applyMetrics(state, metrics) {
+  if (metrics.connected && metrics.device_limit) return state.phase === "limited" ? state : limited(state);
+  return state.phase === "connecting" && metrics.connected ? connected(state, metrics) : state;
+}
+
+function restore(metrics, profileId) {
+  const session = { ...idleTunnel, profileId };
+  if (metrics.connected) return metrics.device_limit ? limited(session) : connected(session, metrics);
+  if (metrics.running) return { ...session, phase: "connecting", stage: "Reconnecting" };
   return idleTunnel;
 }
 
-const connected = (state, { transport, remote }) =>
-  ({ ...state, phase: "connected", stage: "", error: "", transport: transport || "", remote: remote || "" });
+const connected = (state, { transport, remote }) => ({
+  ...state, phase: "connected", stage: "", error: "", transport: transport || "", remote: remote || "", noNodes: false,
+});
+
+const limited = (state) => ({ ...state, phase: "limited", stage: "", error: "", noNodes: false });
 
 const failed = (error) => ({ ...idleTunnel, phase: "error", error });
 
@@ -86,7 +131,7 @@ const TRANSPORT_LABELS = { quic: "QUIC", wss: "WebSocket", reality: "Reality", m
 /** A transport name for the user; one core adds later shows as sent. */
 export const transportLabel = (transport) => TRANSPORT_LABELS[transport] ?? transport;
 
-export const isLive = (state) => state.phase === "connecting" || state.phase === "connected";
+export const isLive = (state) => state.phase === "connecting" || state.phase === "connected" || state.phase === "limited";
 
 /**
  * The connect screen's headline, the line under it and its one button.
@@ -99,7 +144,17 @@ export function connectView(state, { hasServer }) {
     : { label: "Add a server", intent: "addServer", icon: ICONS.addServer, tonal: false };
   switch (state.phase) {
     case "connecting":
+      if (state.noNodes) {
+        const detail = `${state.group || "This subscription"} has none right now. Veil connects when one is back.`;
+        return { title: "No servers", detail, action: stopAction("Cancel") };
+      }
       return { title: "Connecting", detail: tunnelDetail(state), action: stopAction("Cancel") };
+    case "limited":
+      return {
+        title: "Device limit reached",
+        detail: "Your internet is paused until you remove a device or disconnect.",
+        action: stopAction("Disconnect"),
+      };
     case "connected":
       return {
         title: "Connected",

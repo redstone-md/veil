@@ -164,3 +164,75 @@ test("a start with no handshake in time fails with core's text", () => {
   assert.equal(failed.phase, "error");
   assert.equal(tunnelDetail(failed), reason);
 });
+
+const limited = () => run(
+  { kind: "start", profileId: "a", group: "" },
+  event({ type: EVENT_TYPES.CONNECTED, transport: "quic", remote: "203.0.113.7:443" }),
+  event({ type: EVENT_TYPES.DEVICE_LIMIT }),
+);
+
+test("at the device limit the session is held, says the internet is paused and offers to disconnect", () => {
+  const held = limited();
+  assert.equal(held.phase, "limited");
+  assert.deepEqual(connectView(held, { hasServer: true }), {
+    title: "Device limit reached",
+    detail: "Your internet is paused until you remove a device or disconnect.",
+    action: { label: "Disconnect", intent: "stop", icon: undefined, tonal: true },
+  });
+});
+
+test("a held session that frees a slot reconnects and is admitted", () => {
+  const admitted = [
+    event({ type: EVENT_TYPES.DISCONNECTED }),
+    event({ type: EVENT_TYPES.CONNECTED, transport: "quic", remote: "203.0.113.7:443" }),
+  ].reduce(reduceTunnel, limited());
+  assert.equal(admitted.phase, "connected");
+});
+
+test("a device limit the app missed is read from the metrics", () => {
+  const metrics = { running: true, connected: true, device_limit: true };
+  assert.equal(run({ kind: "restore", metrics }).phase, "limited");
+  assert.equal(run({ kind: "start" }, { kind: "metrics", metrics }).phase, "limited");
+  const up = run({ kind: "start" }, event({ type: EVENT_TYPES.CONNECTED, transport: "quic" }));
+  assert.equal(reduceTunnel(up, { kind: "metrics", metrics }).phase, "limited");
+});
+
+test("signing this device out ends the session as a disconnect, not a failure", () => {
+  const signedOut = run(
+    { kind: "start" },
+    event({ type: EVENT_TYPES.CONNECTED, transport: "quic" }),
+    event({ type: EVENT_TYPES.DEVICE_LIMIT }),
+    { kind: "signOut" },
+    event({ type: EVENT_TYPES.STOPPED, message: "session ended" }),
+  );
+  assert.deepEqual(signedOut, idleTunnel);
+
+  const refused = run({ kind: "start" }, event({ type: EVENT_TYPES.CONNECTED }), { kind: "signOut" }, { kind: "signOutFailed" },
+    event({ type: EVENT_TYPES.STOPPED, message: "session ended" }));
+  assert.equal(refused.phase, "error");
+});
+
+test("with no servers for its group the session waits, and says so, until they are back", () => {
+  for (const message of ["1", ""]) {
+    const waiting = run(
+      { kind: "start", profileId: "a", group: "Germany" },
+      event({ type: EVENT_TYPES.NO_NODES, message }),
+    );
+    assert.deepEqual(connectView(waiting, { hasServer: true }), {
+      title: "No servers",
+      detail: "Germany has none right now. Veil connects when one is back.",
+      action: { label: "Cancel", intent: "stop", icon: undefined, tonal: true },
+    });
+    const back = reduceTunnel(waiting, event({ type: EVENT_TYPES.NO_NODES, message: "0" }));
+    assert.equal(connectView(back, { hasServer: true }).title, "Connecting");
+  }
+  const auto = run({ kind: "start" }, event({ type: EVENT_TYPES.NO_NODES, message: "1" }));
+  assert.equal(connectView(auto, { hasServer: true }).detail, "This subscription has none right now. Veil connects when one is back.");
+});
+
+test("the session remembers which profile and group it started with", () => {
+  const up = run({ kind: "start", profileId: "a", group: "Germany" }, event({ type: EVENT_TYPES.CONNECTED, transport: "quic" }));
+  assert.equal(up.profileId, "a");
+  assert.equal(up.group, "Germany");
+  assert.equal(run({ kind: "restore", profileId: "b", metrics: { running: true, connected: true } }).profileId, "b");
+});

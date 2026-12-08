@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { chosenTransport, parseShareLink, serverAddress, transportsOf } from "./shareLink.js";
+import { chosenTransport, groupsOf, nodeChoice, nodesOf, parseShareLink, serverAddress, transportsOf } from "./shareLink.js";
 
 // A veil:// link as the admin panel builds it (sharelink.Encode in core):
 // the ClientConfig as JSON with Go's field names, base64url without padding.
@@ -109,4 +109,64 @@ test("the transport core gets is the user's choice only when the profile offers 
   assert.equal(chosenTransport("quic", twoTransports), "quic");
   assert.equal(chosenTransport("quic", link), "");
   assert.equal(chosenTransport("", twoTransports), "");
+});
+
+// A link the panel issues for a subscription: its nodes, each with its
+// own key, name and group (config.ClientNode, Go field names).
+const node = (ID, Group, servers) => ({ ID, Name: `${ID} name`, Group, ServerStaticKeyB64: "a2V5", Servers: servers });
+const multi = {
+  Servers: null,
+  Nodes: [
+    node("de-1", "Germany", [{ Type: "reality", Addr: "198.51.100.1:443" }, { Type: "quic", Addr: "198.51.100.1:8443" }]),
+    node("nl-1", "Netherlands", [{ Type: "quic", Addr: "198.51.100.2:8443" }]),
+    node("de-2", "Germany", [{ Type: "reality", Addr: "198.51.100.3:443" }]),
+  ],
+  ServerStaticKeyB64: "",
+  StaticKeyInlineB64: "Y2xpZW50LXByaXZhdGUta2V5",
+};
+const multiLink = linkFor(multi);
+
+test("a multi-node link becomes a profile listing every node's servers", () => {
+  const parsed = parseShareLink(multiLink);
+  assert.deepEqual(parsed.addresses, ["198.51.100.1:443", "198.51.100.1:8443", "198.51.100.2:8443", "198.51.100.3:443"]);
+  assert.deepEqual(parseShareLink(parsed.link), parsed);
+});
+
+test("a multi-node link is refused as core refuses it", () => {
+  const cases = [
+    [{ ...multi, Servers: config.Servers }, "This link is damaged: it names both nodes and servers."],
+    [{ ...multi, Nodes: [{ ...multi.Nodes[0], ServerStaticKeyB64: "" }] }, "This link has no server key."],
+    [{ ...multi, Nodes: [{ ...multi.Nodes[0], Servers: [] }] }, "This link has no server address."],
+  ];
+  for (const [forged, error] of cases) {
+    assert.deepEqual(parseShareLink(linkFor(forged)), { error: `${error} Issue a new link in the admin panel.` });
+  }
+});
+
+test("an old link is one node without an ID or group", () => {
+  assert.deepEqual(nodesOf(link), [
+    { id: "", name: "", group: "", servers: [{ type: "reality", addr: "203.0.113.7:443" }] },
+  ]);
+  assert.deepEqual(groupsOf(link), []);
+});
+
+test("a link's groups come each once, in link order", () => {
+  assert.deepEqual(groupsOf(multiLink), ["Germany", "Netherlands"]);
+  assert.deepEqual(nodesOf(multiLink).map((n) => n.id), ["de-1", "nl-1", "de-2"]);
+});
+
+test("core gets a group and pinned node only while the link has them, the pin with its own group", () => {
+  assert.deepEqual(nodeChoice({ group: "Netherlands" }, multiLink), { group: "Netherlands", node: "" });
+  assert.deepEqual(nodeChoice({ group: "France" }, multiLink), { group: "", node: "" });
+  assert.deepEqual(nodeChoice({ group: "Netherlands", pinnedNode: "de-2" }, multiLink), { group: "Germany", node: "de-2" });
+  assert.deepEqual(nodeChoice({ pinnedNode: "gone" }, multiLink), { group: "", node: "" });
+  assert.deepEqual(nodeChoice({}, link), { group: "", node: "" });
+});
+
+test("the transports offered are those of the nodes the choices leave", () => {
+  assert.deepEqual(transportsOf(multiLink), ["reality", "quic"]);
+  assert.deepEqual(transportsOf(multiLink, { group: "Netherlands" }), ["quic"]);
+  assert.deepEqual(transportsOf(multiLink, { pinnedNode: "de-2" }), ["reality"]);
+  assert.equal(chosenTransport("reality", multiLink, { group: "Netherlands" }), "");
+  assert.equal(chosenTransport("quic", multiLink, { group: "Germany" }), "quic");
 });

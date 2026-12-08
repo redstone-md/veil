@@ -23,6 +23,7 @@ import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.WritableNativeMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import java.io.File
+import java.util.concurrent.Executors
 
 class VeilBridgeModule(private val ctx: ReactApplicationContext) :
     ReactContextBaseJavaModule(ctx), ActivityEventListener {
@@ -36,6 +37,9 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
     }
 
     private var pendingStart: PendingStart? = null
+    // The device calls wait up to 15 s for the node, so they run here,
+    // one at a time, rather than on the bridge's thread.
+    private val deviceCalls = Executors.newSingleThreadExecutor()
 
     init {
         ctx.addActivityEventListener(this)
@@ -111,6 +115,31 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
         // Same-process call into the running VpnService's libveil
         // handle; {"running":false} when no tunnel is up.
         promise.resolve(VeilVpnService.metricsJson())
+    }
+
+    /** The user's devices as veil_list_devices JSON; rejects with libveil's reason. */
+    @ReactMethod
+    fun devices(promise: Promise) {
+        deviceCalls.execute {
+            try {
+                promise.resolve(VeilVpnService.listDevices())
+            } catch (e: Exception) {
+                promise.reject("devices", e.message, e)
+            }
+        }
+    }
+
+    /** Frees device id's slot; removing this phone signs it out (STOPPED follows). */
+    @ReactMethod
+    fun removeDevice(id: String, promise: Promise) {
+        deviceCalls.execute {
+            try {
+                VeilVpnService.removeDevice(id)
+                promise.resolve(null)
+            } catch (e: Exception) {
+                promise.reject("remove_device", e.message, e)
+            }
+        }
     }
 
     @ReactMethod

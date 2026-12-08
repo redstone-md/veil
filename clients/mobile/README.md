@@ -10,11 +10,12 @@ implementations.
 clients/mobile/
 ├── App.js                     ← providers, back handling, screen switch
 ├── src/
-│   ├── screens/               ← connect, settings, profiles, bypassed apps
+│   ├── screens/               ← connect, settings, profiles, devices, bypassed apps
 │   ├── ui/                    ← Material 3 theme, icons, list rows, switch
 │   ├── veil.js                ← native bridge
 │   ├── appStore.js            ← UI state, navigation, metrics polling
 │   ├── store.js               ← profile + settings persistence
+│   ├── devices.js             ← device list order, panel profile updates
 │   ├── tunnelStatus.js        ← what the status shows, from core and host reports
 │   ├── format.js              ← session time, rates and latency as shown
 │   ├── excludedApps.js        ← Android apps that bypass the VPN

@@ -23,4 +23,9 @@ export const ICONS = {
   version: "information-outline",
   external: "open-in-new",
   check: "check",
+  group: "earth",
+  dropdown: "menu-down",
+  devices: "devices",
+  device: "cellphone",
+  pin: "pin-outline",
 };

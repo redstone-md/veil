@@ -20,6 +20,10 @@
 //                       system's last disconnect error
 //   saveLogExport(text) → writes text to a temporary file, resolves
 //                       its file:// URL for the share sheet
+//   devices()         → the user's devices (veil_list_devices JSON),
+//                       asked of the running session via the extension
+//   removeDevice(id)  → frees that device's slot; this device's own
+//                       removal ends the session (STOPPED follows)
 //   addListener / removeListeners → required by NativeEventEmitter
 //
 // veil-event carries core's own events, as on Android: while the
@@ -31,6 +35,7 @@
 import Foundation
 import NetworkExtension
 import React
+import Security
 
 @objc(VeilBridge)
 final class VeilBridge: RCTEventEmitter {
@@ -48,6 +53,7 @@ final class VeilBridge: RCTEventEmitter {
     private static let configKey = "veil_config"
     private static let ruDirectKey = "ru_direct"
     private static let trafficOptionsKey = "traffic_options"
+    private static let deviceKey = "device"
     // veil.h VEIL_EVENT_STOPPED.
     private static let eventStopped = 6
 
@@ -82,9 +88,10 @@ final class VeilBridge: RCTEventEmitter {
         DispatchQueue.main.async { self.stopDrainingEvents() }
     }
 
-    /// Saves the config, the "Russian sites around the VPN" toggle and
-    /// the traffic options (veil_set_traffic_options JSON) into the
-    /// tunnel's providerConfiguration, then starts it. The settings
+    /// Saves the config, the "Russian sites around the VPN" toggle, the
+    /// traffic options (veil_set_traffic_options JSON) and this device
+    /// (DeviceIdentity) into the tunnel's providerConfiguration, then
+    /// starts it. The settings
     /// live there, not in startVPNTunnel's options, because
     /// the system starts the tunnel without options too (from
     /// Settings, on demand, after a restart).
@@ -108,6 +115,7 @@ final class VeilBridge: RCTEventEmitter {
                 providerCfg[Self.configKey] = configText
                 providerCfg[Self.ruDirectKey] = options?["ruDirect"] as? Bool ?? true
                 providerCfg[Self.trafficOptionsKey] = options?["trafficOptions"] as? String ?? "{}"
+                providerCfg[Self.deviceKey] = DeviceIdentity.json()
                 proto.providerConfiguration = providerCfg
                 manager.protocolConfiguration = proto
                 manager.isEnabled = true
@@ -200,7 +208,53 @@ final class VeilBridge: RCTEventEmitter {
         }
     }
 
+    @objc(devices:rejecter:)
+    func devices(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+        askSession("devices", resolve: resolve, reject: reject)
+    }
+
+    @objc(removeDevice:resolver:rejecter:)
+    func removeDevice(
+        id: String,
+        resolver resolve: @escaping RCTPromiseResolveBlock,
+        rejecter reject: @escaping RCTPromiseRejectBlock
+    ) {
+        askSession("remove-device:\(id)", resolve: resolve, reject: reject)
+    }
+
     // --- internals ---
+
+    /// Sends a device request to the running tunnel's extension and
+    /// resolves its reply as text, or rejects with the reason it gives
+    /// ({"error": ...}) or "Not connected" without a tunnel to ask.
+    private func askSession(
+        _ message: String,
+        resolve: @escaping RCTPromiseResolveBlock,
+        reject: @escaping RCTPromiseRejectBlock
+    ) {
+        Self.findManager(reject: reject) { manager in
+            guard let session = manager?.connection as? NETunnelProviderSession, !Self.isDown(session.status) else {
+                reject("not_connected", "Not connected", nil)
+                return
+            }
+            do {
+                try session.sendProviderMessage(Data(message.utf8)) { reply in
+                    guard let reply = reply else {
+                        reject("not_connected", "Not connected", nil)
+                        return
+                    }
+                    if let failure = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any],
+                       let reason = failure["error"] as? String {
+                        reject("device", reason, nil)
+                        return
+                    }
+                    resolve(String(decoding: reply, as: UTF8.self))
+                }
+            } catch {
+                reject("provider_msg", error.localizedDescription, error)
+            }
+        }
+    }
 
     /// Calls found with the saved Veil tunnel manager, or nil if there
     /// is none, without creating one: creating it asks for VPN
@@ -381,5 +435,63 @@ final class VeilBridge: RCTEventEmitter {
             }
             completion("\(error.localizedDescription) (\(error.domain) \(error.code))")
         }
+    }
+}
+
+/// This device as veil_set_device names it: a random ID kept in the
+/// Keychain, so it outlives a reinstall, and a name for the user's
+/// device list. The extension gets the JSON in providerConfiguration,
+/// so starts the system makes (on demand, after a restart) announce
+/// the device too. The ID never leaves the phone: core sends a hash.
+enum DeviceIdentity {
+    private static let service = "org.veil.device"
+    private static let account = "id"
+    // veil_set_device cuts a longer name; this one is cut whole characters first.
+    private static let nameBytes = 64
+
+    /// {"id","name"} JSON, or "" when the Keychain keeps no ID (no device is announced).
+    static func json() -> String {
+        guard let id = platformID(),
+              let data = try? JSONSerialization.data(withJSONObject: ["id": id, "name": name()])
+        else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// The stored ID, made and stored on first use. ThisDeviceOnly keeps
+    /// it out of backups, so a phone restored from one is a new device.
+    private static func platformID() -> String? {
+        let item: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        var lookup = item
+        lookup[kSecReturnData as String] = true
+        var found: CFTypeRef?
+        if SecItemCopyMatching(lookup as CFDictionary, &found) == errSecSuccess,
+           let data = found as? Data,
+           let id = String(data: data, encoding: .utf8), !id.isEmpty {
+            return id
+        }
+        let id = UUID().uuidString
+        var added = item
+        added[kSecValueData as String] = Data(id.utf8)
+        added[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(added as CFDictionary, nil) == errSecSuccess ? id : nil
+    }
+
+    /// "<model> · iOS <version> · Veil <version>", the model as the
+    /// hardware names it (e.g. iPhone15,2).
+    private static func name() -> String {
+        var info = utsname()
+        uname(&info)
+        let model = withUnsafeBytes(of: &info.machine) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        let app = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        var name = "\(model) · iOS \(os.majorVersion).\(os.minorVersion) · Veil \(app)"
+        while name.utf8.count > nameBytes { name.removeLast() }
+        return name
     }
 }

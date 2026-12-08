@@ -1,5 +1,6 @@
-// Veil mobile: one connect screen, with Settings (and, on Android, the
-// apps that bypass the VPN) and Profiles under it.
+// Veil mobile: one connect screen, with Settings (and under it the
+// user's devices and, on Android, the apps that bypass the VPN) and
+// Profiles under it.
 //
 // State lives in ./src/appStore.js (Zustand) beside a TanStack
 // QueryClient; screens subscribe only to the slices they read. The
@@ -16,9 +17,10 @@ import { QueryClientProvider } from "@tanstack/react-query";
 
 import * as veil from "./src/veil";
 import { useLinkImport } from "./src/profileImport";
-import { bootPersistedState, queryClient, useMetricsPoll, useStore } from "./src/appStore";
+import { bootPersistedState, queryClient, takeEvent, useMetricsPoll, useStore } from "./src/appStore";
 import { appTheme } from "./src/ui/theme";
 import { ConnectScreen } from "./src/screens/ConnectScreen";
+import { DevicesScreen } from "./src/screens/DevicesScreen";
 import { ExcludedAppsScreen } from "./src/screens/ExcludedAppsScreen";
 import { ProfilesScreen } from "./src/screens/ProfilesScreen";
 import { SettingsScreen } from "./src/screens/SettingsScreen";
@@ -28,6 +30,7 @@ const SCREENS = {
   settings: SettingsScreen,
   profiles: ProfilesScreen,
   apps: ExcludedAppsScreen,
+  devices: DevicesScreen,
 };
 
 // Paper draws every icon by name from this one font.
@@ -53,7 +56,7 @@ function Root() {
   useEffect(() => {
     bootPersistedState();
     // Core's events, for the lifetime of the app.
-    return veil.onEvent((event) => useStore.getState().dispatchTunnel({ kind: "event", event }));
+    return veil.onEvent(takeEvent);
   }, []);
 
   // Android's back button and gesture walk back up to the connect screen.

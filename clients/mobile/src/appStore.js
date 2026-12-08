@@ -13,16 +13,18 @@ import { QueryClient, useQuery } from "@tanstack/react-query";
 import * as nativeStore from "./store";
 import * as veil from "./veil";
 import { PRESET_BASELINE, prefillSelection, presetAdditions } from "./excludedApps";
-import { idleTunnel, isLive, reduceTunnel } from "./tunnelStatus";
+import { profileUpdated } from "./devices";
+import { nodeChoice, nodesOf } from "./shareLink";
+import { EVENT_TYPES, idleTunnel, isLive, reduceTunnel } from "./tunnelStatus";
 
 // The screen each screen's back arrow returns to; "connect" has none.
-const PARENT_SCREEN = { settings: "connect", profiles: "connect", apps: "settings" };
+const PARENT_SCREEN = { settings: "connect", profiles: "connect", apps: "settings", devices: "settings" };
 
 export const useStore = create((set, get) => ({
   // tunnel status; see ./tunnelStatus.js for what moves it
   tunnel: idleTunnel,
 
-  // navigation: "connect", "settings", "profiles" or "apps" (Android)
+  // navigation: "connect", "settings", "profiles", "devices" or "apps" (Android)
   screen: "connect",
   openScreen: (screen) => set({ screen }),
   // Returns false on the connect screen, which has nowhere to go back to.
@@ -43,15 +45,46 @@ export const useStore = create((set, get) => ({
   settings: nativeStore.DEFAULT_SETTINGS,
 
   // Applies a tunnelStatus action. Leaving the live phases forgets the
-  // session's metrics.
+  // session's metrics and devices; a session up or held at the device
+  // limit lists the devices afresh (one admitted after a removal
+  // changes the list).
   dispatchTunnel(action) {
     const prev = get().tunnel;
     const tunnel = reduceTunnel(prev, action);
     if (tunnel === prev) return;
     set({ tunnel });
-    if (isLive(prev) && !isLive(tunnel)) dropMetrics();
+    if (isLive(prev) && !isLive(tunnel)) dropSession();
+    if (tunnel.phase !== prev.phase && canListDevices(tunnel)) queryClient.invalidateQueries({ queryKey: devicesKey });
   },
 }));
+
+/**
+ * Takes one of core's events. A profile update (8) goes into the
+ * session's profile before anything else sees it: its message is the
+ * link with the user's key, so it never reaches the tunnel state, the
+ * console or the screen.
+ */
+export function takeEvent(event) {
+  if (event.type === EVENT_TYPES.PROFILE_UPDATE) {
+    applyProfileUpdate(event.message);
+    return;
+  }
+  useStore.getState().dispatchTunnel({ kind: "event", event });
+}
+
+// The panel's new link for the session's profile, which keeps its
+// name and the choices the link still has. Without a known session
+// profile the update is dropped: one subscription's key must never
+// land on another profile.
+async function applyProfileUpdate(link) {
+  const { tunnel, profiles, activeId, editor } = useStore.getState();
+  if (!isLive(tunnel) || !tunnel.profileId) return;
+  const next = profileUpdated(profiles, tunnel.profileId, link);
+  if (next === profiles) return;
+  const active = activeId === tunnel.profileId;
+  useStore.setState({ profiles: next, editor: active ? next.find((p) => p.id === activeId).config : editor });
+  await nativeStore.saveProfiles(next);
+}
 
 // ── QueryClient ─────────────────────────────────────────────────
 // Used wherever asynchronous reads benefit from caching across screen
@@ -104,9 +137,56 @@ export function useMetrics(select) {
   return live ? data : undefined;
 }
 
-// Forgets the last session's metrics when it ends, so neither its
-// detail nor its server's requirements show for the next one.
-export const dropMetrics = () => queryClient.removeQueries({ queryKey: metricsKey });
+// Forgets the last session's metrics and devices when it ends, so
+// neither its detail nor its server's requirements show for the next one.
+const dropSession = () => {
+  queryClient.removeQueries({ queryKey: metricsKey });
+  queryClient.removeQueries({ queryKey: devicesKey });
+};
+
+// ── Devices ─────────────────────────────────────────────────────
+const devicesKey = ["devices"];
+
+/** Only a session that is up, or held at the device limit, can ask its node. */
+export const canListDevices = (tunnel) => tunnel.phase === "connected" || tunnel.phase === "limited";
+
+// Each read waits up to 15 s for the node; a failure shows with Try
+// again rather than retrying unseen.
+const devicesQuery = { queryKey: devicesKey, queryFn: veil.devices, retry: false, staleTime: 0 };
+
+/** The user's devices while a session can list them: TanStack's query result, plus enabled. */
+export function useDevices() {
+  const enabled = useStore((s) => canListDevices(s.tunnel));
+  return { ...useQuery({ ...devicesQuery, enabled }), enabled };
+}
+
+/**
+ * Frees another device's slot and drops it from the list. A session
+ * held at the device limit then reconnects by itself, and its
+ * Connected lists the devices again.
+ */
+export async function removeOtherDevice(device) {
+  await veil.removeDevice(device.id);
+  queryClient.setQueryData(devicesKey, (list) => list?.filter((d) => d.id !== device.id));
+  if (useStore.getState().tunnel.phase === "connected") queryClient.invalidateQueries({ queryKey: devicesKey });
+}
+
+/**
+ * Signs this device out: core ends the session, which the tunnel takes
+ * as a disconnect (see tunnelStatus). Rejects only while the session is
+ * still up, since on iOS the extension may end before it answers.
+ */
+export async function signOutDevice(device) {
+  const { dispatchTunnel } = useStore.getState();
+  dispatchTunnel({ kind: "signOut" });
+  try {
+    await veil.removeDevice(device.id);
+  } catch (e) {
+    if (!isLive(useStore.getState().tunnel)) return;
+    dispatchTunnel({ kind: "signOutFailed" });
+    throw e;
+  }
+}
 
 // ── Persistence facade ──────────────────────────────────────────
 let booting;
@@ -130,10 +210,12 @@ async function loadPersistedState() {
 }
 
 // The tunnel outlives the app's JS: as the store loads, pick up one
-// still up. No answer (no tunnel to ask on iOS) leaves the status idle.
+// still up, with the profile it was started for. No answer (no tunnel
+// to ask on iOS) leaves the status idle.
 async function restoreTunnel() {
   try {
-    useStore.getState().dispatchTunnel({ kind: "restore", metrics: await readMetrics() });
+    const [metrics, profileId] = await Promise.all([readMetrics(), nativeStore.loadSessionProfileId()]);
+    useStore.getState().dispatchTunnel({ kind: "restore", metrics, profileId });
   } catch (e) {
     console.info("Veil: no running tunnel to pick up:", e);
   }
@@ -189,6 +271,50 @@ export async function selectProfileId(id) {
     editor: cur.profiles.find((p) => p.id === id)?.config || "",
   });
   await nativeStore.saveActiveId(id);
+}
+
+/**
+ * Connects to the active server with the settings and the profile's
+ * group and pinned node. The profile is remembered as the session's, so
+ * the panel's updates during it go there.
+ */
+export async function connect() {
+  const st = useStore.getState();
+  const profile = activeProfile(st);
+  const config = st.editor.trim();
+  if (!profile || !config) return;
+  st.dispatchTunnel({ kind: "start", profileId: profile.id, group: nodeChoice(profile, config).group });
+  try {
+    await nativeStore.saveSessionProfileId(profile.id);
+    await veil.start(config, st.settings, profile);
+  } catch (e) {
+    st.dispatchTunnel({ kind: "fail", message: veil.errorText(e) });
+  }
+}
+
+/** The profile Connect uses, or undefined: a store selector. */
+export const activeProfile = (s) => s.profiles.find((p) => p.id === s.activeId);
+
+// Patches the active profile's choices.
+async function patchActiveProfile(patch) {
+  const { profiles, activeId } = useStore.getState();
+  const next = profiles.map((p) => (p.id === activeId ? { ...p, ...patch } : p));
+  useStore.setState({ profiles: next });
+  await nativeStore.saveProfiles(next);
+}
+
+/** The active profile's server group ("" Auto); a pinned node outside it is unpinned. */
+export function chooseGroup(group) {
+  const p = activeProfile(useStore.getState());
+  const pinned = nodesOf(p.config).find((n) => n.id === p.pinnedNode);
+  return patchActiveProfile({ group, pinnedNode: pinned && pinned.group !== group ? "" : p.pinnedNode || "" });
+}
+
+/** The active profile's pinned node ("" none); pinning a node chooses its group. */
+export function pinNode(id) {
+  const p = activeProfile(useStore.getState());
+  const node = nodesOf(p.config).find((n) => n.id === id);
+  return patchActiveProfile({ pinnedNode: node ? id : "", group: node ? node.group : p.group || "" });
 }
 
 export async function patchSettings(patch) {
