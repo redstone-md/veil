@@ -439,7 +439,7 @@ async function takeProfileUpdate(link, { profileId, mode }) {
     await invoke("tun_add_bypass", { hosts: serverHosts(link) });
   } catch (err) {
     pushLog("bypass routes failed: " + err);
-    toast("Couldn't route the new servers around the tunnel: " + err);
+    toast("Couldn't route some new servers around the tunnel. See the log.");
   }
 }
 
