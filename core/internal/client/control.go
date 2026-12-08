@@ -7,7 +7,6 @@ package client
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"io"
 	"strings"
@@ -100,7 +99,7 @@ func (c *Client) woken() bool {
 
 func (c *Client) isOwnDevice(id string) bool {
 	d := c.device.Load()
-	return d != nil && strings.EqualFold(id, hex.EncodeToString(d.ID[:]))
+	return d != nil && strings.EqualFold(id, d.HexID())
 }
 
 // controlOver issues control requests over sess.

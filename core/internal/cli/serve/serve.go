@@ -387,7 +387,7 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 	}
 	defer adm.remove()
 	if adm.limited {
-		logger.Info("device limit reached; session limited to control streams", "device", users.DeviceHex(established.Device))
+		logger.Info("device limit reached; session limited to control streams", "device", established.Device.HexID())
 	}
 
 	secure := session.NewSecureChannel(conn, established)
@@ -471,7 +471,7 @@ func (s *server) admit(ctx context.Context, res *auth.Result, peerB64 string, de
 	if res.UserID == "" {
 		return admission{remove: func() {}}, nil
 	}
-	remove := s.sessions.Add(res.UserID, users.DeviceHex(dev), cancel)
+	remove := s.sessions.Add(res.UserID, dev.HexID(), cancel)
 	if s.store == nil {
 		return admission{remove: remove}, nil
 	}

@@ -492,7 +492,7 @@ func TestRejectedDeviceSessionsClose(t *testing.T) {
 	a := newAgent(t, p)
 	u := limitedReplica(t, a)
 	dev := testDevice(1, "phone")
-	id := users.DeviceHex(dev)
+	id := dev.HexID()
 	if got := a.Devices.Admit(u, dev); got != users.AdmitFull {
 		t.Fatalf("Admit = %v, want full", got)
 	}
@@ -518,7 +518,7 @@ func TestDeviceDroppedFromReplicaClosesSessions(t *testing.T) {
 	p := newFakePanel(t)
 	a := newAgent(t, p)
 	devA, devB := testDevice(0xaa, "phone"), testDevice(0xbb, "laptop")
-	idA, idB := users.DeviceHex(devA), users.DeviceHex(devB)
+	idA, idB := devA.HexID(), devB.HexID()
 	u := limitedReplica(t, a, idA, idB)
 	for _, dev := range []*session.Device{devA, devB} {
 		if got := a.Devices.Admit(u, dev); got != users.AdmitFull {

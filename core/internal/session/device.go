@@ -7,6 +7,7 @@ package session
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -26,6 +27,15 @@ type Device struct {
 // deviceIDLen is the length of a device ID; the section's name length byte
 // follows it.
 const deviceIDLen = 16
+
+// HexID is the device's ID as nodes and the panel write it: the lowercase
+// hex of its 16 bytes, or "" for no device (a nil d).
+func (d *Device) HexID() string {
+	if d == nil {
+		return ""
+	}
+	return hex.EncodeToString(d.ID[:])
+}
 
 // DeviceID derives a device ID from a platform-provided identifier and the
 // user's public key. Mixing in the key makes the ID differ per user, so two

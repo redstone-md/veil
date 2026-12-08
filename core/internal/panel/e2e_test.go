@@ -200,7 +200,7 @@ func TestPanelAndNodeEndToEnd(t *testing.T) {
 	// within one poll and stays removed: the node must not report it again.
 	var dev session.Device
 	dev.ID[0], dev.Name = 1, "phone"
-	devID := users.DeviceHex(&dev)
+	devID := dev.HexID()
 	nodeAlice, err := nodeStore.GetUser(ctx, alice.ID)
 	if err != nil {
 		t.Fatal(err)

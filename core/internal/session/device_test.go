@@ -145,3 +145,15 @@ func TestDeviceInitiatorAgainstLegacyResponder(t *testing.T) {
 		t.Fatal("no session")
 	}
 }
+
+func TestDeviceHexID(t *testing.T) {
+	var none *Device
+	if none.HexID() != "" {
+		t.Fatal("no device must have no ID")
+	}
+	d := &Device{}
+	d.ID[0] = 0xab
+	if got := d.HexID(); got != "ab"+strings.Repeat("0", 30) {
+		t.Fatalf("HexID = %q", got)
+	}
+}

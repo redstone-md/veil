@@ -145,7 +145,7 @@ func TestAdmitRefusesUserWithLimitAndNoDevice(t *testing.T) {
 // the user still reaches it.
 func TestAdmitLimitedSessionHoldsNoSlot(t *testing.T) {
 	known := testDevice(1, "phone")
-	s, u := newReplicaServer(t, users.Access{DeviceLimit: 1, Devices: []string{users.DeviceHex(known)}})
+	s, u := newReplicaServer(t, users.Access{DeviceLimit: 1, Devices: []string{known.HexID()}})
 	ctx, _ := openSession(t, s, u, testDevice(2, "laptop"))
 	adm, err := s.admit(context.Background(), &auth.Result{UserID: u.ID, Name: u.Name}, "key-a", testDevice(3, "tablet"), func() {}, nil)
 	if err != nil || !adm.limited {
@@ -170,12 +170,12 @@ func TestAdmitLimitedSessionHoldsNoSlot(t *testing.T) {
 func TestRemoveDeviceClosesItsSessionsAndReports(t *testing.T) {
 	ctx := context.Background()
 	phone, laptop := testDevice(1, "phone"), testDevice(2, "laptop")
-	s, u := newReplicaServer(t, users.Access{DeviceLimit: 2, Devices: []string{users.DeviceHex(phone), users.DeviceHex(laptop)}})
+	s, u := newReplicaServer(t, users.Access{DeviceLimit: 2, Devices: []string{phone.HexID(), laptop.HexID()}})
 	current, h := openSession(t, s, u, phone)
 	otherPhone, _ := openSession(t, s, u, phone)
 	laptopSess, _ := openSession(t, s, u, laptop)
 
-	if err := h.RemoveDevice(ctx, strings.ToUpper(users.DeviceHex(phone))); err != nil {
+	if err := h.RemoveDevice(ctx, strings.ToUpper(phone.HexID())); err != nil {
 		t.Fatal(err)
 	}
 	if current.Err() == nil || otherPhone.Err() == nil {
@@ -184,7 +184,7 @@ func TestRemoveDeviceClosesItsSessionsAndReports(t *testing.T) {
 	if laptopSess.Err() != nil {
 		t.Fatal("the user's other device lost its session")
 	}
-	want := []string{users.DeviceHex(phone)}
+	want := []string{phone.HexID()}
 	var got []string
 	for _, r := range s.devices.Removed() {
 		got = append(got, r.ID)
@@ -193,17 +193,17 @@ func TestRemoveDeviceClosesItsSessionsAndReports(t *testing.T) {
 		t.Fatalf("removals for the next poll = %v, want %v", got, want)
 	}
 	devs, err := h.Devices(ctx)
-	if err != nil || len(devs) != 1 || devs[0].ID != users.DeviceHex(laptop) {
+	if err != nil || len(devs) != 1 || devs[0].ID != laptop.HexID() {
 		t.Fatalf("devices after removal = %+v, %v; want the laptop", devs, err)
 	}
-	if err := h.RemoveDevice(ctx, users.DeviceHex(phone)); err == nil || err.Error() != "unknown device" {
+	if err := h.RemoveDevice(ctx, phone.HexID()); err == nil || err.Error() != "unknown device" {
 		t.Fatalf("removing it again: %v, want unknown device", err)
 	}
 }
 
 func TestDevicesMarksTheCurrentDevice(t *testing.T) {
 	phone, laptop := testDevice(1, "phone"), testDevice(2, "laptop")
-	s, u := newReplicaServer(t, users.Access{DeviceLimit: 3, Devices: []string{users.DeviceHex(phone)}})
+	s, u := newReplicaServer(t, users.Access{DeviceLimit: 3, Devices: []string{phone.HexID()}})
 	openSession(t, s, u, phone)
 	_, h := openSession(t, s, u, laptop) // pending
 	devs, err := h.Devices(context.Background())
@@ -211,8 +211,8 @@ func TestDevicesMarksTheCurrentDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []control.DeviceInfo{
-		{ID: users.DeviceHex(phone), Name: "phone", LastSeen: devs[0].LastSeen},
-		{ID: users.DeviceHex(laptop), Name: "laptop", LastSeen: devs[1].LastSeen, Current: true},
+		{ID: phone.HexID(), Name: "phone", LastSeen: devs[0].LastSeen},
+		{ID: laptop.HexID(), Name: "laptop", LastSeen: devs[1].LastSeen, Current: true},
 	}
 	if !slices.Equal(devs, want) || devs[0].LastSeen == 0 {
 		t.Fatalf("devices = %+v, want %+v", devs, want)
@@ -221,7 +221,7 @@ func TestDevicesMarksTheCurrentDevice(t *testing.T) {
 
 func TestHelloReportsLimitedState(t *testing.T) {
 	known := testDevice(1, "phone")
-	s, u := newReplicaServer(t, users.Access{DeviceLimit: 1, Devices: []string{users.DeviceHex(known)}})
+	s, u := newReplicaServer(t, users.Access{DeviceLimit: 1, Devices: []string{known.HexID()}})
 	_, full := openSession(t, s, u, known)
 	_, limited := openSession(t, s, u, testDevice(2, "laptop"))
 	for h, want := range map[*sessionControl]string{full: control.StateFull, limited: control.StateLimited} {

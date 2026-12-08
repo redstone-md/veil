@@ -1,9 +1,7 @@
 package users
 
 import (
-	"encoding/hex"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -17,17 +15,15 @@ func device(b byte, name string) *session.Device {
 	return d
 }
 
-func hexID(d *session.Device) string { return hex.EncodeToString(d.ID[:]) }
-
 func ref(d *session.Device) panelsync.DeviceRef {
-	return panelsync.DeviceRef{UserID: "u1", ID: hexID(d)}
+	return panelsync.DeviceRef{UserID: "u1", ID: d.HexID()}
 }
 
 func limitedUser(limit int, devices ...*session.Device) *User {
 	u := &User{ID: "u1", Status: StatusActive}
 	u.DeviceLimit = limit
 	for _, d := range devices {
-		u.Devices = append(u.Devices, hexID(d))
+		u.Devices = append(u.Devices, d.HexID())
 	}
 	return u
 }
@@ -68,7 +64,7 @@ func TestAdmit(t *testing.T) {
 		{name: "new device under the limit", user: limitedUser(2, a), dev: b, want: AdmitFull, pending: true},
 		{name: "new device at the limit", user: limitedUser(1, a), dev: b, want: AdmitLimited},
 		{name: "pending devices count", user: limitedUser(2, a), setup: func(d *Devices) { d.Admit(limitedUser(2, a), c) }, dev: b, want: AdmitLimited},
-		{name: "removed device takes a free slot again", user: limitedUser(1, a), setup: func(d *Devices) { d.Remove("u1", hexID(a)) }, dev: a, want: AdmitFull, pending: true},
+		{name: "removed device takes a free slot again", user: limitedUser(1, a), setup: func(d *Devices) { d.Remove("u1", a.HexID()) }, dev: a, want: AdmitFull, pending: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d, _ := newDevices(t)
@@ -101,7 +97,7 @@ func TestSeenReportsNewAndPendingDevices(t *testing.T) {
 		t.Fatalf("Admit(c) = %v, want limited", got)
 	}
 
-	for poll, want := range [][]string{{hexID(a), hexID(b)}, {hexID(b)}} {
+	for poll, want := range [][]string{{a.HexID(), b.HexID()}, {b.HexID()}} {
 		got := d.Seen()
 		if ids := seenIDs(got); !slices.Equal(ids, want) {
 			t.Fatalf("poll %d reported %v, want %v", poll, ids, want)
@@ -118,7 +114,7 @@ func TestSeenReportsDeviceThatLeftOnce(t *testing.T) {
 	a := device(1, "phone")
 	d, _ := newDevices(t)
 	d.Admit(limitedUser(1, a), a)
-	if got := seenIDs(d.Seen()); !slices.Equal(got, []string{hexID(a)}) {
+	if got := seenIDs(d.Seen()); !slices.Equal(got, []string{a.HexID()}) {
 		t.Fatalf("first poll reported %v", got)
 	}
 	if got := d.Seen(); len(got) != 0 {
@@ -132,7 +128,7 @@ func TestSeenReportsDeviceThatLeftOnce(t *testing.T) {
 func TestSeenHoldsNewDevicesBackUntilRemovalsLand(t *testing.T) {
 	a, b := device(1, "old"), device(2, "new")
 	d, _ := newDevices(t)
-	d.Remove("u1", hexID(a))
+	d.Remove("u1", a.HexID())
 	if got := d.Admit(limitedUser(1, a), b); got != AdmitFull {
 		t.Fatalf("Admit = %v, want full", got)
 	}
@@ -144,7 +140,7 @@ func TestSeenHoldsNewDevicesBackUntilRemovalsLand(t *testing.T) {
 		t.Fatalf("new device reported with its user's removal: %v", got)
 	}
 	d.Reconcile([]*User{limitedUser(1)}) // the panel dropped a
-	if got := seenIDs(d.Seen()); !slices.Equal(got, []string{hexID(b)}) {
+	if got := seenIDs(d.Seen()); !slices.Equal(got, []string{b.HexID()}) {
 		t.Fatalf("after the removal landed: %v, want b", got)
 	}
 }
@@ -154,13 +150,13 @@ func TestUnsentReportsAreResent(t *testing.T) {
 	a, b := device(1, "phone"), device(2, "laptop")
 	d, _ := newDevices(t)
 	d.Admit(limitedUser(1, b), b)
-	d.Remove("u1", hexID(a))
+	d.Remove("u1", a.HexID())
 	seen, removed := d.Seen(), d.Removed()
 	d.Unsent(seen, removed)
 	if got := d.Removed(); !slices.Equal(got, removed) {
 		t.Fatalf("Removed() after a failed poll = %v, want %v", got, removed)
 	}
-	if got := seenIDs(d.Seen()); !slices.Equal(got, []string{hexID(b)}) {
+	if got := seenIDs(d.Seen()); !slices.Equal(got, []string{b.HexID()}) {
 		t.Fatalf("Seen() after a failed poll = %v, want b", got)
 	}
 }
@@ -170,7 +166,7 @@ func TestRejectClosesSessionsAndFreesTheSlot(t *testing.T) {
 	d, s := newDevices(t)
 	closed := false
 	d.Admit(limitedUser(1), a)
-	s.Add("u1", hexID(a), func() { closed = true })
+	s.Add("u1", a.HexID(), func() { closed = true })
 	d.Reject([]panelsync.DeviceRef{ref(a)})
 	if !closed {
 		t.Fatal("rejected device's session still live")
@@ -184,9 +180,9 @@ func TestRemoveClosesSessionsAndQueuesTheRemoval(t *testing.T) {
 	a := device(1, "a")
 	d, s := newDevices(t)
 	closed := false
-	s.Add("u1", hexID(a), func() { closed = true })
-	d.Remove("u1", hexID(a))
-	d.Remove("u1", hexID(a))
+	s.Add("u1", a.HexID(), func() { closed = true })
+	d.Remove("u1", a.HexID())
+	d.Remove("u1", a.HexID())
 	if !closed {
 		t.Fatal("removed device's session still live")
 	}
@@ -211,24 +207,24 @@ func TestReconcileClosesDroppedDevices(t *testing.T) {
 		s.Add(userID, id, func() { live[key] = false })
 	}
 	d.Admit(limitedUser(2, a), a)
-	open("u1", hexID(a))
+	open("u1", a.HexID())
 	d.Admit(limitedUser(2, a), b) // pending
-	open("u1", hexID(b))
+	open("u1", b.HexID())
 	live["u1/limited"] = true
 	s.AddLimited("u1", func() { live["u1/limited"] = false })
 	unlimited := &User{ID: "u2", Status: StatusActive}
-	unlimited.Devices = []string{hexID(a)}
+	unlimited.Devices = []string{a.HexID()}
 	d.Admit(unlimited, a)
 	d.Admit(unlimited, b) // pending
-	open("u2", hexID(a))
-	open("u2", hexID(b))
+	open("u2", a.HexID())
+	open("u2", b.HexID())
 
 	unlimited.Devices = nil
 	d.Reconcile([]*User{limitedUser(2), unlimited})
 
 	want := map[string]bool{
-		"u1/" + hexID(a): false, "u1/" + hexID(b): true, "u1/limited": true,
-		"u2/" + hexID(a): false, "u2/" + hexID(b): true,
+		"u1/" + a.HexID(): false, "u1/" + b.HexID(): true, "u1/limited": true,
+		"u2/" + a.HexID(): false, "u2/" + b.HexID(): true,
 	}
 	for key, alive := range want {
 		if live[key] != alive {
@@ -244,7 +240,7 @@ func TestReconcileSparesDevicesNotYetAdmitted(t *testing.T) {
 	a := device(1, "a")
 	d, s := newDevices(t)
 	closed := false
-	s.Add("u1", hexID(a), func() { closed = true })
+	s.Add("u1", a.HexID(), func() { closed = true })
 	d.Reconcile([]*User{limitedUser(2)})
 	if closed {
 		t.Fatal("a session still being admitted was closed")
@@ -260,12 +256,12 @@ func TestReconcileSparesDevicesNotYetAdmitted(t *testing.T) {
 func TestReconcileKeepsReconnectedRemovedDevicePending(t *testing.T) {
 	a := device(1, "a")
 	d, s := newDevices(t)
-	d.Remove("u1", hexID(a))
+	d.Remove("u1", a.HexID())
 	if got := d.Admit(limitedUser(2, a), a); got != AdmitFull {
 		t.Fatalf("Admit = %v, want full", got)
 	}
 	closed := false
-	s.Add("u1", hexID(a), func() { closed = true })
+	s.Add("u1", a.HexID(), func() { closed = true })
 	d.Reconcile([]*User{limitedUser(2, a)}) // stale: the removal is not applied yet
 	if closed {
 		t.Fatal("the reconnected device's session was closed")
@@ -329,12 +325,12 @@ func TestListShowsAcceptedThenPendingWithNames(t *testing.T) {
 	u := limitedUser(3, a, c)
 	d.Admit(u, a)
 	d.Admit(u, b)
-	d.Remove("u1", hexID(c))
+	d.Remove("u1", c.HexID())
 
 	got := d.List(u)
 	want := []Device{
-		{ID: hexID(a), Name: "phone", LastSeen: 1000},
-		{ID: hexID(b), Name: "laptop", LastSeen: 1000},
+		{ID: a.HexID(), Name: "phone", LastSeen: 1000},
+		{ID: b.HexID(), Name: "laptop", LastSeen: 1000},
 	}
 	if !slices.EqualFunc(got, want, func(x, y Device) bool { return x == y }) {
 		t.Fatalf("List = %+v, want %+v", got, want)
@@ -343,17 +339,7 @@ func TestListShowsAcceptedThenPendingWithNames(t *testing.T) {
 	// A device this node never saw is shown by its ID.
 	other := limitedUser(3, c)
 	other.ID = "u9"
-	if got := d.List(other); len(got) != 1 || got[0].Name != hexID(c) || got[0].LastSeen != 0 {
+	if got := d.List(other); len(got) != 1 || got[0].Name != c.HexID() || got[0].LastSeen != 0 {
 		t.Fatalf("List of an unseen device = %+v", got)
-	}
-}
-
-func TestDeviceHex(t *testing.T) {
-	if DeviceHex(nil) != "" {
-		t.Fatal("nil device must have no ID")
-	}
-	a := device(0xab, "")
-	if got := DeviceHex(a); got != "ab"+strings.Repeat("0", 30) {
-		t.Fatalf("DeviceHex = %q", got)
 	}
 }

@@ -1,7 +1,6 @@
 package users
 
 import (
-	"encoding/hex"
 	"maps"
 	"slices"
 	"sync"
@@ -36,15 +35,6 @@ func (a Admission) String() string {
 	default:
 		return "unknown"
 	}
-}
-
-// DeviceHex is a device ID as nodes and the panel write it: the lowercase
-// hex of its 16 bytes, or "" for no device.
-func DeviceHex(dev *session.Device) string {
-	if dev == nil {
-		return ""
-	}
-	return hex.EncodeToString(dev.ID[:])
 }
 
 // Device is one of a user's devices as this node knows it. LastSeen is unix
@@ -109,7 +99,7 @@ func (d *Devices) Admit(u *User, dev *session.Device) Admission {
 		}
 		return AdmitFull
 	}
-	ref := panelsync.DeviceRef{UserID: u.ID, ID: DeviceHex(dev)}
+	ref := panelsync.DeviceRef{UserID: u.ID, ID: dev.HexID()}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	accepted := d.accepted(u)

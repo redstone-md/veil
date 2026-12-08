@@ -31,7 +31,7 @@ func (s *server) control(userID string, dev *session.Device, limited bool) *sess
 		devices:   s.devices,
 		directory: s.directory,
 		userID:    userID,
-		device:    users.DeviceHex(dev),
+		device:    dev.HexID(),
 		limited:   limited,
 	}
 }
