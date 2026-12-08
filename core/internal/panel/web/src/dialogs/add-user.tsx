@@ -26,7 +26,7 @@ import {
  */
 export function AddUser() {
   const create = useCreateUser();
-  const defaults = useDefaults().data;
+  const defaultGroup = useDefaults().data?.group_id;
   const openDialog = useUi((s) => s.openDialog);
   const closeDialog = useUi((s) => s.closeDialog);
   const [name, setName] = useState('');
@@ -35,8 +35,7 @@ export function AddUser() {
   const [quota, setQuota] = useState(quotaDraft);
   const [expiry, setExpiry] = useState(expiryDraft);
   const [devices, setDevices] = useState(() => deviceLimitDraft(null));
-  const fallbackGroups = defaults ? [defaults.group_id] : [];
-  const shownGroups = groups.length > 0 ? groups : fallbackGroups;
+  const shownGroups = groups.length > 0 || !defaultGroup ? groups : [defaultGroup];
 
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
@@ -73,12 +72,7 @@ export function AddUser() {
       </label>
       <GroupsField value={shownGroups} onChange={setGroups} />
       <QuotaField value={quota} onChange={setQuota} />
-      <DeviceLimitField
-        value={devices}
-        onChange={setDevices}
-        offerDefault
-        fallback={defaults?.device_limit}
-      />
+      <DeviceLimitField value={devices} onChange={setDevices} offerDefault />
       <ExpiryField value={expiry} onChange={setExpiry} />
       <DialogError error={create.error} />
       <div class="dialog-foot">

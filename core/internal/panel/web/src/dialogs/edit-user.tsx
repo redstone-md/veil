@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 
-import { useDefaults, usePatchUser, useResetKey } from '../api/queries';
+import { usePatchUser, useResetKey } from '../api/queries';
 import type { PatchUserBody, User } from '../api/types';
 import { Devices } from '../components/devices';
 import { Confirmation, DialogError, DialogTitle } from '../components/dialog';
@@ -86,7 +86,6 @@ function UsedHint({ used, quota }: { used: number; quota: number | null | undefi
  */
 export function EditUser({ user }: { user: User }) {
   const patch = usePatchUser();
-  const fallback = useDefaults().data?.device_limit;
   const openDialog = useUi((s) => s.openDialog);
   const closeDialog = useUi((s) => s.closeDialog);
   // The user as the dialog opened. The draft starts from it and Save sends only
@@ -135,7 +134,6 @@ export function EditUser({ user }: { user: User }) {
         value={draft.devices}
         onChange={(devices) => setDraft({ ...draft, devices })}
         offerDefault
-        fallback={fallback}
       />
       <ExpiryField value={draft.expiry} onChange={(expiry) => setDraft({ ...draft, expiry })} />
       <Devices userId={user.id} />

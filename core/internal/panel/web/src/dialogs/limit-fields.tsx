@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useId } from 'preact/hooks';
 
+import { useDefaults } from '../api/queries';
 import { DayPicker } from '../components/day-picker';
 import {
   COUNT_PATTERN,
@@ -163,21 +164,36 @@ export function ExpiryField({
 /** The default limit inside "Default (…)": the count, or "unlimited". */
 const limitWord = (limit: number) => (limit === 0 ? 'unlimited' : String(limit));
 
+/** "Default (3)": the panel's device limit, named once it has loaded. */
+function DefaultRadio({
+  name,
+  checked,
+  onPick,
+}: {
+  name: string;
+  checked: boolean;
+  onPick: () => void;
+}) {
+  const limit = useDefaults().data?.device_limit;
+  return (
+    <Radio name={name} checked={checked} onPick={onPick}>
+      {limit === undefined ? 'Default' : `Default (${limitWord(limit)})`}
+    </Radio>
+  );
+}
+
 /**
  * "Device limit": Unlimited, or Up to N. A user's limit also offers
- * "Default (N)", following the panel default `fallback` (undefined while it
- * loads). Typing a count picks "Up to".
+ * "Default (N)", which follows the panel's. Typing a count picks "Up to".
  */
 export function DeviceLimitField({
   value,
   onChange,
   offerDefault,
-  fallback,
 }: {
   value: DeviceLimitDraft;
   onChange: (next: DeviceLimitDraft) => void;
   offerDefault?: boolean;
-  fallback?: number;
 }) {
   const name = useId();
   const pick = (mode: DeviceLimitDraft['mode']) => () => onChange({ ...value, mode });
@@ -187,9 +203,7 @@ export function DeviceLimitField({
       <legend>Device limit</legend>
       <div class="opt wrap">
         {offerDefault && (
-          <Radio name={name} checked={value.mode === 'default'} onPick={pick('default')}>
-            {fallback === undefined ? 'Default' : `Default (${limitWord(fallback)})`}
-          </Radio>
+          <DefaultRadio name={name} checked={value.mode === 'default'} onPick={pick('default')} />
         )}
         <Radio name={name} checked={value.mode === 'unlimited'} onPick={pick('unlimited')}>
           Unlimited
