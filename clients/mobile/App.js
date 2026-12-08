@@ -8,7 +8,8 @@
 // system's light or dark setting.
 
 import { useEffect } from "react";
-import { BackHandler, useColorScheme } from "react-native";
+import { BackHandler, StyleSheet, View, useColorScheme } from "react-native";
+import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 import { StatusBar } from "expo-status-bar";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { PaperProvider } from "react-native-paper";
@@ -18,6 +19,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import * as veil from "./src/veil";
 import { useLinkImport } from "./src/profileImport";
 import { bootPersistedState, queryClient, takeEvent, useMetricsPoll, useStore } from "./src/appStore";
+import { SCREEN } from "./src/ui/motion";
 import { appTheme } from "./src/ui/theme";
 import { ConnectScreen } from "./src/screens/ConnectScreen";
 import { DevicesScreen } from "./src/screens/DevicesScreen";
@@ -69,6 +71,22 @@ function Root() {
   useLinkImport();
   useMetricsPoll();
 
-  const Screen = SCREENS[useStore((s) => s.screen)];
-  return <Screen />;
+  const screen = useStore((s) => s.screen);
+  const direction = useStore((s) => s.direction);
+  const Screen = SCREENS[screen];
+  // Keyed by screen, so a move mounts the new one as the old one leaves
+  // (ui/motion.js); the first screen just appears.
+  return (
+    <LayoutAnimationConfig skipEntering>
+      <View style={styles.stage}>
+        <Animated.View key={screen} style={StyleSheet.absoluteFill} {...SCREEN[direction]}>
+          <Screen />
+        </Animated.View>
+      </View>
+    </LayoutAnimationConfig>
+  );
 }
+
+const styles = StyleSheet.create({
+  stage: { flex: 1 },
+});

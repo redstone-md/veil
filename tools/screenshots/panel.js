@@ -90,7 +90,7 @@ const types = { ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg
     });
     await page.goto(`http://panel.example.net${route}`);
     await page.waitForTimeout(1500);
-    await page.screenshot({ path: path.join(out, file) });
+    await page.screenshot({ path: path.join(out, file), animations: "disabled" });
     await page.close();
   };
   await shoot("dark", "/users", "panel-users-dark.png");

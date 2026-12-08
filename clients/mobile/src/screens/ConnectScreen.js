@@ -5,6 +5,7 @@
 // groups adds a group picker under the server row.
 
 import { ScrollView, StyleSheet, View, useColorScheme } from "react-native";
+import Animated from "react-native-reanimated";
 import { Appbar, Button, Divider, ProgressBar, Text, ThemeProvider, useTheme } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -15,6 +16,7 @@ import { groupsOf, nodeChoice, serverAddress } from "../shareLink";
 import { connectView, isLive } from "../tunnelStatus";
 import { DeviceList } from "../ui/DeviceList";
 import { ICONS } from "../ui/icons";
+import { APPEAR, CSS_EASE_OUT, DURATION } from "../ui/motion";
 import { Row } from "../ui/list";
 import { MenuRow } from "../ui/MenuRow";
 import { useLogExport } from "../ui/useLogExport";
@@ -40,8 +42,9 @@ function ConnectField() {
   const { phase } = tunnel;
 
   return (
-    <View style={[styles.screen, { backgroundColor: colors.surface, paddingBottom: bottom }]}>
-      <Appbar.Header>
+    // The green of a live tunnel washes in and out rather than switching.
+    <Animated.View style={[styles.screen, styles.wash, { backgroundColor: colors.surface, paddingBottom: bottom }]}>
+      <Appbar.Header style={styles.clear}>
         <Appbar.Content title="Veil" />
         <Appbar.Action icon={ICONS.settings} accessibilityLabel="Settings" onPress={() => openScreen("settings")} />
       </Appbar.Header>
@@ -52,21 +55,27 @@ function ConnectField() {
           <Text style={[styles.headline, { color: colors.onSurface }]} maxFontSizeMultiplier={1} accessibilityRole="header">
             {view.title}
           </Text>
-          {phase === "connected" && <Elapsed />}
-          {view.detail ? <Text style={[styles.detail, { color: colors.onSurfaceVariant }]}>{view.detail}</Text> : null}
+          {phase === "connected" && <Animated.View {...APPEAR}><Elapsed /></Animated.View>}
+          {view.detail ? (
+            <Animated.View {...APPEAR}>
+              <Text style={[styles.detail, { color: colors.onSurfaceVariant }]}>{view.detail}</Text>
+            </Animated.View>
+          ) : null}
           {view.progress && (
-            <ProgressBar indeterminate color={colors.primary} style={[styles.progress, { backgroundColor: colors.secondaryContainer }]} />
+            <Animated.View {...APPEAR}>
+              <ProgressBar indeterminate color={colors.primary} style={[styles.progress, { backgroundColor: colors.secondaryContainer }]} />
+            </Animated.View>
           )}
-          {phase === "error" && <ExportLogLink />}
+          {phase === "error" && <Animated.View {...APPEAR}><ExportLogLink /></Animated.View>}
         </View>
         {phase === "limited" && (
-          <View style={styles.devices}>
+          <Animated.View {...APPEAR} style={styles.devices}>
             <DeviceList />
-          </View>
+          </Animated.View>
         )}
       </ScrollView>
 
-      {phase === "connected" && <SessionStats />}
+      {phase === "connected" && <Animated.View {...APPEAR}><SessionStats /></Animated.View>}
       {profile && (
         <>
           <Divider style={styles.inset} />
@@ -87,7 +96,7 @@ function ConnectField() {
           {view.action.label}
         </Button>
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -184,6 +193,8 @@ function ExportLogLink() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  wash: { transitionProperty: "backgroundColor", transitionDuration: DURATION.medium, transitionTimingFunction: CSS_EASE_OUT },
+  clear: { backgroundColor: "transparent" },
   state: { flex: 1 },
   stateContent: { paddingTop: 32, paddingBottom: 16 },
   devices: { marginTop: 16 },

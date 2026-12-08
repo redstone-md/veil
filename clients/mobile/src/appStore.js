@@ -24,13 +24,15 @@ export const useStore = create((set, get) => ({
   // tunnel status; see ./tunnelStatus.js for what moves it
   tunnel: idleTunnel,
 
-  // navigation: "connect", "settings", "profiles", "devices" or "apps" (Android)
+  // navigation: "connect", "settings", "profiles", "devices" or "apps"
+  // (Android), and which way the last move went, for the screens' motion
   screen: "connect",
-  openScreen: (screen) => set({ screen }),
+  direction: "forward",
+  openScreen: (screen) => set({ screen, direction: "forward" }),
   // Returns false on the connect screen, which has nowhere to go back to.
   goBack() {
     const parent = PARENT_SCREEN[get().screen];
-    if (parent) set({ screen: parent });
+    if (parent) set({ screen: parent, direction: "back" });
     return !!parent;
   },
 

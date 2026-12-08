@@ -23,6 +23,7 @@ import { parseNetworks } from "./networks.js";
 import { el, iconButton } from "./dom.js";
 import { dialogOpen, openModal, toast } from "./dialogs.js";
 import { renderUpdateNotes } from "./updateNotes.js";
+import { motionBetween, play, sceneOf } from "./motion.js";
 import { patchLive, patchStage, renderConnect } from "./views/connect.js";
 import { renderServers } from "./views/servers.js";
 import { renderSettings } from "./views/settings.js";
@@ -98,10 +99,21 @@ const SUBPAGES = {
   devices: { label: "Devices", render: renderDevices },
 };
 
+// The scene the window last showed, to tell a render that changes it.
+let shownScene = null;
+
+// Draws the window, moving into it when the scene changed (motion.js).
+function render() {
+  const scene = sceneOf(state, narrowQuery.matches);
+  const kind = motionBetween(shownScene, scene);
+  shownScene = scene;
+  play(kind, draw);
+}
+
 // Builds the window from state. What the user is in the middle of
 // survives it: the page's scroll position, text typed into a field with
 // an id, and keyboard focus.
-function render() {
+function draw() {
   const scroller = root.querySelector("[data-page]");
   const keep = scroller ? { page: scroller.dataset.page, top: scroller.scrollTop } : null;
   const typed = [...root.querySelectorAll("input[id]")].map((n) => [n.id, n.value]);
@@ -151,7 +163,7 @@ function pane(narrow) {
     el("nav", { class: "tabs", role: "tablist" }, TABS.map((t) => el("button", {
       class: t.id === tab.id ? "on" : "", role: "tab", "aria-selected": String(t.id === tab.id),
       onclick: () => openTab(t.id),
-    }, t.label))),
+    }, t.label, t.id === tab.id ? el("span", { class: "tab-mark" }) : null))),
     pageBody(tab.id, tab.render));
 }
 

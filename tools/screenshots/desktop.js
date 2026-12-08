@@ -43,12 +43,12 @@ const mock = fs.readFileSync(path.join(__dirname, "tauri-mock.js"), "utf8");
     // A session that has been up a while, not a few seconds.
     await page.clock.fastForward("01:12:34");
     await page.waitForTimeout(300);
-    await page.screenshot({ path: path.join(out, `desktop-connected-${scheme}.png`) });
+    await page.screenshot({ path: path.join(out, `desktop-connected-${scheme}.png`), animations: "disabled" });
 
     for (const tab of ["Settings"]) {
       await page.getByRole("tab", { name: tab }).click();
       await page.waitForTimeout(300);
-      await page.screenshot({ path: path.join(out, `desktop-${tab.toLowerCase()}-${scheme}.png`) });
+      await page.screenshot({ path: path.join(out, `desktop-${tab.toLowerCase()}-${scheme}.png`), animations: "disabled" });
     }
     await page.close();
   }
