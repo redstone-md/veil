@@ -3,8 +3,6 @@
 // and the credential a node keeps after joining.
 package panelsync
 
-import "github.com/redstone-md/veil/core/internal/config"
-
 // Sync API endpoints. Poll requests carry
 // "Authorization: Bearer <node_id>.<node_secret>".
 const (
@@ -75,10 +73,10 @@ type PollResponse struct {
 	// RejectedDevices are reported devices that found no free slot under
 	// their user's device limit; the node closes their sessions.
 	RejectedDevices []DeviceRef `json:"rejected_devices,omitempty"`
-	// Directory maps every group ID to the nodes of that group, and is sent
-	// only when DirectoryDigest differs from the request's.
-	Directory       map[string][]config.ClientNode `json:"directory,omitempty"`
-	DirectoryDigest string                         `json:"directory_digest"`
+	// Directory is sent only when DirectoryDigest differs from the
+	// request's.
+	Directory       Directory `json:"directory,omitempty"`
+	DirectoryDigest string    `json:"directory_digest"`
 	// Load maps each node ID to its live sessions.
 	Load map[string]int `json:"load"`
 }

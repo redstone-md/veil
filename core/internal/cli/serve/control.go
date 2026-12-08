@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/control"
 	"github.com/redstone-md/veil/core/internal/nodesync"
 	"github.com/redstone-md/veil/core/internal/session"
@@ -63,7 +62,7 @@ func (c *sessionControl) Hello(ctx context.Context, digest string) (control.Hell
 	if !ok {
 		return h, nil
 	}
-	h.NodesDigest = config.NodesDigest(nodes)
+	h.NodesDigest = control.NodesDigest(nodes)
 	if h.NodesDigest != digest {
 		h.Nodes = nodes
 	}

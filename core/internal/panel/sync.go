@@ -168,10 +168,11 @@ func (p *Panel) answerPoll(ctx context.Context, node store.Node, req panelsync.P
 	if err != nil {
 		return panelsync.PollResponse{}, err
 	}
-	dir, digest, err := p.directory(ctx)
+	dir, err := p.directory(ctx)
 	if err != nil {
 		return panelsync.PollResponse{}, err
 	}
+	digest := dir.Digest()
 	load, err := p.load(ctx)
 	if err != nil {
 		return panelsync.PollResponse{}, err

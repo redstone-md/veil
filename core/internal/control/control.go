@@ -11,6 +11,8 @@ package control
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,6 +55,18 @@ type DeviceInfo struct {
 	LastSeen int64  `json:"last_seen"`
 	// Current marks the device that sent the request.
 	Current bool `json:"current"`
+}
+
+// NodesDigest identifies a node list in hello: the hex of the first 8 bytes
+// of SHA-256 over its JSON encoding. Clients and nodes compute it each on
+// their own, so these bytes are part of the protocol.
+func NodesDigest(nodes []config.ClientNode) string {
+	b, err := json.Marshal(nodes)
+	if err != nil { // a slice of plain structs always encodes
+		panic("control: nodes digest: " + err.Error())
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
 }
 
 // Handler answers control requests for one session.

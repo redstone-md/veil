@@ -192,3 +192,23 @@ func TestClosedStreamIsNoAnswer(t *testing.T) {
 		t.Fatalf("error answer: %v, want an error that is not ErrNoAnswer", err)
 	}
 }
+
+// The digest is the protocol's: an empty list hashes "[]", and any change
+// to a node changes it.
+func TestNodesDigest(t *testing.T) {
+	if got := NodesDigest([]config.ClientNode{}); got != "4f53cda18c2baa0c" {
+		t.Errorf("empty list digest %q, want the first 8 bytes of SHA-256 over []", got)
+	}
+	nodes := func() []config.ClientNode {
+		return []config.ClientNode{{ID: "n1", ServerStaticKeyB64: "a2V5",
+			Servers: []config.ClientServer{{Type: config.TransportQUIC, Addr: "nl1.example:18443"}}}}
+	}
+	a, b := nodes(), nodes()
+	if NodesDigest(a) != NodesDigest(b) {
+		t.Fatalf("same nodes: %q vs %q", NodesDigest(a), NodesDigest(b))
+	}
+	b[0].Servers[0].Addr = "nl1.example:18444"
+	if NodesDigest(a) == NodesDigest(b) {
+		t.Error("a changed addr kept the digest")
+	}
+}

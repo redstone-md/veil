@@ -246,7 +246,7 @@ func TestHelloSendsNodesOnlyWhenDigestDiffers(t *testing.T) {
 	if !slices.EqualFunc(hello.Nodes, want, func(a, b config.ClientNode) bool { return a.ID == b.ID }) {
 		t.Fatalf("nodes = %+v, want %+v", hello.Nodes, want)
 	}
-	if hello.NodesDigest != config.NodesDigest(want) || hello.Load["n1"] != 2 {
+	if hello.NodesDigest != control.NodesDigest(want) || hello.Load["n1"] != 2 {
 		t.Fatalf("hello = %+v", hello)
 	}
 
@@ -272,7 +272,7 @@ func TestUserWithoutGroupsGetsEmptyNodeList(t *testing.T) {
 	if hello.Nodes == nil || len(hello.Nodes) != 0 {
 		t.Fatalf("nodes = %#v, want an empty list", hello.Nodes)
 	}
-	if want := config.NodesDigest([]config.ClientNode{}); hello.NodesDigest != want {
+	if want := control.NodesDigest([]config.ClientNode{}); hello.NodesDigest != want {
 		t.Fatalf("digest = %q, want %q", hello.NodesDigest, want)
 	}
 }

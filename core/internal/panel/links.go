@@ -66,15 +66,12 @@ func (p *Panel) handleUserLink(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "unseal user key", err)
 		return
 	}
-	dir, _, err := p.directory(ctx)
+	dir, err := p.directory(ctx)
 	if err != nil {
 		p.fail(w, "build directory", err)
 		return
 	}
-	var nodes []config.ClientNode
-	for _, gid := range u.Groups {
-		nodes = append(nodes, dir[gid]...)
-	}
+	nodes := dir.Nodes(u.Groups)
 	if len(nodes) == 0 {
 		writeError(w, http.StatusConflict, errNoNodes)
 		return

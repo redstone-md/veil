@@ -8,6 +8,7 @@ import (
 
 	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/panel/store"
+	"github.com/redstone-md/veil/core/internal/panelsync"
 )
 
 // nodeEntry describes how clients reach n, from what n reported about itself,
@@ -44,13 +45,11 @@ func nodeEntry(n store.Node, groupName string) (config.ClientNode, bool) {
 }
 
 // directory lists, for every group, the nodes of that group clients can
-// connect through, in ID order, with the config.DirectoryDigest of the
-// whole. Nodes send the digest back and get the directory again only when it
-// changed. Groups without such nodes are left out.
-func (p *Panel) directory(ctx context.Context) (map[string][]config.ClientNode, string, error) {
+// connect through, in ID order. Groups without such nodes are left out.
+func (p *Panel) directory(ctx context.Context) (panelsync.Directory, error) {
 	groups, err := p.Store.ListGroups(ctx)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	names := make(map[string]string, len(groups))
 	for _, g := range groups {
@@ -58,9 +57,9 @@ func (p *Panel) directory(ctx context.Context) (map[string][]config.ClientNode, 
 	}
 	nodes, err := p.Store.ListNodes(ctx)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	dir := map[string][]config.ClientNode{}
+	dir := panelsync.Directory{}
 	for _, n := range nodes {
 		if entry, ok := nodeEntry(n, names[n.GroupID]); ok {
 			dir[n.GroupID] = append(dir[n.GroupID], entry)
@@ -69,7 +68,7 @@ func (p *Panel) directory(ctx context.Context) (map[string][]config.ClientNode, 
 	for _, entries := range dir {
 		slices.SortFunc(entries, func(a, b config.ClientNode) int { return cmp.Compare(a.ID, b.ID) })
 	}
-	return dir, config.DirectoryDigest(dir), nil
+	return dir, nil
 }
 
 // publicHostOf returns the host of a poll's source address, or "" when it is

@@ -45,7 +45,7 @@ func (n *fakeNode) Hello(_ context.Context, digest string) (control.Hello, error
 	n.digests = append(n.digests, digest)
 	h := control.Hello{State: n.state, NodesDigest: digest, Load: map[string]int{"a": 7}}
 	if n.directory != nil {
-		h.NodesDigest = config.NodesDigest(n.directory)
+		h.NodesDigest = control.NodesDigest(n.directory)
 		if h.NodesDigest != digest {
 			h.Nodes = n.directory
 		}
@@ -197,7 +197,7 @@ func TestHelloWithNewNodesEmitsProfileUpdate(t *testing.T) {
 			t.Errorf("a second hello sent %d more profile updates", len(got))
 		}
 		digests := node.sentDigests()
-		if want := config.NodesDigest(node.directory); len(digests) != 2 || digests[1] != want {
+		if want := control.NodesDigest(node.directory); len(digests) != 2 || digests[1] != want {
 			t.Errorf("hellos sent digests %v, want the new list's %s second", digests, want)
 		}
 		r.stop()
@@ -226,7 +226,7 @@ func TestHelloSameDigestNoUpdate(t *testing.T) {
 		if got := drained(events, EventProfileUpdate, EventNoNodes, EventDeviceLimit); len(got) != 0 {
 			t.Errorf("hello sent %+v", got)
 		}
-		if digests, want := node.sentDigests(), config.NodesDigest(old.NodeList()); len(digests) != 1 || digests[0] != want {
+		if digests, want := node.sentDigests(), control.NodesDigest(old.NodeList()); len(digests) != 1 || digests[0] != want {
 			t.Errorf("hello sent digests %v, want [%s]", digests, want)
 		}
 		if old.Nodes != nil || len(old.Servers) != 1 {

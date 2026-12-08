@@ -216,5 +216,5 @@ func (c *Client) nodeList() []config.ClientNode {
 
 // nodesDigest identifies the client's node list for hello.
 func (c *Client) nodesDigest() string {
-	return config.NodesDigest(c.nodeList())
+	return control.NodesDigest(c.nodeList())
 }
