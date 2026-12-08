@@ -18,7 +18,7 @@ test("a preset app the user unticked stays unticked", () => {
 });
 
 test("a preset app that is not installed is not marked seen", () => {
-  assert.deepEqual(presetAdditions([a], [a], [a]), { selected: [a], seen: [a] });
+  assert.deepEqual(presetAdditions([a], [], []), { selected: [a], seen: [a] });
 });
 
 test("an install from before the preset ticks only the apps added since", () => {
