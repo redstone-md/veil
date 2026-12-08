@@ -1,0 +1,59 @@
+/* A titled row of facts below a page's table (the panel's build on Nodes,
+   the defaults on Groups), after a hairline. An action, if any, sits at the
+   row's end. */
+
+.info {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-12);
+  margin-top: var(--space-9);
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--line);
+}
+
+.info-title {
+  margin: 0;
+  font: 600 var(--text-14) / var(--leading-14) var(--sans);
+}
+
+.info .btn {
+  align-self: center;
+  margin-left: auto;
+}
+
+.facts {
+  display: flex;
+  gap: var(--space-12);
+  margin: 0;
+}
+
+.facts dt {
+  color: var(--text-2);
+  font-size: var(--text-13);
+}
+
+.facts dd {
+  margin: 2px 0 0;
+  font-weight: 500;
+  line-height: var(--leading-14);
+}
+
+.facts .mono {
+  font: 400 var(--text-13) / var(--leading-14) var(--mono);
+}
+
+@media (max-width: 900px) {
+  .info {
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .info .btn {
+    align-self: flex-start;
+    margin-left: 0;
+  }
+
+  .facts {
+    gap: var(--space-8);
+  }
+}

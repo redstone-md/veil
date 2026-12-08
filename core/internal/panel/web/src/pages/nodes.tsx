@@ -6,14 +6,25 @@ import { useClock } from '../lib/clock';
 import { formatDate, monthName } from '../lib/format';
 import { useUi } from '../state/ui';
 import '../styles/table.css';
+import '../styles/info.css';
 import '../components/nodes.css';
 
 const SKELETON_ROWS = 3;
 /** The cells a loading row fills, by their class. */
-const SKELETON_CELLS = ['who', 'health', 'ver', 'num n-s', 'num n-t', 'num n-u', 'tports'] as const;
+const SKELETON_CELLS = [
+  'who',
+  'grp',
+  'health',
+  'ver',
+  'num n-s',
+  'num n-t',
+  'num n-u',
+  'tports',
+] as const;
 function Head({ month }: { month: string }) {
   const columns = [
     ['Node', ''],
+    ['Group', ''],
     ['Health', ''],
     ['Version', ''],
     ['Sessions', 'num'],
@@ -89,8 +100,8 @@ function builtOn(date: string): string {
 /** The panel's own build, from GET /api/version. */
 function PanelInfo({ build }: { build: Version | undefined }) {
   return (
-    <section class="panel-info" aria-label="Panel">
-      <h2 class="panel-info-title">Panel</h2>
+    <section class="info" aria-label="Panel">
+      <h2 class="info-title">Panel</h2>
       <dl class="facts">
         <div>
           <dt>Version</dt>

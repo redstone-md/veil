@@ -1,0 +1,68 @@
+/* Picker: a native select under a face (system.md, Input). The select is
+   laid over the face, transparent, so it takes the clicks and the keyboard. */
+
+.picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.picker-face {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--text-2);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.4;
+}
+
+.picker select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.picker select:disabled {
+  cursor: default;
+}
+
+.picker:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* In a table cell: the value as text, the chevron and a hover fill show it can change.
+   The negative margin lines its text up with the column's other cells. */
+.picker.quiet {
+  height: 32px;
+  margin-left: calc(var(--space-2) * -1);
+  padding: 0 var(--space-1) 0 var(--space-2);
+  border-radius: var(--radius-control);
+  transition: background-color 80ms ease-out;
+}
+
+.picker.quiet:hover {
+  background: var(--hover);
+}
+
+.picker.quiet svg {
+  stroke: var(--text-3);
+}
+
+.picker.quiet:hover svg {
+  stroke: var(--text-2);
+}

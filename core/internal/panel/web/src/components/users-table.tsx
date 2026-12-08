@@ -6,7 +6,7 @@ import './users-table.css';
 
 const SKELETON_ROWS = 3;
 /** The cells a loading row fills, by their grid area class. */
-const SKELETON_CELLS = ['who', 'usage', 'user-status', 'expires', 'seen'] as const;
+const SKELETON_CELLS = ['who', 'usage', 'devices', 'user-status', 'expires', 'seen'] as const;
 
 function Head() {
   const month = useClock(monthName);
@@ -17,6 +17,9 @@ function Head() {
       </div>
       <div class="cell" role="columnheader">
         Usage in {month}
+      </div>
+      <div class="cell num" role="columnheader">
+        Devices
       </div>
       <div class="cell" role="columnheader">
         Status
@@ -38,10 +41,12 @@ type Props = {
   /** Undefined while the first list is loading. */
   users: readonly User[] | undefined;
   nodeNames: ReadonlyMap<string, string>;
+  /** The panel's device limit, for users who follow it; undefined while it loads. */
+  defaultLimit: number | undefined;
 };
 
 /** The users table. Rows are keyed by user ID, so a refetch updates them in place. */
-export function UsersTable({ users, nodeNames }: Props) {
+export function UsersTable({ users, nodeNames, defaultLimit }: Props) {
   return (
     <div class="table users" role="table" aria-label="Users" aria-busy={users === undefined}>
       <Head />
@@ -55,7 +60,9 @@ export function UsersTable({ users, nodeNames }: Props) {
               ))}
             </div>
           ))
-        : users.map((user) => <UserCard key={user.id} user={user} nodeNames={nodeNames} />)}
+        : users.map((user) => (
+            <UserCard key={user.id} user={user} nodeNames={nodeNames} defaultLimit={defaultLimit} />
+          ))}
       {users?.length === 0 && (
         <div class="row-empty" role="row">
           <span role="cell">No users match this filter</span>

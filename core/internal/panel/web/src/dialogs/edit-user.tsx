@@ -1,14 +1,20 @@
 import { useState } from 'preact/hooks';
 
-import { usePatchUser, useResetKey } from '../api/queries';
+import { useDefaults, usePatchUser, useResetKey } from '../api/queries';
 import type { PatchUserBody, User } from '../api/types';
+import { Devices } from '../components/devices';
 import { DialogError, DialogTitle } from '../components/dialog';
 import { PendingLabel } from '../components/pending-label';
 import { quotaLevel } from '../components/usage-bar';
 import { useClock } from '../lib/clock';
 import { formatBytes, monthName } from '../lib/format';
 import { useUi } from '../state/ui';
+import { GroupsField } from './groups-field';
 import {
+  type DeviceLimitDraft,
+  DeviceLimitField,
+  deviceLimit,
+  deviceLimitDraft,
   type ExpiryDraft,
   ExpiryField,
   expiryDraft,
@@ -21,13 +27,24 @@ import {
 
 const HINT_TONE = { near: 'warn', full: 'bad' } as const;
 
-type Draft = { active: boolean; quota: QuotaDraft; expiry: ExpiryDraft };
+type Draft = {
+  active: boolean;
+  groups: string[];
+  quota: QuotaDraft;
+  devices: DeviceLimitDraft;
+  expiry: ExpiryDraft;
+};
 
 const draftOf = (user: User): Draft => ({
   active: user.status !== 'revoked',
+  groups: user.groups,
   quota: quotaDraft(user.quota_bytes),
+  devices: deviceLimitDraft(user.device_limit),
   expiry: expiryDraft(user.expires_at),
 });
+
+const sameGroups = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((id) => b.includes(id));
 
 /**
  * Only what the operator changed from user, the user the draft started from,
@@ -37,14 +54,18 @@ const draftOf = (user: User): Draft => ({
 function changes(user: User, draft: Draft): PatchUserBody | undefined {
   const bytes = quotaBytes(draft.quota);
   const expires = expiryTime(draft.expiry);
-  if (bytes === undefined || expires === undefined) return undefined;
+  const limit = deviceLimit(draft.devices);
+  if (bytes === undefined || expires === undefined || limit === undefined) return undefined;
   const before = draftOf(user);
   const body: PatchUserBody = {};
   if (draft.active !== before.active) body.status = draft.active ? 'active' : 'revoked';
+  if (!sameGroups(draft.groups, user.groups)) body.groups = draft.groups;
   if (bytes === null && user.quota_bytes !== undefined) body.clear_quota = true;
   if (bytes !== null && bytes !== user.quota_bytes) body.quota_bytes = bytes;
   if (expires === null && user.expires_at !== undefined) body.clear_expiry = true;
   if (expires !== null && draft.expiry.day !== before.expiry.day) body.expires_at = expires;
+  if (limit === null && user.device_limit !== null) body.clear_device_limit = true;
+  if (limit !== null && limit !== user.device_limit) body.device_limit = limit;
   return body;
 }
 
@@ -59,9 +80,13 @@ function UsedHint({ used, quota }: { used: number; quota: number | null | undefi
   );
 }
 
-/** Edit: access, quota and expiry, plus the "Reset key" action, which asks first. */
+/**
+ * Edit: access, groups and limits, the user's devices (each removed at
+ * once), and the "Reset key" action, which asks first.
+ */
 export function EditUser({ user }: { user: User }) {
   const patch = usePatchUser();
+  const fallback = useDefaults().data?.device_limit;
   const openDialog = useUi((s) => s.openDialog);
   const closeDialog = useUi((s) => s.closeDialog);
   // The user as the dialog opened. The draft starts from it and Save sends only
@@ -100,12 +125,20 @@ export function EditUser({ user }: { user: User }) {
           ))}
         </div>
       </fieldset>
+      <GroupsField value={draft.groups} onChange={(groups) => setDraft({ ...draft, groups })} />
       <QuotaField
         value={draft.quota}
         onChange={(quota) => setDraft({ ...draft, quota })}
         hint={<UsedHint used={user.used_bytes} quota={quotaBytes(draft.quota)} />}
       />
+      <DeviceLimitField
+        value={draft.devices}
+        onChange={(devices) => setDraft({ ...draft, devices })}
+        offerDefault
+        fallback={fallback}
+      />
       <ExpiryField value={draft.expiry} onChange={(expiry) => setDraft({ ...draft, expiry })} />
+      <Devices userId={user.id} />
       <div class="danger-row">
         <div>
           <div class="danger-title">Reset key</div>

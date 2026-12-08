@@ -1,12 +1,22 @@
 import type { ComponentChildren } from 'preact';
 import { useId } from 'preact/hooks';
 
-import { dayOf, endOfDay, GB_PATTERN, gigabytesOf, parseGigabytes } from '../lib/limits';
+import {
+  COUNT_PATTERN,
+  dayOf,
+  endOfDay,
+  GB_PATTERN,
+  gigabytesOf,
+  parseCount,
+  parseGigabytes,
+} from '../lib/limits';
 
 /** The quota as the form holds it: the radio, and the typed figure kept while "No limit" is on. */
 export type QuotaDraft = { limited: boolean; gb: string };
 /** The expiry as the form holds it: the radio, and the picked day ("2026-12-12"). */
 export type ExpiryDraft = { expires: boolean; day: string };
+/** The device limit as the form holds it: the radio, and the typed count kept while another is on. */
+export type DeviceLimitDraft = { mode: 'default' | 'unlimited' | 'limited'; count: string };
 
 // Preact writes a removed pattern as an empty one, which only an empty value matches.
 const ANY = '.*';
@@ -16,6 +26,19 @@ export const quotaDraft = (bytes?: number): QuotaDraft =>
 
 export const expiryDraft = (unix?: number): ExpiryDraft =>
   unix === undefined ? { expires: false, day: '' } : { expires: true, day: dayOf(unix) };
+
+/** From the API's limit: null follows the default, 0 is unlimited. */
+export function deviceLimitDraft(limit: number | null): DeviceLimitDraft {
+  if (limit === null) return { mode: 'default', count: '' };
+  if (limit === 0) return { mode: 'unlimited', count: '' };
+  return { mode: 'limited', count: String(limit) };
+}
+
+/** The limit to send: null for Default, 0 for Unlimited, undefined while the count does not parse. */
+export function deviceLimit(draft: DeviceLimitDraft): number | null | undefined {
+  if (draft.mode === 'default') return null;
+  return draft.mode === 'unlimited' ? 0 : parseCount(draft.count);
+}
 
 /** The quota in bytes, null for "No limit", undefined while the figure does not parse. */
 export function quotaBytes(draft: QuotaDraft): number | null | undefined {
@@ -132,6 +155,60 @@ export function ExpiryField({
             onChange({ expires: day !== '' || value.expires, day });
           }}
         />
+      </div>
+    </fieldset>
+  );
+}
+
+/** The default limit inside "Default (…)": the count, or "unlimited". */
+const limitWord = (limit: number) => (limit === 0 ? 'unlimited' : String(limit));
+
+/**
+ * "Device limit": Unlimited, or Up to N. A user's limit also offers
+ * "Default (N)", following the panel default `fallback` (undefined while it
+ * loads). Typing a count picks "Up to".
+ */
+export function DeviceLimitField({
+  value,
+  onChange,
+  offerDefault,
+  fallback,
+}: {
+  value: DeviceLimitDraft;
+  onChange: (next: DeviceLimitDraft) => void;
+  offerDefault?: boolean;
+  fallback?: number;
+}) {
+  const name = useId();
+  const pick = (mode: DeviceLimitDraft['mode']) => () => onChange({ ...value, mode });
+  const limited = value.mode === 'limited';
+  return (
+    <fieldset>
+      <legend>Device limit</legend>
+      <div class="opt wrap">
+        {offerDefault && (
+          <Radio name={name} checked={value.mode === 'default'} onPick={pick('default')}>
+            {fallback === undefined ? 'Default' : `Default (${limitWord(fallback)})`}
+          </Radio>
+        )}
+        <Radio name={name} checked={value.mode === 'unlimited'} onPick={pick('unlimited')}>
+          Unlimited
+        </Radio>
+        <span class="opt-pair">
+          <Radio name={name} checked={limited} onPick={pick('limited')}>
+            Up to
+          </Radio>
+          <input
+            class="input count"
+            type="text"
+            inputMode="numeric"
+            aria-label="Number of devices"
+            pattern={limited ? COUNT_PATTERN : ANY}
+            required={limited}
+            value={value.count}
+            onInput={(event) => onChange({ mode: 'limited', count: event.currentTarget.value })}
+          />
+        </span>
       </div>
     </fieldset>
   );

@@ -15,7 +15,15 @@ import {
   vi,
 } from 'vite-plus/test';
 
-import type { JoinCommand, JoinedNode, Node, NodeInfo, Version } from '../api/types';
+import type {
+  Defaults,
+  Group,
+  JoinCommand,
+  JoinedNode,
+  Node,
+  NodeInfo,
+  Version,
+} from '../api/types';
 import { Dialogs } from '../dialogs/dialogs';
 import { useUi } from '../state/ui';
 import { Nodes } from './nodes';
@@ -48,6 +56,7 @@ const joined = (
   remote_addr: '203.0.113.7:50000',
   rate_bps: 0,
   used_month: 0,
+  group_id: 'g-default',
   ...fields,
 });
 
@@ -72,6 +81,7 @@ const NODES: Node[] = [
     last_poll: NOW - 4,
     info: info('v0.4.0', 1, 'fi1.veil.example', ['reality 443', 'wss 8443']),
     rate_bps: 180_000,
+    group_id: 'g-edge',
     used_month: 201 * GB,
   }),
   joined('n-ist', 'ist-1', {
@@ -82,6 +92,12 @@ const NODES: Node[] = [
   }),
   { id: 'join-waw', name: 'waw-1', state: 'waiting', expires_at: NOW + 23 * HOUR + 1800 },
 ];
+
+const GROUPS: Group[] = [
+  { id: 'g-default', name: 'default', nodes: 3, users: 9 },
+  { id: 'g-edge', name: 'edge', nodes: 1, users: 2 },
+];
+const DEFAULTS: Defaults = { group_id: 'g-default', device_limit: 0 };
 
 const PANEL: Version = { version: 'v0.4.1', commit: '4c1e9a2', date: '2026-12-04T09:30:00Z' };
 
@@ -127,6 +143,14 @@ function serve(nodes: Node[] = NODES, panel: Version = PANEL) {
   server.use(
     http.get('/api/nodes', () => HttpResponse.json(list)),
     http.get('/api/version', () => HttpResponse.json(panel)),
+    http.get('/api/groups', () => HttpResponse.json(GROUPS)),
+    http.get('/api/defaults', () => HttpResponse.json(DEFAULTS)),
+    http.patch('/api/nodes/:id', async ({ request, params }) => {
+      const { group_id } = (await request.clone().json()) as { group_id: string };
+      await record(request);
+      list = list.map((n) => (n.id === params['id'] ? { ...n, group_id } : n));
+      return HttpResponse.json(list.find((n) => n.id === params['id']));
+    }),
     http.post('/api/nodes', async ({ request }) => {
       await record(request);
       return HttpResponse.json(issue(), { status: 201 });
@@ -186,6 +210,8 @@ describe('Nodes page', () => {
     expect(ams.getByText('Online')).toBeTruthy();
     expect(ams.getByText('polled 3 s ago')).toBeTruthy();
     expect(ams.getByText('812 GB')).toBeTruthy();
+    expect(await ams.findByText('default', { selector: '.picker-face' })).toBeTruthy();
+    expect(within(rowOf('hel-1')).getByText('edge', { selector: '.picker-face' })).toBeTruthy();
     expect(ams.getByText('1.42', { selector: '.sr-only' })).toBeTruthy();
     expect(rowOf('ams-1').querySelector('.tports')?.textContent).toBe(
       'reality 443wss 8443quic 443',
@@ -198,6 +224,7 @@ describe('Nodes page', () => {
 
     const waw = within(rowOf('waw-1'));
     expect(waw.getByText('No host yet')).toBeTruthy();
+    expect(waw.queryByRole('combobox')).toBeNull();
     expect(waw.getByText('Waiting for first connection')).toBeTruthy();
     expect(waw.getByText('join token expires in 23 h')).toBeTruthy();
     expect(waw.getByRole('button', { name: 'New join command for waw-1' })).toBeTruthy();
@@ -308,11 +335,18 @@ describe('Add node', () => {
     const form = await screen.findByRole('dialog', { name: 'Add node' });
     const native = document.querySelector('dialog');
     fireEvent.input(within(form).getByLabelText('Name'), { target: { value: ' waw-2 ' } });
+    await waitFor(() =>
+      expect(within(form).getByLabelText<HTMLSelectElement>('Group').value).toBe('g-default'),
+    );
     fireEvent.click(within(form).getByRole('button', { name: 'Create join command' }));
 
     const copy = await within(form).findByRole('button', { name: 'Copy command' });
     expect(writes(seen)).toEqual([
-      { method: 'POST', url: expect.stringMatching(/\/api\/nodes$/), body: { name: 'waw-2' } },
+      {
+        method: 'POST',
+        url: expect.stringMatching(/\/api\/nodes$/),
+        body: { name: 'waw-2', group_id: 'g-default' },
+      },
     ]);
     // Step 2 slides in inside the same dialog, and focus moves to its Copy button.
     expect(document.querySelector('dialog')).toBe(native);
@@ -340,6 +374,35 @@ describe('Add node', () => {
     expect(useUi.getState().dialog).toBeNull();
   });
 
+  it('requires a group', async () => {
+    const seen = serve();
+    // The default group has not loaded, so nothing is picked yet.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get('/api/defaults', async () => {
+        await held;
+        return HttpResponse.json(DEFAULTS);
+      }),
+    );
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add node' }));
+    const form = await screen.findByRole('dialog', { name: 'Add node' });
+    fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'waw-2' } });
+    const group = within(form).getByLabelText<HTMLSelectElement>('Group');
+    await within(form).findByRole('option', { name: 'edge' });
+    expect(group.value).toBe('');
+    expect(group.checkValidity()).toBe(false);
+    fireEvent.submit(form.querySelector('form') ?? form);
+    expect(writes(seen)).toEqual([]);
+
+    fireEvent.change(group, { target: { value: 'g-edge' } });
+    fireEvent.submit(form.querySelector('form') ?? form);
+    await within(form).findByRole('button', { name: 'Copy command' });
+    expect(writes(seen).map((s) => s.body)).toEqual([{ name: 'waw-2', group_id: 'g-edge' }]);
+    release();
+  });
+
   it('issues a new join command for a waiting node and shows it in step 2', async () => {
     const seen = serve();
     mount();
@@ -361,6 +424,29 @@ describe('Add node', () => {
     await waitFor(async () =>
       expect(await navigator.clipboard.readText()).toBe(commandFor(tokenFor(1))),
     );
+  });
+});
+
+describe('Move node', () => {
+  it('moves a node to another group from its row', async () => {
+    const seen = serve();
+    mount();
+    const group = await within(await screen.findByRole('table')).findByLabelText<HTMLSelectElement>(
+      'Group of ams-1',
+    );
+    await waitFor(() => expect(group.value).toBe('g-default'));
+    fireEvent.change(group, { target: { value: 'g-edge' } });
+
+    await waitFor(() =>
+      expect(writes(seen)).toEqual([
+        {
+          method: 'PATCH',
+          url: expect.stringMatching(/\/api\/nodes\/n-ams$/),
+          body: { group_id: 'g-edge' },
+        },
+      ]),
+    );
+    expect(group.value).toBe('g-edge');
   });
 });
 

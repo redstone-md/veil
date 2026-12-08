@@ -7,8 +7,10 @@ import { Dialog } from '../components/dialog';
 import { type Dialog as DialogState, useUi } from '../state/ui';
 import { AddNode } from './add-node';
 import { AddUser } from './add-user';
+import { EditDefaults } from './defaults';
 import { DeleteUser } from './delete-user';
 import { EditUser, ResetKey } from './edit-user';
+import { AddGroup, DeleteGroup, RenameGroup } from './group';
 import { RemoveNode } from './remove-node';
 import { UserLink } from './user-link';
 import './dialogs.css';
@@ -29,6 +31,11 @@ function viewOf(dialog: DialogState, user: User | undefined): View | null {
   }
   if (dialog.kind === 'remove-node')
     return { body: <RemoveNode node={dialog.node} />, alert: true };
+  if (dialog.kind === 'add-group') return { body: <AddGroup /> };
+  if (dialog.kind === 'rename-group') return { body: <RenameGroup group={dialog.group} /> };
+  if (dialog.kind === 'delete-group')
+    return { body: <DeleteGroup group={dialog.group} />, alert: true };
+  if (dialog.kind === 'edit-defaults') return { body: <EditDefaults defaults={dialog.defaults} /> };
   if (!user) return null;
   switch (dialog.kind) {
     case 'edit-user':
@@ -46,6 +53,7 @@ function viewOf(dialog: DialogState, user: User | undefined): View | null {
 function stepOf(dialog: DialogState): string {
   if ('id' in dialog) return `${dialog.kind}:${dialog.id}`;
   if (dialog.kind === 'remove-node') return `${dialog.kind}:${dialog.node.id}`;
+  if ('group' in dialog) return `${dialog.kind}:${dialog.group.id}`;
   return dialog.kind;
 }
 

@@ -11,6 +11,9 @@ import { api, isRefusal, json, LOGIN_PATH } from './client';
 import type {
   CreateUserBody,
   Credentials,
+  Defaults,
+  Device,
+  Group,
   JoinCommand,
   JoinedNode,
   Node,
@@ -24,6 +27,8 @@ import type {
 const OVERVIEW: QueryKey = ['overview'];
 const USERS: QueryKey = ['users'];
 const NODES: QueryKey = ['nodes'];
+const GROUPS: QueryKey = ['groups'];
+const DEFAULTS: QueryKey = ['defaults'];
 
 const OVERVIEW_POLL_MS = 5_000;
 const LIST_POLL_MS = 10_000;
@@ -71,14 +76,7 @@ export function useNodes() {
 
 export const isJoined = (node: Node): node is JoinedNode => node.state !== 'waiting';
 
-const joined = (nodes: Node[]) => nodes.filter(isJoined);
-
-/** The nodes that have joined, for picking one to serve a link. */
-export function useJoinedNodes() {
-  return useQuery({ ...nodesQuery, select: joined });
-}
-
-const toNamePairs = (nodes: Node[]) => joined(nodes).map((n) => [n.id, n.name] as const);
+const toNamePairs = (nodes: Node[]) => nodes.filter(isJoined).map((n) => [n.id, n.name] as const);
 
 /**
  * Joined node ID and name pairs from the nodes list. Structural sharing keeps
@@ -87,6 +85,42 @@ const toNamePairs = (nodes: Node[]) => joined(nodes).map((n) => [n.id, n.name] a
  */
 export function useNodeNames() {
   return useQuery({ ...nodesQuery, select: toNamePairs });
+}
+
+const groupsQuery = queryOptions({
+  queryKey: GROUPS,
+  queryFn: () => api<Group[]>('/api/groups'),
+  refetchInterval: LIST_POLL_MS,
+});
+
+/** The groups with their node and user counts. */
+export function useGroups() {
+  return useQuery(groupsQuery);
+}
+
+const toOptions = (groups: Group[]) => groups.map((g) => ({ value: g.id, label: g.name }));
+
+/**
+ * The groups as picker options. Structural sharing keeps the same array
+ * while names are unchanged, so polls that only move counts re-render nothing.
+ */
+export function useGroupOptions() {
+  return useQuery({ ...groupsQuery, select: toOptions });
+}
+
+/** The default group for new users and the default device limit. */
+export function useDefaults() {
+  return useQuery({ queryKey: DEFAULTS, queryFn: () => api<Defaults>('/api/defaults') });
+}
+
+const devicesKey = (id: string): QueryKey => [...USERS, id, 'devices'];
+
+/** The devices that have connected with the user's key. */
+export function useUserDevices(id: string) {
+  return useQuery({
+    queryKey: devicesKey(id),
+    queryFn: () => api<Device[]>(`/api/users/${encodeURIComponent(id)}/devices`),
+  });
 }
 
 /** The panel's own build; it changes only when the panel is upgraded. */
@@ -99,16 +133,15 @@ export function useVersion() {
 }
 
 /**
- * The user's link for a node, or for the server's default node when nodeId is
- * omitted. Fetched once per dialog open and dropped from memory as soon as the
- * dialog closes, since the link carries the user's private key. A refusal
- * (409: no node can serve links) is the answer, not something to retry.
+ * The user's link, carrying every node of their groups. Fetched once per
+ * dialog open and dropped from memory as soon as the dialog closes, since the
+ * link carries the user's private key. A refusal (409: their groups have no
+ * nodes) is the answer, not something to retry.
  */
-export function useUserLink(id: string, nodeId?: string) {
-  const query = nodeId ? `?node=${encodeURIComponent(nodeId)}` : '';
+export function useUserLink(id: string) {
   return useQuery({
-    queryKey: [...USERS, id, 'link', nodeId ?? 'default'],
-    queryFn: () => api<UserLink>(`/api/users/${encodeURIComponent(id)}/link${query}`),
+    queryKey: [...USERS, id, 'link'],
+    queryFn: () => api<UserLink>(`/api/users/${encodeURIComponent(id)}/link`),
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
@@ -139,7 +172,7 @@ function useWrite<TVars, TData>(
 export function useCreateUser() {
   return useWrite(
     (body: CreateUserBody) => api<User>('/api/users', { method: 'POST', ...json(body) }),
-    [USERS, OVERVIEW],
+    [USERS, OVERVIEW, GROUPS],
   );
 }
 
@@ -147,7 +180,7 @@ export function usePatchUser() {
   return useWrite(
     ({ id, ...body }: PatchUserBody & { id: string }) =>
       api<User>(`/api/users/${encodeURIComponent(id)}`, { method: 'PATCH', ...json(body) }),
-    [USERS, OVERVIEW],
+    [USERS, OVERVIEW, GROUPS],
   );
 }
 
@@ -162,14 +195,28 @@ export function useResetKey() {
 export function useDeleteUser() {
   return useWrite(
     (id: string) => api<void>(`/api/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    [USERS, OVERVIEW],
+    [USERS, OVERVIEW, GROUPS],
   );
 }
 
+/** A join command for a new node; the node joins group_id when it connects. */
 export function useCreateNode() {
   return useWrite(
-    (name: string) => api<JoinCommand>('/api/nodes', { method: 'POST', ...json({ name }) }),
+    (body: { name: string; group_id: string }) =>
+      api<JoinCommand>('/api/nodes', { method: 'POST', ...json(body) }),
     [NODES, OVERVIEW],
+  );
+}
+
+/** Moves a joined node to another group. */
+export function useMoveNode() {
+  return useWrite(
+    ({ id, group_id }: { id: string; group_id: string }) =>
+      api<JoinedNode>(`/api/nodes/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        ...json({ group_id }),
+      }),
+    [NODES, GROUPS],
   );
 }
 
@@ -186,8 +233,59 @@ export function useNewJoinCommand(issued: (command: JoinCommand) => void) {
 export function useDeleteNode() {
   return useWrite(
     (id: string) => api<void>(`/api/nodes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    [NODES, OVERVIEW],
+    [NODES, OVERVIEW, GROUPS],
   );
+}
+
+export function useCreateGroup() {
+  return useWrite(
+    (name: string) => api<Group>('/api/groups', { method: 'POST', ...json({ name }) }),
+    [GROUPS],
+  );
+}
+
+export function useRenameGroup() {
+  return useWrite(
+    ({ id, name }: { id: string; name: string }) =>
+      api<Group>(`/api/groups/${encodeURIComponent(id)}`, { method: 'PATCH', ...json({ name }) }),
+    [GROUPS],
+  );
+}
+
+/** Only an empty group that is not the default can go; the server refuses the rest. */
+export function useDeleteGroup() {
+  return useWrite(
+    (id: string) => api<void>(`/api/groups/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    [GROUPS],
+  );
+}
+
+export function useSetDefaults() {
+  return useWrite(
+    (body: Defaults) => api<Defaults>('/api/defaults', { method: 'PUT', ...json(body) }),
+    [DEFAULTS],
+  );
+}
+
+/**
+ * Forgets one of the user's devices. Its row leaves the list as soon as the
+ * server agrees; the refetch that follows also updates the user's count.
+ */
+export function useRemoveDevice(userId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (deviceId: string) =>
+      api<void>(
+        `/api/users/${encodeURIComponent(userId)}/devices/${encodeURIComponent(deviceId)}`,
+        { method: 'DELETE' },
+      ),
+    onSuccess: (_, deviceId) => {
+      client.setQueryData<Device[]>(devicesKey(userId), (list) =>
+        list?.filter((d) => d.id !== deviceId),
+      );
+      return client.invalidateQueries({ queryKey: USERS });
+    },
+  });
 }
 
 export function useLogin() {

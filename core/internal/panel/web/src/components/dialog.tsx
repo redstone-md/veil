@@ -25,9 +25,21 @@ export function DialogTitle({ children }: { children: ComponentChildren }) {
   );
 }
 
+/** The panel's words for the error codes the API answers with (groups_api.go). */
+const REASONS: Record<string, string> = {
+  group_not_empty:
+    'Only an empty group can be deleted. Move its nodes and users to other groups first.',
+  default_group: 'New users join this group. Choose another group for new users first.',
+  unknown_group: 'That group no longer exists.',
+  group_required: 'Choose a group.',
+  bad_limit: 'The device limit cannot be negative.',
+  no_nodes: "This user's groups have no nodes yet.",
+};
+
 /** What to tell the operator about a failed request: the server's own words, if it answered. */
 export function failureText(error: Error): string {
-  return error instanceof ApiError ? error.message : 'The panel is not answering.';
+  if (!(error instanceof ApiError)) return 'The panel is not answering.';
+  return REASONS[error.message] ?? error.message;
 }
 
 /** A failed request's reason, inline above the dialog's buttons. */

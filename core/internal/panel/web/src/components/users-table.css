@@ -1,5 +1,24 @@
 .users .row:not(.row-empty) {
-  grid-template-columns: minmax(150px, 1.15fr) minmax(220px, 1.5fr) 124px 132px 116px 120px;
+  grid-template-columns: minmax(150px, 1.15fr) minmax(220px, 1.5fr) 72px 124px 132px 116px 120px;
+}
+
+/* "2 of 3": the count weighs like the usage figure, the limit steps back. */
+.users .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.users .devices b {
+  font-weight: 500;
+}
+
+.users .devices .of {
+  color: var(--text-2);
+}
+
+.users .devices.full,
+.users .devices.full .of {
+  color: var(--warn);
 }
 
 .users .is-off .row-name,
@@ -17,19 +36,20 @@
 /* Narrower desktops: the same columns, tighter. */
 @media (max-width: 1240px) {
   .users .row:not(.row-empty) {
-    grid-template-columns: minmax(120px, 1fr) minmax(150px, 1.3fr) 108px 112px 96px 120px;
+    grid-template-columns: minmax(120px, 1fr) minmax(150px, 1.3fr) 64px 108px 112px 96px 120px;
     column-gap: var(--space-4);
   }
 }
 
-/* Cards: name and status, usage, then expiry and last seen beside the actions. */
+/* Cards: name and status, usage, then expiry, last seen and devices beside the actions. */
 @media (max-width: 900px) {
   .users .row:not(.row-empty) {
     grid-template-areas:
       'who status'
       'usage usage'
       'exp acts'
-      'seen acts';
+      'seen acts'
+      'dev acts';
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
@@ -47,7 +67,9 @@
   }
 
   .users .expires,
-  .users .seen {
+  .users .seen,
+  .users .devices {
+    display: flex;
     flex-direction: row;
     gap: var(--space-2);
     color: var(--text-2);
@@ -61,7 +83,20 @@
 
   .users .seen {
     grid-area: seen;
+  }
+
+  .users .devices {
+    grid-area: dev;
     align-self: start;
+    text-align: left;
+  }
+
+  .users .devices b {
+    font-weight: 400;
+  }
+
+  .users .devices .of {
+    color: inherit;
   }
 
   .users .expires::before {
@@ -72,6 +107,11 @@
   .users .seen::before {
     color: var(--text-3);
     content: 'Last seen';
+  }
+
+  .users .devices::before {
+    color: var(--text-3);
+    content: attr(data-k);
   }
 
   .users .acts {

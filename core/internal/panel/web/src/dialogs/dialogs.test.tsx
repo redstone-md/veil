@@ -14,7 +14,7 @@ import {
   vi,
 } from 'vite-plus/test';
 
-import type { Node, NodeInfo, Overview, User } from '../api/types';
+import type { Defaults, Device, Group, Node, NodeInfo, Overview, User } from '../api/types';
 import { Users } from '../pages/users';
 import { useUi } from '../state/ui';
 import { Dialogs } from './dialogs';
@@ -31,6 +31,9 @@ const ALICE: User = {
   expires_at: Date.UTC(2026, 11, 12, 23, 59, 59) / 1000,
   status: 'active',
   usage_by_node: [],
+  groups: ['g-default'],
+  device_limit: 3,
+  devices: 2,
 };
 const NEW_USER: User = {
   ...ALICE,
@@ -53,17 +56,39 @@ const node = (id: string, name: string, online: boolean, info?: NodeInfo): Node 
   remote_addr: '203.0.113.7:50000',
   rate_bps: 0,
   used_month: 0,
+  group_id: 'g-default',
   ...(info && { info: { ...info, public_host: `${name}.veil.example` } }),
 });
-// Listed offline first, so the picker's ordering is visible.
 const NODES: Node[] = [
   node('n-old', 'old-1', false, INFO),
   node('n-ams', 'ams-1', true, INFO),
   node('n-fra', 'fra-1', true, INFO),
 ];
 
-// Long enough to be shortened; it ends in the node ID, so each node's link shortens differently.
-const linkFor = (nodeId: string) => `veil://eyJzZXJ2ZXJzIjpbeyJ0eXBlIjoiaW4iXX0${nodeId}`;
+const GROUPS: Group[] = [
+  { id: 'g-default', name: 'default', nodes: 3, users: 1 },
+  { id: 'g-family', name: 'family', nodes: 0, users: 0 },
+];
+const DEFAULTS: Defaults = { group_id: 'g-default', device_limit: 5 };
+const DEVICES: Device[] = [
+  {
+    id: 'd-pixel',
+    name: 'Pixel 8',
+    first_seen: NOW - 86_400,
+    last_seen: NOW - 180,
+    last_node: 'n-ams',
+  },
+  {
+    id: 'd-mac',
+    name: 'MacBook',
+    first_seen: NOW - 86_400,
+    last_seen: NOW - 7200,
+    last_node: 'n-fra',
+  },
+];
+
+// Long enough to be shortened.
+const LINK = 'veil://eyJzZXJ2ZXJzIjpbeyJ0eXBlIjoiaW4iXX0n-ams';
 // A 1x1 PNG; the dialog reads the module count from its header.
 const PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
@@ -103,6 +128,7 @@ afterAll(() => server.close());
 function serve(users: User[] = [ALICE]) {
   const seen: Seen[] = [];
   let list = users;
+  let devices = DEVICES;
   const record = async (request: Request) => {
     const text = await request.text();
     seen.push({
@@ -115,10 +141,17 @@ function serve(users: User[] = [ALICE]) {
     http.get('/api/users', () => HttpResponse.json(list)),
     http.get('/api/nodes', () => HttpResponse.json(NODES)),
     http.get('/api/overview', () => HttpResponse.json(OVERVIEW)),
+    http.get('/api/groups', () => HttpResponse.json(GROUPS)),
+    http.get('/api/defaults', () => HttpResponse.json(DEFAULTS)),
+    http.get('/api/users/:id/devices', () => HttpResponse.json(devices)),
+    http.delete('/api/users/:id/devices/:device', async ({ request, params }) => {
+      await record(request);
+      devices = devices.filter((d) => d.id !== params['device']);
+      return new HttpResponse(null, { status: 204 });
+    }),
     http.get('/api/users/:id/link', async ({ request }) => {
       await record(request);
-      const nodeId = new URL(request.url).searchParams.get('node') ?? 'n-ams';
-      return HttpResponse.json({ node_id: nodeId, link: linkFor(nodeId), qr_png: PNG });
+      return HttpResponse.json({ link: LINK, qr_png: PNG });
     }),
     http.post('/api/users', async ({ request }) => {
       await record(request);
@@ -298,7 +331,7 @@ describe('Link', () => {
     const { container } = mount();
     await openRow('Link for alice');
     const view = await dialog('Link for alice');
-    const full = linkFor('n-ams');
+    const full = LINK;
 
     expect(await within(view).findByText('veil://eyJz…-ams')).toBeTruthy();
     const qr = within(view).getByRole('img', { name: 'QR code for alice' });
@@ -312,60 +345,28 @@ describe('Link', () => {
     expect(container.innerHTML).not.toContain(full);
   });
 
-  it('lists the online nodes first, disables offline ones and refetches for the picked node', async () => {
+  it('carries every node of the user, with no node to pick', async () => {
     const seen = serve();
-    const { container } = mount();
-    await openRow('Link for alice');
-    const view = await dialog('Link for alice');
-    const picker = within(view).getByLabelText<HTMLSelectElement>('Node');
-    await within(view).findByText('veil://eyJz…-ams');
-
-    const options = [...picker.options].map((o) => [o.textContent, o.disabled]);
-    expect(options).toEqual([
-      ['ams-1', false],
-      ['fra-1', false],
-      ['old-1 (offline)', true],
-    ]);
-    // The server picked the default: no ?node= until the operator chooses.
-    expect(seen.map((s) => new URL(s.url).search)).toEqual(['']);
-    expect(picker.value).toBe('n-ams');
-
-    fireEvent.change(picker, { target: { value: 'n-fra' } });
-    await waitFor(() =>
-      expect(seen.map((s) => new URL(s.url).search)).toEqual(['', '?node=n-fra']),
-    );
-    expect(await within(view).findByText('veil://eyJz…-fra')).toBeTruthy();
-    expect(within(view).queryByText('veil://eyJz…-ams')).toBeNull();
-    expect(container.innerHTML).not.toContain(linkFor('n-fra'));
-  });
-
-  it('drops "Copied" once the picked node changes the link', async () => {
-    serve();
     mount();
     await openRow('Link for alice');
     const view = await dialog('Link for alice');
     await within(view).findByText('veil://eyJz…-ams');
-    fireEvent.click(within(view).getByRole('button', { name: 'Copy link' }));
-    await within(view).findByRole('button', { name: 'Copied' });
-
-    fireEvent.change(within(view).getByLabelText('Node'), { target: { value: 'n-fra' } });
-    await within(view).findByText('veil://eyJz…-fra');
-    // At once, not when the label would have swapped back on its own.
-    expect(within(view).getByRole('button', { name: 'Copy link' })).toBeTruthy();
+    expect(within(view).queryByRole('combobox')).toBeNull();
+    expect(seen.map((s) => new URL(s.url).search)).toEqual(['']);
   });
 
-  it("shows the server's message in place of the QR code when no node can serve a link", async () => {
+  it("says why in place of the QR code when the user's groups have no nodes", async () => {
     serve();
     server.use(
       http.get('/api/users/:id/link', () =>
-        HttpResponse.json({ error: 'no node can serve links yet' }, { status: 409 }),
+        HttpResponse.json({ error: 'no_nodes' }, { status: 409 }),
       ),
     );
     mount();
     await openRow('Link for alice');
     const view = await dialog('Link for alice');
 
-    expect(await within(view).findByText('no node can serve links yet')).toBeTruthy();
+    expect(await within(view).findByText("This user's groups have no nodes yet.")).toBeTruthy();
     expect(within(view).queryByRole('img')).toBeNull();
     expect(within(view).queryByRole('button', { name: 'Copy link' })).toBeNull();
   });
@@ -457,6 +458,108 @@ describe('Edit', () => {
         body: undefined,
       },
     ]);
+  });
+});
+
+describe('Groups and devices', () => {
+  it('starts a new user in the default group and sends the groups only once changed', async () => {
+    const seen = serve();
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
+    const form = await dialog('Add user');
+    await waitFor(() =>
+      expect(within(form).getByLabelText<HTMLInputElement>('default').checked).toBe(true),
+    );
+    fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
+    fireEvent.click(within(form).getByLabelText('family'));
+    fireEvent.submit(form.querySelector('form') ?? form);
+
+    await dialog('Link for sasha-pixel');
+    expect(writes(seen)[0]?.body).toEqual({
+      name: 'sasha-pixel',
+      groups: ['g-default', 'g-family'],
+    });
+  });
+
+  it("sends the user's groups as PATCH {groups}", async () => {
+    const seen = serve();
+    mount();
+    await openRow('Edit alice');
+    const form = await dialog('Edit alice');
+    fireEvent.click(await within(form).findByLabelText('default'));
+    fireEvent.click(within(form).getByLabelText('family'));
+    fireEvent.submit(form.querySelector('form') ?? form);
+
+    await waitFor(() => expect(useUi.getState().dialog).toBeNull());
+    expect(writes(seen)).toEqual([
+      {
+        method: 'PATCH',
+        url: expect.stringContaining(`/api/users/${ALICE.id}`),
+        body: { groups: ['g-family'] },
+      },
+    ]);
+  });
+
+  it('sends device_limit 0 for Unlimited', async () => {
+    const seen = serve();
+    mount();
+    await openRow('Edit alice');
+    const form = await dialog('Edit alice');
+    expect(within(form).getByLabelText<HTMLInputElement>('Up to').checked).toBe(true);
+    fireEvent.click(within(form).getByLabelText('Unlimited'));
+    fireEvent.submit(form.querySelector('form') ?? form);
+
+    await waitFor(() => expect(useUi.getState().dialog).toBeNull());
+    expect(writes(seen).map((s) => s.body)).toEqual([{ device_limit: 0 }]);
+  });
+
+  it('sends clear_device_limit for Default, which shows the default limit', async () => {
+    const seen = serve();
+    mount();
+    await openRow('Edit alice');
+    const form = await dialog('Edit alice');
+    fireEvent.click(await within(form).findByLabelText('Default (5)'));
+    fireEvent.submit(form.querySelector('form') ?? form);
+
+    await waitFor(() => expect(useUi.getState().dialog).toBeNull());
+    expect(writes(seen).map((s) => s.body)).toEqual([{ clear_device_limit: true }]);
+  });
+
+  it('removes a device at once, and its row leaves the list', async () => {
+    const seen = serve();
+    mount();
+    await openRow('Edit alice');
+    const form = await dialog('Edit alice');
+    const list = within(await within(form).findByRole('list', { name: 'Devices' }));
+    expect(await list.findByText('Pixel 8')).toBeTruthy();
+    const pixel = within(list.getByText('Pixel 8').closest('li') ?? document.body);
+    expect(pixel.getByText('ams-1')).toBeTruthy();
+    expect(pixel.getByText('3 min ago')).toBeTruthy();
+
+    fireEvent.click(list.getByRole('button', { name: 'Remove Pixel 8' }));
+    await waitFor(() => expect(list.queryByText('Pixel 8')).toBeNull());
+    expect(list.getByText('MacBook')).toBeTruthy();
+    expect(writes(seen).map((s) => [s.method, new URL(s.url).pathname])).toEqual([
+      ['DELETE', `/api/users/${ALICE.id}/devices/d-pixel`],
+    ]);
+    expect(useUi.getState().dialog).toEqual({ kind: 'edit-user', id: ALICE.id });
+  });
+
+  it("keeps the device and shows the server's reason when removing fails", async () => {
+    serve();
+    server.use(
+      http.delete('/api/users/:id/devices/:device', () =>
+        HttpResponse.json({ error: 'internal error' }, { status: 500 }),
+      ),
+    );
+    mount();
+    await openRow('Edit alice');
+    const form = await dialog('Edit alice');
+    const list = within(await within(form).findByRole('list', { name: 'Devices' }));
+    fireEvent.click(await list.findByRole('button', { name: 'Remove Pixel 8' }));
+
+    expect(await list.findByText('internal error')).toBeTruthy();
+    expect(list.getByText('Pixel 8')).toBeTruthy();
   });
 });
 

@@ -34,6 +34,9 @@ function user(name: string, id8: string, fields: Partial<User>): User {
     used_bytes: 0,
     status: 'active',
     usage_by_node: [],
+    groups: ['g-default'],
+    device_limit: null,
+    devices: 0,
     ...fields,
   };
 }
@@ -96,6 +99,7 @@ const NODES: Node[] = [
     remote_addr: '',
     rate_bps: 0,
     used_month: 0,
+    group_id: 'g-default',
   },
   {
     id: 'n-fra',
@@ -105,6 +109,7 @@ const NODES: Node[] = [
     remote_addr: '',
     rate_bps: 0,
     used_month: 0,
+    group_id: 'g-default',
   },
 ];
 
@@ -145,6 +150,7 @@ function serve(users: User[], rate = 2_310_000) {
   server.use(
     http.get('/api/users', () => HttpResponse.json(users)),
     http.get('/api/nodes', () => HttpResponse.json(NODES)),
+    http.get('/api/defaults', () => HttpResponse.json({ group_id: 'g-default', device_limit: 3 })),
     http.get('/api/overview', () =>
       ovStatus === 200
         ? HttpResponse.json(ov)
@@ -183,6 +189,26 @@ const strip = () => within(screen.getByRole('region', { name: 'Live' }));
 const SPOKEN = { selector: '.sr-only' };
 
 describe('Users page', () => {
+  it("counts each user's devices against their limit", async () => {
+    serve([
+      user('alice', 'fcaf6190', { devices: 2 }),
+      user('dana', '6275e532', { devices: 3 }),
+      user('bob', 'a39f4263', { devices: 4, device_limit: 5 }),
+      user('carol', '912c7221', { devices: 7, device_limit: 0 }),
+    ]);
+    mount();
+    await screen.findByText('alice');
+    expect(screen.getByRole('columnheader', { name: 'Devices' })).toBeTruthy();
+    const devices = (name: string) => rowOf(name).querySelector('.devices')?.textContent;
+    await waitFor(() => expect(devices('alice')).toBe('2 of 3'));
+    expect(devices('bob')).toBe('4 of 5');
+    expect(devices('carol')).toBe('7');
+    expect(rowOf('dana').querySelector('.devices.full')).toBeTruthy();
+    // At the limit, the next new device is refused.
+    expect(rowOf('alice').querySelector('.devices.full')).toBeNull();
+    expect(rowOf('bob').querySelector('.devices.full')).toBeNull();
+  });
+
   it("renders the mockup's ten users and the live strip", async () => {
     serve(USERS);
     mount();

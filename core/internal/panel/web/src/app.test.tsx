@@ -24,6 +24,8 @@ const data = [
   http.get('/api/overview', () => HttpResponse.json(EMPTY_OVERVIEW)),
   http.get('/api/users', () => HttpResponse.json([])),
   http.get('/api/nodes', () => HttpResponse.json([])),
+  http.get('/api/groups', () => HttpResponse.json([])),
+  http.get('/api/defaults', () => HttpResponse.json({ group_id: 'g-default', device_limit: 0 })),
   http.get('/api/version', () =>
     HttpResponse.json({ version: 'v0.4.1', commit: '4c1e9a2', date: '2026-12-04T09:30:00Z' }),
   ),
@@ -79,7 +81,7 @@ describe('top bar', () => {
     history.replaceState({}, '', '/');
   });
 
-  it('switches between Users and Nodes', async () => {
+  it('switches between Users, Nodes and Groups', async () => {
     render(<App />);
     const sections = within(screen.getByRole('navigation', { name: 'Sections' }));
     expect(sections.getByRole('link', { name: 'Users' }).getAttribute('aria-current')).toBe('page');
@@ -89,6 +91,13 @@ describe('top bar', () => {
     expect(location.pathname).toBe('/nodes');
     expect(sections.getByRole('link', { name: 'Nodes' }).getAttribute('aria-current')).toBe('page');
     expect(sections.getByRole('link', { name: 'Users' }).getAttribute('aria-current')).toBeNull();
+
+    fireEvent.click(sections.getByRole('link', { name: 'Groups' }));
+    expect(await screen.findByRole('heading', { name: 'Groups' })).toBeTruthy();
+    expect(location.pathname).toBe('/groups');
+    expect(sections.getByRole('link', { name: 'Groups' }).getAttribute('aria-current')).toBe(
+      'page',
+    );
   });
 
   it('signs out', async () => {

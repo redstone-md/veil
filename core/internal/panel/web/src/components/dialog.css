@@ -11,6 +11,8 @@
   margin: auto;
   padding: 0;
   overflow: auto;
+  /* A tall form (Edit user) scrolls on its own; the page behind stays put. */
+  overscroll-behavior: contain;
   border: 0;
   border-radius: var(--radius-dialog);
   background: var(--surface);

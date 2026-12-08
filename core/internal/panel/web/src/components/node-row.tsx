@@ -1,6 +1,6 @@
 import { memo } from 'preact/compat';
 
-import { isJoined, useNewJoinCommand } from '../api/queries';
+import { isJoined, useGroupOptions, useMoveNode, useNewJoinCommand } from '../api/queries';
 import type { JoinedNode, Node, Transport, WaitingNode } from '../api/types';
 import { useClock } from '../lib/clock';
 import { formatBytes, formatSpan, rateParts } from '../lib/format';
@@ -8,6 +8,7 @@ import { isOlder } from '../lib/version';
 import { useUi } from '../state/ui';
 import { failureText } from './dialog';
 import { LiveNumber } from './live-number';
+import { Picker } from './picker';
 import { RowButton } from './row-button';
 import { Status, type Tone } from './status';
 
@@ -49,6 +50,29 @@ function Transports({ list }: { list: readonly Transport[] }) {
   );
 }
 
+/**
+ * A joined node's group, changed in place. While a move is on its way it
+ * shows the new group; a refused move says why under it.
+ */
+function GroupCell({ node }: { node: JoinedNode }) {
+  const groups = useGroupOptions().data ?? [];
+  const move = useMoveNode();
+  const value = move.isPending ? move.variables.group_id : node.group_id;
+  return (
+    <div class="cell grp" role="cell" data-k="Group">
+      <Picker
+        quiet
+        label={`Group of ${node.name}`}
+        value={value}
+        options={groups}
+        disabled={move.isPending}
+        onPick={(group_id) => move.mutate({ id: node.id, group_id })}
+      />
+      {move.error && <small class="note bad">{failureText(move.error)}</small>}
+    </div>
+  );
+}
+
 function RemoveButton({ node }: { node: Node }) {
   const openDialog = useUi((s) => s.openDialog);
   return (
@@ -76,6 +100,9 @@ function WaitingCells({ node }: { node: WaitingNode }) {
       <div class="cell who" role="cell">
         <span class="row-name">{node.name}</span>
         <span class="uid">No host yet</span>
+      </div>
+      <div class="cell grp" role="cell">
+        <Dash />
       </div>
       <div class="cell health" role="cell">
         <Status tone={HEALTH.waiting.tone}>{HEALTH.waiting.label}</Status>
@@ -140,6 +167,7 @@ function JoinedCells({
         <span class="row-name">{node.name}</span>
         <span class="uid">{hostOf(node)}</span>
       </div>
+      <GroupCell node={node} />
       <div class="cell health" role="cell">
         <Status tone={tone}>{label}</Status>
         <ClockNote

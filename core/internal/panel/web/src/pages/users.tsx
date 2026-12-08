@@ -1,6 +1,6 @@
 import { useMemo } from 'preact/hooks';
 
-import { useNodeNames, useUsers } from '../api/queries';
+import { useDefaults, useNodeNames, useUsers } from '../api/queries';
 import type { User } from '../api/types';
 import { Live } from '../components/live-strip';
 import { UsersTable } from '../components/users-table';
@@ -30,13 +30,14 @@ function EmptyUsers({ onAdd }: { onAdd: () => void }) {
 
 /**
  * Users: the live strip, the toolbar and the table. It re-renders only when
- * the list, the node names or the filter change; the live numbers and the
+ * the list, the node names, the default device limit or the filter change; the live numbers and the
  * clock update their own components.
  */
 export function Users() {
   const list = useUsers().data;
   const namePairs = useNodeNames().data;
   const nodeNames = useMemo(() => new Map(namePairs), [namePairs]);
+  const defaultLimit = useDefaults().data?.device_limit;
   const filter = useUi((s) => s.filter);
   const setFilter = useUi((s) => s.setFilter);
   const openDialog = useUi((s) => s.openDialog);
@@ -63,7 +64,11 @@ export function Users() {
       {list?.length === 0 ? (
         <EmptyUsers onAdd={addUser} />
       ) : (
-        <UsersTable users={list?.filter((u) => matches(u, filter))} nodeNames={nodeNames} />
+        <UsersTable
+          users={list?.filter((u) => matches(u, filter))}
+          nodeNames={nodeNames}
+          defaultLimit={defaultLimit}
+        />
       )}
     </>
   );

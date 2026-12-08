@@ -1,11 +1,15 @@
 import { useState } from 'preact/hooks';
 
-import { useCreateUser } from '../api/queries';
+import { useCreateUser, useDefaults } from '../api/queries';
 import type { CreateUserBody } from '../api/types';
 import { DialogError, DialogTitle } from '../components/dialog';
 import { PendingLabel } from '../components/pending-label';
 import { useUi } from '../state/ui';
+import { GroupsField } from './groups-field';
 import {
+  DeviceLimitField,
+  deviceLimit,
+  deviceLimitDraft,
   ExpiryField,
   expiryDraft,
   expiryTime,
@@ -14,24 +18,37 @@ import {
   quotaBytes,
 } from './limit-fields';
 
-/** Add user: a name, an optional quota and expiry. Success opens the new user's link. */
+/**
+ * Add user: a name, groups, and optional limits. Success opens the new
+ * user's link. Untouched groups and device limit are left to the server,
+ * which applies the panel defaults the form shows.
+ */
 export function AddUser() {
   const create = useCreateUser();
+  const defaults = useDefaults().data;
   const openDialog = useUi((s) => s.openDialog);
   const closeDialog = useUi((s) => s.closeDialog);
   const [name, setName] = useState('');
+  // Null until the operator changes them: the default group, once it has loaded.
+  const [groups, setGroups] = useState<string[] | null>(null);
   const [quota, setQuota] = useState(quotaDraft);
   const [expiry, setExpiry] = useState(expiryDraft);
+  const [devices, setDevices] = useState(() => deviceLimitDraft(null));
+  const shownGroups = groups ?? (defaults ? [defaults.group_id] : []);
 
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
     const bytes = quotaBytes(quota);
     const expires = expiryTime(expiry);
+    const limit = deviceLimit(devices);
     // The browser has already flagged an unreadable figure or a missing day.
     if (name.trim() === '' || bytes === undefined || expires === undefined) return;
+    if (limit === undefined) return;
     const body: CreateUserBody = { name: name.trim() };
+    if (groups !== null) body.groups = groups;
     if (bytes !== null) body.quota_bytes = bytes;
     if (expires !== null) body.expires_at = expires;
+    if (limit !== null) body.device_limit = limit;
     create.mutate(body, { onSuccess: (user) => openDialog({ kind: 'link', id: user.id }) });
   };
 
@@ -52,7 +69,14 @@ export function AddUser() {
           onInput={(event) => setName(event.currentTarget.value)}
         />
       </label>
+      <GroupsField value={shownGroups} onChange={setGroups} />
       <QuotaField value={quota} onChange={setQuota} />
+      <DeviceLimitField
+        value={devices}
+        onChange={setDevices}
+        offerDefault
+        fallback={defaults?.device_limit}
+      />
       <ExpiryField value={expiry} onChange={setExpiry} />
       <DialogError error={create.error} />
       <div class="dialog-foot">

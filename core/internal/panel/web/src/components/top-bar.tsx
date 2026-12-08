@@ -7,6 +7,7 @@ import './top-bar.css';
 const TABS = [
   { href: '/', label: 'Users', paths: ['/', '/users'] },
   { href: '/nodes', label: 'Nodes', paths: ['/nodes'] },
+  { href: '/groups', label: 'Groups', paths: ['/groups'] },
 ] as const;
 
 /** The bar above every signed-in page: brand, section tabs, this panel's host and Sign out. */
