@@ -196,7 +196,7 @@ func Java_org_veil_mobile_VeilVpnService_nativeMetrics(env *C.JNIEnv, _ C.jobjec
 func Java_org_veil_mobile_VeilVpnService_nativeListDevices(env *C.JNIEnv, _ C.jobject, handle C.jlong) C.jstring {
 	raw := veil_list_devices(C.uint64_t(handle))
 	if raw == nil {
-		return nil
+		return 0 // cgo's jstring is a uintptr: 0 is Java's null
 	}
 	defer veil_free_string(raw)
 	return C.veil_jni_new_utf(env, raw)
