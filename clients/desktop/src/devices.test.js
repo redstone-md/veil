@@ -13,7 +13,7 @@ const profiles = [
   { id: "a", name: "Work", config: oldLink, group: "Germany", pinnedNode: "n1" },
   { id: "b", name: "Home", config: oldLink },
 ];
-const at = (status, extra = {}) => ({ status, profiles, noNodes: false, ...extra });
+const at = (status, extra = {}) => ({ status, profiles, noNodes: null, ...extra });
 const NOW = 1_800_000_000_000;
 
 test("a device-limit event puts the session in the device_limit state", () => {
@@ -41,16 +41,17 @@ test("a profile update for a profile deleted since connecting changes nothing", 
 
 test("core's Connected admits the device; the TUN host's own Connected only ends connecting", () => {
   const real = { type: 1, remote: "95.216.14.70:443", transport: "quic" };
-  assert.deepEqual(sessionEventPatch(at("device_limit", { noNodes: true }), real, { profileId: "a", now: NOW }),
-    { status: "connected", startedAt: NOW, noNodes: false });
+  assert.deepEqual(sessionEventPatch(at("device_limit", { noNodes: { group: "" } }), real, { profileId: "a", now: NOW }),
+    { status: "connected", startedAt: NOW, noNodes: null });
   assert.equal(sessionEventPatch(at("device_limit"), { type: 1 }, { profileId: "a", now: NOW }), null);
   assert.equal(sessionEventPatch(at("connected"), { type: 1 }, { profileId: "a", now: NOW }), null);
   assert.deepEqual(sessionEventPatch(at("connecting"), { type: 1 }, { profileId: "a", now: NOW }),
-    { status: "connected", startedAt: NOW, noNodes: false });
+    { status: "connected", startedAt: NOW, noNodes: null });
 });
 
-test("a no-nodes event marks the session as waiting for servers", () => {
-  assert.deepEqual(sessionEventPatch(at("connecting"), { type: 9 }, { profileId: "a", now: NOW }), { noNodes: true });
+test("a no-nodes event marks the session as waiting for servers of the group it asked for", () => {
+  assert.deepEqual(sessionEventPatch(at("connecting"), { type: 9 }, { profileId: "a", group: "Germany", now: NOW }),
+    { noNodes: { group: "Germany" } });
 });
 
 test("this device leads the list, then the most recently seen", () => {

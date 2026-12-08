@@ -61,16 +61,25 @@ export function serverSummary(config) {
   return { address: list[0]?.addr || "", transports: transportsOf(config).map(transportLabel) };
 }
 
-/** The transports a config offers, each once, in link order (core's names). */
-export const transportsOf = (config) => [...new Set(servers(config).map((s) => s.type).filter(Boolean))];
+/**
+ * The transports a config offers, each once, in link order (core's
+ * names); with a profile's choices ({ group, pinnedNode }), only those
+ * of the nodes they leave.
+ */
+export function transportsOf(config, choices = {}) {
+  const { group, node } = nodeChoice(choices, config);
+  const nodes = nodesOf(config).filter((n) => (node ? n.id === node : !group || n.group === group));
+  return [...new Set(nodes.flatMap((n) => n.servers).map((s) => s.type).filter(Boolean))];
+}
 
 /**
- * The transport to ask core for: the user's choice when this config
- * offers it, else "" (core races every endpoint). Core refuses a
- * transport the profile lacks, so a choice made for another server
- * never reaches it.
+ * The transport to ask core for: the user's choice when the nodes the
+ * profile's choices leave offer it, else "" (core races every
+ * endpoint). Core finds no node for a transport they lack, so a choice
+ * made for another server or group never reaches it.
  */
-export const chosenTransport = (choice, config) => (choice && transportsOf(config).includes(choice) ? choice : "");
+export const chosenTransport = (choice, config, choices = {}) =>
+  (choice && transportsOf(config, choices).includes(choice) ? choice : "");
 
 /** Every node's server hosts, once each: TUN mode routes them around the tunnel. */
 export function serverHosts(config) {

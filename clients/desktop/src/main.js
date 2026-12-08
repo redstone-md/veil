@@ -305,7 +305,7 @@ let attempts = 0;
 const sessionLive = () => ["connected", "connecting", "device_limit"].includes(state.status);
 
 // What a session leaves behind in the store once it is over.
-const SESSION_ENDED = { startedAt: 0, directRequired: false, noNodes: false, devices: NO_DEVICES };
+const SESSION_ENDED = { startedAt: 0, directRequired: false, noNodes: null, devices: NO_DEVICES };
 
 async function connect() {
   const profile = activeProfile();
@@ -313,6 +313,7 @@ async function connect() {
   const cfg = (profile.config || "").trim();
   if (!cfg) { toast("This server's config is empty."); return; }
   liveStats.message = "";
+  signingOut = false;
   liveStats.bytesTx = 0; liveStats.bytesRx = 0;
   liveStats.tunProgress = null;
   liveStats.session = null;
@@ -346,7 +347,7 @@ async function connect() {
   // transport, group and pinned node only when this server has them.
   const traffic = {
     mimicry: state.settings.mimicry, decoy: state.settings.decoy,
-    transport: chosenTransport(state.settings.transport, cfg),
+    transport: chosenTransport(state.settings.transport, cfg, profile),
     ...nodeChoice(profile, cfg),
   };
   const mode = state.settings.mode;
@@ -357,8 +358,8 @@ async function connect() {
       } })
     : invoke("veil_start", { configText: cfg, directRules, trafficOptions: traffic });
   // A profile update during the session goes to this profile, whichever
-  // is current by then.
-  session = { mode, started, profileId: profile.id };
+  // is current by then; "No servers" names the group it asked for.
+  session = { mode, started, profileId: profile.id, group: traffic.group };
   try {
     await started;
   } catch (e) {
@@ -674,12 +675,15 @@ listen("veil-event", (msg) => {
       break;
     }
     case 7:
-      set(sessionEventPatch(state, e, { profileId: session?.profileId, now: Date.now() }));
+      // A late event from a session already stopped changes nothing.
+      if (!session) break;
+      set(sessionEventPatch(state, e, { profileId: session.profileId, now: Date.now() }));
       pushLog("device limit reached");
       loadDevices();
       break;
     case 9:
-      set(sessionEventPatch(state, e, { profileId: session?.profileId, now: Date.now() }));
+      if (!session) break;
+      set(sessionEventPatch(state, e, { profileId: session.profileId, group: session.group, now: Date.now() }));
       pushLog("no servers to connect to");
       break;
     case 5:

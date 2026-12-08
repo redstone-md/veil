@@ -12,22 +12,23 @@ const NO_NODES = 9;
 
 /**
  * The store patch for core event e, or null when it changes nothing
- * here. profileId is the profile the session started with; now stamps a
- * new session. A Connected without a remote is the TUN host's own, sent
- * once its adapter is up: it only ends "connecting", so it never undoes
- * a device limit core reported first.
+ * here. profileId and group are the profile and group ("" for Auto)
+ * the session started with; now stamps a new session. A Connected
+ * without a remote is the TUN host's own, sent once its adapter is up:
+ * it only ends "connecting", so it never undoes a device limit core
+ * reported first (core's own always names the remote).
  */
-export function sessionEventPatch(s, e, { profileId, now }) {
+export function sessionEventPatch(s, e, { profileId, group = "", now }) {
   switch (e.type) {
     case CONNECTED:
       if (!e.remote && s.status !== "connecting") return null;
-      return { status: "connected", startedAt: now, noNodes: false };
+      return { status: "connected", startedAt: now, noNodes: null };
     case DEVICE_LIMIT:
       return { status: "device_limit", startedAt: 0 };
     case PROFILE_UPDATE:
       return s.profiles.some((p) => p.id === profileId) ? { profiles: profileUpdated(s.profiles, profileId, e.message) } : null;
     case NO_NODES:
-      return { noNodes: true };
+      return { noNodes: { group } };
     default:
       return null;
   }

@@ -11,17 +11,17 @@ const stop = (label) => ({ label, intent: "stop", icon: null, tonal: true, disab
  * status is the store's idle | stopped | connecting | connected |
  * device_limit | error; message is core's last error text: why it is
  * still retrying while connecting, or why it failed; stage is the TUN
- * bring-up step. noNodes: core has no server to try for the
- * subscription or group (the group's name, "" for Auto). devices: the
- * column lists the user's devices to free a slot.
+ * bring-up step. noNodes ({ group }, null while there are servers):
+ * core has no server to try for the session's group ("" for Auto).
+ * devices: the column lists the user's devices to free a slot.
  */
-export function connectView({ status, message, stage, transport, hasServer, noNodes = false, group = "" }) {
+export function connectView({ status, message, stage, transport, hasServer, noNodes = null }) {
   const connect = { label: "Connect", intent: "connect", icon: "power_settings_new", tonal: false, disabled: !hasServer };
   const view = { title: "Not connected", detail: "", progress: false, live: false, devices: false, action: connect, exportLog: false };
   switch (status) {
     case "connecting":
       if (noNodes) {
-        const detail = `${group || "This subscription"} has none right now. Veil connects when one is back.`;
+        const detail = `${noNodes.group || "This subscription"} has none right now. Veil connects when one is back.`;
         return { ...view, title: "No servers", detail, action: stop("Cancel") };
       }
       return { ...view, title: "Connecting", detail: message || stage || "Starting", progress: true, action: stop("Cancel") };

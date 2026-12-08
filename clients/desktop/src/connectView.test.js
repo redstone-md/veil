@@ -62,11 +62,11 @@ test("the device limit keeps the session and offers Disconnect", () => {
 });
 
 test("with no servers to connect to, it says so and waits", () => {
-  const v = view("connecting", { noNodes: true });
+  const v = view("connecting", { noNodes: { group: "" } });
   assert.equal(v.title, "No servers");
   assert.equal(v.detail, "This subscription has none right now. Veil connects when one is back.");
   assert.equal(v.progress, false);
   assert.equal(v.action.label, "Cancel");
-  assert.equal(view("connecting", { noNodes: true, group: "Germany" }).detail,
+  assert.equal(view("connecting", { noNodes: { group: "Germany" } }).detail,
     "Germany has none right now. Veil connects when one is back.");
 });

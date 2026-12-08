@@ -105,3 +105,11 @@ test("core gets the profile's group and pinned node only when the link has them"
   // outside the chosen group.
   assert.deepEqual(nodeChoice({ group: "Germany", pinnedNode: "n2" }, twoNodes), { group: "Netherlands", node: "n2" });
 });
+
+test("the transport core gets is one the chosen group or pinned node offers", () => {
+  assert.deepEqual(transportsOf(twoNodes, { group: "Germany" }), ["quic"]);
+  assert.deepEqual(transportsOf(twoNodes, { pinnedNode: "n2" }), ["reality"]);
+  assert.equal(chosenTransport("reality", twoNodes, { group: "Germany" }), "");
+  assert.equal(chosenTransport("reality", twoNodes, { group: "Netherlands" }), "reality");
+  assert.equal(chosenTransport("reality", twoNodes), "reality");
+});

@@ -15,9 +15,9 @@ const initial = {
   // The connected server denies some targets, so the core sends them
   // direct whatever settings.ruDirect says.
   directRequired: false,
-  // Core has no server to try for the subscription or the chosen group,
-  // and waits for one (see ./devices.js).
-  noNodes: false,
+  // { group } while core has no server to try for the session's group
+  // ("" for Auto) and waits for one (see ./devices.js); else null.
+  noNodes: null,
   // The user's devices as the connected node lists them: list is null
   // until loaded, error the reason the last load failed, removing the ID
   // of the device being removed.

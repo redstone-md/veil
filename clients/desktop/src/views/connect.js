@@ -32,7 +32,6 @@ export function renderConnect(host, app, { narrow }) {
     transport: liveStats.transport,
     hasServer: Boolean(profile),
     noNodes: state.noNodes,
-    group: profile ? nodeChoice(profile, profile.config).group : "",
   });
 
   const live = view.live ? liveValues() : null;
@@ -76,7 +75,7 @@ function groupRow(profile, app) {
   const groups = groupsOf(profile.config);
   if (groups.length < 2) return null;
   return selectRow({
-    lead: "public", label: "Server group",
+    id: "group-select", lead: "public", label: "Server group",
     options: [{ value: "", label: "Auto" }, ...groups.map((g) => ({ value: g.id, label: g.name }))],
     value: nodeChoice(profile, profile.config).group,
     onChange: app.chooseGroup,

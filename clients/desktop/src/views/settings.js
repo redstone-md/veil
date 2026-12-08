@@ -59,13 +59,14 @@ export function renderSettings(host, app) {
 // The active server's transports to choose from, when it has more than
 // one: Auto races them all, a choice keeps only that one.
 function transportRow(app) {
-  const config = state.profiles.find((p) => p.id === state.activeId)?.config || "";
-  const transports = transportsOf(config);
+  const profile = app.activeProfile() || {};
+  const config = profile.config || "";
+  const transports = transportsOf(config, profile);
   if (transports.length < 2) return null;
   const options = [{ value: "", label: "Auto" }, ...transports.map((t) => ({ value: t, label: transportLabel(t) }))];
   return [
     listItem({ lead: "dns", headline: "Transport", support: "Auto tries each and keeps the one that answers" }),
-    segmented(options, chosenTransport(state.settings.transport, config), (v) => app.patchSettings({ transport: v }), "Transport"),
+    segmented(options, chosenTransport(state.settings.transport, config, profile), (v) => app.patchSettings({ transport: v }), "Transport"),
   ];
 }
 
@@ -79,7 +80,7 @@ function pinRow(app) {
   return [
     el("div", { class: "subhead" }, "Advanced"),
     selectRow({
-      lead: "dns", label: "Pinned server",
+      id: "pin-select", lead: "dns", label: "Pinned server",
       options: [{ value: "", label: "None" }, ...nodes.map((n) => ({ value: n.id, label: named ? `${n.name} · ${n.group}` : n.name }))],
       value: nodeChoice(profile, profile.config).node,
       onChange: app.pinNode,

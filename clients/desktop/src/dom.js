@@ -89,11 +89,12 @@ export function segmented(options, value, onChange, label) {
  * A list item that opens a list of options to choose one (ui-sdk's
  * Select): label is the row's name, and the chosen option's label shows
  * under it. options are { value, label }; onChange gets the value the
- * user chose. disabled keeps the choice as it is.
+ * user chose. disabled keeps the choice as it is. id names the trigger,
+ * so keyboard focus survives a render.
  */
-export function selectRow({ lead, label, options, value, onChange, disabled = false }) {
+export function selectRow({ id, lead, label, options, value, onChange, disabled = false }) {
   const select = el("ui-select", { class: "select-row" },
-    el("ui-select-trigger", null, el("button", { class: "item clickable", type: "button" },
+    el("ui-select-trigger", null, el("button", { class: "item clickable", type: "button", id },
       icon(lead),
       el("span", { class: "text" },
         el("span", { class: "headline" }, label),
