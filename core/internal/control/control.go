@@ -83,6 +83,15 @@ type errorAnswer struct {
 	Error string `json:"error"`
 }
 
+// ErrUnknownDevice: the device to remove is not one of the user's. A
+// Handler returns it, wrapped or not, to give the peer this answer.
+var ErrUnknownDevice = errors.New("unknown device")
+
+// ErrInternal is the answer to a request the Handler failed for any other
+// reason; the peer learns nothing more. Serve returns it wrapping the
+// Handler's error, for the node's log.
+var ErrInternal = errors.New("internal error")
+
 // Serve reads one request from st, answers it through h and closes st.
 func Serve(ctx context.Context, st io.ReadWriteCloser, h Handler) error {
 	defer st.Close()
@@ -129,8 +138,11 @@ func Serve(ctx context.Context, st io.ReadWriteCloser, h Handler) error {
 	default:
 		return writeAnswer(st, errorAnswer{"unknown op"})
 	}
-	if err != nil {
-		return writeAnswer(st, errorAnswer{err.Error()})
+	switch {
+	case errors.Is(err, ErrUnknownDevice):
+		return writeAnswer(st, errorAnswer{ErrUnknownDevice.Error()})
+	case err != nil:
+		return errors.Join(fmt.Errorf("%w: %s: %w", ErrInternal, req.Op, err), writeAnswer(st, errorAnswer{ErrInternal.Error()}))
 	}
 	return writeAnswer(st, answer)
 }

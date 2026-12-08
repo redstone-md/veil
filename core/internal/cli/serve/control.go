@@ -2,7 +2,6 @@ package serve
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/redstone-md/veil/core/internal/control"
@@ -10,8 +9,6 @@ import (
 	"github.com/redstone-md/veil/core/internal/session"
 	"github.com/redstone-md/veil/core/internal/users"
 )
-
-var errUnknownDevice = errors.New("unknown device")
 
 // sessionControl answers the control requests of one session: its state,
 // its user's nodes and devices, and removing a device.
@@ -93,7 +90,7 @@ func (c *sessionControl) RemoveDevice(ctx context.Context, id string) error {
 		return err
 	}
 	if u == nil || !c.devices.Has(u, id) {
-		return errUnknownDevice
+		return control.ErrUnknownDevice
 	}
 	c.devices.Remove(u.ID, id)
 	return nil

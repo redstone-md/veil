@@ -177,7 +177,10 @@ func (s *Server) handle(ctx context.Context, st *session.Stream) {
 			logger.Debug("control stream rejected: no handler")
 			return
 		}
-		if err := control.Serve(ctx, st, s.controls); err != nil {
+		switch err := control.Serve(ctx, st, s.controls); {
+		case errors.Is(err, control.ErrInternal):
+			logger.Warn("control request failed", "err", err)
+		case err != nil:
 			logger.Debug("control stream", "err", err)
 		}
 		return

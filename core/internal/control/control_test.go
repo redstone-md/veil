@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -66,10 +67,21 @@ func TestRoundTrips(t *testing.T) {
 	}
 }
 
-func TestHandlerErrorBecomesClientError(t *testing.T) {
-	c := client(&fakeHandler{err: errors.New("boom")})
-	if _, err := c.Devices(context.Background()); err == nil || !strings.Contains(err.Error(), "boom") {
-		t.Fatalf("err = %v", err)
+// A handler's own failure reaches the peer as "internal error" only; Serve
+// returns it whole, for the node's log.
+func TestHandlerFailureStaysOnTheNode(t *testing.T) {
+	a, b := net.Pipe()
+	served := make(chan error, 1)
+	go func() {
+		served <- Serve(context.Background(), b, &fakeHandler{err: errors.New("store: disk I/O error at /var/lib/veil")})
+	}()
+	go func() { _, _ = a.Write([]byte(`{"op":"devices"}` + "\n")) }()
+	out, _ := io.ReadAll(a)
+	if got := strings.TrimSpace(string(out)); got != `{"error":"internal error"}` {
+		t.Errorf("the peer got %q", got)
+	}
+	if err := <-served; !errors.Is(err, ErrInternal) || !strings.Contains(err.Error(), "disk I/O error") {
+		t.Errorf("Serve = %v, want ErrInternal with the handler's error", err)
 	}
 }
 
@@ -103,8 +115,8 @@ func TestMalformedRequest(t *testing.T) {
 }
 
 func TestRemoveDeviceErrorReachesClient(t *testing.T) {
-	c := client(&fakeHandler{err: errors.New("no such device")})
-	if err := c.RemoveDevice(context.Background(), "x"); err == nil || err.Error() != "no such device" {
+	c := client(&fakeHandler{err: fmt.Errorf("device x: %w", ErrUnknownDevice)})
+	if err := c.RemoveDevice(context.Background(), "x"); err == nil || err.Error() != "unknown device" {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -187,7 +199,7 @@ func TestClosedStreamIsNoAnswer(t *testing.T) {
 	if err := closing.RemoveDevice(context.Background(), "x"); !errors.Is(err, ErrNoAnswer) {
 		t.Fatalf("closed stream: %v, want ErrNoAnswer", err)
 	}
-	refused := client(&fakeHandler{err: errors.New("unknown device")})
+	refused := client(&fakeHandler{err: ErrUnknownDevice})
 	if err := refused.RemoveDevice(context.Background(), "x"); err == nil || errors.Is(err, ErrNoAnswer) {
 		t.Fatalf("error answer: %v, want an error that is not ErrNoAnswer", err)
 	}
