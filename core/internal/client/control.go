@@ -181,7 +181,7 @@ func (c *Client) takeNodes(picker *NodePicker, nodes []config.ClientNode) {
 		c.noNodes(true)
 		return
 	case c.cfg.StaticKeyInlineB64 == "":
-		c.logger.Info("the subscription's nodes changed; the profile's key is in a file, so it keeps its own", "nodes", len(nodes))
+		c.logger.Debug("the subscription's nodes differ; the profile's key is in a file, so it keeps its own", "nodes", len(nodes))
 	default:
 		picker.SetNodes(nodes)
 		c.noteChoice(nodes)

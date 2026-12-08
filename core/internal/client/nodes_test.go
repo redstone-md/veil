@@ -571,3 +571,14 @@ func TestPickerKeepsTheChosenTransport(t *testing.T) {
 		t.Error("the picker's directory lost endpoints")
 	}
 }
+
+// A vanished group read as Auto keeps the chosen transport.
+func TestVanishedGroupKeepsTheChosenTransport(t *testing.T) {
+	both := testNode("both", "g")
+	both.Servers = append(both.Servers, config.ClientServer{Type: config.TransportReality, Addr: "both:8443"})
+	p := NewNodePicker([]config.ClientNode{testNode("quic", "g"), both},
+		NodeChoice{Group: "gone", Transport: config.TransportReality}, (&fixedProbe{}).probe, seeded(1))
+	if ids := nodeIDs(p.chosen()); !reflect.DeepEqual(ids, []string{"both"}) {
+		t.Errorf("chosen %v, want [both], Auto over reality", ids)
+	}
+}
