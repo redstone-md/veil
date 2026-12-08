@@ -53,9 +53,10 @@ const (
 	// is the profile's veil:// link with it, user key included, for the
 	// host to store in place of the old one.
 	EventProfileUpdate EventType = 8
-	// EventNoNodes: whether the subscription, or the chosen group or
-	// node, has a node to connect to. Message "1": none, and the client
-	// waits for the directory to change; "0": it has one again.
+	// EventNoNodes: whether the subscription has a node to connect to; a
+	// chosen group or node it no longer has is read as Auto. Message "1":
+	// none, and the client waits for the directory to change; "0": it has
+	// one again.
 	EventNoNodes EventType = 9
 )
 
@@ -94,9 +95,11 @@ type Client struct {
 	recvBudget uint32                          // session.Options.RecvBudget
 	router     atomic.Pointer[outbound.Router] // set by Run
 
-	// choice is the nodes Run picks from (SetNodeChoice); noNodesNow is
-	// the state EventNoNodes last reported.
+	// choice is the nodes Run picks from (SetNodeChoice); choiceGone: the
+	// directory last lacked its group or node, so Auto stands in for it.
+	// noNodesNow is the state EventNoNodes last reported.
 	choice     NodeChoice
+	choiceGone atomic.Bool
 	noNodesNow atomic.Bool
 
 	// cfgMu guards the config's node fields, which a hello's directory
@@ -280,6 +283,17 @@ func (c *Client) LimitReceive(budget uint32) { c.recvBudget = budget }
 // before Run.
 func (c *Client) SetNodeChoice(choice NodeChoice) { c.choice = choice }
 
+// noteChoice logs, once each time it happens, that the directory nodes
+// lack the chosen group or node, which is then read as Auto.
+func (c *Client) noteChoice(nodes []config.ClientNode) {
+	gone := c.choice.in(nodes) != c.choice
+	if c.choiceGone.Swap(gone) || !gone {
+		return
+	}
+	c.logger.Info("the chosen server group or server is gone, connecting through Auto",
+		"group", c.choice.Group, "node", c.choice.Node)
+}
+
 // noNodes reports a change in whether the client has a node to connect
 // to as EventNoNodes: "1" when it has none left, "0" when it has one
 // again. Repeats of the same state are dropped.
@@ -322,6 +336,7 @@ func (c *Client) Run(ctx context.Context) error {
 	)
 
 	picker := NewNodePicker(c.nodeList(), c.choice, nil, nil)
+	c.noteChoice(c.nodeList())
 	nodes := newNodeDialers(picker, func(servers []config.ClientServer, pub []byte) (*transport.FallbackDialer, error) {
 		return BuildFallback(servers, pub, c.logger)
 	}, c.logger)

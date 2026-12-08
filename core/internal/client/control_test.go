@@ -278,6 +278,29 @@ func TestMatchingHelloClearsNoNodes(t *testing.T) {
 	})
 }
 
+// A directory without the chosen group is read as Auto: the client takes
+// it and says nothing of having no nodes.
+func TestHelloWithoutTheChosenGroupIsAuto(t *testing.T) {
+	crypto.AESGCMThroughput()
+	synctest.Test(t, func(t *testing.T) {
+		node := &fakeNode{state: control.StateFull}
+		r := newLoopRig(t, "g", &fixedProbe{}, testNode("a", "g"))
+		node.directory = []config.ClientNode{r.node("b", "h")}
+		r.answers = node
+		events := r.recordEvents()
+		r.run()
+		r.waitSession()
+		synctest.Wait()
+		if got := drained(events, EventNoNodes, EventProfileUpdate); len(got) != 1 || got[0].Type != EventProfileUpdate {
+			t.Errorf("events %+v, want one profile update and no no-nodes event", got)
+		}
+		if ids := nodeIDs(r.picker.chosen()); !reflect.DeepEqual(ids, []string{"b"}) {
+			t.Errorf("the picker chooses from %v, want [b]", ids)
+		}
+		r.stop()
+	})
+}
+
 // A profile whose key is in a file takes the new nodes but sends no link,
 // which could not carry the key.
 func TestHelloKeylessProfileSendsNoLink(t *testing.T) {

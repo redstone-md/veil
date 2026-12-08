@@ -16,7 +16,8 @@ import (
 // node pinned by ID, else the nodes of Group ("" = Auto, every node), each
 // over its endpoints of Transport only ("" = all of them). The directory
 // itself stays whole, so a choice applies to whatever directory the panel
-// sends next.
+// sends next, which reads it as Auto when it lacks the group or node.
+// Check refuses such a choice up front.
 type NodeChoice struct {
 	Group     string
 	Node      string
@@ -48,9 +49,20 @@ func (ch NodeChoice) Check(nodes []config.ClientNode) error {
 	return fmt.Errorf("no chosen server has a %q endpoint", ch.Transport)
 }
 
-// of returns the chosen nodes, each keeping only its Transport endpoints;
-// a node without one is left out.
+// in returns the choice that applies to the directory nodes: ch, or Auto
+// over ch's transport when the pinned node or chosen group is gone from
+// it.
+func (ch NodeChoice) in(nodes []config.ClientNode) NodeChoice {
+	if ch.Node == "" && ch.Group == "" || slices.ContainsFunc(nodes, ch.picks) {
+		return ch
+	}
+	return NodeChoice{Transport: ch.Transport}
+}
+
+// of returns the chosen nodes of the directory nodes (in), each keeping
+// only its Transport endpoints; a node without one is left out.
 func (ch NodeChoice) of(nodes []config.ClientNode) []config.ClientNode {
+	ch = ch.in(nodes)
 	var out []config.ClientNode
 	for _, n := range nodes {
 		if !ch.picks(n) {

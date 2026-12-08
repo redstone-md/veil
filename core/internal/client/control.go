@@ -180,6 +180,7 @@ func (c *Client) takeNodes(picker *NodePicker, nodes []config.ClientNode) {
 		return
 	}
 	picker.SetNodes(nodes)
+	c.noteChoice(nodes)
 	c.noNodes(len(c.choice.of(nodes)) == 0)
 	link, err := c.storeNodes(nodes)
 	switch {

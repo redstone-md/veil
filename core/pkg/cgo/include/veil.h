@@ -78,9 +78,10 @@ typedef enum {
      * veil:// link carrying it, user key included: store it in place of
      * the old link. The handle connects with it from then on. */
     VEIL_EVENT_PROFILE_UPDATE   = 8,
-    /* Whether the subscription, or the chosen group or node, has a node
-     * to connect to. "message" "1": none, and the client waits for that
-     * to change (keep the stored link); "0": it has one again. */
+    /* Whether the subscription has a node to connect to; a chosen group
+     * or node it no longer has is read as Auto. "message" "1": none, and
+     * the client waits for that to change (keep the stored link); "0":
+     * it has one again. */
     VEIL_EVENT_NO_NODES         = 9
 } VeilEventType;
 

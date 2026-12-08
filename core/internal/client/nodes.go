@@ -28,8 +28,8 @@ import (
 	"github.com/redstone-md/veil/core/internal/transport/quictr"
 )
 
-// ErrNoNodes: the chosen group, or the pinned node, has no node to
-// connect to.
+// ErrNoNodes: the directory has no node to connect to over the chosen
+// transport, or none the client can use.
 var ErrNoNodes = errors.New("no node to connect to")
 
 // probeTimeout bounds each node's latency probe.
@@ -49,8 +49,9 @@ type ProbeFunc func(ctx context.Context, node config.ClientNode) (time.Duration,
 
 // NodePicker chooses the node the client connects to and the next one
 // when it fails. The candidates are the nodes of its NodeChoice: the
-// pinned node, else the chosen group's nodes, else (Auto) every node, each
-// over the chosen transport. Among them the nodes close to
+// pinned node, else the chosen group's nodes, else (Auto, which also
+// stands in for a pinned node or group the directory no longer has) every
+// node, each over the chosen transport. Among them the nodes close to
 // the lowest probed latency are acceptable and the least loaded of
 // those wins, a tie going to chance; the others follow by latency, and
 // nodes whose probe failed come last. A node is kept until Fail: load

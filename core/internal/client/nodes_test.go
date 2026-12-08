@@ -124,8 +124,8 @@ func TestPickerPinnedNode(t *testing.T) {
 	if probe.calls != 0 {
 		t.Errorf("probes = %d, want none for a pinned node", probe.calls)
 	}
-	if _, err := NewNodePicker(nodes, NodeChoice{Node: "gone"}, probe.probe, nil).Next(t.Context()); !errors.Is(err, ErrNoNodes) {
-		t.Errorf("missing pinned node: err = %v, want ErrNoNodes", err)
+	if got := mustNext(t, NewNodePicker(nodes, NodeChoice{Group: "g", Node: "gone"}, probe.probe, seeded(1))); got != "a" {
+		t.Errorf("a pinned node gone from the directory: Next = %s, want a, Auto's pick", got)
 	}
 }
 
@@ -143,8 +143,11 @@ func TestAutoPrefersLatencyAcrossGroups(t *testing.T) {
 	if got := mustNext(t, group); got != "de" {
 		t.Errorf("group Germany: Next = %s, want de", got)
 	}
-	if _, err := NewNodePicker(nodes, NodeChoice{Group: "France"}, probe.probe, nil).Next(t.Context()); !errors.Is(err, ErrNoNodes) {
-		t.Errorf("empty group: err = %v, want ErrNoNodes", err)
+	if got := mustNext(t, NewNodePicker(nodes, NodeChoice{Group: "France"}, probe.probe, seeded(1))); got != "nl" {
+		t.Errorf("a group gone from the directory: Next = %s, want nl, Auto's pick", got)
+	}
+	if _, err := NewNodePicker(nil, NodeChoice{Group: "Germany"}, probe.probe, nil).Next(t.Context()); !errors.Is(err, ErrNoNodes) {
+		t.Errorf("empty directory: err = %v, want ErrNoNodes", err)
 	}
 }
 
@@ -377,14 +380,16 @@ type loopRig struct {
 }
 
 // newLoopRig returns a rig over nodes for group, with a client whose
-// config lists them.
+// config lists them and whose choice is group.
 func newLoopRig(t *testing.T, group string, probe *fixedProbe, nodes ...config.ClientNode) *loopRig {
 	t.Helper()
 	nodes, server := keyed(t, nodes...)
 	cfg := &config.ClientConfig{Nodes: nodes, StaticKeyInlineB64: testUserKey}
 	c := New(cfg, discardLogger(), nil)
 	c.router.Store(outbound.New(nil, nil))
-	return &loopRig{t: t, c: c, server: server, picker: NewNodePicker(cfg.NodeList(), NodeChoice{Group: group}, probe.probe, seeded(1))}
+	choice := NodeChoice{Group: group}
+	c.SetNodeChoice(choice)
+	return &loopRig{t: t, c: c, server: server, picker: NewNodePicker(cfg.NodeList(), choice, probe.probe, seeded(1))}
 }
 
 // testUserKey is the user's inline key in a rig client's config.
@@ -499,9 +504,9 @@ func TestReconnectMovesToNextNodeWhenItsTransportsFail(t *testing.T) {
 	})
 }
 
-// A running client whose group loses every node waits, says so, and
-// connects again once the directory gives one back.
-func TestReconnectWaitsOutAnEmptiedGroup(t *testing.T) {
+// A running client whose group leaves the directory connects through
+// Auto, with no word of having no nodes.
+func TestReconnectReadsAVanishedGroupAsAuto(t *testing.T) {
 	crypto.AESGCMThroughput()
 	synctest.Test(t, func(t *testing.T) {
 		r := newLoopRig(t, "g", &fixedProbe{}, testNode("live", "g"))
@@ -509,14 +514,37 @@ func TestReconnectWaitsOutAnEmptiedGroup(t *testing.T) {
 		r.run()
 		first := r.waitSession()
 
-		r.picker.SetNodes([]config.ClientNode{r.node("live", "other")})
+		r.picker.SetNodes([]config.ClientNode{r.node("other", "h")})
+		_ = first.Close()
+		if again := r.waitSession(); again == first {
+			t.Fatal("no new session after the group left the directory")
+		}
+		r.stop()
+		r.assertDialed("live:443", "other:443")
+		if got := drained(events, EventNoNodes); len(got) != 0 {
+			t.Errorf("no-nodes events %+v, want none while the directory has a node", got)
+		}
+	})
+}
+
+// A running client whose directory empties waits, says so, and connects
+// again once the directory gives a node back.
+func TestReconnectWaitsOutAnEmptyDirectory(t *testing.T) {
+	crypto.AESGCMThroughput()
+	synctest.Test(t, func(t *testing.T) {
+		r := newLoopRig(t, "g", &fixedProbe{}, testNode("live", "g"))
+		events := r.recordEvents()
+		r.run()
+		first := r.waitSession()
+
+		r.picker.SetNodes(nil)
 		_ = first.Close()
 		if e := nextEvent(events, EventNoNodes); e.Message != "1" {
-			t.Fatalf("no-nodes message %q, want 1 once the group is empty", e.Message)
+			t.Fatalf("no-nodes message %q, want 1 once the directory is empty", e.Message)
 		}
 		r.picker.SetNodes([]config.ClientNode{r.node("live", "g")})
 		if e := nextEvent(events, EventNoNodes); e.Message != "0" {
-			t.Fatalf("no-nodes message %q, want 0 once the group has a node", e.Message)
+			t.Fatalf("no-nodes message %q, want 0 once the directory has a node", e.Message)
 		}
 		if again := r.waitSession(); again == first {
 			t.Error("no new session after the node came back")
