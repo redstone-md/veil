@@ -1,16 +1,16 @@
-// Which routes a server host may get around the TUN tunnel. Hosts come
-// from share links, and since profile updates from the panel, so a host
-// is only ever its own addresses: a CIDR or a special address would send
-// other traffic around the tunnel.
+// Which addresses of a server host may be routed around the TUN tunnel.
+// Hosts come from share links, and since profile updates from the panel,
+// so a host is only ever its own addresses: a CIDR or a special address
+// would send other traffic around the tunnel.
 
 use std::net::{IpAddr, ToSocketAddrs};
 
-/// The routes that keep server `host` off the tunnel: one /32 or /128
-/// per address it is or resolves to, each once. A host with a prefix,
-/// an empty one, and unspecified, loopback, multicast and broadcast
-/// addresses get none. Resolving a name blocks; call it off the async runtime.
+/// The addresses server `host` is or resolves to, each once, for routes
+/// of their own (/32, /128). A host with a prefix, an empty one, and
+/// unspecified, loopback, multicast and broadcast addresses give none.
+/// Resolving a name blocks; call it off the async runtime.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn host_routes(host: &str) -> Vec<String> {
+pub fn server_addrs(host: &str) -> Vec<IpAddr> {
     // An empty name resolves to this machine's own addresses.
     if host.contains('/') || host.trim().is_empty() {
         return Vec::new();
@@ -22,17 +22,13 @@ pub fn host_routes(host: &str) -> Vec<String> {
             .map(|it| it.map(|a| a.ip()).collect())
             .unwrap_or_default(),
     };
-    let mut routes = Vec::new();
+    let mut out = Vec::new();
     for ip in addrs.into_iter().filter(|ip| routable(*ip)) {
-        let route = match ip {
-            IpAddr::V4(v4) => format!("{v4}/32"),
-            IpAddr::V6(v6) => format!("{v6}/128"),
-        };
-        if !routes.contains(&route) {
-            routes.push(route);
+        if !out.contains(&ip) {
+            out.push(ip);
         }
     }
-    routes
+    out
 }
 
 /// Whether ip can be a server's own address.
@@ -47,8 +43,9 @@ mod tests {
 
     #[test]
     fn a_server_address_routes_only_itself() {
-        assert_eq!(host_routes("95.216.14.70"), ["95.216.14.70/32"]);
-        assert_eq!(host_routes("2a01:4f9:c010::1"), ["2a01:4f9:c010::1/128"]);
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert_eq!(server_addrs("95.216.14.70"), [ip("95.216.14.70")]);
+        assert_eq!(server_addrs("2a01:4f9:c010::1"), [ip("2a01:4f9:c010::1")]);
     }
 
     #[test]
@@ -69,7 +66,7 @@ mod tests {
             "",
             " ",
         ] {
-            assert!(host_routes(host).is_empty(), "{host:?} got a route");
+            assert!(server_addrs(host).is_empty(), "{host:?} got an address");
         }
     }
 }

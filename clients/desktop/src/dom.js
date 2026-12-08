@@ -104,7 +104,11 @@ export function selectRow({ id, lead, label, options, value, onChange, disabled 
       options.map((o) => el("ui-select-item", { value: o.value },
         o.label,
         el("ui-select-item-indicator", null, icon("check", 18))))));
-  // A disabled select refuses a new value, so it is disabled after.
+  // The options go in twice: the select reads its values and their labels
+  // (for ui-select-value) from `items` or <option> children, not from
+  // ui-select-item markup; the ui-select-item children are the menu
+  // itself, with the check mark. A disabled select refuses a new value,
+  // so it is disabled after.
   customElements.whenDefined("ui-select").then(() => {
     select.items = options;
     select.value = value;

@@ -9,7 +9,7 @@ import { state } from "../store.js";
 /** The Devices page. */
 export function renderDevices(host, app) {
   if (!app.canListDevices()) {
-    append(host, el("p", { class: "note wide" }, "Connect to see the devices on this server."));
+    append(host, el("p", { class: "note wide" }, "Connect to see your devices."));
     return;
   }
   append(host, deviceList(app));

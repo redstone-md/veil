@@ -19,6 +19,7 @@ import { NO_DEVICES, state, set, subscribeAll, throughput, liveStats } from "./s
 import { migrateSettings } from "./traffic.js";
 import { chosenTransport, nodeChoice, nodesOf, serverHosts, serverSummary, transportLabel } from "./profiles.js";
 import { sessionEventPatch } from "./devices.js";
+import { DeviceActions } from "./deviceActions.js";
 import { parseNetworks } from "./networks.js";
 import { el, iconButton } from "./dom.js";
 import { dialogOpen, openModal, toast } from "./dialogs.js";
@@ -307,13 +308,15 @@ const sessionLive = () => ["connected", "connecting", "device_limit"].includes(s
 // What a session leaves behind in the store once it is over.
 const SESSION_ENDED = { startedAt: 0, directRequired: false, noNodes: null, devices: NO_DEVICES };
 
+const devices = new DeviceActions({ pushLog, persistProfiles, currentSession: () => session });
+
 async function connect() {
   const profile = activeProfile();
   if (!profile) { toast("Add a server first."); return; }
   const cfg = (profile.config || "").trim();
   if (!cfg) { toast("This server's config is empty."); return; }
   liveStats.message = "";
-  signingOut = false;
+  devices.reset();
   liveStats.bytesTx = 0; liveStats.bytesRx = 0;
   liveStats.tunProgress = null;
   liveStats.session = null;
@@ -359,7 +362,8 @@ async function connect() {
     : invoke("veil_start", { configText: cfg, directRules, trafficOptions: traffic });
   // A profile update during the session goes to this profile, whichever
   // is current by then; "No servers" names the group it asked for.
-  session = { mode, started, profileId: profile.id, group: traffic.group };
+  // lifted: TUN capture is off at the device limit (deviceActions.js).
+  session = { mode, started, profileId: profile.id, group: traffic.group, lifted: false };
   try {
     await started;
   } catch (e) {
@@ -403,7 +407,7 @@ function openElevationPrompt() {
 
 async function disconnect() {
   pushLog("disconnect requested");
-  signingOut = false;
+  devices.reset();
   try {
     await stopSession();
     liveStats.transport = "";
@@ -425,83 +429,6 @@ async function stopSession() {
   if (!s) return;
   await s.started.catch(() => {});
   await invoke(s.mode === "tun" ? "tun_stop" : "veil_stop");
-}
-
-// ─── devices ──────────────────────────────────────────────────
-
-// Only a session that is up can ask its node for the user's devices.
-const canListDevices = () => state.status === "connected" || state.status === "device_limit";
-
-// Set while this device removes itself: core then ends the session,
-// which is a sign-out, not a failure.
-let signingOut = false;
-// Counts device-list loads; only the latest one's answer is kept.
-let deviceLoads = 0;
-
-async function loadDevices() {
-  if (!canListDevices()) return;
-  const load = ++deviceLoads;
-  set((s) => ({ devices: { ...s.devices, loading: true, error: "" } }));
-  try {
-    const list = await invoke("veil_devices");
-    if (load === deviceLoads) set((s) => ({ devices: { ...s.devices, list, loading: false, error: "" } }));
-  } catch (e) {
-    if (load === deviceLoads) set((s) => ({ devices: { ...s.devices, loading: false, error: String(e) } }));
-  }
-}
-
-// Frees another device's slot; this device asks first, since removing
-// it signs it out.
-async function removeDevice(device) {
-  if (device.current) {
-    openModal({
-      title: "Sign out this device?",
-      body: "Veil disconnects and frees this computer's slot. Connecting again takes a slot.",
-      submitLabel: "Sign out",
-      danger: true,
-      onSubmit: () => signOut(device),
-    });
-    return;
-  }
-  if (state.devices.removing) return;
-  set((s) => ({ devices: { ...s.devices, removing: device.id } }));
-  try {
-    await invoke("veil_remove_device", { id: device.id });
-  } catch (e) {
-    set((s) => ({ devices: { ...s.devices, removing: "" } }));
-    toast("Couldn't remove the device: " + e);
-    return;
-  }
-  pushLog("device removed");
-  set((s) => ({ devices: { ...s.devices, removing: "", list: s.devices.list?.filter((d) => d.id !== device.id) ?? null } }));
-  // A session at the limit reconnects by itself; Connected reloads the list.
-  if (state.status === "connected") loadDevices();
-}
-
-async function signOut(device) {
-  signingOut = true;
-  try {
-    await invoke("veil_remove_device", { id: device.id });
-  } catch (e) {
-    signingOut = false;
-    throw new Error("Couldn't sign out: " + e);
-  }
-  pushLog("signed out this device");
-}
-
-// The panel's new link for the session's profile. It carries the user's
-// key, so it goes into the stored profile and nowhere else: no log, no
-// liveStats. TUN mode routes the new nodes' hosts around the tunnel.
-async function takeProfileUpdate(e) {
-  if (!session) return;
-  const patch = sessionEventPatch(state, e, { profileId: session.profileId, now: Date.now() });
-  if (!patch) return;
-  set(patch);
-  pushLog(`servers updated (${nodesOf(e.message).length})`);
-  await persistProfiles().catch((err) => pushLog("profiles persist failed: " + err));
-  if (session?.mode === "tun") {
-    await invoke("tun_add_bypass", { hosts: serverHosts(e.message) }).catch((err) => pushLog("bypass routes: " + err));
-  }
 }
 
 // ─── log ──────────────────────────────────────────────────────
@@ -606,8 +533,8 @@ function applyUpdate() {
 
 listen("veil-event", (msg) => {
   const e = msg.payload || {};
-  // Before anything reads e.message: here it is the link with the user's key.
-  if (e.type === 8) { takeProfileUpdate(e); return; }
+  // Before anything reads e.message: 8's is the link with the user's key.
+  if (devices.takeEvent(e, session)) return;
   if (e.transport) liveStats.transport = e.transport;
   if (typeof e.bytes_tx === "number") liveStats.bytesTx = e.bytes_tx;
   if (typeof e.bytes_rx === "number") liveStats.bytesRx = e.bytes_rx;
@@ -621,14 +548,12 @@ listen("veil-event", (msg) => {
       liveStats.message = "";
       set(patch);
       pushLog(e.remote ? `connected via ${e.transport} → ${e.remote}` : "connected");
-      // A device admitted after a removal changes the list; an open
-      // Devices page can load it now.
-      if (state.devices.list || state.subpage === "devices") loadDevices();
+      devices.connected(e, session);
       break;
     }
     case 2:
       pushLog("session dropped, reconnecting");
-      if (signingOut || (state.status !== "connected" && state.status !== "device_limit")) break;
+      if (devices.signingOut || (state.status !== "connected" && state.status !== "device_limit")) break;
       liveStats.tunProgress = { label: "Reconnecting" };
       set({ status: "connecting", startedAt: 0 });
       break;
@@ -643,8 +568,8 @@ listen("veil-event", (msg) => {
       const wasConnecting = state.status === "connecting";
       // The host has taken TUN's routes down; this releases the instance.
       stopSession().catch((err) => pushLog("stop failed: " + err));
-      if (signingOut) {
-        signingOut = false;
+      if (devices.signingOut) {
+        devices.reset();
         liveStats.message = "";
         set({ status: "stopped", ...SESSION_ENDED });
       } else if (e.message || wasConnecting) fail(e.message || "The tunnel stopped before it connected.");
@@ -674,18 +599,6 @@ listen("veil-event", (msg) => {
       patchLive();
       break;
     }
-    case 7:
-      // A late event from a session already stopped changes nothing.
-      if (!session) break;
-      set(sessionEventPatch(state, e, { profileId: session.profileId, now: Date.now() }));
-      pushLog("device limit reached");
-      loadDevices();
-      break;
-    case 9:
-      if (!session) break;
-      set(sessionEventPatch(state, e, { profileId: session.profileId, group: session.group, now: Date.now() }));
-      pushLog("no servers to connect to");
-      break;
     case 5:
       // A new attempt: its handshake replaces the last attempt's error.
       liveStats.message = "";
@@ -714,7 +627,8 @@ listen("tun-progress", (msg) => {
 const app = {
   activeProfile, selectProfile, addServer, pasteServer, openAddServer, editProfile, deleteProfile,
   connect, disconnect, exportLog, copyLog,
-  chooseGroup, pinNode, loadDevices, removeDevice, canListDevices, sessionLive,
+  chooseGroup, pinNode, sessionLive,
+  loadDevices: devices.loadDevices, removeDevice: devices.removeDevice, canListDevices: devices.canListDevices,
   patchSettings, setAutostart, setMode,
   checkUpdate, applyUpdate,
   openTab, openSubpage,

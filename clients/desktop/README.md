@@ -21,8 +21,9 @@ under the server row (Auto or one group), and Settings can pin one of
 its servers; both are kept per server. Each session announces this
 computer as a device (the OS's machine ID, its host name, OS and Veil
 version). Over the subscription's device limit the connect column
-lists the user's devices with Remove; Settings → Devices shows the
-same list while connected. When the panel changes the subscription's
+lists the user's devices with Remove, and in All apps mode traffic
+goes direct meanwhile, so the computer stays online; Settings → Devices
+shows the same list while connected. When the panel changes the subscription's
 servers, the stored link is replaced in place.
 
 The window follows the mobile app's design. Wide, the connect column
@@ -75,6 +76,8 @@ clients/desktop/
 ├── index.html              SPA entry point
 ├── src/
 │   ├── main.js             boot, actions, core's events, window layout
+│   ├── deviceActions.js    devices, profile updates, TUN capture at the
+│   │                       device limit
 │   ├── views/              connect column and the Servers, Settings,
 │   │                       Networks, Devices and Log pages
 │   ├── dom.js, dialogs.js  Material 3 parts, dialogs, menus, snackbar
@@ -93,6 +96,9 @@ clients/desktop/
         ├── lib.rs          #[tauri::command] surface (start/stop/metrics,
         │                   devices)
         ├── device.rs       the device a session announces
+        ├── tun.rs          TUN mode (Windows): Wintun adapter and routes
+        ├── bypass.rs       which server addresses get a route around
+        │                   the tunnel
         └── session_log.rs  session log file + Export log
 ```
 
