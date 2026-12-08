@@ -298,35 +298,9 @@ def antidpi():
     return svg(W, H, "".join(body), "DPI techniques and Veil countermeasures")
 
 
-def banner():
-    W, H = 920, 260
-    mark = ('<g transform="translate(64,62) scale(5.2)" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6">'
-            '<path d="M3 4 L12 21 L21 4" stroke="#ffffff"/>'
-            '<path d="M6 4 L12 16.5 L18 4" stroke="#9b85ff" opacity=".95"/>'
-            '<path d="M9 4 L12 12 L15 4" stroke="#ffffff" opacity=".45"/></g>')
-    chips = ["Reality · WSS · QUIC", "Noise XK", "AES-256-GCM", "bridges", "self-hosted"]
-    cx, out = 230, []
-    for c in chips:
-        w = len(c) * 7.4 + 26
-        out.append(f'<rect x="{cx}" y="176" width="{w}" height="28" rx="14" fill="#ffffff" fill-opacity=".08" stroke="#9b85ff" stroke-opacity=".45"/>')
-        out.append(f'<text x="{cx + w / 2}" y="195" text-anchor="middle" font-size="12.5" fill="#e6e1ff" font-family="{MONO}">{escape(c)}</text>')
-        cx += w + 10
-    body = (f'<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#14101f"/>'
-            f'<stop offset=".55" stop-color="#1c1533"/><stop offset="1" stop-color="#0d1117"/></linearGradient>'
-            f'<radialGradient id="glow" cx=".18" cy=".35" r=".5"><stop offset="0" stop-color="#7c5cff" stop-opacity=".45"/>'
-            f'<stop offset="1" stop-color="#7c5cff" stop-opacity="0"/></radialGradient></defs>'
-            f'<rect width="{W}" height="{H}" rx="16" fill="url(#bg)"/><rect width="{W}" height="{H}" rx="16" fill="url(#glow)"/>'
-            + mark
-            + f'<text x="230" y="104" font-size="58" font-weight="800" fill="#ffffff" font-family="{FONT}" letter-spacing="-1">Veil</text>'
-            + f'<text x="232" y="142" font-size="19" fill="#cfc8ee" font-family="{FONT}">Self-hosted VPN that stays up when DPI is hunting for it.</text>'
-            + "".join(out))
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" '
-            f'aria-label="Veil — censorship-resistant self-hosted VPN"><title>Veil</title>{body}</svg>\n')
-
-
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    for name, fn in [("banner", banner), ("perf", perf), ("rtt", rtt), ("bridges", bridges),
+    for name, fn in [("perf", perf), ("rtt", rtt), ("bridges", bridges),
                      ("architecture", architecture), ("anti-dpi", antidpi)]:
         (OUT / f"{name}.svg").write_text(fn(), encoding="utf-8")
         print("wrote", OUT / f"{name}.svg")
