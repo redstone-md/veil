@@ -3,11 +3,6 @@
 }
 
 /* "2 of 3": the count weighs like the usage figure, the limit steps back. */
-.users .num {
-  text-align: right;
-  white-space: nowrap;
-}
-
 .users .devices b {
   font-weight: 500;
 }

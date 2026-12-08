@@ -24,11 +24,6 @@
   align-items: flex-start;
 }
 
-.nodes .num {
-  text-align: right;
-  white-space: nowrap;
-}
-
 .nodes .unit-s {
   color: var(--text-2);
 }

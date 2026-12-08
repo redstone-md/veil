@@ -1,12 +1,8 @@
-/* The groups table: the name, then the two counts right-aligned beside the
-   actions. The frame, rows and cards come from styles/table.css. */
+/* The groups table: the name, then the two counts beside the actions. The
+   frame, rows, figures and cards come from styles/table.css. */
 
 .groups .row {
   grid-template-columns: minmax(160px, 1fr) 112px 112px 88px;
-}
-
-.groups .num {
-  text-align: right;
 }
 
 /* Cards: the name beside the actions, the counts on the line below. */

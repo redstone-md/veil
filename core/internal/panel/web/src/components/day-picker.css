@@ -74,8 +74,8 @@ ui-date-picker:not(:defined) > ui-date-picker-content {
   outline-offset: 0;
 }
 
-.day-picker-open svg,
-.calendar svg {
+/* Drawn as .ib icons are (controls.css), which the calendar's month buttons are. */
+.day-picker-open svg {
   width: 16px;
   height: 16px;
   fill: none;
