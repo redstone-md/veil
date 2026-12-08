@@ -16,6 +16,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+## [0.6.0] – 2026-12-08
+
 Update the apps before the nodes and the panel. The default limit of 3
 devices applies to existing users too, and an app that predates it
 announces no device, so a node with a limit refuses it. For the same
@@ -920,7 +922,8 @@ Release-pipeline iterations on top of alpha.1.
 
 ---
 
-[Unreleased]: https://github.com/redstone-md/veil/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/redstone-md/veil/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/redstone-md/veil/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/redstone-md/veil/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/redstone-md/veil/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/redstone-md/veil/compare/v0.3.1...v0.4.0
