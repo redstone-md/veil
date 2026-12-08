@@ -85,7 +85,7 @@ function closeModal() {
   if (node.open) node.close();
   // A message shown from inside the dialog outlives it.
   if (snackbar?.parentNode === node) document.body.append(snackbar);
-  node.remove();
+  removeAfterMotion(node);
   if (opener?.isConnected) opener.focus();
   opener = null;
 }
@@ -100,7 +100,18 @@ export function toast(text) {
   // An open dialog sits in the top layer; inside it the snackbar shows.
   (openDialog ?? document.body).append(snackbar);
   clearTimeout(snackTimer);
-  snackTimer = setTimeout(() => { snackbar?.remove(); snackbar = null; }, 4000);
+  snackTimer = setTimeout(() => {
+    snackbar.classList.add("leaving");
+    removeAfterMotion(snackbar);
+    snackbar = null;
+  }, 4000);
+}
+
+// Removes node once the transitions its last change started have played
+// (a closed dialog fading out, a snackbar sinking away).
+function removeAfterMotion(node) {
+  const running = node.getAnimations({ subtree: true });
+  Promise.allSettled(running.map((a) => a.finished)).then(() => node.remove());
 }
 
 /** A menu under anchor; items are { label, icon, onClick, danger }. */

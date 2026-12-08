@@ -18,6 +18,11 @@
   /* The connect column while connected. */
   --ok-pane: #c9edd5; --on-ok: #06301a; --on-ok-variant: #2b5a40; --ok-tonal: #a8dbb9;
   --ok-line: rgba(6, 48, 26, 0.18);
+  /* Motion, on the same scale and names as the panel's (transitions-dev). */
+  --duration-micro: 80ms; --duration-quick: 150ms; --duration-fast: 250ms;
+  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --scale-large: 0.96; --scale-medium: 0.97; --scale-press: 0.98;
+  --distance-base: 8px; --distance-medium: 12px;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -56,7 +61,7 @@ button:disabled { cursor: default; }
   display: flex; flex-direction: column; min-height: 0;
   width: 360px; flex: none; margin: 12px 0 12px 12px; border-radius: 24px;
   background: var(--pane); color: var(--on-surface);
-  overflow: hidden; transition: background-color 240ms ease;
+  overflow: hidden;
 }
 .narrow .connect { --pane: var(--surface); width: auto; flex: 1; margin: 0; border-radius: 0; }
 .connected .connect {
@@ -70,8 +75,8 @@ button:disabled { cursor: default; }
 .tabs button { position: relative; padding: 0 12px; font: 500 14px/20px var(--font); color: var(--on-surface-variant); }
 .tabs button:hover { color: var(--on-surface); }
 .tabs button.on { color: var(--on-surface); }
-.tabs button.on::after {
-  content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 3px;
+.tab-mark {
+  position: absolute; left: 8px; right: 8px; bottom: -1px; height: 3px;
   border-radius: 3px 3px 0 0; background: var(--primary);
 }
 .sub-bar {
@@ -98,8 +103,8 @@ button:disabled { cursor: default; }
 .core { user-select: text; }
 .state .text-btn { margin: 8px 0 0 -12px; }
 .progress { position: relative; margin-top: 20px; height: 4px; border-radius: 2px; overflow: hidden; background: var(--secondary-container); }
-.progress span { position: absolute; top: 0; bottom: 0; width: 40%; border-radius: 2px; background: var(--primary); animation: indeterminate 1.4s ease-in-out infinite; }
-@keyframes indeterminate { from { left: -40%; } to { left: 100%; } }
+.progress span { position: absolute; top: 0; bottom: 0; left: 0; width: 40%; border-radius: 2px; background: var(--primary); animation: indeterminate 1.4s ease-in-out infinite; }
+@keyframes indeterminate { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 .spacer { flex: 1 1 16px; min-height: 0; }
 .session-stats, .server { flex: none; }
 .session-stats { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0 24px; padding: 14px 0; border-top: 1px solid var(--outline-variant); }
@@ -120,12 +125,15 @@ button:disabled { cursor: default; }
 }
 .btn.tonal { background: var(--secondary-container); color: var(--on-secondary-container); }
 .btn:disabled { opacity: 0.38; }
+.btn { transition: transform var(--duration-quick) var(--ease-smooth-out); }
 .btn:not(:disabled):hover { filter: brightness(1.08); }
+.btn:not(:disabled):active { transform: scale(var(--scale-press)); }
 .text-btn {
   height: 36px; padding: 0 12px; border-radius: 18px;
   display: inline-flex; align-items: center; gap: 8px;
   font: 500 14px/20px var(--font); letter-spacing: 0.1px; color: var(--on-surface);
 }
+.text-btn, .icon-btn, .item.clickable, .menu-item { transition: background-color 80ms ease-out; }
 .text-btn:hover, .icon-btn:hover, .item.clickable:hover, .menu-item:hover { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
 .text-btn.danger { color: var(--error); }
 .icon-btn { width: 40px; height: 40px; border-radius: 20px; display: grid; place-items: center; color: var(--on-surface-variant); flex: none; }
@@ -160,7 +168,7 @@ button:disabled { cursor: default; }
   width: 52px; height: 32px; border-radius: 16px; flex: none; position: relative;
   background: var(--surface-highest); border: 2px solid var(--outline);
 }
-.switch::after { content: ""; position: absolute; top: 6px; left: 6px; width: 16px; height: 16px; border-radius: 50%; background: var(--outline); transition: all 120ms ease; }
+.switch::after { content: ""; position: absolute; top: 6px; left: 6px; width: 16px; height: 16px; border-radius: 50%; background: var(--outline); }
 .switch.on { background: var(--primary); border-color: var(--primary); }
 .switch.on::after { top: 2px; left: 22px; width: 24px; height: 24px; background: var(--on-primary); }
 .switch .i { position: absolute; z-index: 1; top: 6px; left: 26px; color: var(--primary); }
@@ -182,7 +190,12 @@ button:disabled { cursor: default; }
   max-width: min(360px, var(--available-width)); max-height: min(400px, var(--available-height));
   overflow-y: auto; overscroll-behavior: contain;
   background: var(--surface-high); color: var(--on-surface); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  /* It grows from its row and shrinks back quicker (ui-sdk sets the data attributes). */
+  transform-origin: var(--transform-origin);
+  transition: opacity var(--duration-fast) var(--ease-smooth-out), transform var(--duration-fast) var(--ease-smooth-out);
 }
+.select-menu[data-starting-style] { opacity: 0; transform: scale(var(--scale-medium)); }
+.select-menu[data-ending-style] { opacity: 0; transform: scale(var(--scale-medium)); transition-duration: var(--duration-quick); }
 .select-menu [data-slot="select-item"] {
   display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 16px; cursor: pointer; outline: none;
 }
@@ -240,8 +253,25 @@ button:disabled { cursor: default; }
 .dialog {
   width: min(480px, calc(100% - 48px)); max-height: calc(100% - 48px); margin: auto; padding: 0; border: 0;
   border-radius: 28px; background: var(--surface-high); color: var(--on-surface); overflow-y: auto;
+  /* Opens from a little smaller with a fade, and closes the same way
+     quicker; display and overlay stay until the fade is done. */
+  opacity: 0; transform: scale(var(--scale-large));
+  transition:
+    transform var(--duration-quick) var(--ease-smooth-out), opacity var(--duration-quick) var(--ease-smooth-out),
+    overlay var(--duration-quick) allow-discrete, display var(--duration-quick) allow-discrete;
 }
-.dialog::backdrop { background: rgba(0, 0, 0, 0.32); }
+.dialog[open] { opacity: 1; transform: none; transition-duration: var(--duration-fast); }
+.dialog::backdrop {
+  background: rgba(0, 0, 0, 0.32); opacity: 0;
+  transition:
+    opacity var(--duration-quick) var(--ease-smooth-out),
+    overlay var(--duration-quick) allow-discrete, display var(--duration-quick) allow-discrete;
+}
+.dialog[open]::backdrop { opacity: 1; transition-duration: var(--duration-fast); }
+@starting-style {
+  .dialog[open] { opacity: 0; transform: scale(var(--scale-large)); }
+  .dialog[open]::backdrop { opacity: 0; }
+}
 .dialog-content { padding: 24px; }
 .dialog h2 { font: 400 24px/32px var(--font); }
 .dialog-body { margin-top: 12px; color: var(--on-surface-variant); }
@@ -263,17 +293,62 @@ button:disabled { cursor: default; }
 .menu {
   position: fixed; z-index: 20; min-width: 160px; padding: 8px 0; border-radius: 8px;
   background: var(--surface-high); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  /* It opens from its button's corner; closing is instant. */
+  transform-origin: top right;
+  transition: opacity var(--duration-fast) var(--ease-smooth-out), transform var(--duration-fast) var(--ease-smooth-out);
 }
+@starting-style { .menu { opacity: 0; transform: scale(var(--scale-medium)); } }
 .menu-item { display: flex; align-items: center; gap: 12px; width: 100%; height: 44px; padding: 0 16px; text-align: left; }
 .menu-item .i { color: var(--on-surface-variant); }
 .menu-item.danger, .menu-item.danger .i { color: var(--error); }
 
 .snackbar {
-  position: fixed; z-index: 30; left: 50%; bottom: 24px; transform: translateX(-50%);
+  position: fixed; z-index: 30; left: 0; right: 0; bottom: 24px; margin-inline: auto; width: fit-content;
   max-width: min(560px, calc(100% - 48px)); padding: 14px 16px; border-radius: 4px;
   background: var(--on-surface); color: var(--surface); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  /* Rises in from below and sinks back out (dialogs.js adds .leaving). */
+  transition: opacity var(--duration-fast) var(--ease-smooth-out), transform var(--duration-fast) var(--ease-smooth-out);
 }
+.snackbar.leaving { opacity: 0; transform: translateY(var(--distance-medium)); transition-duration: var(--duration-quick); }
+@starting-style { .snackbar { opacity: 0; transform: translateY(var(--distance-medium)); } }
 
+/* ── Scene changes (motion.js) ──────────────────────────────── */
+/* A render that changes the scene runs as a view transition. The connect
+   column crossfades into its new state, the tab mark slides to its tab,
+   and the page crossfades, or slides in when a page opens (forward) and
+   back out when it closes (back). */
+
+.connect { view-transition-name: connect; }
+.page { view-transition-name: page; }
+.tab-mark { view-transition-name: tab-mark; }
+
+::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) {
+  animation-duration: var(--duration-fast); animation-timing-function: var(--ease-smooth-out);
+}
+/* The page only changes place when the window narrows, so it never stretches. */
+::view-transition-group(page) { animation: none; }
+html[data-motion="tab"]::view-transition-old(page),
+html[data-motion="tab"]::view-transition-new(page) { animation-duration: var(--duration-quick); }
+
+/* The screen being left clears before the new one arrives, so the two never show through each other. */
+html[data-motion="forward"]::view-transition-old(page) { animation: var(--duration-quick) var(--ease-smooth-out) both page-to-left; }
+html[data-motion="forward"]::view-transition-new(page) { animation: var(--duration-fast) var(--ease-smooth-out) var(--duration-micro) both page-from-right; }
+html[data-motion="back"]::view-transition-old(page) { animation: var(--duration-quick) var(--ease-smooth-out) both page-to-right; }
+html[data-motion="back"]::view-transition-new(page) { animation: var(--duration-fast) var(--ease-smooth-out) var(--duration-micro) both page-from-left; }
+html[data-motion="forward"]::view-transition-old(connect),
+html[data-motion="back"]::view-transition-old(connect) { animation-duration: var(--duration-quick); }
+html[data-motion="forward"]::view-transition-new(connect),
+html[data-motion="back"]::view-transition-new(connect) { animation-delay: var(--duration-micro); animation-fill-mode: both; }
+@keyframes page-from-right { from { opacity: 0; transform: translateX(var(--distance-base)); } }
+@keyframes page-from-left { from { opacity: 0; transform: translateX(calc(-1 * var(--distance-base))); } }
+@keyframes page-to-left { to { opacity: 0; transform: translateX(calc(-1 * var(--distance-base))); } }
+@keyframes page-to-right { to { opacity: 0; transform: translateX(var(--distance-base)); } }
+
+/* Reduced motion keeps the fades and drops the movement: nothing slides
+   or scales, and the progress bar breathes instead of sweeping. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none !important; animation-duration: 0s !important; }
+  :root { --scale-large: 1; --scale-medium: 1; --scale-press: 1; --distance-base: 0px; --distance-medium: 0px; }
+  ::view-transition-group(tab-mark) { animation: none; }
+  .progress span { width: 100%; animation: breathe 1.4s ease-in-out infinite alternate; }
+  @keyframes breathe { from { opacity: 0.35; } }
 }
