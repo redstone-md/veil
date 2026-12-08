@@ -24,6 +24,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/proxy"
 	"github.com/redstone-md/veil/core/internal/session"
 	"github.com/redstone-md/veil/core/internal/transport"
+	"github.com/redstone-md/veil/core/internal/transport/quictr"
 )
 
 // testNode is a node in group whose one endpoint is named after id.
@@ -176,6 +177,48 @@ func TestPickerSingleNodeSkipsProbe(t *testing.T) {
 	}
 	if probe.calls != 0 {
 		t.Errorf("probes = %d, want none", probe.calls)
+	}
+}
+
+// freeUDPAddr returns a loopback UDP address nothing listens on.
+func freeUDPAddr(t *testing.T) string {
+	t.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	return pc.LocalAddr().String()
+}
+
+// The probe times a TCP endpoint and a QUIC one, and never opens a
+// session stream that the server would take for a client.
+func TestProbeTimesTCPAndQUICEndpoints(t *testing.T) {
+	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+	quicAddr := freeUDPAddr(t)
+	q, err := quictr.Listen(quicAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close()
+
+	for _, s := range []config.ClientServer{
+		{Type: config.TransportReality, Addr: tcp.Addr().String()},
+		{Type: config.TransportQUIC, Addr: quicAddr},
+	} {
+		if _, err := probeTCP(t.Context(), config.ClientNode{Servers: []config.ClientServer{s}}); err != nil {
+			t.Errorf("probe %s: %v", s.Type, err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if conn, err := q.Accept(ctx); err == nil {
+		_ = conn.Close()
+		t.Error("the QUIC probe opened a session stream")
 	}
 }
 

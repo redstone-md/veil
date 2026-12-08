@@ -8,15 +8,19 @@ package client
 import (
 	"cmp"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"reflect"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/quic-go/quic-go"
 
 	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/crypto"
@@ -148,7 +152,7 @@ func (p *NodePicker) Fail(node string) {
 func (p *NodePicker) SetLoad(load map[string]int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.load = load
+	p.load = maps.Clone(load)
 }
 
 // SetNodes replaces the node directory. The current node is kept,
@@ -294,12 +298,18 @@ func probeTCP(ctx context.Context, node config.ClientNode) (time.Duration, error
 	if len(node.Servers) == 0 {
 		return 0, errors.New("node has no endpoint")
 	}
-	conn, err := quictr.NewDialer().Dial(ctx, node.Servers[0].Addr)
+	// A bare handshake: opening a stream would make the server start
+	// a session handshake on it.
+	conn, err := quic.DialAddr(ctx, node.Servers[0].Addr, &tls.Config{
+		InsecureSkipVerify: true, // the probe only times the answer
+		NextProtos:         []string{quictr.ALPN},
+		MinVersion:         tls.VersionTLS13,
+	}, nil)
 	if err != nil {
 		return 0, err
 	}
 	took := time.Since(start)
-	_ = conn.Close()
+	_ = conn.CloseWithError(0, "")
 	return took, nil
 }
 
