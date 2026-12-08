@@ -20,7 +20,7 @@
 - A user with a limit and a client that sends no device ID is refused (session closed after auth); users with limit 0 are unaffected.
 - Two nodes admitting in the same poll interval may exceed the limit by one; the panel keeps the earlier device and rejects the later.
 - Removing a device frees the slot and closes that device's sessions on every node within one poll; it is not a ban.
-- Node choice: Auto or a group. Inside the candidate set: nodes within best latency × 1.5 or best + 40 ms (whichever is larger) are acceptable; among them the lowest load (live sessions) wins; ties are broken at random. Auto ranks across all the user's groups by latency first.
+- Node choice: Auto, a group or a pinned node. Inside the candidate set: nodes within best latency × 1.5 or best + 40 ms (whichever is larger) are acceptable; among them the lowest load (live sessions) wins; ties are broken at random. Auto applies the same rule across every node of the user's groups (accepted). A chosen group or pinned node the directory no longer has is read as Auto.
 - Stay on a node while it works; move to the next node when all its transports fail to dial, its handshake times out, or a session freezes before 30 s (`client.Froze`).
 - Links carry `Nodes`; a config with top-level `Servers` + `ServerStaticKeyB64` is one unnamed node. Old apps reading a new link show their existing "no server key" error (accepted).
 - IP-check services join `preset:ru` (client direct, exit refuses), generated from v2fly `category-ip-geo-detect` (MIT) minus a hand-kept exclusion list.
@@ -30,10 +30,10 @@
 
 ## Review Focus
 
-1. A user removed from all their groups: every node drops them and closes their sessions; their app gets an empty node list on the next hello and keeps the old link but shows "No servers available for this subscription" — test in Task 4 and Task 12.
+1. A user removed from all their groups: every node deletes them and closes their sessions, so their app sees authentication failures rather than "No servers available for this subscription" (accepted) — test in Task 4 and Task 12.
 2. The device that is connected removes itself on the Devices screen: its own session closes, and the app shows the limit screen only if the slot is now taken; the row is labelled "This device" — test in Task 9 and Task 12.
 3. A node moved to another group: its next poll is a full snapshot and users not in the new group are dropped — test in Task 4.
-4. A v0.5 single-node link (and a YAML profile) still connects in the new client, sends a device ID, and gets no profile update — test in Task 6 and Task 11.
+4. A v0.5 single-node link (and a YAML profile) still connects in the new client and sends a device ID. Connected to a node that holds the panel's directory, a link gets a profile update and becomes multi-node (owner ruling); a node without a directory leaves it as it is, and a profile whose key is in a file keeps its own nodes — test in Task 6 and Task 11.
 5. Desktop TUN mode with a multi-node link routes every node's host around the tunnel, not just the first — test in Task 13 (`serverHosts`).
 
 ---
@@ -257,7 +257,7 @@
 **Interfaces:**
 - Produces:
   - `type NodePicker struct{ ... }`, `func NewNodePicker(nodes []config.ClientNode, group, pinned string, probe func(ctx, config.ClientNode) (time.Duration, error), rng *rand.Rand) *NodePicker`.
-  - `(*NodePicker) Next(ctx) (config.ClientNode, error)` — first call ranks by the Global Constraints rule; later calls return the next node after a failure; `ErrNoNodes` when the group has none.
+  - `(*NodePicker) Next(ctx) (config.ClientNode, error)` — first call ranks by the Global Constraints rule; later calls return the next node after a failure; a group or pin the directory lacks is read as Auto, and `ErrNoNodes` comes only when no node is left to use.
   - `(*NodePicker) Fail(node string)`, `(*NodePicker) SetLoad(map[string]int)`, `(*NodePicker) SetNodes([]config.ClientNode)`.
   - `probeTCP(ctx, node) (time.Duration, error)` — TCP connect time to the node's first TCP endpoint, else QUIC endpoint via a UDP QUIC handshake attempt bounded by 2 s.
   - `TrafficOptions` (cgo) gains `group`, `node` (Task 11 wires it).
