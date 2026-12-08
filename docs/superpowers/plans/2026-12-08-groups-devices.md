@@ -340,3 +340,17 @@
 - Order: 1, 2 (independent) → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11 → 12 → 13 → 14 → 15. Tasks 12–14 depend only on the JSON/C contracts above and may run in parallel subagents with disjoint files.
 - Before the two-axis review (mattpocock code-review), run make-native over the branch diff.
 - Local disk is nearly full: Go tests run locally; Rust, Android and iOS builds are verified in CI.
+
+### Task 16: Panel — UI SDK select and date picker (owner request, 2026-12-08)
+
+**Files:**
+- Modify: `core/internal/panel/web/package.json` (`@ui-sdk/web`, `@ui-sdk/core`), `src/components/picker.tsx` (native `<select>` → `ui-select`), `src/dialogs/limit-fields.tsx` (`type="date"` → `ui-date-picker` with calendar), their CSS, tests.
+
+**Interfaces:**
+- Consumes: Vercel UI SDK Web Components (`@ui-sdk/web/select`, `@ui-sdk/web/date-picker`): light DOM, unstyled, live `value` properties, non-bubbling `valuechange` events with `detail.value`; date values are ISO `YYYY-MM-DD` strings.
+- Produces: the same `Picker` and expiry-field props as today, so callers don't change.
+
+- [ ] **Step 1: Design pass** (interface-design, impeccable, better-ui): style the select popup and the calendar with the panel's tokens (light and dark), keyboard and focus states.
+- [ ] **Step 2: Failing tests:** choosing a group in Add node through the custom select sends it; picking an expiry date through the date picker sends the same `expires_at` as before; keyboard selection works.
+- [ ] **Step 3–4:** implement (refs + `addEventListener("valuechange")`, properties set after `customElements.whenDefined`), `vp test`, `vp build`, `go test ./internal/panel/`.
+- [ ] **Step 5: Commit** `feat(panel): custom select and date picker from UI SDK`
