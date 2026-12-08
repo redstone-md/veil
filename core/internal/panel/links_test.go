@@ -125,7 +125,11 @@ func TestProductionLinkValidatesAndScans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sharelink.Decode(link); err != nil {
+	cfg, err := sharelink.Decode(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
 	img, err := qrPNG(link)

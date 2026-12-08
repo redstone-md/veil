@@ -264,12 +264,16 @@ func (c *Client) Run(ctx context.Context) error {
 		"public_key_b64", crypto.EncodePublicKey(staticKP.Public),
 	)
 
-	serverPub, err := crypto.DecodePublicKey(c.cfg.ServerStaticKeyB64)
+	// Until nodes can be chosen, a multi-node config connects to its first.
+	node := c.cfg.NodeList()[0]
+	serverPub, err := crypto.DecodePublicKey(node.ServerStaticKeyB64)
 	if err != nil {
 		return c.fail("server static key", err)
 	}
 
-	fb, err := BuildFallback(c.cfg, serverPub, c.logger)
+	nodeCfg := *c.cfg
+	nodeCfg.Servers = node.Servers
+	fb, err := BuildFallback(&nodeCfg, serverPub, c.logger)
 	if err != nil {
 		return c.fail("transports", err)
 	}

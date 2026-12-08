@@ -8,6 +8,15 @@ import (
 	"slices"
 )
 
+// NodeList returns the nodes a client may connect through: Nodes when set,
+// otherwise the top-level Servers and key as a single node.
+func (c *ClientConfig) NodeList() []ClientNode {
+	if len(c.Nodes) > 0 {
+		return c.Nodes
+	}
+	return []ClientNode{{Servers: c.Servers, ServerStaticKeyB64: c.ServerStaticKeyB64}}
+}
+
 // NodesDigest identifies a list of nodes: the hex of the first 8 bytes of
 // SHA-256 over its JSON encoding.
 func NodesDigest(nodes []ClientNode) string {

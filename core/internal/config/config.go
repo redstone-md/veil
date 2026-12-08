@@ -449,21 +449,44 @@ func (c *ServerConfig) Validate() error {
 	return nil
 }
 
-// Validate returns an error if the client configuration is incomplete.
-func (c *ClientConfig) Validate() error {
-	if len(c.Servers) == 0 {
-		return errors.New("client.servers must not be empty")
+// validateServers checks that a server list, named by path in errors, is
+// non-empty and that every entry has a type and an address.
+func validateServers(path string, servers []ClientServer) error {
+	if len(servers) == 0 {
+		return fmt.Errorf("%s must not be empty", path)
 	}
-	for i, s := range c.Servers {
+	for i, s := range servers {
 		if s.Type == "" {
-			return fmt.Errorf("client.servers[%d].type is required", i)
+			return fmt.Errorf("%s[%d].type is required", path, i)
 		}
 		if s.Addr == "" {
-			return fmt.Errorf("client.servers[%d].addr is required", i)
+			return fmt.Errorf("%s[%d].addr is required", path, i)
 		}
 	}
-	if c.ServerStaticKeyB64 == "" {
-		return errors.New("client.server_static_key_b64 is required")
+	return nil
+}
+
+// Validate returns an error if the client configuration is incomplete.
+func (c *ClientConfig) Validate() error {
+	if len(c.Nodes) > 0 {
+		if len(c.Servers) > 0 || c.ServerStaticKeyB64 != "" {
+			return errors.New("client: use nodes or servers, not both")
+		}
+		for i, n := range c.Nodes {
+			if n.ServerStaticKeyB64 == "" {
+				return fmt.Errorf("client.nodes[%d]: server_static_key_b64 is required", i)
+			}
+			if err := validateServers(fmt.Sprintf("client.nodes[%d].servers", i), n.Servers); err != nil {
+				return err
+			}
+		}
+	} else {
+		if err := validateServers("client.servers", c.Servers); err != nil {
+			return err
+		}
+		if c.ServerStaticKeyB64 == "" {
+			return errors.New("client.server_static_key_b64 is required")
+		}
 	}
 	if c.StaticKeyPath == "" && c.StaticKeyInlineB64 == "" {
 		return errors.New("client.static_key_path or client.static_key_inline_b64 is required")

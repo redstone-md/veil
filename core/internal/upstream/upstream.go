@@ -108,13 +108,16 @@ func NewPool(cfg PoolConfig) (*Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("upstream %s: %w", cfg.Name, err)
 	}
-	pub, err := crypto.DecodePublicKey(cfg.Client.ServerStaticKeyB64)
+	node := cfg.Client.NodeList()[0]
+	pub, err := crypto.DecodePublicKey(node.ServerStaticKeyB64)
 	if err != nil || len(pub) != 32 {
 		return nil, fmt.Errorf("upstream %s: bad server_static_key_b64", cfg.Name)
 	}
 	d := cfg.Dialer
 	if d == nil {
-		fb, err := client.BuildFallback(cfg.Client, pub, logger)
+		nodeCfg := *cfg.Client
+		nodeCfg.Servers = node.Servers
+		fb, err := client.BuildFallback(&nodeCfg, pub, logger)
 		if err != nil {
 			return nil, fmt.Errorf("upstream %s: %w", cfg.Name, err)
 		}
