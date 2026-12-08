@@ -75,7 +75,8 @@ export type JoinedNode = {
   info?: NodeInfo;
   rate_bps: number;
   used_month: number;
-  group_id: string;
+  /** The groups it serves the users of; never empty. */
+  group_ids: string[];
 };
 
 /** A join command no node has used yet. Its ID is the join token's ("join-…"). */
@@ -84,8 +85,8 @@ export type WaitingNode = {
   name: string;
   state: 'waiting';
   expires_at: number;
-  /** The group it joins when it connects; it can be moved only after that. */
-  group_id: string;
+  /** The group it joins when it connects; its groups can change only after that. */
+  group_ids: string[];
 };
 
 /** One item of GET /api/nodes: joined nodes first, then waiting ones. */

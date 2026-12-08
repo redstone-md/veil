@@ -269,9 +269,10 @@ func TestFirstHelloOfALimitedSessionSaysLimited(t *testing.T) {
 
 func TestHelloSendsNodesOnlyWhenDigestDiffers(t *testing.T) {
 	ctx := context.Background()
-	n1, n2, n3 := config.ClientNode{ID: "n1"}, config.ClientNode{ID: "n2"}, config.ClientNode{ID: "n3"}
+	n1, n2, n3 := config.ClientNode{ID: "n1", Group: "G1"}, config.ClientNode{ID: "n2", Group: "G2"}, config.ClientNode{ID: "n3", Group: "G2"}
 	s, u := newReplicaServer(t, users.Access{Groups: []string{"g2", "g1"}})
-	s.directory.Update(map[string][]config.ClientNode{"g1": {n1}, "g2": {n2, n3}, "g3": {{ID: "n4"}}}, "d1", map[string]int{"n1": 2})
+	s.directory.Update(map[string][]config.ClientNode{"g1": {n1}, "g2": {n2, n3}, "g3": {{ID: "n4", Group: "G3"}}}, "d1", map[string]int{"n1": 2})
+	n1.Groups, n2.Groups, n3.Groups = []string{"G1"}, []string{"G2"}, []string{"G2"}
 	_, h := openSession(t, s, u, nil)
 
 	hello, err := h.Hello(ctx, "")

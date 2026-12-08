@@ -612,17 +612,18 @@ func TestWaitingNodes(t *testing.T) {
 	}
 	waiting := items[1]
 	keys := slices.Sorted(maps.Keys(waiting))
-	if !slices.Equal(keys, []string{"expires_at", "group_id", "id", "name", "state"}) {
+	if !slices.Equal(keys, []string{"expires_at", "group_ids", "id", "name", "state"}) {
 		t.Fatalf("waiting item keys %v", keys)
 	}
-	var id, state, group string
+	var id, state string
+	var group []string
 	var expires int64
 	_ = json.Unmarshal(waiting["id"], &id)
 	_ = json.Unmarshal(waiting["state"], &state)
 	_ = json.Unmarshal(waiting["expires_at"], &expires)
 	// The group the node joins, so the list can show it before the node connects.
-	if _ = json.Unmarshal(waiting["group_id"], &group); group != defaultGroup(t, f.p.Store) {
-		t.Errorf("waiting item group_id %q", group)
+	if _ = json.Unmarshal(waiting["group_ids"], &group); !slices.Equal(group, []string{defaultGroup(t, f.p.Store)}) {
+		t.Errorf("waiting item group_ids %v", group)
 	}
 	if !strings.HasPrefix(id, "join-") || id == joined.ID || state != "waiting" || expires < first.ExpiresAt-5 {
 		t.Fatalf("waiting item %s %s %d, created expiring %d", id, state, expires, first.ExpiresAt)
@@ -780,7 +781,7 @@ func (f *apiFixture) newGroup(t *testing.T, name string) groupView {
 func (f *apiFixture) addNodeIn(t *testing.T, name, groupID string, info panelsync.NodeInfo) store.Node {
 	t.Helper()
 	n := f.addNode(t, name, info, 0)
-	if err := f.p.Store.SetNodeGroup(context.Background(), n.ID, groupID); err != nil {
+	if err := f.p.Store.SetNodeGroups(context.Background(), n.ID, []string{groupID}); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -971,19 +972,25 @@ func TestNodeGroupRoutes(t *testing.T) {
 
 	var nodes []nodeView
 	mustDecode(t, f.call("GET", "/api/nodes", nil), http.StatusOK, &nodes)
-	if len(nodes) != 1 || nodes[0].GroupID != def {
+	if len(nodes) != 1 || !slices.Equal(nodes[0].GroupIDs, []string{def}) {
 		t.Fatalf("nodes %+v", nodes)
 	}
-	mustDecode(t, f.call("PATCH", "/api/nodes/"+n.ID, map[string]string{"group_id": g.ID}), http.StatusOK, &nodes[0])
-	if nodes[0].GroupID != g.ID {
+	both := map[string][]string{"group_ids": {def, g.ID}}
+	mustDecode(t, f.call("PATCH", "/api/nodes/"+n.ID, both), http.StatusOK, &nodes[0])
+	// Groups created the same second come in ID order, so compare as sets.
+	if !slices.Equal(slices.Sorted(slices.Values(nodes[0].GroupIDs)), slices.Sorted(slices.Values(both["group_ids"]))) {
 		t.Errorf("patched %+v", nodes[0])
 	}
 	var e struct{ Error string }
-	mustDecode(t, f.call("PATCH", "/api/nodes/"+n.ID, map[string]string{"group_id": "nope"}), http.StatusBadRequest, &e)
+	mustDecode(t, f.call("PATCH", "/api/nodes/"+n.ID, map[string][]string{"group_ids": {g.ID, "nope"}}), http.StatusBadRequest, &e)
 	if e.Error != "unknown_group" {
 		t.Errorf("unknown group: %q", e.Error)
 	}
-	if rec := f.call("PATCH", "/api/nodes/nope", map[string]string{"group_id": g.ID}); rec.Code != http.StatusNotFound {
+	mustDecode(t, f.call("PATCH", "/api/nodes/"+n.ID, map[string][]string{"group_ids": {}}), http.StatusBadRequest, &e)
+	if e.Error != "group_required" {
+		t.Errorf("no group: %q", e.Error)
+	}
+	if rec := f.call("PATCH", "/api/nodes/nope", map[string][]string{"group_ids": {g.ID}}); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown node: %d", rec.Code)
 	}
 

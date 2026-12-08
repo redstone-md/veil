@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-import type { Defaults, Group, JoinCommand, Node } from '../api/types';
+import type { Defaults, Group, JoinCommand, JoinedNode, Node } from '../api/types';
 
 /** A join command just issued for the node called name. The panel keeps only a hash, so this is its one showing. */
 export type IssuedJoin = JoinCommand & { name: string };
@@ -15,6 +15,7 @@ export type Dialog =
   | { kind: 'add-node'; issued?: IssuedJoin }
   /** Carries the node, so the confirmation outlives its row. */
   | { kind: 'remove-node'; node: Node }
+  | { kind: 'node-groups'; node: JoinedNode }
   | { kind: 'add-group' }
   /** The defaults as the page showed them; the form starts from these. */
   | { kind: 'edit-defaults'; defaults: Defaults }

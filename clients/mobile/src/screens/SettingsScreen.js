@@ -122,7 +122,7 @@ function PinnedNodeRow() {
   const named = groupsOf(profile.config).length > 1;
   const options = [
     { value: "", label: "None" },
-    ...nodes.map((n) => ({ value: n.id, label: named ? `${n.name || n.id} · ${n.group}` : n.name || n.id })),
+    ...nodes.map((n) => ({ value: n.id, label: named ? `${n.name || n.id} · ${n.groups.join(", ")}` : n.name || n.id })),
   ];
   return (
     <>

@@ -124,4 +124,18 @@ UPDATE meta SET value = value + 1 WHERE key = 'revision' AND EXISTS (SELECT 1 FR
 UPDATE users SET revision = (SELECT value FROM meta WHERE key = 'revision') WHERE EXISTS (SELECT 1 FROM nodes);
 UPDATE nodes SET full_sync_rev = 0;
 `,
+	// v5 — a node in any number of groups. node_groups replaces
+	// nodes.group_id, which stays NULL: SQLite cannot drop a column a
+	// foreign key names. groups_rev is the revision of the node's last
+	// change of groups, so a snapshot answered before it does not count.
+	`
+CREATE TABLE node_groups (
+    node_id  TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL REFERENCES groups(id),
+    PRIMARY KEY (node_id, group_id)
+);
+INSERT INTO node_groups(node_id, group_id) SELECT id, group_id FROM nodes WHERE group_id IS NOT NULL;
+UPDATE nodes SET group_id = NULL;
+ALTER TABLE nodes ADD COLUMN groups_rev INTEGER NOT NULL DEFAULT 0;
+`,
 }

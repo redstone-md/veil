@@ -9,7 +9,7 @@ import { quotaLevel } from '../components/usage-bar';
 import { useClock } from '../lib/clock';
 import { formatBytes, monthName } from '../lib/format';
 import { useUi } from '../state/ui';
-import { GroupsField } from './groups-field';
+import { GroupsField, sameGroups } from './groups-field';
 import {
   type DeviceLimitDraft,
   DeviceLimitField,
@@ -42,9 +42,6 @@ const draftOf = (user: User): Draft => ({
   devices: deviceLimitDraft(user.device_limit),
   expiry: expiryDraft(user.expires_at),
 });
-
-const sameGroups = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && a.every((id) => b.includes(id));
 
 /**
  * Only what the operator changed from user, the user the draft started from,

@@ -16,6 +16,16 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Added
+
+- Panel: a node can be in several groups and serves the users of each.
+  The Nodes page edits a node's groups in a dialog; the API takes and
+  returns `group_ids` for nodes instead of `group_id`. Apps list such a
+  node once and show it under each of its groups; apps before 0.7.0
+  show it under its first group only. Update the panel and
+  the nodes together: a node older than the panel lists a shared node
+  twice to the apps.
+
 ## [0.6.0] – 2026-12-08
 
 Update the apps before the nodes and the panel. The default limit of 3

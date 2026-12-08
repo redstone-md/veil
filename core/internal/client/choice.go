@@ -74,7 +74,7 @@ func (ch NodeChoice) picks(n config.ClientNode) bool {
 	case ch.Node != "":
 		return n.ID == ch.Node
 	case ch.Group != "":
-		return n.Group == ch.Group
+		return n.InGroup(ch.Group)
 	}
 	return true
 }

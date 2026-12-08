@@ -1,6 +1,6 @@
 import { memo } from 'preact/compat';
 
-import { isJoined, useGroupOptions, useMoveNode, useNewJoinCommand } from '../api/queries';
+import { isJoined, useGroupOptions, useNewJoinCommand } from '../api/queries';
 import type { JoinedNode, Node, Transport, WaitingNode } from '../api/types';
 import { useClock } from '../lib/clock';
 import { formatBytes, formatSpan, rateParts } from '../lib/format';
@@ -8,7 +8,6 @@ import { isOlder } from '../lib/version';
 import { useUi } from '../state/ui';
 import { failureText } from './dialog';
 import { LiveNumber } from './live-number';
-import { Picker } from './picker';
 import { RowButton } from './row-button';
 import { Status, type Tone } from './status';
 
@@ -50,35 +49,13 @@ function Transports({ list }: { list: readonly Transport[] }) {
   );
 }
 
-/**
- * A joined node's group, changed in place. While a move is on its way it
- * shows the new group; a refused move says why under it.
- */
-function GroupCell({ node }: { node: JoinedNode }) {
+/** The names of a node's groups, oldest group first. */
+function GroupNames({ ids }: { ids: readonly string[] }) {
   const groups = useGroupOptions().data ?? [];
-  const move = useMoveNode();
-  const value = move.isPending ? move.variables.group_id : node.group_id;
+  const names = groups.filter((g) => ids.includes(g.value)).map((g) => g.label);
   return (
-    <div class="cell grp" role="cell" data-k="Group">
-      <Picker
-        quiet
-        label={`Group of ${node.name}`}
-        value={value}
-        options={groups}
-        disabled={move.isPending}
-        onPick={(group_id) => move.mutate({ id: node.id, group_id })}
-      />
-      {move.error && <small class="note bad">{failureText(move.error)}</small>}
-    </div>
-  );
-}
-
-/** A waiting node's group, as text: the API moves a node only once it has joined. */
-function GroupName({ id }: { id: string }) {
-  const name = useGroupOptions().data?.find((g) => g.value === id)?.label;
-  return (
-    <div class="cell grp" role="cell" data-k="Group">
-      {name ?? <Dash />}
+    <div class="cell grp" role="cell" data-k={names.length > 1 ? 'Groups' : 'Group'}>
+      {names.length > 0 ? <span>{names.join(', ')}</span> : <Dash />}
     </div>
   );
 }
@@ -111,7 +88,7 @@ function WaitingCells({ node }: { node: WaitingNode }) {
         <span class="row-name">{node.name}</span>
         <span class="uid">No host yet</span>
       </div>
-      <GroupName id={node.group_id} />
+      <GroupNames ids={node.group_ids} />
       <div class="cell health" role="cell">
         <Status tone={HEALTH.waiting.tone}>{HEALTH.waiting.label}</Status>
         {issue.error ? (
@@ -164,6 +141,7 @@ function JoinedCells({
   panelVersion: string | undefined;
   month: string;
 }) {
+  const openDialog = useUi((s) => s.openDialog);
   const { label, tone } = HEALTH[node.state];
   const online = node.state === 'online';
   const info = node.info;
@@ -175,7 +153,7 @@ function JoinedCells({
         <span class="row-name">{node.name}</span>
         <span class="uid">{hostOf(node)}</span>
       </div>
-      <GroupCell node={node} />
+      <GroupNames ids={node.group_ids} />
       <div class="cell health" role="cell">
         <Status tone={tone}>{label}</Status>
         <ClockNote
@@ -215,6 +193,12 @@ function JoinedCells({
         </div>
       )}
       <div class="cell acts" role="cell">
+        <RowButton
+          icon="edit"
+          title="Groups"
+          label={`Groups of ${node.name}`}
+          onClick={() => openDialog({ kind: 'node-groups', node })}
+        />
         <RemoveButton node={node} />
       </div>
     </>

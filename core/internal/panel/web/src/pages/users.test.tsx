@@ -99,7 +99,7 @@ const NODES: Node[] = [
     remote_addr: '',
     rate_bps: 0,
     used_month: 0,
-    group_id: 'g-default',
+    group_ids: ['g-default'],
   },
   {
     id: 'n-fra',
@@ -109,7 +109,7 @@ const NODES: Node[] = [
     remote_addr: '',
     rate_bps: 0,
     used_month: 0,
-    group_id: 'g-default',
+    group_ids: ['g-default'],
   },
 ];
 

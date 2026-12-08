@@ -147,7 +147,7 @@ test("a multi-node link is refused as core refuses it", () => {
 
 test("an old link is one node without an ID or group", () => {
   assert.deepEqual(nodesOf(link), [
-    { id: "", name: "", group: "", servers: [{ type: "reality", addr: "203.0.113.7:443" }] },
+    { id: "", name: "", groups: [], servers: [{ type: "reality", addr: "203.0.113.7:443" }] },
   ]);
   assert.deepEqual(groupsOf(link), []);
 });
@@ -158,6 +158,21 @@ test("a link's groups come each once, in link order", () => {
 });
 
 const multiProfile = (choices) => ({ config: multiLink, ...choices });
+
+// The panel names every group of a node in Groups, and the first in Group
+// for apps before v0.7.0.
+const sharedLink = linkFor({
+  ...multi,
+  Nodes: [{ ...multi.Nodes[0], Groups: ["Germany", "Premium"] }, multi.Nodes[1]],
+});
+
+test("a node in two groups is in each of them", () => {
+  const profile = (choices) => ({ config: sharedLink, ...choices });
+  assert.deepEqual(groupsOf(sharedLink), ["Germany", "Premium", "Netherlands"]);
+  assert.deepEqual(transportsOf(profile({ group: "Premium" })), ["reality", "quic"]);
+  assert.deepEqual(nodeChoice(profile({ group: "Premium", pinnedNode: "de-1" })), { group: "Premium", node: "de-1" });
+  assert.deepEqual(withGroup(profile({ pinnedNode: "de-1" }), "Premium"), { group: "Premium", pinnedNode: "de-1" });
+});
 
 test("core gets a group and pinned node only while the link has them, the pin with its own group", () => {
   assert.deepEqual(nodeChoice(multiProfile({ group: "Netherlands" })), { group: "Netherlands", node: "" });

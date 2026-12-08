@@ -146,6 +146,11 @@ func TestAutoPrefersLatencyAcrossGroups(t *testing.T) {
 	if got := mustNext(t, NewNodePicker(nodes, NodeChoice{Group: "France"}, probe.probe, seeded(1))); got != "nl" {
 		t.Errorf("a group gone from the directory: Next = %s, want nl, Auto's pick", got)
 	}
+	shared := testNode("de", "Germany")
+	shared.Groups = []string{"Germany", "Premium"}
+	if got := mustNext(t, NewNodePicker([]config.ClientNode{shared, testNode("nl", "Netherlands")}, NodeChoice{Group: "Premium"}, probe.probe, seeded(1))); got != "de" {
+		t.Errorf("group Premium, de's second group: Next = %s, want de", got)
+	}
 	if _, err := NewNodePicker(nil, NodeChoice{Group: "Germany"}, probe.probe, nil).Next(t.Context()); !errors.Is(err, ErrNoNodes) {
 		t.Errorf("empty directory: err = %v, want ErrNoNodes", err)
 	}

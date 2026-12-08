@@ -209,13 +209,13 @@ export function useCreateNode() {
   );
 }
 
-/** Moves a joined node to another group. */
-export function useMoveNode() {
+/** Sets the groups a joined node is in. */
+export function useSetNodeGroups() {
   return useWrite(
-    ({ id, group_id }: { id: string; group_id: string }) =>
+    ({ id, group_ids }: { id: string; group_ids: string[] }) =>
       api<JoinedNode>(`/api/nodes/${encodeURIComponent(id)}`, {
         method: 'PATCH',
-        ...json({ group_id }),
+        ...json({ group_ids }),
       }),
     [NODES, GROUPS],
   );

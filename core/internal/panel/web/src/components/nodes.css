@@ -22,6 +22,8 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .nodes .unit-s {
@@ -147,7 +149,7 @@
     grid-area: acts;
   }
 
-  /* "Group" before the picker on one line, as "Version" is beside its value. */
+  /* "Group" before the names on one line, as "Version" is beside its value. */
   .nodes .grp {
     flex-direction: row;
     flex-wrap: wrap;
@@ -161,10 +163,6 @@
   .nodes .grp::before {
     color: var(--text-3);
     content: attr(data-k);
-  }
-
-  .nodes .grp .picker.quiet {
-    margin-left: 0;
   }
 
   .nodes .num {

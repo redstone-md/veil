@@ -46,6 +46,7 @@ var (
 	ErrBadLimit       = errors.New("panel store: negative device limit")
 	ErrGroupNotEmpty  = errors.New("panel store: group has nodes")
 	ErrDefaultGroup   = errors.New("panel store: group is the default for new users")
+	ErrNoGroups       = errors.New("panel store: a node needs a group")
 )
 
 // User is one panel user.
@@ -73,8 +74,8 @@ type Node struct {
 	RemoteAddr string
 	RateBps    float64 // bytes/s over the last poll interval
 	UsedMonth  int64
-	GroupID    string
-	// FullSync: the node is owed a full snapshot of its group. FullSyncRev
+	GroupIDs   []string // in ListGroups order; never empty
+	// FullSync: the node is owed a full snapshot of its groups. FullSyncRev
 	// is the revision one was answered at, 0 = not yet; the node confirms it
 	// by polling from at least that revision, and until then gets it again.
 	FullSync    bool
@@ -298,15 +299,21 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	return queryUsers(ctx, s.db, selectUserSQL+` ORDER BY created_at, id`)
 }
 
-// Changes returns what changed after revision since for the nodes of group
-// groupID, plus the current revision. A changed user in the group is in
-// changed; one outside it is in deleted, so a node drops a user who left its
-// group (a user it never held is a no-op there). since == 0 means a full
-// sync: every user of the group and no deletions.
-func (s *Store) Changes(ctx context.Context, since int64, groupID string) (changed []User, deleted []string, revision int64, err error) {
+// Changes returns what changed after revision since for node nodeID, plus
+// the current revision; the node's groups are read with them, so a change
+// of groups is either in the answer or at a later revision. A changed user
+// in one of the node's groups is in changed; one in none of them is in
+// deleted, so a node drops a user who left its groups (a user it never held
+// is a no-op there). since == 0 means a full sync: every user of the groups
+// and no deletions. An unknown node has no groups.
+func (s *Store) Changes(ctx context.Context, since int64, nodeID string) (changed []User, deleted []string, revision int64, err error) {
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
 		var err error
 		if revision, err = currentRevision(ctx, tx); err != nil {
+			return err
+		}
+		groupIDs, err := nodeGroups(ctx, tx, nodeID)
+		if err != nil {
 			return err
 		}
 		all, err := queryUsers(ctx, tx, selectUserSQL+` WHERE revision > ? ORDER BY revision`, since)
@@ -315,7 +322,7 @@ func (s *Store) Changes(ctx context.Context, since int64, groupID string) (chang
 		}
 		for _, u := range all {
 			switch {
-			case slices.Contains(u.Groups, groupID):
+			case SharesGroup(u.Groups, groupIDs):
 				changed = append(changed, u)
 			case since > 0:
 				deleted = append(deleted, u.ID)
@@ -442,7 +449,10 @@ func classifyUserErr(err error, u User) error {
 // --- nodes and joining ---
 
 const selectNodeSQL = `SELECT id, name, created_at, last_poll, last_seq, info, remote_addr, rate_bps, used_month,
-    COALESCE(group_id, ''), full_sync_rev FROM nodes`
+    (SELECT COALESCE(group_concat(group_id), '') FROM (
+        SELECT ng.group_id FROM node_groups ng JOIN groups g ON g.id = ng.group_id
+        WHERE ng.node_id = nodes.id ORDER BY g.created_at, g.id)),
+    full_sync_rev FROM nodes`
 
 // newSecret returns a random 32-byte secret as base64url (no padding) along
 // with the SHA-256 hash that is stored in its place.
@@ -606,16 +616,19 @@ func (s *Store) RedeemJoinToken(ctx context.Context, secret string, now time.Tim
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO nodes(id, name, created_at, secret_hash, group_id) VALUES (?, ?, ?, ?, ?)`,
-			id, name, now.Unix(), secretHash, groupID); err != nil {
+			`INSERT INTO nodes(id, name, created_at, secret_hash) VALUES (?, ?, ?, ?)`,
+			id, name, now.Unix(), secretHash); err != nil {
 			return fmt.Errorf("panel store: create node: %w", err)
+		}
+		if err := insertNodeGroups(ctx, tx, id, []string{groupID}); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE join_tokens SET used_at = ?, node_id = ? WHERE secret_hash = ?`,
 			now.Unix(), id, want); err != nil {
 			return fmt.Errorf("panel store: mark join token used: %w", err)
 		}
-		node = Node{ID: id, Name: name, CreatedAt: time.Unix(now.Unix(), 0), GroupID: groupID}
+		node = Node{ID: id, Name: name, CreatedAt: time.Unix(now.Unix(), 0), GroupIDs: []string{groupID}}
 		return nil
 	})
 	if err != nil {
@@ -638,7 +651,16 @@ func (s *Store) AuthNode(ctx context.Context, nodeID, nodeSecret string) (Node, 
 	if subtle.ConstantTimeCompare(hash, hashSecret(nodeSecret)) != 1 {
 		return Node{}, ErrBadCredentials
 	}
-	return scanNode(s.db.QueryRowContext(ctx, selectNodeSQL+` WHERE id = ?`, nodeID))
+	n, err := s.GetNode(ctx, nodeID)
+	if errors.Is(err, ErrNotFound) { // deleted since the lookup
+		return Node{}, ErrBadCredentials
+	}
+	return n, err
+}
+
+// GetNode returns one node; an unknown ID is ErrNotFound.
+func (s *Store) GetNode(ctx context.Context, id string) (Node, error) {
+	return scanNode(s.db.QueryRowContext(ctx, selectNodeSQL+` WHERE id = ?`, id))
 }
 
 // ListNodes returns every node, oldest first.
@@ -674,10 +696,11 @@ func scanNode(r rowScanner) (Node, error) {
 		created  int64
 		lastPoll sql.NullInt64
 		info     sql.NullString
+		groups   string
 		fullSync sql.NullInt64
 	)
 	err := r.Scan(&n.ID, &n.Name, &created, &lastPoll, &n.LastSeq, &info, &n.RemoteAddr, &n.RateBps, &n.UsedMonth,
-		&n.GroupID, &fullSync)
+		&groups, &fullSync)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Node{}, ErrNotFound
 	}
@@ -686,6 +709,9 @@ func scanNode(r rowScanner) (Node, error) {
 	}
 	n.CreatedAt = time.Unix(created, 0)
 	n.LastPoll = timeOrNil(lastPoll)
+	if groups != "" {
+		n.GroupIDs = strings.Split(groups, ",") // group IDs are hex, never holding a comma
+	}
 	n.FullSync, n.FullSyncRev = fullSync.Valid, fullSync.Int64
 	if info.Valid {
 		n.Info = new(panelsync.NodeInfo)
