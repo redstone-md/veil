@@ -19,7 +19,7 @@ describe('DayPicker', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Choose date/ }));
     expect(await screen.findAllByRole('gridcell')).toHaveLength(42);
     rerender(<DayPicker label="Day" day="2026-12-20" onPick={noop} />);
-    await waitFor(() => expect(input.value).toBe('12/20/2026'));
+    await waitFor(() => expect(input.value).toBe('20/12/2026'));
     expect(screen.getAllByRole('grid')).toHaveLength(1);
     expect(screen.getAllByRole('gridcell')).toHaveLength(42);
     expect(screen.getByRole('gridcell', { selected: true }).getAttribute('data-value')).toBe(

@@ -1,8 +1,8 @@
 import '@ui-sdk/web/select';
 import type { UiSelectElement } from '@ui-sdk/web/select';
-import { useEffect, useRef } from 'preact/hooks';
+import { useRef } from 'preact/hooks';
 
-import { useElementProperties } from '../lib/ui-sdk';
+import { useElementProperties, useValueChange } from '../lib/ui-sdk';
 import './picker.css';
 
 export type PickerOption = { value: string; label: string };
@@ -45,16 +45,10 @@ export function Picker({ value, options, onPick, id, label, required, disabled, 
 
   // Its own change is refused, so `value` stays the one truth: a pick the
   // caller turns down (a refused move) never shows.
-  useEffect(() => {
-    const select = ref.current;
-    if (!select) return;
-    const pick = (event: CustomEvent<{ value: unknown }>) => {
-      event.preventDefault();
-      if (typeof event.detail.value === 'string') onPick(event.detail.value);
-    };
-    select.addEventListener('valuechange', pick);
-    return () => select.removeEventListener('valuechange', pick);
-  }, [onPick]);
+  useValueChange(ref, (event) => {
+    event.preventDefault();
+    if (typeof event.detail.value === 'string') onPick(event.detail.value);
+  });
 
   return (
     <ui-select ref={ref} class="picker" placeholder="–" required={required}>

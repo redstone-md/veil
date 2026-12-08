@@ -266,12 +266,13 @@ describe('Add user', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
     const form = await dialog('Add user');
     fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
-    fireEvent.click(within(form).getByRole('button', { name: 'Choose date' }));
-    fireEvent.click(await screen.findByRole('gridcell', { name: 'Saturday, December 12, 2026' }));
+    fireEvent.click(await within(form).findByRole('button', { name: 'Choose date' }));
+    fireEvent.click(await screen.findByRole('gridcell', { name: /^Saturday,? 12 December 2026$/ }));
     // Picking a day picks "On".
     await waitFor(() =>
       expect(within(form).getByLabelText<HTMLInputElement>('On').checked).toBe(true),
     );
+    // Day first, in the panel's English.
     expect(within(form).getByLabelText<HTMLInputElement>('Expiry date').value).toBe('12/12/2026');
     fireEvent.submit(form.querySelector('form') ?? form);
 
@@ -288,6 +289,7 @@ describe('Add user', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
     const form = await dialog('Add user');
     fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
+    await within(form).findByRole('button', { name: 'Choose date' });
     // Alt+Down opens the calendar on today (6 December, or the 7th east of
     // UTC+10, in the local zone the calendar reads); Down moves a week on.
     const day = within(form).getByLabelText('Expiry date');
@@ -320,19 +322,54 @@ describe('Add user', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
     const form = await dialog('Add user');
     fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
-    const day = within(form).getByLabelText('Expiry date');
-    fireEvent.input(day, { target: { value: '12/12/2026' } });
+    await within(form).findByRole('button', { name: 'Choose date' });
+    const day = within(form).getByLabelText<HTMLInputElement>('Expiry date');
+    // Day first: 13 December.
+    fireEvent.input(day, { target: { value: '13/12/2026' } });
     fireEvent.keyDown(day, { key: 'Enter' });
-    await waitFor(() =>
-      expect(within(form).getByLabelText<HTMLInputElement>('On').checked).toBe(true),
-    );
+    await waitFor(() => expect(day.value).toBe('13/12/2026'));
+    expect(within(form).getByLabelText<HTMLInputElement>('On').checked).toBe(true);
     fireEvent.submit(form.querySelector('form') ?? form);
 
     await dialog('Link for sasha-pixel');
     expect(writes(seen)[0]?.body).toEqual({
       name: 'sasha-pixel',
-      expires_at: Date.UTC(2026, 11, 12, 23, 59, 59) / 1000,
+      expires_at: Date.UTC(2026, 11, 13, 23, 59, 59) / 1000,
     });
+  });
+
+  it('never lets text that is not a day block "Never"', async () => {
+    const seen = serve();
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
+    const form = await dialog('Add user');
+    fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
+    await within(form).findByRole('button', { name: 'Choose date' });
+    const field = () => within(form).getByLabelText<HTMLInputElement>('Expiry date');
+    const picker = () => form.querySelector('ui-date-picker');
+
+    // Left under "Never": dropped once the field is left.
+    fireEvent.input(field(), { target: { value: 'soon' } });
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    fireEvent.focusOut(field());
+    await waitFor(() => expect(field().value).toBe(''));
+    expect(picker()?.checkValidity()).toBe(true);
+
+    // Under "On" it blocks; picking "Never" drops it.
+    fireEvent.click(within(form).getByLabelText('On'));
+    await within(form).findByRole('button', { name: 'Choose date' });
+    fireEvent.input(field(), { target: { value: 'soon' } });
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    fireEvent.focusOut(field());
+    await waitFor(() => expect(picker()?.checkValidity()).toBe(false));
+    expect(field().value).toBe('soon');
+    fireEvent.click(within(form).getByLabelText('Never'));
+    await waitFor(() => expect(field().value).toBe(''));
+    expect(picker()?.checkValidity()).toBe(true);
+    fireEvent.submit(form.querySelector('form') ?? form);
+
+    await dialog('Link for sasha-pixel');
+    expect(writes(seen)[0]?.body).toEqual({ name: 'sasha-pixel' });
   });
 
   it('validates only what the operator chose to set, and needs a real name', async () => {
