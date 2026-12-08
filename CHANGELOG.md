@@ -39,9 +39,10 @@ announces no device, so a node with a limit refuses it.
   over the limit gets a limited session with no traffic and can list and
   remove devices; removing the current one signs it out, and a device
   waiting at the limit gets in within 30 seconds of a slot freeing up
-  anywhere. The tunnel keeps capturing traffic meanwhile, so the
-  internet is paused rather than leaking. A bridge announces itself to
-  its exit as one device, "<hostname> · bridge".
+  anywhere. The tunnel keeps capturing traffic meanwhile, so IPv4
+  traffic is paused rather than leaking; the desktop tunnel does not
+  capture IPv6. A bridge announces itself to its exit as one device,
+  "<hostname> · bridge".
 - Apps: a group picker (Auto or one group, with an optional pinned
   node). The client picks a node by latency and load, fails over to the
   next, and shows a "no servers" state when the list is empty. Settings
