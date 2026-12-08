@@ -251,6 +251,22 @@ func TestHelloOfALimitedSessionSaysFullOnceASlotIsFree(t *testing.T) {
 	}
 }
 
+// A limited session's first hello says "limited" even when a slot freed
+// since admission: the client reconnects only on a "full" after it, and would
+// otherwise stay on a session that carries nothing.
+func TestFirstHelloOfALimitedSessionSaysLimited(t *testing.T) {
+	ctx := context.Background()
+	phone := testDevice(1, "phone")
+	s, u := newReplicaServer(t, users.Access{DeviceLimit: 1, Devices: []string{phone.HexID()}})
+	_, limited := openSession(t, s, u, testDevice(2, "laptop"))
+	s.devices.Remove(u.ID, phone.HexID())
+	for _, want := range []string{control.StateLimited, control.StateFull} {
+		if hello, err := limited.Hello(ctx, ""); err != nil || hello.State != want {
+			t.Fatalf("hello = %+v, %v; want %s", hello, err, want)
+		}
+	}
+}
+
 func TestHelloSendsNodesOnlyWhenDigestDiffers(t *testing.T) {
 	ctx := context.Background()
 	n1, n2, n3 := config.ClientNode{ID: "n1"}, config.ClientNode{ID: "n2"}, config.ClientNode{ID: "n3"}

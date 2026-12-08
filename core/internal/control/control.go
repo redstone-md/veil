@@ -38,7 +38,9 @@ const (
 // Hello is the answer to a hello request.
 type Hello struct {
 	// State is StateFull or StateLimited. A limited session carries
-	// nothing but control streams.
+	// nothing but control streams; its hello reads StateFull, after a
+	// first StateLimited, once the user has a free device slot, which a
+	// new session takes.
 	State string `json:"state"`
 	// Nodes is the client's node directory, present only when the
 	// requester's digest differs from NodesDigest.

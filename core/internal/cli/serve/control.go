@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 
 	"github.com/redstone-md/veil/core/internal/control"
 	"github.com/redstone-md/veil/core/internal/nodesync"
@@ -19,6 +20,9 @@ type sessionControl struct {
 	userID    string // "" for a key from authorized_keys
 	device    string // the session's device ID, "" if the client sent none
 	limited   bool
+	// toldLimited: a hello said "limited", so the client knows it is held
+	// and reconnects on a later "full".
+	toldLimited atomic.Bool
 	// tunneled: a bridge forwarded the session, so the client reaches this
 	// node at the bridge's address, which the directory does not list.
 	tunneled bool
@@ -48,19 +52,21 @@ func (c *sessionControl) user(ctx context.Context) (*users.User, error) {
 }
 
 // Hello answers with the session's state and the nodes of the user's groups,
-// listed only when digest is stale, with their load. A limited session reads "full" once a
-// slot is free, so its client reconnects to take it. A node holding no
-// directory (no panel, or none received yet) answers with digest itself, so
-// the client keeps the nodes it has; so does a tunneled session, whose
-// client would otherwise trade its bridge for the nodes' own addresses.
+// listed only when digest is stale, with their load. A limited session reads
+// "full" once a slot is free, after a first "limited", so its client
+// reconnects to take it. A node holding no directory (no panel, or none
+// received yet) answers with digest itself, so the client keeps the nodes it
+// has; so does a tunneled session, whose client would otherwise trade its
+// bridge for the nodes' own addresses.
 func (c *sessionControl) Hello(ctx context.Context, digest string) (control.Hello, error) {
 	h := control.Hello{State: control.StateFull, NodesDigest: digest}
 	u, err := c.user(ctx)
 	if err != nil {
 		return h, err
 	}
-	if c.limited && (u == nil || !c.devices.HasRoom(u)) {
+	if c.limited && (!c.toldLimited.Load() || u == nil || !c.devices.HasRoom(u)) {
 		h.State = control.StateLimited
+		c.toldLimited.Store(true)
 	}
 	if c.tunneled || u == nil {
 		return h, nil

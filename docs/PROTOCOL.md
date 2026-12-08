@@ -537,9 +537,10 @@ Any other `op` is answered `{"error":"unknown op"}`.
   the stream.
 - On a `limited` session the server closes every stream that is not a
   control stream at once, without dialing or forwarding anything. Its
-  hello answers `full` once the user has a free device slot, freed by
-  any device; the client asks every 30 s while limited and then opens
-  a new session, which takes the slot.
+  first hello answers `limited`; a later one answers `full` once the
+  user has a free device slot, freed by any device. The client asks
+  every 30 s while limited and on `full` opens a new session, which
+  takes the slot.
 - A server without a control handler closes control streams.
 - `nodes` is the nodes of the user's groups, group by group, and its
   digest is that of the list. `load` covers those nodes only, whether
