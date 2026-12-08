@@ -85,13 +85,14 @@ change to `clients/mobile/` or `core/` and uploads the debug APK as the
 
 ## Architecture
 
-The JS UI talks to a thin `src/veil.js` bridge that mirrors the
-shape of `@veil/node`:
+The JS UI talks to a thin `src/veil.js` bridge whose calls follow the
+names of `@veil/node`:
 
 ```js
 import * as veil from "./src/veil";
 
-await veil.start(configText, {
+// profile: { config, group, pinnedNode }, config its veil:// link
+await veil.start(profile, {
   ruDirect: true,                      // Russian sites bypass the VPN
   excludedApps: ["ru.ozon.app.android"], // Android: these apps bypass it entirely
   mimicry: "browse",                   // traffic shaping: "", "browse", "video", "msg"

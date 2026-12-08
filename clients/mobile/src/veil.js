@@ -8,9 +8,9 @@
 //   ios/PacketTunnelProvider/VeilBridge.swift
 //   android/app/src/main/java/org/veil/mobile/VeilBridge.kt
 //
-// The shape exposed here intentionally mirrors @veil/node so the
-// React Native UI and any future Node-side tooling can share JS
-// helpers without forking on platform.
+// The calls follow @veil/node's names (start, stop, metrics, events);
+// start takes the app's profile rather than bare config text, since its
+// group and pinned node shape the traffic options.
 
 import { NativeEventEmitter, NativeModules, Platform, Share } from "react-native";
 
