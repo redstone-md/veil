@@ -191,7 +191,7 @@ func startLegacyClient(t *testing.T, ctx context.Context, cfg *config.ClientConf
 	if err != nil {
 		t.Fatal(err)
 	}
-	fb, err := client.BuildFallback(cfg, serverPub, nil)
+	fb, err := client.BuildFallback(cfg.Servers, serverPub, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

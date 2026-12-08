@@ -17,13 +17,17 @@ import (
 
 // trafficOptionsJSON is the veil_set_traffic_options payload: the
 // user's traffic shaping (a mimicry profile, "" for off), cover
-// traffic (decoy) and transport choice, as the apps' settings store
-// them. A key left out is off; no transport means every endpoint of
-// the profile races as usual.
+// traffic (decoy), transport choice and node choice, as the apps'
+// settings store them. A key left out is off; no transport means every
+// endpoint of the profile races as usual. Group names the group to
+// connect through ("" = Auto, every node) and Node pins one node by ID,
+// overriding Group.
 type trafficOptionsJSON struct {
 	Mimicry   string               `json:"mimicry"`
 	Decoy     bool                 `json:"decoy"`
 	Transport config.TransportType `json:"transport"`
+	Group     string               `json:"group"`
+	Node      string               `json:"node"`
 }
 
 // mimicrySettings maps the apps' stored mimicry values that are not a
