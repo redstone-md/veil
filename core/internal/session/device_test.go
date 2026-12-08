@@ -119,10 +119,17 @@ func TestMalformedDeviceSectionIsIgnored(t *testing.T) {
 }
 
 func TestInvalidUTF8NameIsSanitized(t *testing.T) {
-	section := append(make([]byte, deviceIDLen), 4, 'a', 0xff, 'b', 0xfe)
-	d := parseDevice(section)
-	if d == nil || d.Name != "ab" {
-		t.Fatalf("got %+v, want name %q", d, "ab")
+	for name, raw := range map[string]string{
+		"invalid-utf8": "a\xffb\xfe",
+		"control":      "a\n\x1bb",
+	} {
+		t.Run(name, func(t *testing.T) {
+			section := append(append(make([]byte, deviceIDLen), byte(len(raw))), raw...)
+			d := parseDevice(section)
+			if d == nil || d.Name != "ab" {
+				t.Fatalf("got %+v, want name %q", d, "ab")
+			}
+		})
 	}
 }
 

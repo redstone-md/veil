@@ -8,6 +8,7 @@ package session
 import (
 	"crypto/sha256"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -34,7 +35,7 @@ func DeviceID(platformID string, userPub []byte) [deviceIDLen]byte {
 	h.Write([]byte("veil-device-v1"))
 	h.Write([]byte(platformID))
 	h.Write(userPub)
-	return [16]byte(h.Sum(nil))
+	return [deviceIDLen]byte(h.Sum(nil))
 }
 
 // appendDevice appends the device section (docs/PROTOCOL.md §3.7):
@@ -65,8 +66,16 @@ func parseDevice(b []byte) *Device {
 	if len(b) < start+n {
 		return nil
 	}
-	// The name reaches the panel UI and logs: drop invalid UTF-8.
-	d := &Device{Name: strings.ToValidUTF8(string(b[start:start+n]), "")}
+	// The name reaches the panel UI and logs: drop invalid UTF-8 and
+	// control characters.
+	name := strings.ToValidUTF8(string(b[start:start+n]), "")
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, name)
+	d := &Device{Name: name}
 	copy(d.ID[:], b[:deviceIDLen])
 	return d
 }

@@ -173,8 +173,10 @@ message 3 so the server can count and name the devices behind one user
 key. The ID is the first 16 octets of
 `SHA-256("veil-device-v1" || platform ID || user public key)`, so it
 differs per user. The initiator cuts the name to 64 octets on a
-character boundary. A responder reads at most 64 octets of name and
-treats a section that overruns the payload as absent; it never aborts
+character boundary. A responder keeps at most 64 octets of the
+declared name (a longer declared length is capped, not treated as an
+overrun) and drops invalid UTF-8 and control characters from it. It
+treats a section that overruns the payload as absent and never aborts
 the handshake over it.
 
 **Deny policy.** A responder that refuses some targets (`deny_domains`,
