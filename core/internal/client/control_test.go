@@ -108,6 +108,15 @@ func drained(ch <-chan Event, types ...EventType) []Event {
 	}
 }
 
+// nextEvent waits for the next event of type typ, dropping the others.
+func nextEvent(ch <-chan Event, typ EventType) Event {
+	for {
+		if e := <-ch; e.Type == typ {
+			return e
+		}
+	}
+}
+
 // helloRig starts a rig whose one node answers control requests through
 // node, and waits for its first session and hello.
 func helloRig(t *testing.T, node *fakeNode) (*loopRig, <-chan Event) {
@@ -195,8 +204,8 @@ func TestHelloWithNewNodesEmitsProfileUpdate(t *testing.T) {
 	})
 }
 
-// Review Focus 4: an old single-node config, connected to a node that
-// holds no directory, gets no profile update.
+// An old single-node config, connected to a node that holds no directory,
+// gets no profile update.
 func TestHelloSameDigestNoUpdate(t *testing.T) {
 	crypto.AESGCMThroughput()
 	synctest.Test(t, func(t *testing.T) {
@@ -256,31 +265,14 @@ func TestMatchingHelloClearsNoNodes(t *testing.T) {
 	crypto.AESGCMThroughput()
 	synctest.Test(t, func(t *testing.T) {
 		node := &fakeNode{state: control.StateFull, directory: []config.ClientNode{}}
-		r := newLoopRig(t, "", &fixedProbe{}, testNode("a", "g"))
-		r.answers = node
-		heard := make(chan bool, 4)
-		r.c.OnNoNodes(func(none bool) { heard <- none })
-		events := r.recordEvents()
-		r.run()
-		r.waitSession()
-		synctest.Wait()
-		if none := <-heard; !none {
-			t.Fatal("an empty hello did not report no nodes")
+		r, events := helloRig(t, node)
+		if got := drained(events, EventNoNodes); len(got) != 1 || got[0].Message != "1" {
+			t.Fatalf("no-nodes events after an empty hello %+v, want message 1", got)
 		}
 		node.setDirectory(r.c.cfg.Nodes)
 		nextHello()
-		select {
-		case none := <-heard:
-			if none {
-				t.Error("a matching hello reported no nodes again")
-			}
-		default:
-			t.Error("a matching hello left the no-nodes state")
-		}
-		// The host hears both: "1" when the nodes went, "0" when they came back.
-		got := drained(events, EventNoNodes)
-		if len(got) != 2 || got[0].Message != "1" || got[1].Message != "0" {
-			t.Errorf("no-nodes events %+v, want messages 1 then 0", got)
+		if got := drained(events, EventNoNodes); len(got) != 1 || got[0].Message != "0" {
+			t.Errorf("no-nodes events after a matching hello %+v, want message 0", got)
 		}
 		r.stop()
 	})

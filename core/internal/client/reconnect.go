@@ -151,14 +151,15 @@ func (c *Client) attempt(
 		return attemptEnd{nodeDown: timedOut}
 	}
 	nodes.connected(ctx, nd)
-	return c.runSession(ctx, nd, conn, backend, established, socksProxy, socksErr)
+	return c.runSession(ctx, nodes.picker, nd, conn, backend, established, socksProxy, socksErr)
 }
 
 // runSession runs the session established over conn until it dies,
 // the SOCKS5 listener fails or ctx ends, asking the node for its state
-// and directory meanwhile (helloLoop).
+// and directory meanwhile (helloLoop), which go to picker.
 func (c *Client) runSession(
 	ctx context.Context,
+	picker *NodePicker,
 	nd *nodeDialer,
 	conn transport.Conn,
 	backend transport.Backend,
@@ -196,7 +197,7 @@ func (c *Client) runSession(
 
 	runErr := make(chan error, 1)
 	go func() { runErr <- sess.Run() }()
-	stopHello := c.startHello(ctx, sess)
+	stopHello := c.startHello(ctx, sess, picker)
 	defer stopHello()
 
 	// Each branch stops the hellos first, so no event of this session

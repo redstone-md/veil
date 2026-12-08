@@ -423,7 +423,6 @@ func (r *loopRig) runAs(static *crypto.Keypair) {
 	}
 	ctx, cancel := context.WithCancel(r.t.Context())
 	r.cancel, r.done, r.start = cancel, make(chan error, 1), time.Now()
-	r.c.picker.Store(r.picker)
 	go func() {
 		r.done <- r.c.reconnectLoop(ctx, newNodeDialers(r.picker, build, logger), static,
 			proxy.NewSOCKS5(nil, logger), make(chan error))
@@ -505,19 +504,18 @@ func TestReconnectWaitsOutAnEmptiedGroup(t *testing.T) {
 	crypto.AESGCMThroughput()
 	synctest.Test(t, func(t *testing.T) {
 		r := newLoopRig(t, "g", &fixedProbe{}, testNode("live", "g"))
-		noNodes := make(chan bool, 4)
-		r.c.OnNoNodes(func(none bool) { noNodes <- none })
+		events := r.recordEvents()
 		r.run()
 		first := r.waitSession()
 
 		r.picker.SetNodes([]config.ClientNode{r.node("live", "other")})
 		_ = first.Close()
-		if none := <-noNodes; !none {
-			t.Fatal("OnNoNodes(false), want true once the group is empty")
+		if e := nextEvent(events, EventNoNodes); e.Message != "1" {
+			t.Fatalf("no-nodes message %q, want 1 once the group is empty", e.Message)
 		}
 		r.picker.SetNodes([]config.ClientNode{r.node("live", "g")})
-		if none := <-noNodes; none {
-			t.Fatal("OnNoNodes(true), want false once the group has a node")
+		if e := nextEvent(events, EventNoNodes); e.Message != "0" {
+			t.Fatalf("no-nodes message %q, want 0 once the group has a node", e.Message)
 		}
 		if again := r.waitSession(); again == first {
 			t.Error("no new session after the node came back")

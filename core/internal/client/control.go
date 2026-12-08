@@ -110,14 +110,15 @@ func controlOver(sess *session.Session) *control.Client {
 	}}
 }
 
-// startHello runs helloLoop over sess; stop ends it and waits for it, so
-// no hello outlives its session. stop may be called more than once.
-func (c *Client) startHello(ctx context.Context, sess *session.Session) (stop func()) {
+// startHello runs helloLoop over sess for picker; stop ends it and waits
+// for it, so no hello outlives its session. stop may be called more than
+// once.
+func (c *Client) startHello(ctx context.Context, sess *session.Session, picker *NodePicker) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		c.helloLoop(ctx, sess)
+		c.helloLoop(ctx, sess, picker)
 	}()
 	return sync.OnceFunc(func() {
 		cancel()
@@ -127,11 +128,11 @@ func (c *Client) startHello(ctx context.Context, sess *session.Session) (stop fu
 
 // helloLoop says hello over sess now and every helloInterval until ctx
 // ends.
-func (c *Client) helloLoop(ctx context.Context, sess *session.Session) {
+func (c *Client) helloLoop(ctx context.Context, sess *session.Session, picker *NodePicker) {
 	tick := time.NewTicker(helloInterval)
 	defer tick.Stop()
 	for {
-		c.hello(ctx, sess)
+		c.hello(ctx, sess, picker)
 		select {
 		case <-tick.C:
 		case <-ctx.Done():
@@ -140,10 +141,11 @@ func (c *Client) helloLoop(ctx context.Context, sess *session.Session) {
 	}
 }
 
-// hello sends the digest of the client's node list and applies the
-// answer. A node that cannot answer (one from before control streams)
-// changes nothing.
-func (c *Client) hello(ctx context.Context, sess *session.Session) {
+// hello sends the digest of the client's node list and gives the answer's
+// directory and load to picker, which the next move between nodes uses. A
+// node that cannot answer (one from before control streams) changes
+// nothing.
+func (c *Client) hello(ctx context.Context, sess *session.Session, picker *NodePicker) {
 	ctx, cancel := context.WithTimeout(ctx, helloTimeout)
 	defer cancel()
 	sent := c.nodesDigest()
@@ -158,26 +160,27 @@ func (c *Client) hello(ctx context.Context, sess *session.Session) {
 	}
 	switch {
 	case h.NodesDigest != sent:
-		c.takeNodes(h.Nodes)
+		c.takeNodes(picker, h.Nodes)
 	case c.noNodesNow.Load():
 		// The node lists the nodes the client has again, e.g. the
 		// user is back in their groups.
 		c.noNodes(len(c.choice.of(c.nodeList())) == 0)
 	}
-	c.SetLoad(h.Load)
+	picker.SetLoad(h.Load)
 }
 
-// takeNodes makes nodes the client's directory. A list with nodes
-// replaces the config's servers and goes to the host as a new link. An
-// empty one changes nothing but says so: the client keeps its nodes to
-// reconnect through, and the host keeps its link.
-func (c *Client) takeNodes(nodes []config.ClientNode) {
+// takeNodes makes nodes the client's directory: picker's, kept while it
+// still has the current node, and the config's in place of its servers,
+// which goes to the host as a new link. An empty list changes nothing but
+// says so: the client keeps its nodes to reconnect through, and the host
+// keeps its link.
+func (c *Client) takeNodes(picker *NodePicker, nodes []config.ClientNode) {
 	if len(nodes) == 0 {
 		c.logger.Warn("the subscription has no nodes")
 		c.noNodes(true)
 		return
 	}
-	c.SetNodes(nodes)
+	picker.SetNodes(nodes)
 	c.noNodes(len(c.choice.of(nodes)) == 0)
 	link, err := c.storeNodes(nodes)
 	switch {

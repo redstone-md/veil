@@ -95,12 +95,9 @@ type Client struct {
 	recvBudget uint32                          // session.Options.RecvBudget
 	router     atomic.Pointer[outbound.Router] // set by Run
 
-	// choice is the nodes Run picks from (SetNodeChoice); picker is
-	// Run's live picker, for SetLoad and SetNodes, nil between runs.
-	// onNoNodes is OnNoNodes's hook, and noNodesNow what it last heard.
+	// choice is the nodes Run picks from (SetNodeChoice); noNodesNow is
+	// the state EventNoNodes last reported.
 	choice     NodeChoice
-	picker     atomic.Pointer[NodePicker]
-	onNoNodes  func(none bool)
 	noNodesNow atomic.Bool
 
 	// cfgMu guards the config's node fields, which a hello's directory
@@ -284,36 +281,9 @@ func (c *Client) LimitReceive(budget uint32) { c.recvBudget = budget }
 // before Run.
 func (c *Client) SetNodeChoice(choice NodeChoice) { c.choice = choice }
 
-// SetLoad passes each node's live session count (node ID -> sessions)
-// to the running client's picker; it weighs on the next move between
-// nodes. Safe to call during Run; between runs it is a no-op, as the
-// next Run starts from the config.
-func (c *Client) SetLoad(load map[string]int) {
-	if p := c.picker.Load(); p != nil {
-		p.SetLoad(load)
-	}
-}
-
-// SetNodes replaces the running client's node directory, which its node
-// choice then applies to. The current node is kept while the directory
-// still has it; otherwise the next reconnect picks again. Safe to call
-// during Run; between runs it is a no-op, as the next Run starts from the
-// config.
-func (c *Client) SetNodes(nodes []config.ClientNode) {
-	if p := c.picker.Load(); p != nil {
-		p.SetNodes(nodes)
-	}
-}
-
-// OnNoNodes sets fn to hear when the running client is left without a
-// node to connect to (true), after the directory lost every node of its
-// choice, and when it has one again (false). The client keeps waiting
-// meanwhile. Call before Run.
-func (c *Client) OnNoNodes(fn func(none bool)) { c.onNoNodes = fn }
-
 // noNodes reports a change in whether the client has a node to connect
-// to: EventNoNodes ("1" when it has none left, "0" when it has one
-// again) and the OnNoNodes hook. Repeats of the same state are dropped.
+// to as EventNoNodes: "1" when it has none left, "0" when it has one
+// again. Repeats of the same state are dropped.
 func (c *Client) noNodes(none bool) {
 	if c.noNodesNow.Swap(none) == none {
 		return
@@ -323,9 +293,6 @@ func (c *Client) noNodes(none bool) {
 		message = "1"
 	}
 	c.emit(Event{Type: EventNoNodes, Message: message})
-	if c.onNoNodes != nil {
-		c.onNoNodes(none)
-	}
 }
 
 // Run brings the client up and blocks until ctx is cancelled or any
@@ -363,8 +330,6 @@ func (c *Client) Run(ctx context.Context) error {
 		c.emitError(err)
 		return err
 	}
-	c.picker.Store(picker)
-	defer c.picker.Store(nil)
 
 	directRules, err := c.cfg.Routing.Rules()
 	if err != nil {
