@@ -16,6 +16,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+## [0.7.0] – 2026-12-08
+
 ### Added
 
 - Panel: a node can be in several groups and serves the users of each.
@@ -932,7 +934,8 @@ Release-pipeline iterations on top of alpha.1.
 
 ---
 
-[Unreleased]: https://github.com/redstone-md/veil/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/redstone-md/veil/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/redstone-md/veil/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/redstone-md/veil/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/redstone-md/veil/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/redstone-md/veil/compare/v0.4.0...v0.4.1
