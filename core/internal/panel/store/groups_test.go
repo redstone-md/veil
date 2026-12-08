@@ -12,7 +12,10 @@ import (
 )
 
 // A panel upgraded from v3 keeps working unchanged: every user and node lands
-// in one "Default" group, which new users also get.
+// in one "Default" group, which new users also get. Every node owes a full
+// snapshot and every user is at a new revision, so a node upgraded first,
+// which already synced from the old panel without groups, limits or
+// devices, gets them.
 func TestMigrationPutsEverythingInDefault(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "panel.db")
@@ -23,6 +26,7 @@ func TestMigrationPutsEverythingInDefault(t *testing.T) {
 	if _, err := old.ExecContext(ctx, `
 INSERT INTO users (id, name, pubkey_b64, privkey_sealed, created_at, status, revision)
 VALUES ('u1', 'alice', 'pk-a', x'00', 1, 'active', 1), ('u2', 'bob', 'pk-b', x'00', 2, 'active', 2);
+UPDATE meta SET value = 2 WHERE key = 'revision';
 INSERT INTO nodes (id, name, created_at, secret_hash) VALUES ('n1', 'de-1', 1, x'00');`); err != nil {
 		t.Fatal(err)
 	}
@@ -60,8 +64,15 @@ INSERT INTO nodes (id, name, created_at, secret_hash) VALUES ('n1', 'de-1', 1, x
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(nodes) != 1 || nodes[0].GroupID != def {
-		t.Errorf("nodes = %+v, want n1 in %s", nodes, def)
+	if len(nodes) != 1 || nodes[0].GroupID != def || !nodes[0].FullSync {
+		t.Errorf("nodes = %+v, want n1 in %s owing a full sync", nodes, def)
+	}
+	changed, _, rev, err := s.Changes(ctx, 2, def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rev <= 2 || len(changed) != 2 {
+		t.Errorf("changes since revision 2: %d users at revision %d, want both users at a later one", len(changed), rev)
 	}
 	d, err := s.GetDefaults(ctx)
 	if err != nil {

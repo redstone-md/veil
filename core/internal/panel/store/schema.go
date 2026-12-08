@@ -83,6 +83,9 @@ CREATE UNIQUE INDEX idx_join_tokens_id ON join_tokens(id);
 	// v4 — groups of nodes, per-user device limits and the devices seen.
 	// A node is in one group, a user in any number. Everything existing
 	// goes into a "Default" group, which is also the group new users get.
+	// With nodes joined, every user moves to a new revision and every node
+	// owes a full snapshot, so a node upgraded before the panel, which
+	// synced from it without groups, limits or devices, gets them.
 	`
 CREATE TABLE groups (
     id         TEXT    PRIMARY KEY,
@@ -117,5 +120,8 @@ INSERT INTO user_groups(user_id, group_id) SELECT id, (SELECT id FROM groups) FR
 UPDATE nodes SET group_id = (SELECT id FROM groups);
 UPDATE join_tokens SET group_id = (SELECT id FROM groups);
 INSERT INTO settings(key, value) VALUES ('default_group', (SELECT id FROM groups)), ('default_device_limit', '3');
+UPDATE meta SET value = value + 1 WHERE key = 'revision' AND EXISTS (SELECT 1 FROM nodes);
+UPDATE users SET revision = (SELECT value FROM meta WHERE key = 'revision') WHERE EXISTS (SELECT 1 FROM nodes);
+UPDATE nodes SET full_sync_rev = 0;
 `,
 }
