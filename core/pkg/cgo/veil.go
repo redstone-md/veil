@@ -84,6 +84,17 @@ import (
 	"github.com/redstone-md/veil/core/internal/sharelink"
 )
 
+// The VeilError codes for the other files: a C name resolves only in the
+// file whose preamble declares it, and only this one declares the enum.
+const (
+	codeOK             C.int = C.VEIL_OK
+	codeInvalidConfig  C.int = C.VEIL_ERR_INVALID_CONFIG
+	codeNotRunning     C.int = C.VEIL_ERR_NOT_RUNNING
+	codeAlreadyRunning C.int = C.VEIL_ERR_ALREADY_RUNNING
+	codeBadHandle      C.int = C.VEIL_ERR_BAD_HANDLE
+	codeInternal       C.int = C.VEIL_ERR_INTERNAL
+)
+
 // instance is the runtime side of one VeilHandle.
 type instance struct {
 	// cfg is the profile. A running client writes a node directory

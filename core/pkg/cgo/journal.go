@@ -46,10 +46,6 @@ type failure struct {
 
 var lastErr atomic.Pointer[failure]
 
-// codeInternal is VEIL_ERR_INTERNAL, the code of a failure recorded
-// without one of its own.
-const codeInternal C.int = -99
-
 // setLastError makes err, without the addresses it names
 // (applog.ErrorText), the text of veil_last_error, and returns it.
 func setLastError(err error) string {

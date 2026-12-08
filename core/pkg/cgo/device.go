@@ -10,16 +10,6 @@ package main
 /*
 #include <stdint.h>
 #include <stdlib.h>
-
-// The VeilError codes these exports return (veil.h).
-typedef enum {
-    VEIL_DEVICE_OK                  = 0,
-    VEIL_DEVICE_ERR_INVALID_CONFIG  = -1,
-    VEIL_DEVICE_ERR_NOT_RUNNING     = -4,
-    VEIL_DEVICE_ERR_ALREADY_RUNNING = -5,
-    VEIL_DEVICE_ERR_BAD_HANDLE      = -6,
-    VEIL_DEVICE_ERR_INTERNAL        = -99
-} VeilDeviceError;
 */
 import "C"
 
@@ -53,17 +43,17 @@ type deviceJSON struct {
 func veil_set_device(handle C.uint64_t, deviceJSONPtr *C.char) C.int {
 	inst := lookup(uint64(handle))
 	if inst == nil {
-		return fail(C.VEIL_DEVICE_ERR_BAD_HANDLE, "set device", errBadHandle)
+		return fail(codeBadHandle, "set device", errBadHandle)
 	}
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	if inst.running.Load() {
-		return fail(C.VEIL_DEVICE_ERR_ALREADY_RUNNING, "set device", errRunning)
+		return fail(codeAlreadyRunning, "set device", errRunning)
 	}
 	if err := inst.setDevice(C.GoString(deviceJSONPtr)); err != nil {
-		return fail(C.VEIL_DEVICE_ERR_INVALID_CONFIG, "set device", err)
+		return fail(codeInvalidConfig, "set device", err)
 	}
-	return C.VEIL_DEVICE_OK
+	return codeOK
 }
 
 // setDevice backs veil_set_device; the caller holds mu.
@@ -87,23 +77,24 @@ func (inst *instance) setDevice(payload string) error {
 func veil_list_devices(handle C.uint64_t) *C.char {
 	inst := lookup(uint64(handle))
 	if inst == nil {
-		fail(C.VEIL_DEVICE_ERR_BAD_HANDLE, "list devices", errBadHandle)
+		fail(codeBadHandle, "list devices", errBadHandle)
 		return nil
 	}
 	list, err := inst.devicesJSON()
 	if err != nil {
-		fail(listFailureCode(err), "list devices", err)
+		fail(deviceFailureCode(err), "list devices", err)
 		return nil
 	}
 	return C.CString(list)
 }
 
-// listFailureCode is the VeilError code of a failed device request.
-func listFailureCode(err error) C.int {
+// deviceFailureCode is the VeilError code of a failed request to list or
+// remove devices.
+func deviceFailureCode(err error) C.int {
 	if errors.Is(err, client.ErrNotConnected) {
-		return C.VEIL_DEVICE_ERR_NOT_RUNNING
+		return codeNotRunning
 	}
-	return C.VEIL_DEVICE_ERR_INTERNAL
+	return codeInternal
 }
 
 // devicesJSON backs veil_list_devices.
@@ -134,18 +125,18 @@ func (inst *instance) devicesJSON() (string, error) {
 func veil_remove_device(handle C.uint64_t, id *C.char) C.int {
 	inst := lookup(uint64(handle))
 	if inst == nil {
-		return fail(C.VEIL_DEVICE_ERR_BAD_HANDLE, "remove device", errBadHandle)
+		return fail(codeBadHandle, "remove device", errBadHandle)
 	}
 	cli := inst.client()
 	if cli == nil {
-		return fail(C.VEIL_DEVICE_ERR_NOT_RUNNING, "remove device", client.ErrNotConnected)
+		return fail(codeNotRunning, "remove device", client.ErrNotConnected)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
 	defer cancel()
 	if err := cli.RemoveDevice(ctx, C.GoString(id)); err != nil {
-		return fail(listFailureCode(err), "remove device", err)
+		return fail(deviceFailureCode(err), "remove device", err)
 	}
-	return C.VEIL_DEVICE_OK
+	return codeOK
 }
 
 // client returns the handle's client, nil before its first veil_start.

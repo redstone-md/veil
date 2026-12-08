@@ -63,7 +63,7 @@ func TestLastErrorKeepsItsCode(t *testing.T) {
 	if lastErrorCode() != 0 {
 		t.Errorf("no failure has code %d, want VEIL_OK", lastErrorCode())
 	}
-	if got := listFailureCode(client.ErrNotConnected); got != -4 {
+	if got := deviceFailureCode(client.ErrNotConnected); got != -4 {
 		t.Errorf("listing without a session fails with %d, want VEIL_ERR_NOT_RUNNING", got)
 	}
 }
