@@ -138,6 +138,18 @@ pub enum EventType {
     Error = 3,
     Traffic = 4,
     TransportSwitch = 5,
+    /// The session ended on its own and will not reconnect; `message`
+    /// says why.
+    Stopped = 6,
+    /// The user's device limit is reached: the session only lists and
+    /// removes devices. A later `Connected` without it means admitted.
+    DeviceLimit = 7,
+    /// The panel sent a new node list; `message` is the profile's new
+    /// `veil://` link, to store in place of the old one.
+    ProfileUpdate = 8,
+    /// No node to connect to for the subscription or the chosen group;
+    /// keep the stored link.
+    NoNodes = 9,
 }
 
 impl EventType {
@@ -148,6 +160,10 @@ impl EventType {
             3 => Self::Error,
             4 => Self::Traffic,
             5 => Self::TransportSwitch,
+            6 => Self::Stopped,
+            7 => Self::DeviceLimit,
+            8 => Self::ProfileUpdate,
+            9 => Self::NoNodes,
             _ => return None,
         })
     }
@@ -232,11 +248,13 @@ pub struct DirectRules {
     pub direct_cidrs: Vec<String>,
 }
 
-/// The user's traffic shaping, cover traffic and transport, over the
-/// profile's own. `mimicry` is a profile (`""` for off, `"browse"`,
+/// The user's traffic shaping, cover traffic, transport and nodes, over
+/// the profile's own. `mimicry` is a profile (`""` for off, `"browse"`,
 /// `"video"`, `"messaging"` or the apps' `"msg"`, `"search"`); `decoy`
 /// turns cover traffic on; `transport` (`"reality"`, `"quic"`, ...)
-/// keeps only the profile's endpoints of that type, `""` races them all.
+/// keeps only the endpoints of that type, and the nodes that have one,
+/// `""` races them all; `group` connects through that group's nodes
+/// (`""` = Auto, every node); `node` pins one node by ID, over `group`.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct TrafficOptions {
     #[serde(default)]
@@ -245,6 +263,34 @@ pub struct TrafficOptions {
     pub decoy: bool,
     #[serde(default)]
     pub transport: String,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default)]
+    pub node: String,
+}
+
+/// The device a session announces: `id` is the platform's stable
+/// identifier for it (libveil sends only a hash of it and the user's
+/// key), `name` what the user's device list shows.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+}
+
+/// One of the user's devices, as the connected node lists them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct DeviceInfo {
+    /// The ID to pass to [`Veil::remove_device`].
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// Unix seconds of its last session on that node, 0 if unknown.
+    #[serde(default)]
+    pub last_seen: i64,
+    /// This device.
+    #[serde(default)]
+    pub current: bool,
 }
 
 /// libveil version metadata.
@@ -314,6 +360,53 @@ impl Veil {
             .map_err(|_| Error::InvalidConfig("traffic options: contain a NUL byte".into()))?;
         // SAFETY: cstr stays alive for the duration of the call.
         let rc = unsafe { ffi::veil_set_traffic_options(self.handle, cstr.as_ptr()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(Error::from_rc(rc))
+        }
+    }
+
+    /// Name the device this instance's sessions announce, before
+    /// `start`. An empty `id` is refused.
+    pub fn set_device(&self, device: &Device) -> Result<(), Error> {
+        let json = serde_json::to_string(device)?;
+        let cstr = CString::new(json)
+            .map_err(|_| Error::InvalidConfig("device: contains a NUL byte".into()))?;
+        // SAFETY: cstr stays alive for the duration of the call.
+        let rc = unsafe { ffi::veil_set_device(self.handle, cstr.as_ptr()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(Error::from_rc(rc))
+        }
+    }
+
+    /// The user's devices, asked of the connected node. Fails with no
+    /// session or when the node does not answer within 15 s.
+    pub fn devices(&self) -> Result<Vec<DeviceInfo>, Error> {
+        // SAFETY: veil_list_devices returns an owned string or null.
+        let raw = unsafe { ffi::veil_list_devices(self.handle) };
+        if raw.is_null() {
+            return Err(Error::Lib {
+                code: LibCode::Internal,
+                message: last_error().unwrap_or_else(|| "libveil listed no devices".into()),
+            });
+        }
+        let json = unsafe { take_string(raw)? };
+        Ok(serde_json::from_str(&json)?)
+    }
+
+    /// Free the slot of the device `id` (from [`Veil::devices`]).
+    /// Removing this device ends its session; a session held by the
+    /// device limit reconnects at once.
+    pub fn remove_device(&self, id: &str) -> Result<(), Error> {
+        let cstr = CString::new(id).map_err(|_| Error::Lib {
+            code: LibCode::Internal,
+            message: "device id contains a NUL byte".into(),
+        })?;
+        // SAFETY: cstr stays alive for the duration of the call.
+        let rc = unsafe { ffi::veil_remove_device(self.handle, cstr.as_ptr()) };
         if rc == 0 {
             Ok(())
         } else {

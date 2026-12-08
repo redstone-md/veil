@@ -3,6 +3,9 @@ EXPORTS
     veil_create
     veil_add_direct_rules
     veil_set_traffic_options
+    veil_set_device
+    veil_list_devices
+    veil_remove_device
     veil_start
     veil_stop
     veil_destroy

@@ -15,12 +15,15 @@ extern "C" {
     pub fn veil_create(config_text: *const c_char) -> VeilHandle;
     pub fn veil_add_direct_rules(handle: VeilHandle, rules_json: *const c_char) -> c_int;
     pub fn veil_set_traffic_options(handle: VeilHandle, options_json: *const c_char) -> c_int;
+    pub fn veil_set_device(handle: VeilHandle, device_json: *const c_char) -> c_int;
     pub fn veil_start(handle: VeilHandle, cb: VeilEventCallback, user_data: *mut c_void) -> c_int;
     pub fn veil_stop(handle: VeilHandle) -> c_int;
     pub fn veil_destroy(handle: VeilHandle);
 
     pub fn veil_get_metrics(handle: VeilHandle) -> *mut c_char;
     pub fn veil_version_string() -> *mut c_char;
+    pub fn veil_list_devices(handle: VeilHandle) -> *mut c_char;
+    pub fn veil_remove_device(handle: VeilHandle, id: *const c_char) -> c_int;
     pub fn veil_free_string(s: *mut c_char);
 
     pub fn veil_set_log_path(path: *const c_char) -> c_int;
