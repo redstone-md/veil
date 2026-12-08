@@ -3,6 +3,7 @@
 // with the user's key) and a name the user can recognise.
 
 use std::fs;
+use std::sync::OnceLock;
 
 use tauri::{AppHandle, Manager};
 use veil::Device;
@@ -19,32 +20,48 @@ pub fn this_device(app: &AppHandle) -> Device {
 }
 
 /// The OS's machine ID; failing that, a random one kept in the app data
-/// dir, so the device stays the same across sessions.
+/// dir, so the device stays the same across sessions; failing both, a
+/// random one for this launch, which the Log tab warns of: every launch
+/// then counts as a new device and takes a slot of the user's limit.
 fn platform_id(app: &AppHandle) -> String {
-    match machine_uid::get() {
-        Ok(id) if !id.trim().is_empty() => id.trim().to_owned(),
-        _ => stored_id(app),
-    }
-}
-
-/// The ID in `<app data dir>/device-id`, created on first use. A dir that
-/// cannot be written still gets an ID, new each session.
-fn stored_id(app: &AppHandle) -> String {
-    let Ok(dir) = app.path().app_data_dir() else {
-        return uuid::Uuid::new_v4().to_string();
-    };
-    let path = dir.join("device-id");
-    if let Ok(id) = fs::read_to_string(&path) {
+    if let Ok(id) = machine_uid::get() {
         if !id.trim().is_empty() {
             return id.trim().to_owned();
         }
     }
-    let id = uuid::Uuid::new_v4().to_string();
-    let saved = fs::create_dir_all(&dir).and_then(|()| fs::write(&path, &id));
-    if let Err(e) = saved {
-        eprintln!("device id: {e}");
+    stored_id(app).unwrap_or_else(|e| {
+        crate::host_log(
+            app,
+            format!("device ID not saved ({e}): this computer counts as a new device each launch"),
+        );
+        launch_id()
+    })
+}
+
+/// The ID in `<app data dir>/device-id`, created on first use.
+fn stored_id(app: &AppHandle) -> Result<String, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("app data dir: {e}"))?;
+    let path = dir.join("device-id");
+    if let Ok(id) = fs::read_to_string(&path) {
+        if !id.trim().is_empty() {
+            return Ok(id.trim().to_owned());
+        }
     }
-    id
+    let id = uuid::Uuid::new_v4().to_string();
+    fs::create_dir_all(&dir)
+        .and_then(|()| fs::write(&path, &id))
+        .map_err(|e| format!("write {}: {e}", path.display()))?;
+    Ok(id)
+}
+
+/// A random ID kept until the app quits, so the sessions of one launch
+/// share a slot.
+fn launch_id() -> String {
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(|| uuid::Uuid::new_v4().to_string()).clone()
 }
 
 /// "<host name, or the OS without one> · <OS edition, or OS and version> ·
