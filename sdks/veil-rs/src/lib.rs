@@ -14,6 +14,7 @@
 
 use std::{
     ffi::{c_char, c_int, c_void, CStr, CString},
+    fmt,
     path::Path,
     sync::{Arc, Mutex},
 };
@@ -170,8 +171,9 @@ impl EventType {
     }
 }
 
-/// Parsed event payload delivered to user callbacks.
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+/// Parsed event payload delivered to user callbacks. Its `Debug` output
+/// leaves out a `ProfileUpdate`'s `message`, which carries the user's key.
+#[derive(Clone, Default, Deserialize, Serialize)]
 pub struct Event {
     #[serde(rename = "type", default)]
     pub kind: i32,
@@ -191,6 +193,24 @@ impl Event {
     /// Returns the event kind as a typed enum, when recognised.
     pub fn typed(&self) -> Option<EventType> {
         EventType::from_raw(self.kind)
+    }
+}
+
+impl fmt::Debug for Event {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let message = if self.typed() == Some(EventType::ProfileUpdate) {
+            "<redacted>"
+        } else {
+            self.message.as_str()
+        };
+        f.debug_struct("Event")
+            .field("kind", &self.kind)
+            .field("message", &message)
+            .field("transport", &self.transport)
+            .field("remote", &self.remote)
+            .field("bytes_tx", &self.bytes_tx)
+            .field("bytes_rx", &self.bytes_rx)
+            .finish()
     }
 }
 
