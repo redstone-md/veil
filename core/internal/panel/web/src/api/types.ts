@@ -39,7 +39,6 @@ export type PatchUserBody = {
   clear_quota?: boolean;
   expires_at?: number;
   clear_expiry?: boolean;
-  /** Replaces the user's groups. */
   groups?: string[];
   device_limit?: number;
   /** Back to the panel default. */
