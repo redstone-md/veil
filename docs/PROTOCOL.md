@@ -517,8 +517,7 @@ See [BRIDGES.md](BRIDGES.md) for deployment.
 
 `StreamType = 0x04` (CONTROL) carries one request and one answer
 between a client and the server its session ends at. Each is a single
-JSON object followed by `
-`; the server closes the stream after
+JSON object followed by `\n`; the server closes the stream after
 answering. A request over 4 KiB is answered `{"error":"request too
 large"}`. Failures are answered `{"error":"<message>"}`; success
 answers are the values below.

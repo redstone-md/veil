@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/redstone-md/veil/core/internal/config"
 )
@@ -91,5 +92,61 @@ func TestOversizedRequestRefused(t *testing.T) {
 	big := `{"op":"hello","nodes_digest":"` + strings.Repeat("x", 5000) + `"}` + "\n"
 	if got := raw(t, big); got != `{"error":"request too large"}` {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestMalformedRequest(t *testing.T) {
+	if got := raw(t, "not json\n"); got != `{"error":"bad request"}` {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestRemoveDeviceErrorReachesClient(t *testing.T) {
+	c := client(&fakeHandler{err: errors.New("no such device")})
+	if err := c.RemoveDevice(context.Background(), "x"); err == nil || err.Error() != "no such device" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+type nilLoad struct{ fakeHandler }
+
+func (*nilLoad) Hello(context.Context, string) (Hello, error) { return Hello{State: "limited"}, nil }
+
+func TestNilLoadAnswersEmptyObject(t *testing.T) {
+	a, b := net.Pipe()
+	go func() { _ = Serve(context.Background(), b, &nilLoad{}) }()
+	go func() { _, _ = a.Write([]byte(`{"op":"hello"}` + "\n")) }()
+	out, _ := io.ReadAll(a)
+	if !strings.Contains(string(out), `"load":{}`) {
+		t.Fatalf("got %q", out)
+	}
+}
+
+func TestServeEndsWhenContextEnds(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = Serve(ctx, b, &fakeHandler{}); close(done) }()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Serve still waiting for a request after ctx ended")
+	}
+}
+
+func TestServeTimesOutSilentPeer(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	// net.Pipe supports deadlines; the server must give up on its own.
+	defer func(d time.Duration) { readTimeout = d }(readTimeout)
+	readTimeout = 50 * time.Millisecond
+	done := make(chan struct{})
+	go func() { _ = Serve(context.Background(), b, &fakeHandler{}); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Serve held by a peer that never sends a newline")
 	}
 }

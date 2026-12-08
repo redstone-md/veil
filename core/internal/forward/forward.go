@@ -65,7 +65,7 @@ type Server struct {
 	direct     func(frame.Address) bool
 	tunnel     func(context.Context, *session.Stream)
 	deny       *route.Rules
-	control    control.Handler
+	controls   control.Handler
 	limited    bool
 	// lookup resolves a target name to its addresses (the dialer's
 	// resolver).
@@ -146,7 +146,7 @@ func NewServer(sess *session.Session, opts Options) *Server {
 		direct:     opts.Direct,
 		tunnel:     opts.Tunnel,
 		deny:       opts.Deny,
-		control:    opts.Control,
+		controls:   opts.Control,
 		limited:    opts.Limited,
 	}
 }
@@ -173,11 +173,11 @@ func (s *Server) handle(ctx context.Context, st *session.Stream) {
 	logger := s.logger.With("stream", st.ID(), "target", target)
 
 	if st.Type() == frame.StreamTypeControl {
-		if s.control == nil {
+		if s.controls == nil {
 			logger.Debug("control stream rejected: no handler")
 			return
 		}
-		if err := control.Serve(ctx, st, s.control); err != nil {
+		if err := control.Serve(ctx, st, s.controls); err != nil {
 			logger.Debug("control stream", "err", err)
 		}
 		return

@@ -15,12 +15,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/redstone-md/veil/core/internal/config"
 )
 
 // MaxRequestSize caps a request line; larger ones are refused.
 const MaxRequestSize = 4096
+
+// readTimeout bounds how long Serve waits for a request line (a variable
+// so tests can shorten it).
+var readTimeout = 10 * time.Second
 
 // Hello session states.
 const (
@@ -71,6 +76,14 @@ type errorAnswer struct {
 func Serve(ctx context.Context, st io.ReadWriteCloser, h Handler) error {
 	defer st.Close()
 
+	// A peer that never sends '\n' must not hold this goroutine: end
+	// the read when ctx ends or the timeout passes.
+	if d, ok := st.(interface{ SetReadDeadline(time.Time) error }); ok {
+		_ = d.SetReadDeadline(time.Now().Add(readTimeout))
+	}
+	stop := context.AfterFunc(ctx, func() { _ = st.Close() })
+	defer stop()
+
 	line, err := bufio.NewReader(io.LimitReader(st, MaxRequestSize+1)).ReadBytes('\n')
 	if len(line) > MaxRequestSize {
 		return writeAnswer(st, errorAnswer{"request too large"})
@@ -86,7 +99,12 @@ func Serve(ctx context.Context, st io.ReadWriteCloser, h Handler) error {
 	var answer any
 	switch req.Op {
 	case "hello":
-		answer, err = h.Hello(ctx, req.NodesDigest)
+		var hello Hello
+		hello, err = h.Hello(ctx, req.NodesDigest)
+		if hello.Load == nil {
+			hello.Load = map[string]int{}
+		}
+		answer = hello
 	case "devices":
 		var devs []DeviceInfo
 		devs, err = h.Devices(ctx)
