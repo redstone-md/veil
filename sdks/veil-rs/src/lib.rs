@@ -382,29 +382,28 @@ impl Veil {
         }
     }
 
-    /// The user's devices, asked of the connected node. Fails with no
-    /// session or when the node does not answer within 15 s.
+    /// The user's devices, asked of the connected node. Fails with
+    /// `LibCode::NotRunning` with no session, or `LibCode::Internal` when
+    /// the node does not answer within 15 s.
     pub fn devices(&self) -> Result<Vec<DeviceInfo>, Error> {
         // SAFETY: veil_list_devices returns an owned string or null.
         let raw = unsafe { ffi::veil_list_devices(self.handle) };
         if raw.is_null() {
-            return Err(Error::Lib {
-                code: LibCode::Internal,
-                message: last_error().unwrap_or_else(|| "libveil listed no devices".into()),
-            });
+            // SAFETY: plain read of libveil's last failure code.
+            return Err(Error::from_rc(unsafe { ffi::veil_last_error_code() }));
         }
         let json = unsafe { take_string(raw)? };
         Ok(serde_json::from_str(&json)?)
     }
 
     /// Free the slot of the device `id` (from [`Veil::devices`]).
-    /// Removing this device ends its session; a session held by the
-    /// device limit reconnects at once.
+    /// Removing this device signs it out: its session ends
+    /// (`Disconnected`, then `Stopped`) and does not reconnect, so it
+    /// does not take the slot back. Removing another device from a
+    /// session held by the device limit reconnects at once.
     pub fn remove_device(&self, id: &str) -> Result<(), Error> {
-        let cstr = CString::new(id).map_err(|_| Error::Lib {
-            code: LibCode::Internal,
-            message: "device id contains a NUL byte".into(),
-        })?;
+        let cstr = CString::new(id)
+            .map_err(|_| Error::InvalidConfig("device id: contains a NUL byte".into()))?;
         // SAFETY: cstr stays alive for the duration of the call.
         let rc = unsafe { ffi::veil_remove_device(self.handle, cstr.as_ptr()) };
         if rc == 0 {

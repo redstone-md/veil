@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/config"
@@ -60,31 +61,37 @@ func (c *Client) Devices(ctx context.Context) ([]control.DeviceInfo, error) {
 }
 
 // RemoveDevice frees the slot of the user's device id. Removing this
-// device ends its session, maybe before the node's answer is out, which
-// counts as done. A session the device limit kept to managing devices is
-// replaced at once, so the next handshake is admitted.
+// device signs it out: its session ends, maybe before the node's answer
+// is out, which counts as done, and the client stops (Run returns nil)
+// rather than reconnect and take the slot again. Removing another device
+// from a session the device limit kept to managing devices replaces that
+// session at once, so the next handshake is admitted.
 func (c *Client) RemoveDevice(ctx context.Context, id string) error {
 	sess := c.Session()
 	if sess == nil {
 		return ErrNotConnected
 	}
+	own := c.isOwnDevice(id)
 	err := controlOver(sess).RemoveDevice(ctx, id)
-	if err != nil && !(c.isOwnDevice(id) && errors.Is(err, control.ErrNoAnswer) && ctx.Err() == nil) {
+	if err != nil && !(own && errors.Is(err, control.ErrNoAnswer) && ctx.Err() == nil) {
 		return err
 	}
-	if c.limited.Load() {
+	if own {
+		c.removed.Store(true)
+	}
+	if own || c.limited.Load() {
 		select {
-		case c.readmit <- struct{}{}:
+		case c.wake <- struct{}{}:
 		default:
 		}
 	}
 	return nil
 }
 
-// readmitted reports, and clears, a pending request to reconnect at once.
-func (c *Client) readmitted() bool {
+// woken reports, and clears, a pending wake of the reconnect loop.
+func (c *Client) woken() bool {
 	select {
-	case <-c.readmit:
+	case <-c.wake:
 		return true
 	default:
 		return false
@@ -104,7 +111,7 @@ func controlOver(sess *session.Session) *control.Client {
 }
 
 // startHello runs helloLoop over sess; stop ends it and waits for it, so
-// no hello outlives its session.
+// no hello outlives its session. stop may be called more than once.
 func (c *Client) startHello(ctx context.Context, sess *session.Session) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -112,10 +119,10 @@ func (c *Client) startHello(ctx context.Context, sess *session.Session) (stop fu
 		defer close(done)
 		c.helloLoop(ctx, sess)
 	}()
-	return func() {
+	return sync.OnceFunc(func() {
 		cancel()
 		<-done
-	}
+	})
 }
 
 // helloLoop says hello over sess now and every helloInterval until ctx
@@ -149,34 +156,52 @@ func (c *Client) hello(ctx context.Context, sess *session.Session) {
 		c.logger.Warn("device limit reached: this session can only manage devices")
 		c.emit(Event{Type: EventDeviceLimit})
 	}
-	if h.NodesDigest != sent {
+	switch {
+	case h.NodesDigest != sent:
 		c.takeNodes(h.Nodes)
+	case c.noNodesNow.Load():
+		// The node lists the nodes the client has again, e.g. the
+		// user is back in their groups.
+		c.noNodes(len(c.choice.of(c.nodeList())) == 0)
 	}
 	c.SetLoad(h.Load)
 }
 
 // takeNodes makes nodes the client's directory. A list with nodes
-// replaces the config's servers and goes to the host as a new link; an
-// empty one leaves the config, so the host keeps its link, and the client
-// waits for the directory to change.
+// replaces the config's servers and goes to the host as a new link. An
+// empty one changes nothing but says so: the client keeps its nodes to
+// reconnect through, and the host keeps its link.
 func (c *Client) takeNodes(nodes []config.ClientNode) {
-	c.SetNodes(nodes)
 	if len(nodes) == 0 {
 		c.logger.Warn("the subscription has no nodes")
 		c.noNodes(true)
 		return
 	}
-	c.cfgMu.Lock()
-	c.cfg.Nodes, c.cfg.Servers, c.cfg.ServerStaticKeyB64 = nodes, nil, ""
-	link, err := sharelink.Encode(c.cfg)
-	c.cfgMu.Unlock()
-	c.noNodes(false)
-	if err != nil {
+	c.SetNodes(nodes)
+	c.noNodes(len(c.choice.of(nodes)) == 0)
+	link, err := c.storeNodes(nodes)
+	switch {
+	case err != nil:
 		c.logger.Warn("node directory: encode link", "err", err)
-		return
+	case link == "":
+		c.logger.Info("node directory updated; the profile's key is in a file, so no link carries it", "nodes", len(nodes))
+	default:
+		c.logger.Info("node directory updated", "nodes", len(nodes))
+		c.emit(Event{Type: EventProfileUpdate, Message: link})
 	}
-	c.logger.Info("node directory updated", "nodes", len(nodes))
-	c.emit(Event{Type: EventProfileUpdate, Message: link})
+}
+
+// storeNodes puts nodes in the config in place of its servers and
+// returns the profile's link with them, "" when the user's key is not
+// inline and so no link can carry it.
+func (c *Client) storeNodes(nodes []config.ClientNode) (string, error) {
+	c.cfgMu.Lock()
+	defer c.cfgMu.Unlock()
+	c.cfg.Nodes, c.cfg.Servers, c.cfg.ServerStaticKeyB64 = nodes, nil, ""
+	if c.cfg.StaticKeyInlineB64 == "" {
+		return "", nil
+	}
+	return sharelink.Encode(c.cfg)
 }
 
 // nodeList returns the config's nodes (config.ClientConfig.NodeList).

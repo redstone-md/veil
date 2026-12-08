@@ -92,10 +92,18 @@ func veil_list_devices(handle C.uint64_t) *C.char {
 	}
 	list, err := inst.devicesJSON()
 	if err != nil {
-		fail(C.VEIL_DEVICE_ERR_INTERNAL, "list devices", err)
+		fail(listFailureCode(err), "list devices", err)
 		return nil
 	}
 	return C.CString(list)
+}
+
+// listFailureCode is the VeilError code of a failed device request.
+func listFailureCode(err error) C.int {
+	if errors.Is(err, client.ErrNotConnected) {
+		return C.VEIL_DEVICE_ERR_NOT_RUNNING
+	}
+	return C.VEIL_DEVICE_ERR_INTERNAL
 }
 
 // devicesJSON backs veil_list_devices.
@@ -118,8 +126,9 @@ func (inst *instance) devicesJSON() (string, error) {
 }
 
 // veil_remove_device — free the slot of the user's device id (as listed
-// by veil_list_devices). Removing this device ends its session; a session
-// the device limit kept to managing devices reconnects at once.
+// by veil_list_devices). Removing this device signs it out: the session
+// ends and does not reconnect. Removing another device from a session
+// the device limit kept to managing devices reconnects it at once.
 //
 //export veil_remove_device
 func veil_remove_device(handle C.uint64_t, id *C.char) C.int {
@@ -133,12 +142,8 @@ func veil_remove_device(handle C.uint64_t, id *C.char) C.int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
 	defer cancel()
-	err := cli.RemoveDevice(ctx, C.GoString(id))
-	switch {
-	case errors.Is(err, client.ErrNotConnected):
-		return fail(C.VEIL_DEVICE_ERR_NOT_RUNNING, "remove device", err)
-	case err != nil:
-		return fail(C.VEIL_DEVICE_ERR_INTERNAL, "remove device", err)
+	if err := cli.RemoveDevice(ctx, C.GoString(id)); err != nil {
+		return fail(listFailureCode(err), "remove device", err)
 	}
 	return C.VEIL_DEVICE_OK
 }

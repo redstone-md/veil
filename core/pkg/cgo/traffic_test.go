@@ -134,6 +134,7 @@ func TestGroupAndNodeOptions(t *testing.T) {
 	for _, payload := range []string{
 		`{"group":"France","decoy":true,"mimicry":"browse"}`,
 		`{"node":"fr-1","decoy":true,"mimicry":"browse"}`,
+		`{"group":"Netherlands","node":"de-2","decoy":true,"mimicry":"browse"}`,
 	} {
 		if _, err := setTrafficOptions(cfg, payload); err == nil {
 			t.Errorf("%s: accepted", payload)

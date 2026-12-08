@@ -264,6 +264,14 @@ func veil_last_error() *C.char {
 	return C.CString(lastError())
 }
 
+// veil_last_error_code — the VeilError code of the failure veil_last_error
+// describes, VEIL_OK if none, for the calls that fail by returning NULL.
+//
+//export veil_last_error_code
+func veil_last_error_code() C.int {
+	return lastErrorCode()
+}
+
 // veil_add_direct_rules — add the user's own direct-routing rules to a
 // handle that has not started yet. rules_json is
 // {"direct_domains":[...],"direct_cidrs":[...]}; the profile's own

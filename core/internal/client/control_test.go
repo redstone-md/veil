@@ -20,6 +20,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/crypto"
 	"github.com/redstone-md/veil/core/internal/session"
 	"github.com/redstone-md/veil/core/internal/sharelink"
+	"github.com/redstone-md/veil/core/internal/transport"
 )
 
 // fakeNode answers control requests as a node would: hello from a fixed
@@ -40,8 +41,8 @@ type fakeNode struct {
 
 func (n *fakeNode) Hello(_ context.Context, digest string) (control.Hello, error) {
 	n.mu.Lock()
+	defer n.mu.Unlock()
 	n.digests = append(n.digests, digest)
-	n.mu.Unlock()
 	h := control.Hello{State: n.state, NodesDigest: digest, Load: map[string]int{"a": 7}}
 	if n.directory != nil {
 		h.NodesDigest = config.NodesDigest(n.directory)
@@ -50,6 +51,19 @@ func (n *fakeNode) Hello(_ context.Context, digest string) (control.Hello, error
 		}
 	}
 	return h, nil
+}
+
+// setDirectory changes the user's nodes for the next hello.
+func (n *fakeNode) setDirectory(nodes []config.ClientNode) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.directory = nodes
+}
+
+func (n *fakeNode) removals() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]string(nil), n.removed...)
 }
 
 func (n *fakeNode) Devices(context.Context) ([]control.DeviceInfo, error) { return n.devices, nil }
@@ -209,6 +223,8 @@ func TestHelloSameDigestNoUpdate(t *testing.T) {
 	})
 }
 
+// An empty directory is reported, but the client keeps its nodes to
+// reconnect through, and the host its link.
 func TestEmptyNodeListEmitsNoNodes(t *testing.T) {
 	crypto.AESGCMThroughput()
 	synctest.Test(t, func(t *testing.T) {
@@ -216,8 +232,8 @@ func TestEmptyNodeListEmitsNoNodes(t *testing.T) {
 		if got := drained(events, EventNoNodes, EventProfileUpdate); len(got) != 1 || got[0].Type != EventNoNodes {
 			t.Fatalf("events %+v, want one no-nodes event", got)
 		}
-		if n := len(r.picker.list()); n != 0 {
-			t.Errorf("the picker holds %d nodes, want none", n)
+		if ids := nodeIDs(r.picker.list()); !reflect.DeepEqual(ids, []string{"a"}) {
+			t.Errorf("the picker holds %v, want its node a kept", ids)
 		}
 		if len(r.c.cfg.Nodes) != 1 {
 			t.Errorf("the config lost its nodes: %+v", r.c.cfg.Nodes)
@@ -225,6 +241,63 @@ func TestEmptyNodeListEmitsNoNodes(t *testing.T) {
 		nextHello()
 		if got := drained(events, EventNoNodes); len(got) != 0 {
 			t.Errorf("a second empty hello sent %d more no-nodes events", len(got))
+		}
+		r.stop()
+	})
+}
+
+// Once the node lists the client's nodes again (the user is back in their
+// groups), the no-nodes state clears.
+func TestMatchingHelloClearsNoNodes(t *testing.T) {
+	crypto.AESGCMThroughput()
+	synctest.Test(t, func(t *testing.T) {
+		node := &fakeNode{state: control.StateFull, directory: []config.ClientNode{}}
+		r := newLoopRig(t, "", &fixedProbe{}, testNode("a", "g"))
+		r.answers = node
+		heard := make(chan bool, 4)
+		r.c.OnNoNodes(func(none bool) { heard <- none })
+		r.run()
+		r.waitSession()
+		synctest.Wait()
+		if none := <-heard; !none {
+			t.Fatal("an empty hello did not report no nodes")
+		}
+		node.setDirectory(r.c.cfg.Nodes)
+		nextHello()
+		select {
+		case none := <-heard:
+			if none {
+				t.Error("a matching hello reported no nodes again")
+			}
+		default:
+			t.Error("a matching hello left the no-nodes state")
+		}
+		r.stop()
+	})
+}
+
+// A profile whose key is in a file takes the new nodes but sends no link,
+// which could not carry the key.
+func TestHelloKeylessProfileSendsNoLink(t *testing.T) {
+	crypto.AESGCMThroughput()
+	synctest.Test(t, func(t *testing.T) {
+		node := &fakeNode{state: control.StateFull}
+		r := newLoopRig(t, "", &fixedProbe{}, testNode("a", "g"))
+		r.c.cfg.StaticKeyInlineB64, r.c.cfg.StaticKeyPath = "", "client.key"
+		node.directory = []config.ClientNode{r.node("a", "g"), r.node("b", "h")}
+		r.answers = node
+		events := r.recordEvents()
+		r.run()
+		r.waitSession()
+		synctest.Wait()
+		if got := drained(events, EventProfileUpdate); len(got) != 0 {
+			t.Errorf("sent %d profile updates without the user's key", len(got))
+		}
+		if !reflect.DeepEqual(r.c.cfg.Nodes, node.directory) {
+			t.Errorf("the config keeps %+v, want the new nodes", r.c.cfg.Nodes)
+		}
+		if ids := nodeIDs(r.picker.list()); !reflect.DeepEqual(ids, []string{"a", "b"}) {
+			t.Errorf("the picker holds %v, want [a b]", ids)
 		}
 		r.stop()
 	})
@@ -285,8 +358,8 @@ func TestDevicesListsAndRemoves(t *testing.T) {
 		if err := r.c.RemoveDevice(t.Context(), "d2"); err != nil {
 			t.Fatal(err)
 		}
-		if node.removed[0] != "d2" {
-			t.Errorf("removed %v", node.removed)
+		if removed := node.removals(); !reflect.DeepEqual(removed, []string{"d2"}) {
+			t.Errorf("removed %v", removed)
 		}
 		r.stop()
 	})
@@ -303,6 +376,7 @@ func TestRemoveDeviceWhileLimitedReconnects(t *testing.T) {
 			t.Fatal(err)
 		}
 		removed := time.Now()
+		synctest.Wait()
 		if again := r.waitSession(); again == first {
 			t.Fatal("still on the limited session")
 		}
@@ -315,8 +389,10 @@ func TestRemoveDeviceWhileLimitedReconnects(t *testing.T) {
 }
 
 // Removing its own device ends the session, maybe before the node's
-// answer is out: that is the removal working.
-func TestRemoveOwnDeviceSucceedsWhenTheSessionEnds(t *testing.T) {
+// answer is out: that is the removal working, and the client stops
+// rather than reconnect and take the slot back. Another device's removal
+// that goes unanswered is an error.
+func TestRemoveOwnDeviceStopsTheClient(t *testing.T) {
 	crypto.AESGCMThroughput()
 	synctest.Test(t, func(t *testing.T) {
 		static := mustKeypair(t)
@@ -324,19 +400,72 @@ func TestRemoveOwnDeviceSucceedsWhenTheSessionEnds(t *testing.T) {
 		r := newLoopRig(t, "", &fixedProbe{}, testNode("a", "g"))
 		node.onRemove = func() { _ = r.serverSess.Load().Close() }
 		r.answers = node
+		events := r.recordEvents()
 		r.c.SetDevice("android-id-1", "Pixel 8")
 		r.runAs(static)
 		r.waitSession()
 
+		if err := r.c.RemoveDevice(t.Context(), "d2"); err == nil {
+			t.Error("a removal whose session ends unanswered succeeded for another device")
+		}
+		r.waitSession()
+		drained(events)
 		own := session.DeviceID("android-id-1", static.Public)
 		if err := r.c.RemoveDevice(t.Context(), hex.EncodeToString(own[:])); err != nil {
 			t.Errorf("removing its own device: %v", err)
 		}
-		r.waitSession()
-		if err := r.c.RemoveDevice(t.Context(), "d2"); err == nil {
-			t.Error("a removal whose session ends unanswered succeeded for another device")
+		if err := <-r.done; err != nil {
+			t.Errorf("the client stopped with %v, want nil", err)
 		}
+		if got := drained(events, EventDisconnected, EventConnected); len(got) != 1 || got[0].Type != EventDisconnected {
+			t.Errorf("events after the removal %+v, want one disconnect", got)
+		}
+		r.cancel()
+		r.assertDialed("a:443", "a:443")
+	})
+}
+
+// A limited session that dies young blames neither its node nor its
+// transport, unlike a full one.
+func TestLimitedSessionDyingYoungBlamesNoNode(t *testing.T) {
+	crypto.AESGCMThroughput()
+	synctest.Test(t, func(t *testing.T) {
+		r, _ := helloRig(t, &fakeNode{state: control.StateLimited})
+		sess := r.c.Session()
 		r.stop()
+		for _, limited := range []bool{true, false} {
+			var mu sync.Mutex
+			var dialed []string
+			fb := transport.NewFallback(discardLogger())
+			for _, addr := range []string{"first:443", "second:443"} {
+				fb.Add("fake", addr, pipeDialer(func(addr string) (transport.Conn, error) {
+					mu.Lock()
+					dialed = append(dialed, addr)
+					mu.Unlock()
+					return silentPeer(t), nil
+				}))
+			}
+			conn, backend, err := fb.Dial(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = conn.Close()
+			r.c.limited.Store(limited)
+			end := r.c.sessionDied(&nodeDialer{fb: fb}, backend, sess, session.ErrKeepAliveTimeout, time.Second)
+
+			mu.Lock()
+			dialed = nil
+			mu.Unlock()
+			conn, _, err = fb.Dial(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = conn.Close()
+			heldBack := dialed[0] != "first:443"
+			if end.nodeDown == limited || heldBack == limited {
+				t.Errorf("limited %v: node down %v, transport held back %v", limited, end.nodeDown, heldBack)
+			}
+		}
 	})
 }
 

@@ -30,7 +30,8 @@ const (
 // dials, runs, and restarts the encrypted session as long as ctx is
 // alive, staying on a node while it works and moving to the next once
 // it looks down. Once a node has been picked, a directory left with no
-// node to use is waited out, not fatal. The SOCKS5 listener stays bound
+// node to use is waited out, not fatal. It returns nil once this device
+// is removed (RemoveDevice). The SOCKS5 listener stays bound
 // across iterations so user-facing applications never lose their proxy
 // port; only the encrypted transport behind it churns.
 func (c *Client) reconnectLoop(
@@ -41,6 +42,7 @@ func (c *Client) reconnectLoop(
 	socksErr <-chan error,
 ) error {
 	c.device.Store(c.deviceFor(staticKP.Public))
+	c.removed.Store(false)
 	backoff := minBackoff
 	var wait time.Duration
 	picked, starved := false, false
@@ -48,7 +50,7 @@ func (c *Client) reconnectLoop(
 		if wait > 0 && !c.pause(ctx, wait) {
 			return nil
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || c.removed.Load() {
 			return nil
 		}
 		nd, err := nodes.next(ctx)
@@ -99,7 +101,7 @@ type attemptEnd struct {
 	err      error
 	nodeDown bool // the node looks unreachable: move to another
 	stable   bool // a session lived long enough to reset the backoff
-	again    bool // reconnect at once (readmit)
+	again    bool // reconnect at once: a device slot was freed
 }
 
 // attempt dials nd's node, runs the session handshake over the winning
@@ -184,7 +186,9 @@ func (c *Client) runSession(
 	// fresh session immediately.
 	socksProxy.SetSession(sess)
 	c.limited.Store(false)
-	c.readmitted() // a request meant for the session before
+	if !c.removed.Load() {
+		c.woken() // a wake meant for the session before
+	}
 	c.setSession(sess, conn, label)
 	c.logger.Info("transport cipher", "cipher", sess.Cipher().String(),
 		"aes_gcm_mb_s", crypto.AESGCMThroughput())
@@ -195,12 +199,20 @@ func (c *Client) runSession(
 	stopHello := c.startHello(ctx, sess)
 	defer stopHello()
 
+	// Each branch stops the hellos first, so no event of this session
+	// follows its EventDisconnected.
 	select {
 	case err := <-runErr:
+		stopHello()
 		c.endSession(sess, conn, label)
 		return c.sessionDied(nd, backend, sess, err, time.Since(sessStart))
-	case <-c.readmit:
+	case <-c.wake:
+		stopHello()
 		c.endSession(sess, conn, label)
+		if c.removed.Load() {
+			c.logger.Info("this device was removed, stopping")
+			return attemptEnd{done: true}
+		}
 		c.logger.Info("a device slot is free, reconnecting")
 		return attemptEnd{again: true}
 	case err := <-socksErr:
@@ -212,6 +224,7 @@ func (c *Client) runSession(
 		}
 		return attemptEnd{done: true}
 	case <-ctx.Done():
+		stopHello()
 		c.setSession(nil, nil, "")
 		_ = sess.Close()
 		_ = conn.Close()
@@ -233,7 +246,11 @@ func (c *Client) endSession(sess *session.Session, conn transport.Conn, label st
 // sessionDied says how the client goes on after sess, which lived for
 // lived, died with err. A limited session counts against no node.
 func (c *Client) sessionDied(nd *nodeDialer, backend transport.Backend, sess *session.Session, err error, lived time.Duration) attemptEnd {
-	end := attemptEnd{stable: lived >= stableSession, again: c.readmitted()}
+	if c.removed.Load() {
+		c.logger.Info("this device was removed, stopping")
+		return attemptEnd{done: true}
+	}
+	end := attemptEnd{stable: lived >= stableSession, again: c.woken()}
 	if cause := sess.CloseCause(); cause != nil {
 		err = cause
 	}
@@ -318,14 +335,14 @@ func nextBackoff(cur, max time.Duration) time.Duration {
 }
 
 // pause waits d before the next attempt, less when a freed device slot
-// asks for one at once (readmit). It returns false if ctx ends first,
-// which ends the loop.
+// or this device's removal wakes the loop. It returns false if ctx ends
+// first, which ends the loop.
 func (c *Client) pause(ctx context.Context, d time.Duration) bool {
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
 	case <-t.C:
-	case <-c.readmit:
+	case <-c.wake:
 	case <-ctx.Done():
 		return false
 	}

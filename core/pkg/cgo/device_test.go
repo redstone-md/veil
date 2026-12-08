@@ -46,3 +46,24 @@ func TestListDevicesNeedsASession(t *testing.T) {
 		t.Errorf("no session: %v", err)
 	}
 }
+
+// A failure keeps its code with its text, so callers of the exports that
+// return NULL can tell "no session" from a node that did not answer.
+func TestLastErrorKeepsItsCode(t *testing.T) {
+	defer clearLastError()
+	fail(-4, "list devices", client.ErrNotConnected)
+	if lastError() != "not connected" || lastErrorCode() != -4 {
+		t.Errorf("last error %q, code %d", lastError(), lastErrorCode())
+	}
+	setLastError(errors.New("session ended"))
+	if lastErrorCode() != -99 {
+		t.Errorf("a failure without a code has code %d, want VEIL_ERR_INTERNAL", lastErrorCode())
+	}
+	clearLastError()
+	if lastErrorCode() != 0 {
+		t.Errorf("no failure has code %d, want VEIL_OK", lastErrorCode())
+	}
+	if got := listFailureCode(client.ErrNotConnected); got != -4 {
+		t.Errorf("listing without a session fails with %d, want VEIL_ERR_NOT_RUNNING", got)
+	}
+}

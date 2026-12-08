@@ -111,9 +111,11 @@ type Client struct {
 	devicePlatform, deviceName string
 	device                     atomic.Pointer[session.Device]
 	// limited: the live session only manages devices (control.go).
-	// readmit asks the reconnect loop to replace it at once.
+	// removed: this device was removed, so the client stops. wake asks
+	// the reconnect loop to act on either at once.
 	limited atomic.Bool
-	readmit chan struct{}
+	removed atomic.Bool
+	wake    chan struct{}
 
 	// handshakeTimeout bounds the session handshake over a connected
 	// transport (defaultHandshakeTimeout unless a test sets it).
@@ -254,7 +256,7 @@ func New(cfg *config.ClientConfig, logger *slog.Logger, listener Listener) *Clie
 	return &Client{
 		cfg: cfg, logger: logger, listener: listener,
 		handshakeTimeout: defaultHandshakeTimeout,
-		readmit:          make(chan struct{}, 1),
+		wake:             make(chan struct{}, 1),
 	}
 }
 
@@ -293,8 +295,9 @@ func (c *Client) SetLoad(load map[string]int) {
 
 // SetNodes replaces the running client's node directory, which its node
 // choice then applies to. The current node is kept while the directory
-// still has it; otherwise the next reconnect picks again. Safe to call during Run; between runs it is a
-// no-op, as the next Run starts from the config.
+// still has it; otherwise the next reconnect picks again. Safe to call
+// during Run; between runs it is a no-op, as the next Run starts from the
+// config.
 func (c *Client) SetNodes(nodes []config.ClientNode) {
 	if p := c.picker.Load(); p != nil {
 		p.SetNodes(nodes)

@@ -66,7 +66,8 @@ typedef enum {
     /* The session ended on its own (not through veil_stop) and will
      * not reconnect; "message" and veil_last_error say why. A mobile
      * session (veil_mobile_start_with_tun) also ends
-     * this way when it gets no handshake within 45 s. */
+     * this way when it gets no handshake within 45 s, and any session
+     * once veil_remove_device removed this device. */
     VEIL_EVENT_STOPPED          = 6,
     /* The user's device limit is reached: the node keeps this session
      * only to list and remove devices (veil_list_devices,
@@ -201,17 +202,22 @@ char*       veil_version_string(void);
  *
  * veil_list_devices — JSON array of { id, name, last_seen (unix
  *                     seconds), current (this device) }, [] for none;
- *                     NULL when there is no session or the node did not
- *                     answer, with veil_last_error saying why. Free with
- *                     veil_free_string.
+ *                     NULL on failure, with veil_last_error saying why
+ *                     and veil_last_error_code giving
+ *                     VEIL_ERR_NOT_RUNNING with no session,
+ *                     VEIL_ERR_INTERNAL when the node did not answer, or
+ *                     VEIL_ERR_BAD_HANDLE. Free with veil_free_string.
  *
  * veil_remove_device — free the slot of the device id (as listed).
- *                     Removing this device ends its session. A session
- *                     held by the device limit reconnects at once, so it
- *                     can be admitted to the slot. Returns VEIL_OK,
- *                     VEIL_ERR_NOT_RUNNING with no session,
- *                     VEIL_ERR_INTERNAL when the node refuses (an
- *                     unknown id) or does not answer, or
+ *                     Removing this device signs it out: its session
+ *                     ends (VEIL_EVENT_DISCONNECTED, then
+ *                     VEIL_EVENT_STOPPED) and does not reconnect, so it
+ *                     does not take the slot back. Removing another
+ *                     device from a session held by the device limit
+ *                     reconnects at once, so this device can be admitted
+ *                     to the slot. Returns VEIL_OK, VEIL_ERR_NOT_RUNNING
+ *                     with no session, VEIL_ERR_INTERNAL when the node
+ *                     refuses (an unknown id) or does not answer, or
  *                     VEIL_ERR_BAD_HANDLE.
  */
 char*       veil_list_devices(VeilHandle handle);
@@ -232,6 +238,8 @@ void        veil_log_message(const char* message);
 char*       veil_log_snapshot(void);
 /* Why the last failing create, direct-rules, traffic-options, device, start or log-path call failed, naming no address; "" if none since the last veil_create. Free with veil_free_string. */
 char*       veil_last_error(void);
+/* The VeilError code of the failure veil_last_error describes, VEIL_OK if none; for the calls that fail by returning NULL (veil_list_devices). */
+int         veil_last_error_code(void);
 
 /*
  * Memory.

@@ -37,13 +37,29 @@ var (
 	errRunning   = errors.New("session already running")
 )
 
-var lastErr atomic.Pointer[string]
+// failure is the last failing call's text and VeilError code, behind
+// veil_last_error and veil_last_error_code.
+type failure struct {
+	text string
+	code C.int
+}
+
+var lastErr atomic.Pointer[failure]
+
+// codeInternal is VEIL_ERR_INTERNAL, the code of a failure recorded
+// without one of its own.
+const codeInternal C.int = -99
 
 // setLastError makes err, without the addresses it names
 // (applog.ErrorText), the text of veil_last_error, and returns it.
 func setLastError(err error) string {
+	return recordFailure(codeInternal, err)
+}
+
+// recordFailure is setLastError with the failure's code.
+func recordFailure(code C.int, err error) string {
 	text := applog.ErrorText(err)
-	lastErr.Store(&text)
+	lastErr.Store(&failure{text: text, code: code})
 	return text
 }
 
@@ -52,15 +68,24 @@ func clearLastError() { lastErr.Store(nil) }
 // lastError is the text behind veil_last_error.
 func lastError() string {
 	if p := lastErr.Load(); p != nil {
-		return *p
+		return p.text
 	}
 	return ""
 }
 
-// fail records err as the last error, logs it under stage and
+// lastErrorCode is the code behind veil_last_error_code, 0 (VEIL_OK)
+// when no failure is recorded.
+func lastErrorCode() C.int {
+	if p := lastErr.Load(); p != nil {
+		return p.code
+	}
+	return 0
+}
+
+// fail records err and rc as the last failure, logs it under stage and
 // returns rc, for the exports that report failure as a code.
 func fail(rc C.int, stage string, err error) C.int {
-	setLastError(err)
+	recordFailure(rc, err)
 	logger.Error("libveil: "+stage+" failed", "err", err)
 	return rc
 }

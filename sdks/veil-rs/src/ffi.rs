@@ -28,4 +28,5 @@ extern "C" {
 
     pub fn veil_set_log_path(path: *const c_char) -> c_int;
     pub fn veil_last_error() -> *mut c_char;
+    pub fn veil_last_error_code() -> c_int;
 }
