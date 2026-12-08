@@ -118,7 +118,10 @@ export function QuotaField({
   );
 }
 
-/** "Expiry": Never, or On a day (expires at the end of that day, UTC). Picking a day picks "On". */
+/**
+ * "Expiry": Never, or On a day (expires at the end of that day, UTC). The
+ * day is set under "On"; under "Never" it stays, dimmed, for a switch back.
+ */
 export function ExpiryField({
   value,
   onChange,
@@ -149,7 +152,8 @@ export function ExpiryField({
           label="Expiry date"
           day={value.day}
           required={value.expires}
-          onPick={(day) => onChange({ expires: day !== '' || value.expires, day })}
+          disabled={!value.expires}
+          onPick={(day) => onChange({ ...value, day })}
         />
       </div>
     </fieldset>

@@ -9,6 +9,21 @@
   padding: 0 var(--space-1) 0 var(--space-3);
 }
 
+/* Until the element loads (with the first day picker shown): the empty box,
+   so no raw calendar markup shows and nothing moves when it arrives. */
+ui-date-picker:not(:defined) > * {
+  visibility: hidden;
+}
+
+ui-date-picker:not(:defined) > ui-date-picker-content {
+  display: none;
+}
+
+/* Under "Never": the kept day stays, dimmed, for a switch back to "On". */
+.day-picker[disabled] {
+  opacity: 0.5;
+}
+
 .day-picker input {
   flex: 1;
   width: 100%;
@@ -49,7 +64,7 @@
     color 80ms ease-out;
 }
 
-.day-picker-open:hover,
+.day-picker-open:hover:not(:disabled),
 .day-picker-open[data-open] {
   background: var(--hover);
   color: var(--text);
@@ -68,6 +83,10 @@
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 1.4;
+}
+
+.day-picker-open:disabled {
+  cursor: default;
 }
 
 /* The calendar: a month of 32px days, 2 apart, six weeks so it never changes height. */

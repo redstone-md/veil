@@ -205,6 +205,22 @@ async function openRow(label: string) {
   return button;
 }
 
+/** The expiry day's input once its picker has loaded and is `disabled` or not. */
+async function expiryField(form: HTMLElement, disabled: boolean) {
+  const field = () => within(form).getByLabelText<HTMLInputElement>('Expiry date');
+  await waitFor(() => {
+    expect(form.querySelector('ui-date-picker')?.disabled).toBe(disabled);
+    expect(field().disabled).toBe(disabled);
+  });
+  return field();
+}
+
+/** Picks "On" for the expiry and returns its day's input, ready to type in. */
+function expiryOn(form: HTMLElement) {
+  fireEvent.click(within(form).getByLabelText('On'));
+  return expiryField(form, false);
+}
+
 /** A click that starts and ends on the backdrop (the <dialog> element itself). */
 function clickBackdrop() {
   const el = nativeDialog();
@@ -266,14 +282,13 @@ describe('Add user', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
     const form = await dialog('Add user');
     fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
-    fireEvent.click(await within(form).findByRole('button', { name: 'Choose date' }));
+    await expiryOn(form);
+    fireEvent.click(within(form).getByRole('button', { name: 'Choose date' }));
     fireEvent.click(await screen.findByRole('gridcell', { name: /^Saturday,? 12 December 2026$/ }));
-    // Picking a day picks "On".
-    await waitFor(() =>
-      expect(within(form).getByLabelText<HTMLInputElement>('On').checked).toBe(true),
-    );
     // Day first, in the panel's English.
-    expect(within(form).getByLabelText<HTMLInputElement>('Expiry date').value).toBe('12/12/2026');
+    await waitFor(() =>
+      expect(within(form).getByLabelText<HTMLInputElement>('Expiry date').value).toBe('12/12/2026'),
+    );
     fireEvent.submit(form.querySelector('form') ?? form);
 
     await dialog('Link for sasha-pixel');
@@ -289,7 +304,7 @@ describe('Add user', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
     const form = await dialog('Add user');
     fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
-    await within(form).findByRole('button', { name: 'Choose date' });
+    await expiryOn(form);
     // Alt+Down opens the calendar on today (6 December, or the 7th east of
     // UTC+10, in the local zone the calendar reads); Down moves a week on.
     const day = within(form).getByLabelText('Expiry date');
@@ -304,9 +319,7 @@ describe('Add user', () => {
       new Date(Date.UTC(y, m - 1, d + 7)).toISOString().slice(0, 10),
     );
     fireEvent.keyDown(next, { key: 'Enter' });
-    await waitFor(() =>
-      expect(within(form).getByLabelText<HTMLInputElement>('On').checked).toBe(true),
-    );
+    await waitFor(() => expect(within(form).queryByRole('grid')).toBeNull());
     fireEvent.submit(form.querySelector('form') ?? form);
 
     await dialog('Link for sasha-pixel');
@@ -322,13 +335,11 @@ describe('Add user', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
     const form = await dialog('Add user');
     fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
-    await within(form).findByRole('button', { name: 'Choose date' });
-    const day = within(form).getByLabelText<HTMLInputElement>('Expiry date');
+    const day = await expiryOn(form);
     // Day first: 13 December.
     fireEvent.input(day, { target: { value: '13/12/2026' } });
     fireEvent.keyDown(day, { key: 'Enter' });
     await waitFor(() => expect(day.value).toBe('13/12/2026'));
-    expect(within(form).getByLabelText<HTMLInputElement>('On').checked).toBe(true);
     fireEvent.submit(form.querySelector('form') ?? form);
 
     await dialog('Link for sasha-pixel');
@@ -338,38 +349,49 @@ describe('Add user', () => {
     });
   });
 
-  it('never lets text that is not a day block "Never"', async () => {
+  it('sends no expiry under "Never", whatever was typed under "On"', async () => {
     const seen = serve();
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
     const form = await dialog('Add user');
     fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
-    await within(form).findByRole('button', { name: 'Choose date' });
-    const field = () => within(form).getByLabelText<HTMLInputElement>('Expiry date');
-    const picker = () => form.querySelector('ui-date-picker');
+    const day = await expiryOn(form);
+    fireEvent.input(day, { target: { value: 'soon' } });
+    fireEvent.keyDown(day, { key: 'Enter' });
+    const picker = form.querySelector('ui-date-picker');
+    await waitFor(() => expect(picker?.checkValidity()).toBe(false));
 
-    // Left under "Never": dropped once the field is left.
-    fireEvent.input(field(), { target: { value: 'soon' } });
-    fireEvent.keyDown(field(), { key: 'Enter' });
-    fireEvent.focusOut(field());
-    await waitFor(() => expect(field().value).toBe(''));
-    expect(picker()?.checkValidity()).toBe(true);
-
-    // Under "On" it blocks; picking "Never" drops it.
-    fireEvent.click(within(form).getByLabelText('On'));
-    await within(form).findByRole('button', { name: 'Choose date' });
-    fireEvent.input(field(), { target: { value: 'soon' } });
-    fireEvent.keyDown(field(), { key: 'Enter' });
-    fireEvent.focusOut(field());
-    await waitFor(() => expect(picker()?.checkValidity()).toBe(false));
-    expect(field().value).toBe('soon');
     fireEvent.click(within(form).getByLabelText('Never'));
-    await waitFor(() => expect(field().value).toBe(''));
-    expect(picker()?.checkValidity()).toBe(true);
+    const off = await expiryField(form, true);
+    expect(off.value).toBe('');
     fireEvent.submit(form.querySelector('form') ?? form);
 
     await dialog('Link for sasha-pixel');
     expect(writes(seen)[0]?.body).toEqual({ name: 'sasha-pixel' });
+  });
+
+  it('keeps the day under "Never" for a switch back to "On"', async () => {
+    const seen = serve();
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
+    const form = await dialog('Add user');
+    fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
+    const day = await expiryOn(form);
+    fireEvent.input(day, { target: { value: '13/12/2026' } });
+    fireEvent.keyDown(day, { key: 'Enter' });
+    await waitFor(() => expect(day.value).toBe('13/12/2026'));
+
+    fireEvent.click(within(form).getByLabelText('Never'));
+    expect((await expiryField(form, true)).value).toBe('13/12/2026');
+    fireEvent.click(within(form).getByLabelText('On'));
+    expect((await expiryField(form, false)).value).toBe('13/12/2026');
+    fireEvent.submit(form.querySelector('form') ?? form);
+
+    await dialog('Link for sasha-pixel');
+    expect(writes(seen)[0]?.body).toEqual({
+      name: 'sasha-pixel',
+      expires_at: Date.UTC(2026, 11, 13, 23, 59, 59) / 1000,
+    });
   });
 
   it('validates only what the operator chose to set, and needs a real name', async () => {

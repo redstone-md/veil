@@ -1,5 +1,5 @@
 import type { UiDatePickerElement } from '@ui-sdk/web/date-picker';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useId, useRef } from 'preact/hooks';
 
 import { useElementProperties, useValueChange } from '../lib/ui-sdk';
 import './day-picker.css';
@@ -11,6 +11,8 @@ type Props = {
   /** The input's accessible name. */
   label: string;
   required?: boolean;
+  /** Shows the day, dimmed, and takes no input or part in the form's checks. */
+  disabled?: boolean;
 };
 
 /**
@@ -18,27 +20,30 @@ type Props = {
  * and are typed day first, in the panel's English ("12/12/2026"). A typed day
  * counts once Enter or leaving the field commits it.
  *
- * Text that is not a day blocks the form even when no day is required, and
- * the element keeps such text through a new value. So while not required,
- * it is dropped by mounting a fresh element on the kept day, once the field
- * is left or stops being required.
+ * Turning it on or off mounts a fresh element on the kept day: the element
+ * keeps typed text that is not a day through a new value, and this drops it.
  */
 export function DayPicker(props: Props) {
-  const [generation, setGeneration] = useState(0);
-  return <DayField key={generation} {...props} onBadText={() => setGeneration((n) => n + 1)} />;
+  return <DayField key={props.disabled ? 'off' : 'on'} {...props} />;
 }
 
 /**
  * The element itself. It and its calendar load with the first day picker
- * shown, not with the panel: the markup upgrades in place once defined.
+ * shown, not with the panel: the markup upgrades in place once defined, and
+ * shows as an empty box until then (day-picker.css).
  */
-function DayField({ day, onPick, label, required, onBadText }: Props & { onBadText: () => void }) {
+function DayField({ day, onPick, label, required, disabled = false }: Props) {
   const ref = useRef<UiDatePickerElement>(null);
   const id = useId();
   const wanted = day === '' ? null : day;
 
   useElementProperties(ref, 'ui-date-picker', (picker) => {
-    if (picker.value !== wanted) picker.value = wanted;
+    if (picker.value !== wanted) {
+      // A disabled picker refuses a value, so the day goes in while it is on.
+      picker.disabled = false;
+      picker.value = wanted;
+    }
+    if (picker.disabled !== disabled) picker.disabled = disabled;
   });
 
   // Loads the element's module, which lives outside Preact; a repeat import is the cached one.
@@ -51,17 +56,6 @@ function DayField({ day, onPick, label, required, onBadText }: Props & { onBadTe
     if (next === null || typeof next === 'string') onPick(next ?? '');
   });
 
-  // With nothing required, only text that is not a day leaves it invalid.
-  // Before the element is defined it has no validity, and holds no such text.
-  const dropBadText = () => {
-    const picker = ref.current;
-    if (!required && picker && customElements.get('ui-date-picker') && !picker.validity.valid) {
-      onBadText();
-    }
-  };
-  // When the field stops being required ("Never" picked over such text).
-  useLayoutEffect(dropBadText, [required]);
-
   return (
     <ui-date-picker
       ref={ref}
@@ -70,8 +64,6 @@ function DayField({ day, onPick, label, required, onBadText }: Props & { onBadTe
       required={required}
       locale="en-GB"
       fixed-weeks
-      // After the element's own blur handling has committed or flagged the text.
-      onFocusOut={() => setTimeout(dropBadText)}
     >
       <ui-date-picker-input>
         <input aria-label={label} />
