@@ -24,21 +24,22 @@ type View = {
 };
 
 /**
- * What a dialog shows; undefined when there is nothing to show (a dialog
- * about a user the list no longer has).
+ * What a dialog shows; null when there is nothing to show (a dialog about a
+ * user the list no longer has). The return type has no undefined, so a kind
+ * without a case does not compile.
  */
-function viewOf(dialog: DialogState, user: User | undefined): View | undefined {
+function viewOf(dialog: DialogState, user: User | undefined): View | null {
   switch (dialog.kind) {
     case 'add-user':
       return { body: <AddUser /> };
     case 'edit-user':
-      return user && { body: <EditUser user={user} /> };
+      return user ? { body: <EditUser user={user} /> } : null;
     case 'reset-key':
-      return user && { body: <ResetKey user={user} />, alert: true };
+      return user ? { body: <ResetKey user={user} />, alert: true } : null;
     case 'link':
-      return user && { body: <UserLink user={user} />, fit: true };
+      return user ? { body: <UserLink user={user} />, fit: true } : null;
     case 'delete-user':
-      return user && { body: <DeleteUser user={user} />, alert: true };
+      return user ? { body: <DeleteUser user={user} />, alert: true } : null;
     case 'add-node':
       return { body: <AddNode issued={dialog.issued} />, stage: dialog.issued && 'issued' };
     case 'remove-node':
