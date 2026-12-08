@@ -428,12 +428,18 @@ async function signOut(id) {
 
 // The panel's new link for the session's profile. It carries the user's
 // key, so it goes into the stored profile and nowhere else: no log, no
-// liveStats. TUN mode routes the new nodes' hosts around the tunnel.
+// liveStats. TUN mode routes the new nodes' hosts around the tunnel; a
+// host left without its route would loop into the tunnel if core
+// switched to it, so that failure is shown, not only logged.
 async function takeProfileUpdate(link, { profileId, mode }) {
   pushLog(`servers updated (${nodesOf(link).length})`);
   await patchProfile(profileId, { config: link }).catch((err) => pushLog("profiles persist failed: " + err));
-  if (mode === "tun") {
-    await invoke("tun_add_bypass", { hosts: serverHosts(link) }).catch((err) => pushLog("bypass routes: " + err));
+  if (mode !== "tun") return;
+  try {
+    await invoke("tun_add_bypass", { hosts: serverHosts(link) });
+  } catch (err) {
+    pushLog("bypass routes failed: " + err);
+    toast("Couldn't route the new servers around the tunnel: " + err);
   }
 }
 
@@ -666,6 +672,9 @@ listen("tun-progress", (msg) => {
   pushLog(`tun: ${msg.payload?.label || "?"}`);
   if (msg.payload?.label) patchStage(msg.payload.label);
 });
+
+// The host's own warnings: a route that failed, a device ID not saved.
+listen("host-log", (msg) => pushLog(msg.payload));
 
 // ─── the actions views call ───────────────────────────────────
 

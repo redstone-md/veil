@@ -3,26 +3,24 @@
 // so a host is only ever its own addresses: a CIDR or a special address
 // would send other traffic around the tunnel.
 
+use std::io;
 use std::net::{IpAddr, ToSocketAddrs};
 
 /// The addresses server `host` is or resolves to, each once, for routes
 /// of their own. The tunnel captures IPv4 only, so the caller keeps just
 /// the IPv4 ones, as /32 (see tun.rs). A host with a prefix, an empty
 /// one, and unspecified, loopback, multicast and broadcast addresses
-/// give none.
+/// give none; a name that does not resolve is an error.
 /// Resolving a name blocks; call it off the async runtime.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn server_addrs(host: &str) -> Vec<IpAddr> {
+pub fn server_addrs(host: &str) -> io::Result<Vec<IpAddr>> {
     // An empty name resolves to this machine's own addresses.
     if host.contains('/') || host.trim().is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let addrs: Vec<IpAddr> = match host.parse::<IpAddr>() {
         Ok(ip) => vec![ip],
-        Err(_) => (host, 0)
-            .to_socket_addrs()
-            .map(|it| it.map(|a| a.ip()).collect())
-            .unwrap_or_default(),
+        Err(_) => (host, 0).to_socket_addrs()?.map(|a| a.ip()).collect(),
     };
     let mut out = Vec::new();
     for ip in addrs.into_iter().filter(|ip| routable(*ip)) {
@@ -30,7 +28,7 @@ pub fn server_addrs(host: &str) -> Vec<IpAddr> {
             out.push(ip);
         }
     }
-    out
+    Ok(out)
 }
 
 /// Whether ip can be a server's own address.
@@ -46,8 +44,11 @@ mod tests {
     #[test]
     fn a_server_address_routes_only_itself() {
         let ip = |s: &str| s.parse::<IpAddr>().unwrap();
-        assert_eq!(server_addrs("95.216.14.70"), [ip("95.216.14.70")]);
-        assert_eq!(server_addrs("2a01:4f9:c010::1"), [ip("2a01:4f9:c010::1")]);
+        assert_eq!(server_addrs("95.216.14.70").unwrap(), [ip("95.216.14.70")]);
+        assert_eq!(
+            server_addrs("2a01:4f9:c010::1").unwrap(),
+            [ip("2a01:4f9:c010::1")]
+        );
     }
 
     #[test]
@@ -68,7 +69,16 @@ mod tests {
             "",
             " ",
         ] {
-            assert!(server_addrs(host).is_empty(), "{host:?} got an address");
+            assert!(
+                server_addrs(host).unwrap().is_empty(),
+                "{host:?} got an address"
+            );
         }
+    }
+
+    #[test]
+    fn a_name_that_does_not_resolve_is_an_error() {
+        // .invalid never resolves (RFC 6761).
+        assert!(server_addrs("veil-test.invalid").is_err());
     }
 }

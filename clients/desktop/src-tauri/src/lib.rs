@@ -96,6 +96,12 @@ impl From<Event> for UiEvent {
     }
 }
 
+/// A warning of the host's own (a route, the device ID) for the Log
+/// tab, which main.js shows on the "host-log" event.
+fn host_log(app: &AppHandle, message: String) {
+    let _ = app.emit("host-log", message);
+}
+
 /// Build a Veil from the profile text plus the user's own direct
 /// rules (the "Russian sites bypass the VPN" toggle), traffic shaping,
 /// cover traffic, group and node, and this computer as the device its
@@ -694,20 +700,22 @@ async fn tun_stop(_state: State<'_, VeilState>) -> Result<(), String> {
 }
 
 /// Route the hosts of nodes a profile update added around the running
-/// TUN session's tunnel, if any. Name lookups and route.exe block, so
-/// it runs on the blocking pool.
+/// TUN session's tunnel, if any; Err names the hosts left without a
+/// route. Name lookups and route.exe block, so it runs on the blocking
+/// pool.
 #[cfg(windows)]
 #[tauri::command]
 async fn tun_add_bypass(app: AppHandle, hosts: Vec<String>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let ts = app.state::<tun::TunState>();
         let mut guard = ts.inner.lock().expect("TunState mutex poisoned");
-        if let Some(session) = guard.as_mut() {
-            tun::add_bypass(session, &hosts);
+        match guard.as_mut() {
+            Some(session) => tun::add_bypass(session, &hosts),
+            None => Ok(()),
         }
     })
     .await
-    .map_err(|e| format!("join: {e}"))
+    .map_err(|e| format!("join: {e}"))?
 }
 
 #[cfg(not(windows))]

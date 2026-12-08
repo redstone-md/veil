@@ -253,34 +253,22 @@ pub fn tun_start(app: &AppHandle, args: TunStartArgs) -> Result<(TunStatus, TunS
     emit(app, 2, "Initializing tunnel core");
     let v = crate::create_veil(app, &args.config_text, args.direct_rules.as_ref(), &args.traffic_options)?;
 
-    // 2. Compute the bypass route set: server IPs (mandatory — without
-    //    them libveil's outbound dial loops through its own TUN) plus
-    //    user-supplied "always direct" CIDRs.
+    // 2. Install the bypass routes BEFORE the Wintun default — they
+    //    have metric=1 so they always win over the metric=5 default:
+    //    server IPs (without them libveil's outbound dial loops through
+    //    its own TUN) plus user-supplied "always direct" CIDRs. A route
+    //    that fails goes to the Log tab, but doesn't abort the connect.
+    emit(app, 3, "Installing bypass routes");
     let mut bypass: Vec<String> = Vec::new();
-    for host in &args.server_ips {
-        for cidr in server_routes(host) {
-            if !bypass.contains(&cidr) {
-                bypass.push(cidr);
-            }
-        }
+    if let Err(e) = route_servers(&args.server_ips, &original_gw_str, &mut bypass) {
+        crate::host_log(app, e);
     }
     for c in &args.bypass_cidrs {
         let c = c.trim();
         if c.is_empty() { continue; }
         let cidr = if c.contains('/') { c.into() } else { format!("{c}/32") };
-        if !bypass.contains(&cidr) {
-            bypass.push(cidr);
-        }
-    }
-
-    // Install bypass routes BEFORE the Wintun default — they have
-    // metric=1 so they always win over the metric=5 default.
-    emit(app, 3, "Installing bypass routes");
-    for cidr in &bypass {
-        if let Err(e) = add_bypass_route(cidr, &original_gw_str) {
-            // Log but don't abort; one bad CIDR shouldn't kill the
-            // whole connect.
-            eprintln!("tun: failed to add bypass route {cidr}: {e}");
+        if let Err(e) = add_route_once(cidr, &original_gw_str, &mut bypass) {
+            crate::host_log(app, format!("bypass route: {e}"));
         }
     }
 
@@ -345,34 +333,72 @@ pub fn tun_start(app: &AppHandle, args: TunStartArgs) -> Result<(TunStatus, TunS
 
 /// Route the hosts of nodes a profile update added mid-session around
 /// the tunnel, as tun_start did for the first ones; tun_stop removes
-/// them with the rest. Those already routed are skipped.
-pub fn add_bypass(session: &mut TunSession, hosts: &[String]) {
-    let Some(gw) = session.original_gateway.clone() else {
-        return;
-    };
-    for cidr in hosts.iter().flat_map(|h| server_routes(h)) {
-        if session.bypass_routes.contains(&cidr) {
-            continue;
-        }
-        match add_bypass_route(&cidr, &gw) {
-            Ok(()) => session.bypass_routes.push(cidr),
-            Err(e) => eprintln!("tun: failed to add bypass route {cidr}: {e}"),
-        }
+/// them with the rest. Those already routed are skipped; Err names the
+/// hosts left without a route (route_servers).
+pub fn add_bypass(session: &mut TunSession, hosts: &[String]) -> Result<(), String> {
+    let gw = session
+        .original_gateway
+        .as_deref()
+        .ok_or("no gateway to route the new servers through")?;
+    route_servers(hosts, gw, &mut session.bypass_routes)
+}
+
+/// Routes each server host's addresses (server_routes) around the
+/// tunnel through gateway, recording the installed routes in `routes`.
+/// Err names every host whose lookup or route failed: core may dial
+/// it, and the dial would loop into the tunnel.
+fn route_servers(hosts: &[String], gateway: &str, routes: &mut Vec<String>) -> Result<(), String> {
+    let failed: Vec<String> = hosts
+        .iter()
+        .filter_map(|host| {
+            route_host(host, gateway, routes)
+                .err()
+                .map(|e| format!("{host}: {e}"))
+        })
+        .collect();
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("no bypass route for {}", failed.join("; ")))
     }
+}
+
+/// route_servers for one host; Err joins the failures of its routes.
+fn route_host(host: &str, gateway: &str, routes: &mut Vec<String>) -> Result<(), String> {
+    let errors: Vec<String> = server_routes(host)?
+        .into_iter()
+        .filter_map(|cidr| add_route_once(cidr, gateway, routes).err())
+        .collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+/// Routes cidr around the tunnel through gateway unless `routes` has it
+/// already, and records it there so tun_stop removes it.
+fn add_route_once(cidr: String, gateway: &str, routes: &mut Vec<String>) -> Result<(), String> {
+    if !routes.contains(&cidr) {
+        add_bypass_route(&cidr, gateway)?;
+        routes.push(cidr);
+    }
+    Ok(())
 }
 
 /// The bypass routes for a server host: a /32 for each of its own IPv4
 /// addresses (bypass::server_addrs). The adapter captures IPv4 only (it
 /// gets no IPv6 address or route), so IPv6 already goes around the
-/// tunnel and needs no route.
-fn server_routes(host: &str) -> Vec<String> {
-    crate::bypass::server_addrs(host)
+/// tunnel and needs no route. Err when the name does not resolve.
+fn server_routes(host: &str) -> Result<Vec<String>, String> {
+    let addrs = crate::bypass::server_addrs(host).map_err(|e| format!("lookup: {e}"))?;
+    Ok(addrs
         .into_iter()
         .filter_map(|ip| match ip {
             IpAddr::V4(v4) => Some(format!("{v4}/32")),
             IpAddr::V6(_) => None,
         })
-        .collect()
+        .collect())
 }
 
 /// Tear down a previously-started TUN session. Removes every bypass
