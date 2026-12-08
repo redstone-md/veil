@@ -6,8 +6,10 @@
 use std::net::{IpAddr, ToSocketAddrs};
 
 /// The addresses server `host` is or resolves to, each once, for routes
-/// of their own (/32, /128). A host with a prefix, an empty one, and
-/// unspecified, loopback, multicast and broadcast addresses give none.
+/// of their own. The tunnel captures IPv4 only, so the caller keeps just
+/// the IPv4 ones, as /32 (see tun.rs). A host with a prefix, an empty
+/// one, and unspecified, loopback, multicast and broadcast addresses
+/// give none.
 /// Resolving a name blocks; call it off the async runtime.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn server_addrs(host: &str) -> Vec<IpAddr> {

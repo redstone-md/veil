@@ -520,7 +520,7 @@ internal data class StartRequest(
                 List(apps.length()) { apps.getString(it) },
             )
         } catch (e: Exception) {
-            VeilVpnService.journal("reading the saved start request failed: ${e.message}")
+            VeilVpnService.journal("reading the saved start request failed: ${e.javaClass.simpleName}")
             null
         }
 

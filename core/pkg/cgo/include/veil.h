@@ -243,7 +243,7 @@ void        veil_log_message(const char* message);
 char*       veil_log_snapshot(void);
 /* Why the last failing create, direct-rules, traffic-options, device, start or log-path call failed, naming no address; "" if none since the last veil_create. Free with veil_free_string. */
 char*       veil_last_error(void);
-/* The VeilError code of the failure veil_last_error describes, VEIL_OK if none; for the calls that fail by returning NULL (veil_list_devices). */
+/* The VeilError code of the failure veil_last_error describes, VEIL_OK if none; for the calls that fail by returning NULL (veil_list_devices). Both are process-global: read them right after the failing call, on the same thread, before another call can replace them. */
 int         veil_last_error_code(void);
 
 /*
