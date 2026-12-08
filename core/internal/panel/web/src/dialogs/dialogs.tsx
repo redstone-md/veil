@@ -23,36 +23,41 @@ type View = {
   stage?: string;
 };
 
-/** What a dialog shows; null when there is nothing to show (its user is unknown). */
-function viewOf(dialog: DialogState, user: User | undefined): View | null {
-  if (dialog.kind === 'add-user') return { body: <AddUser /> };
-  if (dialog.kind === 'add-node') {
-    return { body: <AddNode issued={dialog.issued} />, stage: dialog.issued && 'issued' };
-  }
-  if (dialog.kind === 'remove-node')
-    return { body: <RemoveNode node={dialog.node} />, alert: true };
-  if (dialog.kind === 'add-group') return { body: <AddGroup /> };
-  if (dialog.kind === 'rename-group') return { body: <RenameGroup group={dialog.group} /> };
-  if (dialog.kind === 'delete-group')
-    return { body: <DeleteGroup group={dialog.group} />, alert: true };
-  if (dialog.kind === 'edit-defaults') return { body: <EditDefaults defaults={dialog.defaults} /> };
-  if (!user) return null;
+/**
+ * What a dialog shows; undefined when there is nothing to show (a dialog
+ * about a user the list no longer has).
+ */
+function viewOf(dialog: DialogState, user: User | undefined): View | undefined {
   switch (dialog.kind) {
+    case 'add-user':
+      return { body: <AddUser /> };
     case 'edit-user':
-      return { body: <EditUser user={user} /> };
+      return user && { body: <EditUser user={user} /> };
     case 'reset-key':
-      return { body: <ResetKey user={user} />, alert: true };
+      return user && { body: <ResetKey user={user} />, alert: true };
     case 'link':
-      return { body: <UserLink user={user} />, fit: true };
+      return user && { body: <UserLink user={user} />, fit: true };
     case 'delete-user':
-      return { body: <DeleteUser user={user} />, alert: true };
+      return user && { body: <DeleteUser user={user} />, alert: true };
+    case 'add-node':
+      return { body: <AddNode issued={dialog.issued} />, stage: dialog.issued && 'issued' };
+    case 'remove-node':
+      return { body: <RemoveNode node={dialog.node} />, alert: true };
+    case 'add-group':
+      return { body: <AddGroup /> };
+    case 'rename-group':
+      return { body: <RenameGroup group={dialog.group} /> };
+    case 'delete-group':
+      return { body: <DeleteGroup group={dialog.group} />, alert: true };
+    case 'edit-defaults':
+      return { body: <EditDefaults defaults={dialog.defaults} /> };
   }
 }
 
 /** Which content the dialog shows: a new subject remounts it, so no state carries over. */
 function stepOf(dialog: DialogState): string {
   if ('id' in dialog) return `${dialog.kind}:${dialog.id}`;
-  if (dialog.kind === 'remove-node') return `${dialog.kind}:${dialog.node.id}`;
+  if ('node' in dialog) return `${dialog.kind}:${dialog.node.id}`;
   if ('group' in dialog) return `${dialog.kind}:${dialog.group.id}`;
   return dialog.kind;
 }

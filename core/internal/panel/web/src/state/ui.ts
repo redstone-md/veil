@@ -11,14 +11,14 @@ export type Dialog =
   | { kind: 'reset-key'; id: string }
   | { kind: 'link'; id: string }
   | { kind: 'delete-user'; id: string }
-  /** Step 1 asks for a name; with `issued` it shows step 2, the command to run. */
+  /** Step 1 asks for a name and a group; with `issued` it shows step 2, the command to run. */
   | { kind: 'add-node'; issued?: IssuedJoin }
   /** Carries the node, so the confirmation outlives its row. */
   | { kind: 'remove-node'; node: Node }
   | { kind: 'add-group' }
   /** The defaults as the page showed them; the form starts from these. */
   | { kind: 'edit-defaults'; defaults: Defaults }
-  /** These carry the group, as remove-node carries its node. */
+  /** Carry the group as its row showed it, so the dialog outlives the row. */
   | { kind: 'rename-group'; group: Group }
   | { kind: 'delete-group'; group: Group };
 
