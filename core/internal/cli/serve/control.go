@@ -48,7 +48,7 @@ func (c *sessionControl) user(ctx context.Context) (*users.User, error) {
 }
 
 // Hello answers with the session's state and the nodes of the user's groups,
-// listed only when digest is stale. A limited session reads "full" once a
+// listed only when digest is stale, with their load. A limited session reads "full" once a
 // slot is free, so its client reconnects to take it. A node holding no
 // directory (no panel, or none received yet) answers with digest itself, so
 // the client keeps the nodes it has; so does a tunneled session, whose
@@ -62,17 +62,14 @@ func (c *sessionControl) Hello(ctx context.Context, digest string) (control.Hell
 	if c.limited && (u == nil || !c.devices.HasRoom(u)) {
 		h.State = control.StateLimited
 	}
-	if c.tunneled {
-		return h, nil
-	}
-	h.Load = c.directory.Load()
-	if u == nil {
+	if c.tunneled || u == nil {
 		return h, nil
 	}
 	nodes, ok := c.directory.Nodes(u.Groups)
 	if !ok {
 		return h, nil
 	}
+	h.Load = c.directory.Load(nodes)
 	h.NodesDigest = control.NodesDigest(nodes)
 	if h.NodesDigest != digest {
 		h.Nodes = nodes

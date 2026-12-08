@@ -542,7 +542,8 @@ Any other `op` is answered `{"error":"unknown op"}`.
   a new session, which takes the slot.
 - A server without a control handler closes control streams.
 - `nodes` is the nodes of the user's groups, group by group, and its
-  digest is that of the list. An empty list is left out like an
+  digest is that of the list. `load` covers those nodes only, whether
+  `nodes` is sent or not. An empty list is left out like an
   unchanged one, so a new digest without `nodes` means no nodes. A
   server that holds no node directory (no panel, or none received yet)
   answers with the requester's own digest, so the client keeps its

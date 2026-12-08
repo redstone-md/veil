@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -275,6 +276,28 @@ func TestHelloSendsNodesOnlyWhenDigestDiffers(t *testing.T) {
 	}
 	if again.Nodes != nil || again.NodesDigest != hello.NodesDigest {
 		t.Fatalf("hello with the current digest = %+v, want no nodes", again)
+	}
+}
+
+// Hello gives the load of the user's nodes only, so a user learns nothing of
+// the groups they are not in; with the client's list current too.
+func TestHelloLoadCoversTheUsersNodesOnly(t *testing.T) {
+	ctx := context.Background()
+	s, u := newReplicaServer(t, users.Access{Groups: []string{"g1"}})
+	s.directory.Update(map[string][]config.ClientNode{"g1": {{ID: "n1"}}, "g2": {{ID: "n2"}}}, "d1", map[string]int{"n1": 2, "n2": 5})
+	_, h := openSession(t, s, u, nil)
+	hello, err := h.Hello(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := h.Hello(ctx, hello.NodesDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, got := range []map[string]int{hello.Load, again.Load} {
+		if !maps.Equal(got, map[string]int{"n1": 2}) {
+			t.Errorf("load = %v, want n1's only", got)
+		}
 	}
 }
 

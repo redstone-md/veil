@@ -1,7 +1,6 @@
 package nodesync
 
 import (
-	"maps"
 	"sync"
 
 	"github.com/redstone-md/veil/core/internal/config"
@@ -48,9 +47,16 @@ func (d *Directory) Nodes(groups []string) (nodes []config.ClientNode, ok bool) 
 	return d.dir.Nodes(groups), true
 }
 
-// Load returns a copy of the live sessions of every node.
-func (d *Directory) Load() map[string]int {
+// Load returns the live sessions of nodes, by node ID, leaving out the
+// nodes whose load is unknown.
+func (d *Directory) Load(nodes []config.ClientNode) map[string]int {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	return maps.Clone(d.load)
+	load := make(map[string]int, len(nodes))
+	for _, n := range nodes {
+		if l, ok := d.load[n.ID]; ok {
+			load[n.ID] = l
+		}
+	}
+	return load
 }

@@ -604,7 +604,7 @@ func TestPollKeepsDirectory(t *testing.T) {
 			if !ok || len(nodes) != 1 || nodes[0].ID != "n1" {
 				t.Fatalf("poll %d: nodes %v, %v; want n1", i, nodes, ok)
 			}
-			if got := a.Directory.Load()["n1"]; got != 3+i {
+			if got := a.Directory.Load(nodes)["n1"]; got != 3+i {
 				t.Fatalf("poll %d: load %d, want %d", i, got, 3+i)
 			}
 		case 2:
