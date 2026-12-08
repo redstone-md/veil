@@ -56,7 +56,7 @@ const node = (id: string, name: string, online: boolean, info?: NodeInfo): Node 
   remote_addr: '203.0.113.7:50000',
   rate_bps: 0,
   used_month: 0,
-  group_id: 'g-default',
+  group_ids: ['g-default'],
   ...(info && { info: { ...info, public_host: `${name}.veil.example` } }),
 });
 const NODES: Node[] = [

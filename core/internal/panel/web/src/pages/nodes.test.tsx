@@ -57,7 +57,7 @@ const joined = (
   remote_addr: '203.0.113.7:50000',
   rate_bps: 0,
   used_month: 0,
-  group_id: 'g-default',
+  group_ids: ['g-default'],
   ...fields,
 });
 
@@ -82,7 +82,7 @@ const NODES: Node[] = [
     last_poll: NOW - 4,
     info: info('v0.4.0', 1, 'fi1.veil.example', ['reality 443', 'wss 8443']),
     rate_bps: 180_000,
-    group_id: 'g-edge',
+    group_ids: ['g-edge'],
     used_month: 201 * GB,
   }),
   joined('n-ist', 'ist-1', {
@@ -96,7 +96,7 @@ const NODES: Node[] = [
     name: 'waw-1',
     state: 'waiting',
     expires_at: NOW + 23 * HOUR + 1800,
-    group_id: 'g-edge',
+    group_ids: ['g-edge'],
   },
 ];
 
@@ -153,9 +153,9 @@ function serve(nodes: Node[] = NODES, panel: Version = PANEL) {
     http.get('/api/groups', () => HttpResponse.json(GROUPS)),
     http.get('/api/defaults', () => HttpResponse.json(DEFAULTS)),
     http.patch('/api/nodes/:id', async ({ request, params }) => {
-      const { group_id } = (await request.clone().json()) as { group_id: string };
+      const { group_ids } = (await request.clone().json()) as { group_ids: string[] };
       await record(request);
-      list = list.map((n) => (n.id === params['id'] ? { ...n, group_id } : n));
+      list = list.map((n) => (n.id === params['id'] ? { ...n, group_ids } : n));
       return HttpResponse.json(list.find((n) => n.id === params['id']));
     }),
     http.post('/api/nodes', async ({ request }) => {
@@ -217,8 +217,8 @@ describe('Nodes page', () => {
     expect(ams.getByText('Online')).toBeTruthy();
     expect(ams.getByText('polled 3 s ago')).toBeTruthy();
     expect(ams.getByText('812 GB')).toBeTruthy();
-    expect(await ams.findByText('default', { selector: 'ui-select-value' })).toBeTruthy();
-    expect(within(rowOf('hel-1')).getByText('edge', { selector: 'ui-select-value' })).toBeTruthy();
+    expect(await ams.findByText('default', { selector: '.grp span' })).toBeTruthy();
+    expect(within(rowOf('hel-1')).getByText('edge', { selector: '.grp span' })).toBeTruthy();
     expect(ams.getByText('1.42', { selector: '.sr-only' })).toBeTruthy();
     expect(rowOf('ams-1').querySelector('.tports')?.textContent).toBe(
       'reality 443wss 8443quic 443',
@@ -466,28 +466,39 @@ describe('Add node', () => {
   });
 });
 
-describe('Move node', () => {
-  it('moves a node to another group from its row', async () => {
+describe('Node groups', () => {
+  it('puts a node in a second group from its row', async () => {
     const seen = serve();
     mount();
-    const group = await within(await screen.findByRole('table')).findByLabelText('Group of ams-1');
-    await waitFor(() => expect(selectOf(group).value).toBe('g-default'));
-    await choose(group, 'edge');
+    fireEvent.click(await screen.findByRole('button', { name: 'Groups of ams-1' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Groups of ams-1' });
+    expect(
+      (await within(dialog).findByRole<HTMLInputElement>('checkbox', { name: 'default' })).checked,
+    ).toBe(true);
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'edge' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
 
-    await waitFor(() =>
-      expect(writes(seen)).toEqual([
-        {
-          method: 'PATCH',
-          url: expect.stringMatching(/\/api\/nodes\/n-ams$/),
-          body: { group_id: 'g-edge' },
-        },
-      ]),
-    );
-    expect(selectOf(group).value).toBe('g-edge');
-    expect(group.textContent).toBe('edge');
+    await waitFor(() => expect(useUi.getState().dialog).toBeNull());
+    expect(writes(seen)).toEqual([
+      {
+        method: 'PATCH',
+        url: expect.stringMatching(/\/api\/nodes\/n-ams$/),
+        body: { group_ids: ['g-default', 'g-edge'] },
+      },
+    ]);
+    expect(await within(rowOf('ams-1')).findByText('default, edge')).toBeTruthy();
   });
 
-  it('shows why a move was refused under the picker and keeps the group', async () => {
+  it('keeps the last group checked', async () => {
+    serve();
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Groups of ams-1' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Groups of ams-1' });
+    const only = await within(dialog).findByRole<HTMLInputElement>('checkbox', { name: 'default' });
+    expect(only.checked && only.disabled).toBe(true);
+  });
+
+  it('shows why a change was refused and keeps the dialog open', async () => {
     serve();
     server.use(
       http.patch('/api/nodes/:id', () =>
@@ -495,22 +506,19 @@ describe('Move node', () => {
       ),
     );
     mount();
-    const group = await within(await screen.findByRole('table')).findByLabelText('Group of ams-1');
-    await waitFor(() => expect(selectOf(group).value).toBe('g-default'));
-    await choose(group, 'edge');
-
-    const cell = within(rowOf('ams-1').querySelector<HTMLElement>('.grp') ?? document.body);
-    expect(await cell.findByText('That group no longer exists.')).toBeTruthy();
-    await waitFor(() => expect(selectOf(group).value).toBe('g-default'));
-    expect(group.textContent).toBe('default');
+    fireEvent.click(await screen.findByRole('button', { name: 'Groups of ams-1' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Groups of ams-1' });
+    fireEvent.click(await within(dialog).findByRole('checkbox', { name: 'edge' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByText('That group no longer exists.')).toBeTruthy();
   });
 
-  it("shows a waiting node's group, which it cannot be moved out of yet", async () => {
+  it("shows a waiting node's group, which cannot change yet", async () => {
     serve();
     mount();
     const waw = within(await screen.findByText('waw-1').then(() => rowOf('waw-1')));
     expect(await waw.findByText('edge')).toBeTruthy();
-    expect(waw.queryByRole('combobox')).toBeNull();
+    expect(waw.queryByRole('button', { name: 'Groups of waw-1' })).toBeNull();
   });
 });
 

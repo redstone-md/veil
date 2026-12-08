@@ -11,6 +11,7 @@ import { EditDefaults } from './defaults';
 import { DeleteUser } from './delete-user';
 import { EditUser, ResetKey } from './edit-user';
 import { AddGroup, DeleteGroup, RenameGroup } from './group';
+import { NodeGroups } from './node-groups';
 import { RemoveNode } from './remove-node';
 import { UserLink } from './user-link';
 import './dialogs.css';
@@ -44,6 +45,8 @@ function viewOf(dialog: DialogState, user: User | undefined): View | null {
       return { body: <AddNode issued={dialog.issued} />, stage: dialog.issued && 'issued' };
     case 'remove-node':
       return { body: <RemoveNode node={dialog.node} />, alert: true };
+    case 'node-groups':
+      return { body: <NodeGroups node={dialog.node} /> };
     case 'add-group':
       return { body: <AddGroup /> };
     case 'rename-group':
