@@ -1,0 +1,169 @@
+// Package control implements the control stream: a short request/answer
+// exchange a client runs over a typed stream of its session to learn the
+// session's state, fetch the node directory and manage its devices.
+//
+// A control stream carries one request and one answer, each a single JSON
+// object ended by '\n'; the server closes the stream after answering. The
+// package knows nothing about nodes or users beyond the Handler interface.
+// See docs/PROTOCOL.md (control streams).
+package control
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/redstone-md/veil/core/internal/config"
+)
+
+// MaxRequestSize caps a request line; larger ones are refused.
+const MaxRequestSize = 4096
+
+// Hello session states.
+const (
+	StateFull    = "full"
+	StateLimited = "limited"
+)
+
+// Hello is the answer to a hello request.
+type Hello struct {
+	// State is StateFull or StateLimited. A limited session carries
+	// nothing but control streams.
+	State string `json:"state"`
+	// Nodes is the client's node directory, present only when the
+	// requester's digest differs from NodesDigest.
+	Nodes       []config.ClientNode `json:"nodes,omitempty"`
+	NodesDigest string              `json:"nodes_digest"`
+	// Load maps node IDs to their current load.
+	Load map[string]int `json:"load"`
+}
+
+// DeviceInfo describes one device of the session's user.
+type DeviceInfo struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	LastSeen int64  `json:"last_seen"`
+	// Current marks the device that sent the request.
+	Current bool `json:"current"`
+}
+
+// Handler answers control requests for one session.
+type Handler interface {
+	Hello(ctx context.Context, digest string) (Hello, error)
+	Devices(ctx context.Context) ([]DeviceInfo, error)
+	RemoveDevice(ctx context.Context, id string) error
+}
+
+type request struct {
+	Op          string `json:"op"`
+	NodesDigest string `json:"nodes_digest,omitempty"`
+	ID          string `json:"id,omitempty"`
+}
+
+type errorAnswer struct {
+	Error string `json:"error"`
+}
+
+// Serve reads one request from st, answers it through h and closes st.
+func Serve(ctx context.Context, st io.ReadWriteCloser, h Handler) error {
+	defer st.Close()
+
+	line, err := bufio.NewReader(io.LimitReader(st, MaxRequestSize+1)).ReadBytes('\n')
+	if len(line) > MaxRequestSize {
+		return writeAnswer(st, errorAnswer{"request too large"})
+	}
+	if err != nil && (!errors.Is(err, io.EOF) || len(line) == 0) {
+		return err
+	}
+	var req request
+	if err := json.Unmarshal(line, &req); err != nil {
+		return writeAnswer(st, errorAnswer{"bad request"})
+	}
+
+	var answer any
+	switch req.Op {
+	case "hello":
+		answer, err = h.Hello(ctx, req.NodesDigest)
+	case "devices":
+		var devs []DeviceInfo
+		devs, err = h.Devices(ctx)
+		if devs == nil {
+			devs = []DeviceInfo{}
+		}
+		answer = devs
+	case "remove_device":
+		err = h.RemoveDevice(ctx, req.ID)
+		answer = struct{}{}
+	default:
+		return writeAnswer(st, errorAnswer{"unknown op"})
+	}
+	if err != nil {
+		return writeAnswer(st, errorAnswer{err.Error()})
+	}
+	return writeAnswer(st, answer)
+}
+
+func writeAnswer(w io.Writer, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(append(b, '\n'))
+	return err
+}
+
+// Client issues control requests, one stream per request.
+type Client struct {
+	// Open opens a fresh control stream.
+	Open func(ctx context.Context) (io.ReadWriteCloser, error)
+}
+
+// Hello reports the digest of the client's node list and returns the
+// session state and, when the digest is stale, the current nodes.
+func (c *Client) Hello(ctx context.Context, digest string) (Hello, error) {
+	var h Hello
+	err := c.call(ctx, request{Op: "hello", NodesDigest: digest}, &h)
+	return h, err
+}
+
+// Devices lists the devices of the session's user.
+func (c *Client) Devices(ctx context.Context) ([]DeviceInfo, error) {
+	var devs []DeviceInfo
+	err := c.call(ctx, request{Op: "devices"}, &devs)
+	return devs, err
+}
+
+// RemoveDevice removes a device of the session's user.
+func (c *Client) RemoveDevice(ctx context.Context, id string) error {
+	return c.call(ctx, request{Op: "remove_device", ID: id}, &struct{}{})
+}
+
+// call sends req and decodes the answer into out; an {"error":...}
+// answer becomes a Go error.
+func (c *Client) call(ctx context.Context, req request, out any) error {
+	st, err := c.Open(ctx)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	body, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	if _, err := st.Write(append(body, '\n')); err != nil {
+		return err
+	}
+	line, err := bufio.NewReader(st).ReadBytes('\n')
+	if err != nil && len(line) == 0 {
+		return fmt.Errorf("control: read answer: %w", err)
+	}
+	var failure errorAnswer
+	if json.Unmarshal(line, &failure) == nil && failure.Error != "" {
+		return errors.New(failure.Error)
+	}
+	return json.Unmarshal(line, out)
+}

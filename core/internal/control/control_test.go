@@ -1,0 +1,95 @@
+package control
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"strings"
+	"testing"
+
+	"github.com/redstone-md/veil/core/internal/config"
+)
+
+type fakeHandler struct {
+	digest  string
+	removed string
+	err     error
+}
+
+func (f *fakeHandler) Hello(_ context.Context, digest string) (Hello, error) {
+	f.digest = digest
+	return Hello{
+		State:       "full",
+		Nodes:       []config.ClientNode{{ID: "n1", Name: "de-1"}},
+		NodesDigest: "abc",
+		Load:        map[string]int{"n1": 3},
+	}, f.err
+}
+
+func (f *fakeHandler) Devices(context.Context) ([]DeviceInfo, error) {
+	return []DeviceInfo{{ID: "d1", Name: "phone", LastSeen: 42, Current: true}}, f.err
+}
+
+func (f *fakeHandler) RemoveDevice(_ context.Context, id string) error {
+	f.removed = id
+	return f.err
+}
+
+// client wires a Client to Serve over net.Pipe, one pipe per call.
+func client(h Handler) *Client {
+	return &Client{Open: func(ctx context.Context) (io.ReadWriteCloser, error) {
+		a, b := net.Pipe()
+		go func() { _ = Serve(ctx, b, h) }()
+		return a, nil
+	}}
+}
+
+func TestRoundTrips(t *testing.T) {
+	ctx := context.Background()
+	h := &fakeHandler{}
+	c := client(h)
+
+	hello, err := c.Hello(ctx, "old")
+	if err != nil || h.digest != "old" || hello.State != "full" || hello.NodesDigest != "abc" ||
+		len(hello.Nodes) != 1 || hello.Nodes[0].ID != "n1" || hello.Load["n1"] != 3 {
+		t.Fatalf("hello = %+v, %v (digest %q)", hello, err, h.digest)
+	}
+	devs, err := c.Devices(ctx)
+	if err != nil || len(devs) != 1 || devs[0] != (DeviceInfo{ID: "d1", Name: "phone", LastSeen: 42, Current: true}) {
+		t.Fatalf("devices = %+v, %v", devs, err)
+	}
+	if err := c.RemoveDevice(ctx, "d1"); err != nil || h.removed != "d1" {
+		t.Fatalf("remove: %v (removed %q)", err, h.removed)
+	}
+}
+
+func TestHandlerErrorBecomesClientError(t *testing.T) {
+	c := client(&fakeHandler{err: errors.New("boom")})
+	if _, err := c.Devices(context.Background()); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// raw sends request bytes to Serve and returns its answer.
+func raw(t *testing.T, request string) string {
+	t.Helper()
+	a, b := net.Pipe()
+	go func() { _ = Serve(context.Background(), b, &fakeHandler{}) }()
+	go func() { _, _ = a.Write([]byte(request)) }()
+	out, _ := io.ReadAll(a)
+	return strings.TrimSpace(string(out))
+}
+
+func TestUnknownOp(t *testing.T) {
+	if got := raw(t, `{"op":"nope"}`+"\n"); got != `{"error":"unknown op"}` {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestOversizedRequestRefused(t *testing.T) {
+	big := `{"op":"hello","nodes_digest":"` + strings.Repeat("x", 5000) + `"}` + "\n"
+	if got := raw(t, big); got != `{"error":"request too large"}` {
+		t.Fatalf("got %q", got)
+	}
+}

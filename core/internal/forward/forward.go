@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/bufpool"
+	"github.com/redstone-md/veil/core/internal/control"
 	"github.com/redstone-md/veil/core/internal/frame"
 	"github.com/redstone-md/veil/core/internal/relay"
 	"github.com/redstone-md/veil/core/internal/route"
@@ -64,6 +65,8 @@ type Server struct {
 	direct     func(frame.Address) bool
 	tunnel     func(context.Context, *session.Stream)
 	deny       *route.Rules
+	control    control.Handler
+	limited    bool
 	// lookup resolves a target name to its addresses (the dialer's
 	// resolver).
 	lookup func(ctx context.Context, host string) ([]netip.Addr, error)
@@ -105,6 +108,11 @@ type Options struct {
 	// name. Streams relayed to an upstream are left to that exit's
 	// policy.
 	Deny *route.Rules
+	// Control answers StreamTypeControl streams; nil closes them.
+	Control control.Handler
+	// Limited restricts the session to control streams: every other
+	// stream is closed at once, with nothing dialed or forwarded.
+	Limited bool
 }
 
 // NewServer constructs a forwarding server bound to sess. Pass a nil
@@ -138,6 +146,8 @@ func NewServer(sess *session.Session, opts Options) *Server {
 		direct:     opts.Direct,
 		tunnel:     opts.Tunnel,
 		deny:       opts.Deny,
+		control:    opts.Control,
+		limited:    opts.Limited,
 	}
 }
 
@@ -161,6 +171,21 @@ func (s *Server) handle(ctx context.Context, st *session.Stream) {
 
 	target := st.Target().String()
 	logger := s.logger.With("stream", st.ID(), "target", target)
+
+	if st.Type() == frame.StreamTypeControl {
+		if s.control == nil {
+			logger.Debug("control stream rejected: no handler")
+			return
+		}
+		if err := control.Serve(ctx, st, s.control); err != nil {
+			logger.Debug("control stream", "err", err)
+		}
+		return
+	}
+	if s.limited {
+		logger.Debug("stream rejected: limited session")
+		return
+	}
 
 	if s.accountant != nil && s.accountant.QuotaExceeded() {
 		logger.Info("stream rejected: quota exceeded")

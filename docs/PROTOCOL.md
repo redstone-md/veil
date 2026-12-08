@@ -316,7 +316,7 @@ Payload format:
 
 | Field           | Size | Description                          |
 |-----------------|------|--------------------------------------|
-| Stream Type     | 1    | `0x01` = TCP-like reliable, `0x02` = datagram (future) |
+| Stream Type     | 1    | `0x01` = TCP-like reliable, `0x02` = datagram (future), `0x03` = tunnel (§6.6), `0x04` = control (§6.7) |
 | Initial Window  | 4    | Initial receive window in bytes      |
 | Metadata Len    | 2    | Length of the metadata blob          |
 | Metadata        | var  | Stream-type-specific (e.g. SOCKS5-equivalent target address for `0x01`) |
@@ -511,7 +511,32 @@ targets.
 
 See [BRIDGES.md](BRIDGES.md) for deployment.
 
-### 6.7 Record coalescing
+### 6.7 Control streams
+
+`StreamType = 0x04` (CONTROL) carries one request and one answer
+between a client and the server its session ends at. Each is a single
+JSON object followed by `
+`; the server closes the stream after
+answering. A request over 4 KiB is answered `{"error":"request too
+large"}`. Failures are answered `{"error":"<message>"}`; success
+answers are the values below.
+
+| Request | Answer |
+|---------|--------|
+| `{"op":"hello","nodes_digest":"<hex>"}` | `{"state":"full"\|"limited","nodes":[...],"nodes_digest":"<hex>","load":{"<node id>":<n>}}`; `nodes` only when the digest differs |
+| `{"op":"devices"}` | `[{"id":"<hex>","name":"...","last_seen":<unix>,"current":<bool>}]` |
+| `{"op":"remove_device","id":"<hex>"}` | `{}` |
+
+Any other `op` is answered `{"error":"unknown op"}`.
+
+- The STREAM_OPEN target is the placeholder `control.veil.invalid:1`;
+  a server predating control streams fails to resolve it and closes
+  the stream.
+- On a `limited` session the server closes every stream that is not a
+  control stream at once, without dialing or forwarding anything.
+- A server without a control handler closes control streams.
+
+### 6.8 Record coalescing
 
 Several AEAD records MAY be written to the transport in one write;
 the receiver parses the byte stream record by record (§4) and cannot
