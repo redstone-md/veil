@@ -110,15 +110,11 @@ export const PRESET_BASELINE = [
 
 const RU_APP_SET = new Set(RU_APPS);
 
-// The first-run selection: the installed apps from RU_APPS.
-export function prefillSelection(installed) {
-  return installed.map((a) => a.packageName).filter((p) => RU_APP_SET.has(p));
-}
-
-// What the preset adds on a later start: installed RU_APPS entries not
-// in `seen` get ticked once and remembered, so an app the user unticks
-// is never ticked again, and one that is not installed yet is offered
-// when it is. `installed` is a list of package names.
+// What the preset adds at a start: installed RU_APPS entries not in
+// `seen` get ticked once and remembered, so an app the user unticks is
+// never ticked again, and one that is not installed yet is offered when
+// it is. The first run has seen none, so it ticks every installed one.
+// `installed` is a list of package names.
 export function presetAdditions(installed, selected, seen) {
   const added = installed.filter((p) => RU_APP_SET.has(p) && !seen.includes(p));
   return { selected: [...selected, ...added], seen: [...seen, ...added] };

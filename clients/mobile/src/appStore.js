@@ -12,7 +12,7 @@ import { QueryClient, useQuery } from "@tanstack/react-query";
 
 import * as nativeStore from "./store";
 import * as veil from "./veil";
-import { PRESET_BASELINE, prefillSelection, presetAdditions } from "./excludedApps";
+import { PRESET_BASELINE, presetAdditions } from "./excludedApps";
 import { profileUpdated } from "./devices";
 import { nodeChoice, nodesOf } from "./shareLink";
 import { EVENT_TYPES, idleTunnel, isLive, reduceTunnel } from "./tunnelStatus";
@@ -233,23 +233,17 @@ restoreTunnel();
 // Android: the installed apps from the built-in Russian list bypass
 // the VPN. The first run ticks them all; each later start ticks only
 // the list entries added since (see presetAdditions), so the list is
-// otherwise the user's. A failed app query saves nothing, so the next
-// launch tries again.
-async function syncExcludedApps(settings) {
+// otherwise the user's. An install from before seenPresetApps has seen
+// PRESET_BASELINE. A failed app query saves nothing, so the next launch
+// tries again.
+async function syncExcludedApps({ excludedApps, seenPresetApps }) {
   const installed = await queryClient.fetchQuery(installedAppsQuery);
-  if (!settings.excludedApps) {
-    const selected = prefillSelection(installed);
-    await patchSettings({ excludedApps: selected, seenPresetApps: selected });
-    return;
-  }
   const { selected, seen } = presetAdditions(
     installed.map((a) => a.packageName),
-    settings.excludedApps,
-    settings.seenPresetApps ?? PRESET_BASELINE,
+    excludedApps ?? [],
+    seenPresetApps ?? (excludedApps ? PRESET_BASELINE : []),
   );
-  if (!settings.seenPresetApps || seen.length !== settings.seenPresetApps.length) {
-    await patchSettings({ excludedApps: selected, seenPresetApps: seen });
-  }
+  if (seen.length !== seenPresetApps?.length) await patchSettings({ excludedApps: selected, seenPresetApps: seen });
 }
 
 export async function commitProfile(profile) {
