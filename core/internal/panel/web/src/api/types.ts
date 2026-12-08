@@ -15,12 +15,21 @@ export type User = {
   last_seen?: number;
   status: UserStatus;
   usage_by_node: NodeBytes[];
+  /** Group IDs; the user's link carries every node of these groups. */
+  groups: string[];
+  /** Null follows the panel default; 0 is unlimited. */
+  device_limit: number | null;
+  /** How many devices have connected with this user's key. */
+  devices: number;
 };
 
+/** Absent groups join the default group; an absent device limit follows the default. */
 export type CreateUserBody = {
   name: string;
   quota_bytes?: number;
   expires_at?: number;
+  groups?: string[];
+  device_limit?: number;
 };
 
 /** Absent fields stay as they are; the clear_* flags remove the limit. */
@@ -30,10 +39,14 @@ export type PatchUserBody = {
   clear_quota?: boolean;
   expires_at?: number;
   clear_expiry?: boolean;
+  groups?: string[];
+  device_limit?: number;
+  /** Back to the panel default. */
+  clear_device_limit?: boolean;
 };
 
+/** One link for every node of the user's groups. */
 export type UserLink = {
-  node_id: string;
   link: string;
   /** Base64 PNG; absent when the QR code could not be drawn. */
   qr_png?: string;
@@ -62,6 +75,7 @@ export type JoinedNode = {
   info?: NodeInfo;
   rate_bps: number;
   used_month: number;
+  group_id: string;
 };
 
 /** A join command no node has used yet. Its ID is the join token's ("join-…"). */
@@ -70,6 +84,8 @@ export type WaitingNode = {
   name: string;
   state: 'waiting';
   expires_at: number;
+  /** The group it joins when it connects; it can be moved only after that. */
+  group_id: string;
 };
 
 /** One item of GET /api/nodes: joined nodes first, then waiting ones. */
@@ -77,6 +93,21 @@ export type Node = JoinedNode | WaitingNode;
 
 /** A fresh join command, from creating a node or re-issuing a waiting one's token. */
 export type JoinCommand = { token: string; command: string; expires_at: number };
+
+/** A set of nodes; a user reaches the nodes of the groups they are in. */
+export type Group = { id: string; name: string; nodes: number; users: number };
+
+/** What a new user starts with, and the device limit of users that follow the default (0 is unlimited). */
+export type Defaults = { group_id: string; device_limit: number };
+
+/** A device that has connected with a user's key. last_node is a node ID. */
+export type Device = {
+  id: string;
+  name: string;
+  first_seen: number;
+  last_seen: number;
+  last_node: string;
+};
 
 export type Version = { version: string; commit: string; date: string };
 

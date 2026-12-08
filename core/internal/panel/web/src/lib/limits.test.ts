@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { dayOf, endOfDay, gigabytesOf, parseGigabytes } from './limits';
+import { dayOf, endOfDay, gigabytesOf, parseCount, parseGigabytes } from './limits';
 
 describe('limits', () => {
   it('reads decimal gigabytes, with a point or a comma', () => {
@@ -10,6 +10,14 @@ describe('limits', () => {
     expect(parseGigabytes('')).toBeUndefined();
     expect(parseGigabytes('ten')).toBeUndefined();
     expect(parseGigabytes('-5')).toBeUndefined();
+  });
+
+  it('reads a device count from 1 up', () => {
+    expect(parseCount(' 3 ')).toBe(3);
+    expect(parseCount('9999')).toBe(9999);
+    expect(parseCount('0')).toBeUndefined();
+    expect(parseCount('2.5')).toBeUndefined();
+    expect(parseCount('')).toBeUndefined();
   });
 
   it('refuses a figure too large to send as whole bytes', () => {

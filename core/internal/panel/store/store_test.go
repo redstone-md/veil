@@ -84,7 +84,7 @@ func mustUser(t *testing.T, s *Store, name string, quota *int64) User {
 func mustJoin(t *testing.T, s *Store) Node {
 	t.Helper()
 	ctx := context.Background()
-	secret, err := s.CreateJoinToken(ctx, "n1", time.Hour, time.Now())
+	secret, err := s.CreateJoinToken(ctx, "n1", defaultGroup(t, s), time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,6 +93,16 @@ func mustJoin(t *testing.T, s *Store) Node {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// defaultGroup is the group new users and nodes join unless told otherwise.
+func defaultGroup(t *testing.T, s *Store) string {
+	t.Helper()
+	d, err := s.GetDefaults(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d.GroupID
 }
 
 func ids(us []User) []string {
@@ -116,7 +126,7 @@ func TestChangesSinceRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, deleted, rev, err := s.Changes(ctx, 0)
+	got, deleted, rev, err := s.Changes(ctx, 0, defaultGroup(t, s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +137,7 @@ func TestChangesSinceRevision(t *testing.T) {
 		t.Fatalf("updated user = %+v", got[0])
 	}
 
-	got, deleted, rev, err = s.Changes(ctx, mark)
+	got, deleted, rev, err = s.Changes(ctx, mark, defaultGroup(t, s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +145,7 @@ func TestChangesSinceRevision(t *testing.T) {
 		t.Fatalf("Changes(%d) = %v, %v, rev %d", mark, ids(got), deleted, rev)
 	}
 
-	got, deleted, _, err = s.Changes(ctx, rev)
+	got, deleted, _, err = s.Changes(ctx, rev, defaultGroup(t, s))
 	if err != nil || len(got) != 0 || len(deleted) != 0 {
 		t.Fatalf("Changes(current) = %v, %v, %v", ids(got), deleted, err)
 	}
@@ -329,7 +339,7 @@ func TestJoinTokenSingleUseAndExpiry(t *testing.T) {
 	s := openStore(t)
 	now := time.Now()
 
-	secret, err := s.CreateJoinToken(ctx, "edge-1", 24*time.Hour, time.Now())
+	secret, err := s.CreateJoinToken(ctx, "edge-1", defaultGroup(t, s), 24*time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +351,7 @@ func TestJoinTokenSingleUseAndExpiry(t *testing.T) {
 		t.Fatalf("second redeem: %v", err)
 	}
 
-	late, err := s.CreateJoinToken(ctx, "edge-2", 24*time.Hour, time.Now())
+	late, err := s.CreateJoinToken(ctx, "edge-2", defaultGroup(t, s), 24*time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,13 +386,13 @@ func TestPendingJoinTokens(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
 	now := time.Now()
-	if _, err := s.CreateJoinToken(ctx, "fresh", 24*time.Hour, now); err != nil {
+	if _, err := s.CreateJoinToken(ctx, "fresh", defaultGroup(t, s), 24*time.Hour, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateJoinToken(ctx, "lapsed", time.Hour, now); err != nil {
+	if _, err := s.CreateJoinToken(ctx, "lapsed", defaultGroup(t, s), time.Hour, now); err != nil {
 		t.Fatal(err)
 	}
-	used, err := s.CreateJoinToken(ctx, "joined", 24*time.Hour, now)
+	used, err := s.CreateJoinToken(ctx, "joined", defaultGroup(t, s), 24*time.Hour, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +421,7 @@ func TestReissueJoinTokenRevokesTheOldSecret(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
 	now := time.Now()
-	old, err := s.CreateJoinToken(ctx, "waw-1", time.Hour, time.Now())
+	old, err := s.CreateJoinToken(ctx, "waw-1", defaultGroup(t, s), time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +449,7 @@ func TestReissueJoinTokenRevokesTheOldSecret(t *testing.T) {
 		t.Fatalf("reissue a node ID: %v", err)
 	}
 
-	if _, err := s.CreateJoinToken(ctx, "lapsed", time.Hour, time.Now()); err != nil {
+	if _, err := s.CreateJoinToken(ctx, "lapsed", defaultGroup(t, s), time.Hour, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	lapsed := pendingIDs(t, s, now)["lapsed"]
@@ -452,7 +462,7 @@ func TestDeleteJoinToken(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
 	now := time.Now()
-	secret, err := s.CreateJoinToken(ctx, "waw-1", time.Hour, time.Now())
+	secret, err := s.CreateJoinToken(ctx, "waw-1", defaultGroup(t, s), time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,7 +484,7 @@ func TestDeleteJoinToken(t *testing.T) {
 func TestAuthNodeRejectsWrongSecret(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
-	secret, _ := s.CreateJoinToken(ctx, "n", time.Hour, time.Now())
+	secret, _ := s.CreateJoinToken(ctx, "n", defaultGroup(t, s), time.Hour, time.Now())
 	node, nodeSecret, err := s.RedeemJoinToken(ctx, secret, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -497,7 +507,7 @@ func TestAuthNodeRejectsWrongSecret(t *testing.T) {
 func TestSecretsAreStoredHashed(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
-	secret, _ := s.CreateJoinToken(ctx, "n", time.Hour, time.Now())
+	secret, _ := s.CreateJoinToken(ctx, "n", defaultGroup(t, s), time.Hour, time.Now())
 	_, nodeSecret, err := s.RedeemJoinToken(ctx, secret, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -569,7 +579,7 @@ func TestRecordPollMarksQuotaExceededAtomically(t *testing.T) {
 	quota := int64(100)
 	u := mustUser(t, s, "u", &quota)
 	n := mustJoin(t, s)
-	_, _, prev, _ := s.Changes(ctx, 0)
+	_, _, prev, _ := s.Changes(ctx, 0, defaultGroup(t, s))
 
 	ex, err := s.RecordPoll(ctx, n.ID, panelsync.PollRequest{Seq: 1, Usage: map[string]int64{u.ID: 100}}, "", time.Now())
 	if err != nil || !slices.Equal(ex, []string{u.ID}) {
@@ -579,7 +589,7 @@ func TestRecordPollMarksQuotaExceededAtomically(t *testing.T) {
 	if err != nil || got.Status != users.StatusQuotaExceeded || got.Revision <= u.Revision {
 		t.Fatalf("user = %+v, %v", got, err)
 	}
-	changed, _, _, err := s.Changes(ctx, prev)
+	changed, _, _, err := s.Changes(ctx, prev, defaultGroup(t, s))
 	if err != nil || !slices.Equal(ids(changed), []string{u.ID}) {
 		t.Fatalf("Changes(%d) = %v, %v", prev, ids(changed), err)
 	}

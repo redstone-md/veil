@@ -29,12 +29,13 @@ var ErrHandshakeTimeout = errors.New("session handshake timed out")
 // their own, so closing conn is what stops a server that never answers:
 // when ctx ends, or after timeout, which then fails with
 // ErrHandshakeTimeout. A caller that gets ErrHandshakeTimeout should
-// hold the transport back (transport.FallbackDialer.HoldBack).
-func Handshake(ctx context.Context, conn transport.Conn, staticKP *crypto.Keypair, serverPub []byte, timeout time.Duration) (*session.Established, error) {
+// hold the transport back (transport.FallbackDialer.HoldBack). device is
+// announced to the server in message 3; nil announces none.
+func Handshake(ctx context.Context, conn transport.Conn, staticKP *crypto.Keypair, serverPub []byte, timeout time.Duration, device *session.Device) (*session.Established, error) {
 	hsCtx, cancel := context.WithTimeoutCause(ctx, timeout, ErrHandshakeTimeout)
 	defer cancel()
 	stopClosing := context.AfterFunc(hsCtx, func() { _ = conn.Close() })
-	established, err := session.HandshakeAsInitiator(conn, *staticKP, serverPub)
+	established, err := session.HandshakeAsInitiator(conn, *staticKP, serverPub, device)
 	if !stopClosing() {
 		// conn was closed under the handshake, even if it then
 		// finished: the session cannot run on it.

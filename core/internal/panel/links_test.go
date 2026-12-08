@@ -10,6 +10,8 @@ import (
 	"github.com/makiuchi-d/gozxing"
 	gzqr "github.com/makiuchi-d/gozxing/qrcode"
 
+	"github.com/redstone-md/veil/core/internal/config"
+	"github.com/redstone-md/veil/core/internal/panel/store"
 	"github.com/redstone-md/veil/core/internal/panelsync"
 	"github.com/redstone-md/veil/core/internal/sharelink"
 )
@@ -47,12 +49,23 @@ func decodeQR(t *testing.T, pngBytes []byte) string {
 	return res.GetText()
 }
 
+var errNoTransport = errors.New("node has no reachable transport")
+
+// linkOf is linkFor for a node that reported info and polled from remoteAddr.
+func linkOf(info panelsync.NodeInfo, remoteAddr, privB64 string) (string, error) {
+	entry, ok := nodeEntry(store.Node{ID: "n1", Info: &info, RemoteAddr: remoteAddr}, "G")
+	if !ok {
+		return "", errNoTransport
+	}
+	return linkFor([]config.ClientNode{entry}, privB64)
+}
+
 func TestLinkForUsesRemoteAddrWhenNoPublicHost(t *testing.T) {
 	info := realityNode()
 	info.PublicHost = ""
 	info.Transports = append(info.Transports, panelsync.Transport{Type: "wss", Addr: "cdn.example:8443", SNI: "cdn.example", Path: "/ws"})
 
-	link, err := linkFor(info, "203.0.113.5:40000", "cHJpdg==")
+	link, err := linkOf(info, "203.0.113.5:40000", "cHJpdg==")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,10 +73,14 @@ func TestLinkForUsesRemoteAddrWhenNoPublicHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Servers) != 2 || cfg.Servers[0].Addr != "203.0.113.5:443" || cfg.Servers[1].Addr != "cdn.example:8443" {
-		t.Errorf("servers: %+v", cfg.Servers)
+	if len(cfg.Nodes) != 1 {
+		t.Fatalf("nodes: %+v", cfg.Nodes)
 	}
-	if cfg.Servers[0].Fingerprint != "rotate" || cfg.StaticKeyInlineB64 != "cHJpdg==" || cfg.ServerStaticKeyB64 != info.StaticPubkeyB64 {
+	node := cfg.Nodes[0]
+	if len(node.Servers) != 2 || node.Servers[0].Addr != "203.0.113.5:443" || node.Servers[1].Addr != "cdn.example:8443" {
+		t.Errorf("servers: %+v", node.Servers)
+	}
+	if node.Servers[0].Fingerprint != "rotate" || cfg.StaticKeyInlineB64 != "cHJpdg==" || node.ServerStaticKeyB64 != info.StaticPubkeyB64 {
 		t.Errorf("config: %+v", cfg)
 	}
 }
@@ -78,7 +95,7 @@ func TestLinkForWithoutReachableTransport(t *testing.T) {
 		{Type: "quic", Addr: ":18443"},
 		{Type: "quic", Addr: "[::]:18443"},
 	}
-	if _, err := linkFor(info, "", "k"); !errors.Is(err, errNoTransport) {
+	if _, err := linkOf(info, "", "k"); !errors.Is(err, errNoTransport) {
 		t.Errorf("err = %v, want errNoTransport", err)
 	}
 }
@@ -91,21 +108,20 @@ func TestLinkForIgnoresNonPublicPollAddress(t *testing.T) {
 	info := realityNode()
 	info.PublicHost = ""
 	for _, remote := range []string{"127.0.0.1:40000", "[::1]:40000", "172.17.0.1:40000", "10.0.0.5:40000", "192.168.1.9:40000", "169.254.1.1:40000", "[fe80::1]:40000"} {
-		if _, err := linkFor(info, remote, "k"); !errors.Is(err, errNoTransport) {
+		if _, err := linkOf(info, remote, "k"); !errors.Is(err, errNoTransport) {
 			t.Errorf("polled from %s: err = %v, want errNoTransport", remote, err)
 		}
 	}
 	// A public_host the operator set is used as given.
 	info.PublicHost = "10.0.0.5"
-	if _, err := linkFor(info, "127.0.0.1:40000", "k"); err != nil {
+	if _, err := linkOf(info, "127.0.0.1:40000", "k"); err != nil {
 		t.Errorf("explicit public_host: %v", err)
 	}
 }
 
-// A production-length link validates as a client config and its QR code
-// scans back to the same text.
+// A production-length link decodes and its QR code scans back to the same text.
 func TestProductionLinkValidatesAndScans(t *testing.T) {
-	link, err := linkFor(productionNode(), "203.0.113.5:40000", "cHJpdg==")
+	link, err := linkOf(productionNode(), "203.0.113.5:40000", "cHJpdg==")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +130,7 @@ func TestProductionLinkValidatesAndScans(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := cfg.Validate(); err != nil {
-		t.Fatalf("link does not validate: %v", err)
+		t.Fatal(err)
 	}
 	img, err := qrPNG(link)
 	if err != nil {

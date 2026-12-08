@@ -1,10 +1,11 @@
 import { Fragment } from 'preact';
-import { useState } from 'preact/hooks';
+import { useId, useState } from 'preact/hooks';
 
-import { useCreateNode } from '../api/queries';
+import { useCreateNode, useDefaults, useGroupOptions } from '../api/queries';
 import { CopyButton } from '../components/copy-button';
 import { DialogError, DialogTitle } from '../components/dialog';
 import { PendingLabel } from '../components/pending-label';
+import { Picker } from '../components/picker';
 import { shortenToken } from '../lib/format';
 import { type IssuedJoin, useUi } from '../state/ui';
 
@@ -52,8 +53,9 @@ function JoinCommandStep({ issued }: { issued: IssuedJoin }) {
 }
 
 /**
- * Add node in one dialog: step 1 names the node and creates its join
- * command, step 2 shows the command. Step 2 slides in beside step 1 (both
+ * Add node in one dialog: step 1 names the node, picks its group (the
+ * default group until changed) and creates its join command, step 2 shows
+ * the command. Step 2 slides in beside step 1 (both
  * stay mounted); a dialog opened with `issued` (a waiting node's new
  * command) starts on step 2.
  */
@@ -61,18 +63,26 @@ export function AddNode({ issued }: { issued?: IssuedJoin }) {
   const create = useCreateNode();
   const openDialog = useUi((s) => s.openDialog);
   const closeDialog = useUi((s) => s.closeDialog);
+  const groups = useGroupOptions().data ?? [];
+  const defaultGroup = useDefaults().data?.group_id;
+  const groupId = useId();
   const [name, setName] = useState('');
+  const [picked, setPicked] = useState<string>();
+  const group = picked ?? defaultGroup ?? '';
   const step = issued ? 2 : 1;
 
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
     const trimmed = name.trim();
-    // The browser has already flagged an empty name.
-    if (trimmed === '') return;
-    create.mutate(trimmed, {
-      onSuccess: (command) =>
-        openDialog({ kind: 'add-node', issued: { ...command, name: trimmed } }),
-    });
+    // The browser has already flagged an empty name or no group.
+    if (trimmed === '' || group === '') return;
+    create.mutate(
+      { name: trimmed, group_id: group },
+      {
+        onSuccess: (command) =>
+          openDialog({ kind: 'add-node', issued: { ...command, name: trimmed } }),
+      },
+    );
   };
 
   return (
@@ -94,6 +104,12 @@ export function AddNode({ issued }: { issued?: IssuedJoin }) {
               onInput={(event) => setName(event.currentTarget.value)}
             />
           </label>
+          <div class="field">
+            <label class="field-label strong" for={groupId}>
+              Group
+            </label>
+            <Picker id={groupId} value={group} options={groups} onPick={setPicked} required />
+          </div>
           <DialogError error={create.error} />
           <div class="dialog-foot">
             <button class="btn" type="button" onClick={closeDialog}>

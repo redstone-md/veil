@@ -40,11 +40,16 @@ type Established struct {
 	// DenyPolicy is, for an initiator, the targets the responder
 	// advertised it refuses to dial. Empty for a responder.
 	DenyPolicy DenyPolicy
+	// Device is, for a responder, the device the initiator announced in
+	// msg3; nil when it sent none or a malformed section. Nil for an
+	// initiator.
+	Device *Device
 }
 
 // HandshakeAsInitiator performs the Noise XK initiator role over
-// conn and returns the established CipherStates.
-func HandshakeAsInitiator(conn transport.Conn, local crypto.Keypair, remoteStatic []byte) (*Established, error) {
+// conn and returns the established CipherStates. device, when not nil, is
+// announced to the responder in msg3.
+func HandshakeAsInitiator(conn transport.Conn, local crypto.Keypair, remoteStatic []byte, device *Device) (*Established, error) {
 	hs, err := crypto.NewHandshake(crypto.HandshakeConfig{
 		Role:         crypto.RoleInitiator,
 		LocalStatic:  local,
@@ -53,7 +58,7 @@ func HandshakeAsInitiator(conn transport.Conn, local crypto.Keypair, remoteStati
 	if err != nil {
 		return nil, err
 	}
-	return runInitiator(conn, hs, remoteStatic)
+	return runInitiator(conn, hs, remoteStatic, device)
 }
 
 // HandshakeAsResponder performs the Noise XK responder role over
@@ -74,7 +79,7 @@ func HandshakeAsResponder(conn transport.Conn, local crypto.Keypair, deny DenyPo
 	return runResponder(conn, hs, deny)
 }
 
-func runInitiator(conn transport.Conn, hs *noise.HandshakeState, remoteStatic []byte) (*Established, error) {
+func runInitiator(conn transport.Conn, hs *noise.HandshakeState, remoteStatic []byte, device *Device) (*Established, error) {
 	// XK pattern: -> e
 	// msg1 payload: random padding only (encrypted under es; every
 	// responder, including pre-padding releases, ignores it).
@@ -105,11 +110,12 @@ func runInitiator(conn transport.Conn, hs *noise.HandshakeState, remoteStatic []
 		deny = parseDenyPolicy(offer[2:])
 	}
 	cipher := crypto.CipherChaChaPoly
-	var selection []byte
+	var selected uint8
 	if flags&capAESGCM != 0 && crypto.HasAESGCMHardware() {
 		cipher = crypto.CipherAES256GCM
-		selection = encodeCaps(capAESGCM)
+		selected |= capAESGCM
 	}
+	selection := encodeSelection(selected, device)
 	selection = withPadding(selection, padMsg3Min, padMsg3Max)
 
 	// -> s, se
@@ -170,7 +176,12 @@ func runResponder(conn transport.Conn, hs *noise.HandshakeState, deny DenyPolicy
 		return nil, errors.New("handshake produced no cipher states")
 	}
 	cipher := crypto.CipherChaChaPoly
-	if sel := parseCaps(selection); sel&capAESGCM != 0 {
+	sel := parseCaps(selection)
+	var device *Device
+	if sel&capDevice != 0 {
+		device = parseDevice(selection[2:])
+	}
+	if sel&capAESGCM != 0 {
 		if offer&capAESGCM == 0 {
 			return nil, errors.New("xk msg3: initiator selected a cipher we did not offer")
 		}
@@ -181,6 +192,7 @@ func runResponder(conn transport.Conn, hs *noise.HandshakeState, deny DenyPolicy
 		Recv:       recvCS,
 		Cipher:     cipher,
 		PeerStatic: hs.PeerStatic(),
+		Device:     device,
 	}, nil
 }
 
@@ -203,6 +215,9 @@ const (
 	// capDenyPolicy, msg2 only: a deny-policy section (see
 	// appendDenyPolicy) follows the flags, before the padding.
 	capDenyPolicy uint8 = 1 << 1
+	// capDevice, msg3 only: a device section (see appendDevice) follows
+	// the flags, before the padding.
+	capDevice uint8 = 1 << 2
 )
 
 // Handshake padding (docs/PROTOCOL.md §3.7). Without it the three
@@ -248,6 +263,15 @@ func encodeOffer(flags uint8, deny DenyPolicy) []byte {
 		return encodeCaps(flags)
 	}
 	return appendDenyPolicy([]byte{capsVersion, flags | capDenyPolicy}, deny)
+}
+
+// encodeSelection is the msg3 caps payload: the flags, then the device
+// section when there is a device.
+func encodeSelection(flags uint8, device *Device) []byte {
+	if device == nil {
+		return encodeCaps(flags)
+	}
+	return appendDevice([]byte{capsVersion, flags | capDevice}, *device)
 }
 
 func parseCaps(b []byte) uint8 {

@@ -57,7 +57,7 @@ func TestNoiseXKHandshakeOverPipe(t *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		est, err := session.HandshakeAsInitiator(pipeConn{clientSide}, *clientKP, serverKP.Public)
+		est, err := session.HandshakeAsInitiator(pipeConn{clientSide}, *clientKP, serverKP.Public, nil)
 		clientCh <- result{est, err}
 	}()
 	go func() {
@@ -148,7 +148,7 @@ func TestNoiseXKWrongServerKey(t *testing.T) {
 
 	clientErr := make(chan error, 1)
 	go func() {
-		_, err := session.HandshakeAsInitiator(pipeConn{clientSide}, *clientKP, wrongPub.Public)
+		_, err := session.HandshakeAsInitiator(pipeConn{clientSide}, *clientKP, wrongPub.Public, nil)
 		clientErr <- err
 	}()
 	go func() {

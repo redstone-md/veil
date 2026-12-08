@@ -68,6 +68,7 @@ type Pool struct {
 	dialer    Dialer
 	key       crypto.Keypair
 	serverPub []byte
+	device    *session.Device // announced by every member; nil = none
 	members   []*member
 
 	readyMu sync.Mutex
@@ -92,6 +93,13 @@ type PoolConfig struct {
 	// Dialer overrides the transport dialer (tests). nil = built from
 	// Client.Servers.
 	Dialer Dialer
+	// DevicePlatform is the bridge's stable identity, which every member
+	// announces to the exit as one device (session.DeviceID of it and the
+	// account key), named DeviceName in the account's device list. An
+	// exit that limits the account's devices refuses a session with no
+	// device. "" announces none.
+	DevicePlatform string
+	DeviceName     string
 }
 
 // NewPool validates cfg and prepares (but does not start) a pool.
@@ -108,13 +116,17 @@ func NewPool(cfg PoolConfig) (*Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("upstream %s: %w", cfg.Name, err)
 	}
-	pub, err := crypto.DecodePublicKey(cfg.Client.ServerStaticKeyB64)
+	// An exit's upstream is written by its operator, not handed out by
+	// the panel: it connects to its first node, with no picking or
+	// failover between nodes.
+	node := cfg.Client.NodeList()[0]
+	pub, err := crypto.DecodePublicKey(node.ServerStaticKeyB64)
 	if err != nil || len(pub) != 32 {
 		return nil, fmt.Errorf("upstream %s: bad server_static_key_b64", cfg.Name)
 	}
 	d := cfg.Dialer
 	if d == nil {
-		fb, err := client.BuildFallback(cfg.Client, pub, logger)
+		fb, err := client.BuildFallback(node.Servers, pub, logger)
 		if err != nil {
 			return nil, fmt.Errorf("upstream %s: %w", cfg.Name, err)
 		}
@@ -128,6 +140,9 @@ func NewPool(cfg PoolConfig) (*Pool, error) {
 		name: cfg.Name, logger: logger, dialer: d,
 		key: *kp, serverPub: pub,
 		ready: make(chan struct{}),
+	}
+	if cfg.DevicePlatform != "" {
+		p.device = &session.Device{ID: session.DeviceID(cfg.DevicePlatform, kp.Public), Name: cfg.DeviceName}
 	}
 	for i := 0; i < n; i++ {
 		p.members = append(p.members, &member{idx: i})
@@ -214,7 +229,7 @@ func (p *Pool) connect(ctx context.Context) (*session.Session, transport.Backend
 	if err != nil {
 		return nil, backend, err
 	}
-	est, err := client.Handshake(ctx, conn, &p.key, p.serverPub, upstreamHandshakeTimeout)
+	est, err := client.Handshake(ctx, conn, &p.key, p.serverPub, upstreamHandshakeTimeout, p.device)
 	if errors.Is(err, client.ErrHandshakeTimeout) {
 		p.dialer.HoldBack(backend)
 	}

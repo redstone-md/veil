@@ -1,15 +1,27 @@
-/* The nodes table and the panel's build below it, ported from
-   docs/design/panel/styles.css (the nodes page block). The table frame,
-   rows, status and cards come from styles/table.css. */
+/* The nodes table, ported from docs/design/panel/styles.css (the nodes page
+   block). The table frame, rows, status and cards come from styles/table.css;
+   the panel's build below it from styles/info.css. */
 
+/* The minimums plus gaps come to 1146px: the row's width in a 1200px page
+   (less its border and 20 + 8 padding) down to a 1241px window. */
 .nodes .row {
-  grid-template-columns: minmax(130px, 1fr) 188px 128px 64px 96px 128px 228px 88px;
+  grid-template-columns:
+    minmax(110px, 1fr) 112px 188px 112px 64px 96px 128px minmax(120px, 1.2fr)
+    88px;
   column-gap: var(--space-4);
 }
 
-.nodes .num {
-  text-align: right;
+/* The host under the name gives way before the group beside it. */
+.nodes .uid {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.nodes .grp {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
 }
 
 .nodes .unit-s {
@@ -51,46 +63,13 @@
   font-weight: 500;
 }
 
-.panel-info {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-12);
-  margin-top: var(--space-9);
-  padding-top: var(--space-6);
-  border-top: 1px solid var(--line);
-}
-
-.panel-info-title {
-  margin: 0;
-  font: 600 var(--text-14) / var(--leading-14) var(--sans);
-}
-
-.facts {
-  display: flex;
-  gap: var(--space-12);
-  margin: 0;
-}
-
-.facts dt {
-  color: var(--text-2);
-  font-size: var(--text-13);
-}
-
-.facts dd {
-  margin: 2px 0 0;
-  font-weight: 500;
-  line-height: var(--leading-14);
-}
-
-.facts .mono {
-  font: 400 var(--text-13) / var(--leading-14) var(--mono);
-}
-
 /* Narrower desktops: the same columns, tighter. Health, version and the
    headers wrap; the dot stays beside the first line of a wrapped status. */
 @media (max-width: 1240px) {
   .nodes .row {
-    grid-template-columns: minmax(80px, 1fr) 150px 112px 56px 80px 96px minmax(72px, 1.2fr) 80px;
+    grid-template-columns:
+      minmax(80px, 1fr) 112px 150px 104px 56px 80px 96px minmax(72px, 1.2fr)
+      80px;
     column-gap: var(--space-3);
   }
 
@@ -110,7 +89,19 @@
   }
 }
 
-/* Cards: name, health, the three figures, transports, then version beside the actions. */
+/* Down to the cards at 900px: every column at its narrowest and 8 between
+   them (792px, the row's width in a 901px window). Health and version wrap. */
+@media (max-width: 1080px) {
+  .nodes .row {
+    grid-template-columns:
+      minmax(72px, 1fr) 88px 128px 88px 48px 72px 88px minmax(64px, 1.2fr)
+      80px;
+    column-gap: var(--space-2);
+  }
+}
+
+/* Cards: name, health, the three figures, transports, then group over
+   version beside the actions. */
 @media (max-width: 900px) {
   .nodes .row {
     grid-template-areas:
@@ -118,6 +109,7 @@
       'health health health'
       'ns nt nu'
       'tp tp tp'
+      'grp grp acts'
       'ver ver acts';
     grid-template-columns: repeat(3, minmax(0, 1fr));
     row-gap: var(--space-3);
@@ -155,6 +147,26 @@
     grid-area: acts;
   }
 
+  /* "Group" before the picker on one line, as "Version" is beside its value. */
+  .nodes .grp {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    align-self: center;
+    column-gap: var(--space-2);
+    font-size: var(--text-13);
+    grid-area: grp;
+  }
+
+  .nodes .grp::before {
+    color: var(--text-3);
+    content: attr(data-k);
+  }
+
+  .nodes .grp .picker.quiet {
+    margin-left: 0;
+  }
+
   .nodes .num {
     text-align: left;
   }
@@ -189,15 +201,7 @@
   .nodes .row.is-waiting {
     grid-template-areas:
       'who who who'
-      'health health acts';
-  }
-
-  .panel-info {
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-
-  .facts {
-    gap: var(--space-8);
+      'health health acts'
+      'grp grp acts';
   }
 }

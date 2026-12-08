@@ -122,7 +122,7 @@ func roundTrip(t *testing.T, a, b *SecureChannel) {
 func TestCipherNegotiation(t *testing.T) {
 	srvKP, _ := crypto.GenerateKeypair()
 	cliKP, _ := crypto.GenerateKeypair()
-	newCli := func(c *tconn) (*Established, error) { return HandshakeAsInitiator(c, *cliKP, srvKP.Public) }
+	newCli := func(c *tconn) (*Established, error) { return HandshakeAsInitiator(c, *cliKP, srvKP.Public, nil) }
 	newSrv := func(c *tconn) (*Established, error) { return HandshakeAsResponder(c, *srvKP, DenyPolicy{}) }
 	oldCli := func(c *tconn) (*Established, error) { return legacyInitiator(c, *cliKP, srvKP.Public) }
 	oldSrv := func(c *tconn) (*Established, error) { return legacyResponder(c, *srvKP) }

@@ -16,6 +16,63 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+Update the apps before the nodes and the panel. The default limit of 3
+devices applies to existing users too, and an app that predates it
+announces no device, so a node with a limit refuses it. For the same
+reason, update bridges before the exits they connect to.
+
+### Added
+
+- Panel: server groups. A node belongs to one group and a user to
+  several; the migration puts every node and user into "Default". The
+  Groups page also holds the panel's defaults (the group for new users
+  and the device limit), and a node's group can be chosen and changed on
+  the Nodes page.
+- Panel: a device limit per user, a number, unlimited, or the panel's
+  default (3). Each user has a list of devices with Remove. The
+  selects and date pickers are now the UI SDK's, not the browser's.
+- Links: a `veil://` link carries every node of the user's groups, and
+  the list refreshes over the connection. An old single-node link keeps
+  working and upgrades itself the first time it connects to a panel
+  node.
+- Device limit: apps announce a device ID, a hash of the platform ID and
+  the user's key, so the platform ID never leaves the device. A device
+  over the limit gets a limited session with no traffic and can list and
+  remove devices; removing the current one signs it out, and a device
+  waiting at the limit gets in within 30 seconds of a slot freeing up
+  anywhere. The tunnel keeps capturing traffic meanwhile, so IPv4
+  traffic is paused rather than leaking; the desktop tunnel does not
+  capture IPv6. A bridge announces itself to its exit as one device,
+  "<hostname> · bridge".
+- Apps: a group picker (Auto or one group, with an optional pinned
+  node). The client picks a node by latency and load, fails over to the
+  next, and shows a "no servers" state when the list is empty. Settings
+  has a Devices page.
+- libveil and the Rust SDK: `veil_set_device`, `veil_list_devices`,
+  `veil_remove_device` and `veil_last_error_code`, the events
+  DeviceLimit (7), ProfileUpdate (8) and NoNodes (9), and group and node
+  traffic options.
+- Android's default excluded apps now include tax, government and more
+  bank apps, such as "Мой налог", so they see the user's real address.
+
+### Changed
+
+- A link now names every node, so apps from before this release cannot
+  read a new multi-node link and report "no server key". Users need to
+  update the app.
+- Desktop: routes around the tunnel are added only for literal IPv4
+  addresses; a server's hostname is resolved to /32 routes.
+
+### Fixed
+
+- Desktop and mobile: sign-out forgets the saved start request, and a
+  late device-limit answer no longer sticks after the device is admitted.
+
+### Security
+
+- A profile update carries the user's key, so the apps, libveil and the
+  CLI keep it out of their logs.
+
 ## [0.5.0] – 2026-12-07
 
 ### Added

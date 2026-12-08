@@ -23,6 +23,12 @@
 // A session that cannot start, ends on its own (VEIL_EVENT_STOPPED) or
 // is revoked takes the whole VPN down, so traffic never bypasses the
 // node behind a VPN that looks up; JS gets the reason with STOPPED.
+// A session the user's device limit holds keeps the TUN and its routes:
+// traffic stays captured, and goes nowhere, until a device is removed
+// or the user disconnects. Nothing a server sends lifts the tunnel.
+//
+// Each session names this device to core (veil_set_device) by
+// ANDROID_ID, which core hashes before it leaves the phone.
 
 package org.veil.mobile
 
@@ -38,6 +44,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.provider.Settings
 import android.util.Log
 import androidx.annotation.Keep
 import java.io.File
@@ -47,7 +54,13 @@ import org.json.JSONObject
 class VeilVpnService : VpnService() {
 
     private var tun: ParcelFileDescriptor? = null
+    // Read off the main thread by the device calls.
+    @Volatile
     private var sessionHandle: Long = 0L
+    // This phone is removing itself from the user's devices: the session's
+    // STOPPED is a sign-out.
+    @Volatile
+    private var signingOut = false
     private val main = Handler(Looper.getMainLooper())
 
     companion object {
@@ -69,12 +82,54 @@ class VeilVpnService : VpnService() {
             return svc.metrics()
         }
 
+        /** veil_set_device cuts a longer name; this one is cut whole characters first. */
+        private const val DEVICE_NAME_BYTES = 64
+        private const val NO_ANSWER = "the server did not answer"
+
+        /**
+         * The user's devices as the session's node lists them (veil_list_devices
+         * JSON). Waits up to 15 s for the node: call it off the main thread.
+         * Throws NotConnectedException without a session, else with libveil's
+         * reason when the node does not answer.
+         */
+        fun listDevices(): String {
+            val svc = running ?: throw NotConnectedException()
+            return svc.deviceCall { svc.nativeListDevices(it) ?: throw IllegalStateException(lastErrorOr(NO_ANSWER)) }
+        }
+
+        /**
+         * Frees device id's slot (veil_remove_device); like listDevices, off
+         * the main thread. signOut: id is this phone, so the STOPPED that
+         * follows forgets the saved start request (see onNativeEvent).
+         */
+        fun removeDevice(id: String, signOut: Boolean) {
+            val svc = running ?: throw NotConnectedException()
+            svc.signingOut = signOut
+            try {
+                svc.deviceCall { check(svc.nativeRemoveDevice(it, id) == 0) { lastErrorOr(NO_ANSWER) } }
+            } catch (e: Throwable) {
+                svc.signingOut = false
+                throw e
+            }
+        }
+
+        /**
+         * Puts a profile's new link and traffic options into the saved start
+         * request, keeping its other settings, so Always-on and sticky
+         * restarts dial the current nodes. Does nothing without one.
+         */
+        fun updateStart(context: Context, config: String, trafficOptions: String) {
+            StartRequest.load(context)?.copy(config = config, trafficOptions = trafficOptions)?.save(context)
+        }
+
+        private fun lastErrorOr(fallback: String) = nativeLastError().ifBlank { fallback }
+
         const val ACTION_START = "org.veil.mobile.START"
         const val ACTION_STOP  = "org.veil.mobile.STOP"
         const val EXTRA_CONFIG = "config_text"
         /** Boolean: Russian sites bypass the VPN (preset:ru direct). */
         const val EXTRA_RU_DIRECT = "ru_direct"
-        /** String: veil_set_traffic_options JSON (traffic shaping, cover traffic, transport). */
+        /** String: veil_set_traffic_options JSON (traffic shaping, cover traffic, transport, group, node). */
         const val EXTRA_TRAFFIC_OPTIONS = "traffic_options"
         /** Traffic options with both off. */
         const val TRAFFIC_OFF = "{}"
@@ -83,6 +138,8 @@ class VeilVpnService : VpnService() {
 
         /** veil.h VEIL_EVENT_STOPPED; the service sends it too, see stopSession. */
         const val EVENT_STOPPED = 6
+        /** veil.h VEIL_EVENT_PROFILE_UPDATE: the message is the new link, the user's key in it. */
+        const val EVENT_PROFILE_UPDATE = 8
         const val REVOKED = "VPN was turned off: another VPN app took over"
 
         /** Receives veil-event payloads for JS; set by VeilBridgeModule. */
@@ -198,6 +255,7 @@ class VeilVpnService : VpnService() {
         }
         journal("starting")
         stopReasonFile(this).delete()
+        signingOut = false
 
         // 1. open the TUN.
         val builder = Builder()
@@ -242,7 +300,7 @@ class VeilVpnService : VpnService() {
         var failure = "libveil session did not start"
         try {
             sessionFd = tunPfd.dup()
-            sessionHandle = nativeStart(configText, sessionFd.fd, ruDirect, trafficOptions)
+            sessionHandle = nativeStart(configText, sessionFd.fd, ruDirect, trafficOptions, deviceJson())
             if (sessionHandle == 0L) failure = nativeLastError().ifBlank { failure }
         } catch (e: Throwable) {
             Log.e(TAG, "nativeStart failed", e)
@@ -263,17 +321,54 @@ class VeilVpnService : VpnService() {
      * session [handle], with the event's JSON as UTF-8. The JNI side
      * holds a lock across this call that nativeStop takes, so a STOPPED
      * is handled on the main thread rather than in place.
+     *
+     * After this phone signed itself out, STOPPED also forgets the saved
+     * start request, so neither Always-on nor a sticky restart dials
+     * again and takes the slot back. A profile update's link goes into
+     * that request; like every payload here, it is never logged.
      */
     @Keep
     @Suppress("unused")
     private fun onNativeEvent(handle: Long, type: Int, json: ByteArray) {
         val event = JSONObject(String(json, Charsets.UTF_8))
         if (type == EVENT_STOPPED) {
+            if (signingOut) StartRequest.forget(this)
             val reason = event.optString("message")
             main.post { if (sessionHandle == handle) stopSession(reason) }
             return
         }
+        if (type == EVENT_PROFILE_UPDATE) {
+            // The saved traffic options stay: libveil reads a group or node
+            // the new link lacks as Auto, so an Always-on restart still starts.
+            val link = event.optString("message")
+            if (link.isNotEmpty()) StartRequest.load(this)?.copy(config = link)?.save(this)
+        }
         eventSink?.invoke(event.keys().asSequence().associateWith { event.get(it) })
+    }
+
+    /**
+     * veil_set_device JSON for this phone: ANDROID_ID (per app signing key
+     * and user, kept across reinstalls) and "<model> · Android <version> ·
+     * Veil <version>". "" without an ID, which announces no device.
+     */
+    private fun deviceJson(): String {
+        val id = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
+        if (id.isEmpty()) return ""
+        val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
+        val name = "${Build.MODEL} · Android ${Build.VERSION.RELEASE} · Veil $version"
+        val fitting = generateSequence(name) { it.dropLast(1) }.first { it.toByteArray(Charsets.UTF_8).size <= DEVICE_NAME_BYTES }
+        return JSONObject().put("id", id).put("name", fitting).toString()
+    }
+
+    /**
+     * Runs a device call on the live session's handle, outside this
+     * service's lock so a slow node does not hold up metrics or a stop.
+     * A handle stopped meanwhile answers with libveil's bad-handle error.
+     */
+    private fun <T> deviceCall(call: (Long) -> T): T {
+        val h = sessionHandle
+        if (h == 0L) throw NotConnectedException()
+        return call(h)
     }
 
     // Another VPN app took over, or the user turned the VPN off in the
@@ -367,16 +462,23 @@ class VeilVpnService : VpnService() {
      * Returns a non-zero opaque handle on success, 0 on failure. The
      * implementation in core/pkg/cgo/jni_android.go calls veil_create
      * (plus veil_add_direct_rules with preset:ru when ruDirect is set),
-     * veil_set_traffic_options with trafficOptions, and
+     * veil_set_traffic_options with trafficOptions, veil_set_device with
+     * deviceJson unless it is empty, and
      * veil_mobile_start_with_tun on tunFd. It calls this service's
      * protect(fd) from Go for every direct socket and onNativeEvent for
      * every event; nativeLastError says why it returned 0.
      */
-    private external fun nativeStart(configText: String, tunFd: Int, ruDirect: Boolean, trafficOptions: String): Long
+    private external fun nativeStart(configText: String, tunFd: Int, ruDirect: Boolean, trafficOptions: String, deviceJson: String): Long
 
     private external fun nativeStop(handle: Long)
 
     private external fun nativeMetrics(handle: Long): String?
+
+    /** veil_list_devices JSON, or null with nativeLastError saying why; blocks up to 15 s. */
+    private external fun nativeListDevices(handle: Long): String?
+
+    /** veil_remove_device's VeilError code; blocks up to 15 s. */
+    private external fun nativeRemoveDevice(handle: Long, id: String): Int
 }
 
 /**
@@ -420,8 +522,16 @@ internal data class StartRequest(
                 List(apps.length()) { apps.getString(it) },
             )
         } catch (e: Exception) {
-            VeilVpnService.journal("reading the saved start request failed: ${e.message}")
+            VeilVpnService.journal("reading the saved start request failed: ${e.javaClass.simpleName}")
             null
+        }
+
+        /** Removes the saved request: a restart the app did not ask for then has nothing to dial. */
+        fun forget(context: Context) {
+            if (!file(context).delete()) VeilVpnService.journal("no saved start request to forget")
         }
     }
 }
+
+/** A device call with no session to ask. */
+internal class NotConnectedException : IllegalStateException("Not connected")

@@ -1,0 +1,180 @@
+/* Day picker (system.md, Day picker): UI SDK's ui-date-picker. The input and
+   the calendar button share one input box; the calendar floats
+   (controls.css, .floating). */
+
+.input.day-picker {
+  display: flex;
+  align-items: center;
+  width: 152px;
+  padding: 0 var(--space-1) 0 var(--space-3);
+}
+
+/* Until the element loads (with the first day picker shown): the empty box,
+   so no raw calendar markup shows and nothing moves when it arrives. */
+ui-date-picker:not(:defined) > * {
+  visibility: hidden;
+}
+
+ui-date-picker:not(:defined) > ui-date-picker-content {
+  display: none;
+}
+
+/* Under "Never": the kept day stays, dimmed, for a switch back to "On". */
+.day-picker[disabled] {
+  opacity: 0.5;
+}
+
+.day-picker input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+.day-picker:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Typed text that is not a day stays as typed and blocks the form. */
+.day-picker[data-invalid] {
+  border-color: var(--bad);
+}
+
+/* 28 square, so its radius is the box's 8 less the 4 around it. */
+.day-picker-open {
+  display: grid;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--radius-control) - var(--space-1));
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+  place-items: center;
+  transition:
+    background-color 80ms ease-out,
+    color 80ms ease-out;
+}
+
+.day-picker-open:hover:not(:disabled),
+.day-picker-open[data-open] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.day-picker-open:focus-visible {
+  outline-offset: 0;
+}
+
+/* Drawn as .ib icons are (controls.css), which the calendar's month buttons are. */
+.day-picker-open svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.4;
+}
+
+.day-picker-open:disabled {
+  cursor: default;
+}
+
+/* The calendar: a month of 32px days, 2 apart, six weeks so it never changes height. */
+.calendar {
+  padding: var(--space-3);
+}
+
+.calendar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-2);
+}
+
+.calendar-head .ib {
+  width: 32px;
+  height: 32px;
+}
+
+.calendar [data-slot='calendar-heading'] {
+  font-weight: 600;
+}
+
+.calendar [role='row'] {
+  display: grid;
+  grid-template-columns: repeat(7, 32px);
+  gap: 2px;
+}
+
+.calendar [role='row'] + [role='row'] {
+  margin-top: 2px;
+}
+
+.calendar [data-slot='calendar-weekday'] {
+  display: grid;
+  height: 28px;
+  color: var(--text-3);
+  font: 500 var(--text-12) / var(--leading-12) var(--sans);
+  place-items: center;
+}
+
+.calendar [data-slot='calendar-day'] {
+  display: grid;
+  height: 32px;
+  border-radius: 5px;
+  cursor: pointer;
+  place-items: center;
+  transition: background-color 80ms ease-out;
+}
+
+.calendar [data-slot='calendar-day']:hover:not([data-disabled]) {
+  background: var(--hover);
+}
+
+.calendar [data-slot='calendar-day']:focus-visible {
+  outline-offset: 0;
+}
+
+.calendar [data-slot='calendar-day'][data-outside] {
+  color: var(--text-3);
+}
+
+/* Today: a hairline ring; the picked day: filled, as a checked box is. */
+.calendar [data-slot='calendar-day'][data-today] {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  font-weight: 600;
+}
+
+.calendar [data-slot='calendar-day'][data-selected] {
+  background: var(--text);
+  box-shadow: none;
+  color: var(--surface);
+  font-weight: 600;
+}
+
+.calendar [data-slot='calendar-day'][data-disabled],
+.calendar [data-slot='calendar-day'][data-unavailable] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* On the phone: 36px days, the most that fits a 360px screen beside its edges. */
+@media (max-width: 760px) {
+  .calendar [role='row'] {
+    grid-template-columns: repeat(7, 36px);
+  }
+
+  .calendar [data-slot='calendar-day'] {
+    height: 36px;
+  }
+}

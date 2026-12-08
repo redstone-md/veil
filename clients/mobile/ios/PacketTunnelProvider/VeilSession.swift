@@ -48,11 +48,13 @@ final class VeilSession {
 
     /// Starts a session carrying the traffic of the tunnel's utun
     /// socket tunFD, which stays the system's: libveil works on a
-    /// duplicate.
+    /// duplicate. device is the veil_set_device JSON the app saved
+    /// (VeilBridge.swift DeviceIdentity); "" announces no device.
     static func start(
         configText: String,
         directRules: DirectRules?,
         trafficOptions: String,
+        device: String,
         tunFD: Int32,
         onEvent: @escaping EventHandler
     ) throws -> VeilSession {
@@ -84,6 +86,16 @@ final class VeilSession {
             veil_destroy(h)
             s.handle = 0
             throw VeilError.trafficOptionsRejected(trafficRC, reason)
+        }
+
+        if !device.isEmpty {
+            let deviceRC = device.withCString { veil_set_device(h, $0) }
+            if deviceRC != 0 {
+                let reason = lastError()
+                veil_destroy(h)
+                s.handle = 0
+                throw VeilError.deviceRejected(deviceRC, reason)
+            }
         }
 
         let box = VeilUserData(owner: s)
@@ -138,6 +150,22 @@ final class VeilSession {
         return VeilSession.takeString(veil_get_metrics(handle)) ?? #"{"running":false}"#
     }
 
+    /// The user's devices as the session's node lists them
+    /// (veil_list_devices JSON). Waits up to 15 s for the node, so keep
+    /// it off queues that must stay responsive.
+    func listDevices() throws -> String {
+        guard let list = VeilSession.takeString(veil_list_devices(handle)) else {
+            throw VeilError.deviceRequestFailed(VeilSession.lastError())
+        }
+        return list
+    }
+
+    /// Frees device id's slot (veil_remove_device); waits like listDevices.
+    func removeDevice(_ id: String) throws {
+        let rc = id.withCString { veil_remove_device(handle, $0) }
+        if rc != 0 { throw VeilError.deviceRequestFailed(VeilSession.lastError()) }
+    }
+
     func stop() {
         if handle != 0 {
             _ = veil_stop(handle)
@@ -179,6 +207,8 @@ enum VeilError: LocalizedError {
     case createFailed(String)
     case directRulesRejected(Int32, String)
     case trafficOptionsRejected(Int32, String)
+    case deviceRejected(Int32, String)
+    case deviceRequestFailed(String)
     case startFailed(Int32, String)
 
     var errorDescription: String? {
@@ -188,6 +218,8 @@ enum VeilError: LocalizedError {
         case .createFailed(let reason): return reason.isEmpty ? "configuration rejected" : reason
         case .directRulesRejected(let rc, let reason): return "direct rules rejected (\(rc)): \(reason)"
         case .trafficOptionsRejected(let rc, let reason): return "traffic options rejected (\(rc)): \(reason)"
+        case .deviceRejected(let rc, let reason): return "device rejected (\(rc)): \(reason)"
+        case .deviceRequestFailed(let reason): return reason.isEmpty ? "the server did not answer" : reason
         case .startFailed(let rc, let reason):  return "start failed (\(rc)): \(reason)"
         }
     }

@@ -89,7 +89,7 @@ func (f *apiFixture) login(t *testing.T) {
 func (f *apiFixture) addNode(t *testing.T, name string, info panelsync.NodeInfo, rate float64) store.Node {
 	t.Helper()
 	ctx := context.Background()
-	secret, err := f.p.Store.CreateJoinToken(ctx, name, time.Hour, f.now)
+	secret, err := f.p.Store.CreateJoinToken(ctx, name, defaultGroup(t, f.p.Store), time.Hour, f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func TestDuplicateUserName409(t *testing.T) {
 func TestCreateUserThenLinkForNode(t *testing.T) {
 	f := newAPIFixture(t)
 	f.login(t)
-	node := f.addNode(t, "nl1", realityNode(), 0)
+	f.addNode(t, "nl1", realityNode(), 0)
 
 	var u userView
 	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "alice"}), http.StatusCreated, &u)
@@ -323,22 +323,19 @@ func TestCreateUserThenLinkForNode(t *testing.T) {
 	}
 
 	var res struct {
-		NodeID string `json:"node_id"`
-		Link   string `json:"link"`
-		QRPNG  []byte `json:"qr_png"`
+		Link  string `json:"link"`
+		QRPNG []byte `json:"qr_png"`
 	}
-	for _, path := range []string{"/api/users/" + u.ID + "/link?node=" + node.ID, "/api/users/" + u.ID + "/link"} {
-		mustDecode(t, f.call("GET", path, nil), http.StatusOK, &res)
-		if res.NodeID != node.ID || !bytes.HasPrefix(res.QRPNG, []byte("\x89PNG")) {
-			t.Fatalf("%s: node %q, qr %d bytes", path, res.NodeID, len(res.QRPNG))
-		}
+	mustDecode(t, f.call("GET", "/api/users/"+u.ID+"/link", nil), http.StatusOK, &res)
+	if !bytes.HasPrefix(res.QRPNG, []byte("\x89PNG")) {
+		t.Fatalf("qr %d bytes", len(res.QRPNG))
 	}
 	cfg, err := sharelink.Decode(res.Link)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Servers) != 1 || cfg.Servers[0].Addr != "nl1.example:443" || cfg.Servers[0].SNI != "example.com" {
-		t.Errorf("servers: %+v", cfg.Servers)
+	if len(cfg.Nodes) != 1 || len(cfg.Nodes[0].Servers) != 1 || cfg.Nodes[0].Servers[0].Addr != "nl1.example:443" || cfg.Nodes[0].Servers[0].SNI != "example.com" {
+		t.Errorf("nodes: %+v", cfg.Nodes)
 	}
 	priv, err := base64.StdEncoding.DecodeString(cfg.StaticKeyInlineB64)
 	if err != nil {
@@ -398,25 +395,25 @@ func TestLinkWithoutNodes409(t *testing.T) {
 	var u userView
 	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "alice"}), http.StatusCreated, &u)
 
-	check := func(path string) {
+	check := func() {
 		t.Helper()
 		var e struct{ Error string }
-		mustDecode(t, f.call("GET", path, nil), http.StatusConflict, &e)
-		if e.Error != "no node can serve links yet" {
-			t.Errorf("%s: error %q", path, e.Error)
+		mustDecode(t, f.call("GET", "/api/users/"+u.ID+"/link", nil), http.StatusConflict, &e)
+		if e.Error != "no_nodes" {
+			t.Errorf("error %q", e.Error)
 		}
 	}
-	check("/api/users/" + u.ID + "/link")
+	check()
 
-	// A node that never reported transports cannot serve links either, named or not.
-	secret, _ := f.p.Store.CreateJoinToken(context.Background(), "bare", time.Hour, f.now)
-	bare, _, _ := f.p.Store.RedeemJoinToken(context.Background(), secret, f.now)
-	check("/api/users/" + u.ID + "/link?node=" + bare.ID)
+	// A node that never reported transports cannot serve links either.
+	secret, _ := f.p.Store.CreateJoinToken(context.Background(), "bare", defaultGroup(t, f.p.Store), time.Hour, f.now)
+	f.p.Store.RedeemJoinToken(context.Background(), secret, f.now)
+	check()
 
-	// An offline node is skipped when no node is named.
-	f.addNode(t, "old", realityNode(), 0)
-	f.now = f.now.Add(time.Minute)
-	check("/api/users/" + u.ID + "/link")
+	// A node of a group the user is not in does not count.
+	g := f.newGroup(t, "elsewhere")
+	f.addNodeIn(t, "far", g.ID, realityNode())
+	check()
 }
 
 // The common support case: a user hits their quota and the operator raises
@@ -532,7 +529,7 @@ func TestNodesAndOverview(t *testing.T) {
 		Token, Command string
 		ExpiresAt      int64 `json:"expires_at"`
 	}
-	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "de1"}), http.StatusCreated, &created)
+	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "de1", "group_id": defaultGroup(t, f.p.Store)}), http.StatusCreated, &created)
 	jt, err := panelsync.DecodeJoinToken(created.Token)
 	if err != nil || jt.URL != "https://panel.example" {
 		t.Fatalf("token %q: %+v %v", created.Token, jt, err)
@@ -607,7 +604,7 @@ func TestWaitingNodes(t *testing.T) {
 	f.login(t)
 	joined := f.addNode(t, "ams-1", realityNode(), 0)
 	var first joinCommandView
-	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "waw-1"}), http.StatusCreated, &first)
+	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "waw-1", "group_id": defaultGroup(t, f.p.Store)}), http.StatusCreated, &first)
 
 	items := f.listNodes(t)
 	if len(items) != 2 {
@@ -615,14 +612,18 @@ func TestWaitingNodes(t *testing.T) {
 	}
 	waiting := items[1]
 	keys := slices.Sorted(maps.Keys(waiting))
-	if !slices.Equal(keys, []string{"expires_at", "id", "name", "state"}) {
+	if !slices.Equal(keys, []string{"expires_at", "group_id", "id", "name", "state"}) {
 		t.Fatalf("waiting item keys %v", keys)
 	}
-	var id, state string
+	var id, state, group string
 	var expires int64
 	_ = json.Unmarshal(waiting["id"], &id)
 	_ = json.Unmarshal(waiting["state"], &state)
 	_ = json.Unmarshal(waiting["expires_at"], &expires)
+	// The group the node joins, so the list can show it before the node connects.
+	if _ = json.Unmarshal(waiting["group_id"], &group); group != defaultGroup(t, f.p.Store) {
+		t.Errorf("waiting item group_id %q", group)
+	}
 	if !strings.HasPrefix(id, "join-") || id == joined.ID || state != "waiting" || expires < first.ExpiresAt-5 {
 		t.Fatalf("waiting item %s %s %d, created expiring %d", id, state, expires, first.ExpiresAt)
 	}
@@ -666,7 +667,7 @@ func TestExpiredJoinCommandIsNotListed(t *testing.T) {
 	f := newAPIFixture(t)
 	f.login(t)
 	var created joinCommandView
-	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "late"}), http.StatusCreated, &created)
+	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "late", "group_id": defaultGroup(t, f.p.Store)}), http.StatusCreated, &created)
 	redeemed := f.addNode(t, "joined", realityNode(), 0)
 	if items := f.listNodes(t); len(items) != 2 {
 		t.Fatalf("fresh: %v", items)
@@ -686,7 +687,7 @@ func TestJoinCommandExpiresByThePanelClock(t *testing.T) {
 	f.now = time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
 	f.login(t)
 	var created joinCommandView
-	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "waw-1"}), http.StatusCreated, &created)
+	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "waw-1", "group_id": defaultGroup(t, f.p.Store)}), http.StatusCreated, &created)
 	want := f.now.Add(24 * time.Hour).Unix()
 	if created.ExpiresAt != want {
 		t.Errorf("created expires_at %d, want %d", created.ExpiresAt, want)
@@ -703,13 +704,13 @@ func TestOverviewCountsWaitingNodes(t *testing.T) {
 	f := newAPIFixture(t)
 	f.login(t)
 	ctx := context.Background()
-	if _, err := f.p.Store.CreateJoinToken(ctx, "lapsed", time.Hour, f.now.Add(-2*time.Hour)); err != nil {
+	if _, err := f.p.Store.CreateJoinToken(ctx, "lapsed", defaultGroup(t, f.p.Store), time.Hour, f.now.Add(-2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	f.addNode(t, "stale", realityNode(), 0)
 	f.now = f.now.Add(time.Minute) // "stale" stops polling
 	f.addNode(t, "live", realityNode(), 0)
-	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "waiting"}), http.StatusCreated, nil)
+	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "waiting", "group_id": defaultGroup(t, f.p.Store)}), http.StatusCreated, nil)
 
 	var ov struct {
 		NodesTotal  int `json:"nodes_total"`
@@ -765,5 +766,269 @@ func TestNodeWithoutTransportsListsAnEmptyList(t *testing.T) {
 	mustDecode(t, rec, http.StatusOK, &nodes)
 	if len(nodes) != 1 || string(nodes[0].Info.Transports) != "[]" {
 		t.Fatalf("transports = %s, want []", rec.Body)
+	}
+}
+
+func (f *apiFixture) newGroup(t *testing.T, name string) groupView {
+	t.Helper()
+	var g groupView
+	mustDecode(t, f.call("POST", "/api/groups", map[string]string{"name": name}), http.StatusCreated, &g)
+	return g
+}
+
+// addNodeIn is addNode into group groupID.
+func (f *apiFixture) addNodeIn(t *testing.T, name, groupID string, info panelsync.NodeInfo) store.Node {
+	t.Helper()
+	n := f.addNode(t, name, info, 0)
+	if err := f.p.Store.SetNodeGroup(context.Background(), n.ID, groupID); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestGroupsCRUD(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	def := defaultGroup(t, f.p.Store)
+	f.addNode(t, "n1", realityNode(), 0)
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "alice"}), http.StatusCreated, nil)
+
+	g := f.newGroup(t, "Germany")
+	if g.ID == "" || g.Name != "Germany" {
+		t.Fatalf("created %+v", g)
+	}
+	mustDecode(t, f.call("POST", "/api/groups", map[string]string{"name": "Germany"}), http.StatusConflict, nil)
+	mustDecode(t, f.call("POST", "/api/groups", map[string]string{"name": ""}), http.StatusBadRequest, nil)
+
+	var list []groupView
+	mustDecode(t, f.call("GET", "/api/groups", nil), http.StatusOK, &list)
+	counts := map[string]groupView{}
+	for _, x := range list {
+		counts[x.ID] = x
+	}
+	if len(list) != 2 || counts[def].Nodes != 1 || counts[def].Users != 1 || counts[g.ID].Nodes != 0 || counts[g.ID].Users != 0 {
+		t.Errorf("list %+v", list)
+	}
+
+	mustDecode(t, f.call("PATCH", "/api/groups/"+g.ID, map[string]string{"name": "DE"}), http.StatusOK, &g)
+	if g.Name != "DE" {
+		t.Errorf("renamed %+v", g)
+	}
+	mustDecode(t, f.call("PATCH", "/api/groups/"+def, map[string]string{"name": "DE"}), http.StatusConflict, nil)
+	if rec := f.call("PATCH", "/api/groups/nope", map[string]string{"name": "x"}); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown group: %d", rec.Code)
+	}
+
+	var e struct{ Error string }
+	mustDecode(t, f.call("DELETE", "/api/groups/"+def, nil), http.StatusConflict, &e)
+	if e.Error != "default_group" {
+		t.Errorf("deleting the default: %q", e.Error)
+	}
+	if rec := f.call("DELETE", "/api/groups/"+g.ID, nil); rec.Code != http.StatusNoContent {
+		t.Errorf("delete empty group: %d", rec.Code)
+	}
+	other := f.newGroup(t, "NL")
+	f.addNodeIn(t, "n2", other.ID, realityNode())
+	mustDecode(t, f.call("DELETE", "/api/groups/"+other.ID, nil), http.StatusConflict, &e)
+	if e.Error != "group_not_empty" {
+		t.Errorf("deleting a group with nodes: %q", e.Error)
+	}
+}
+
+func TestDefaultsRoundTrip(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	g := f.newGroup(t, "Germany")
+
+	var d struct {
+		GroupID     string `json:"group_id"`
+		DeviceLimit int    `json:"device_limit"`
+	}
+	mustDecode(t, f.call("GET", "/api/defaults", nil), http.StatusOK, &d)
+	stored, err := f.p.Store.GetDefaults(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.GroupID != stored.GroupID || d.DeviceLimit != stored.DeviceLimit {
+		t.Fatalf("defaults %+v", d)
+	}
+	mustDecode(t, f.call("PUT", "/api/defaults", map[string]any{"group_id": g.ID, "device_limit": 7}), http.StatusOK, &d)
+	if d.GroupID != g.ID || d.DeviceLimit != 7 {
+		t.Errorf("after PUT %+v", d)
+	}
+	var e struct{ Error string }
+	mustDecode(t, f.call("PUT", "/api/defaults", map[string]any{"group_id": g.ID, "device_limit": -1}), http.StatusBadRequest, &e)
+	if e.Error != "bad_limit" {
+		t.Errorf("negative limit: %q", e.Error)
+	}
+	mustDecode(t, f.call("PUT", "/api/defaults", map[string]any{"group_id": "nope", "device_limit": 1}), http.StatusBadRequest, &e)
+	if e.Error != "unknown_group" {
+		t.Errorf("unknown group: %q", e.Error)
+	}
+}
+
+func TestUserGroupsAndDeviceLimit(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	def := defaultGroup(t, f.p.Store)
+	g := f.newGroup(t, "Germany")
+
+	var u userView
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "alice"}), http.StatusCreated, &u)
+	if !slices.Equal(u.Groups, []string{def}) || u.DeviceLimit != nil || u.Devices != 0 {
+		t.Errorf("new user %+v", u)
+	}
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "bob", "groups": []string{g.ID}, "device_limit": 2}), http.StatusCreated, &u)
+	if !slices.Equal(u.Groups, []string{g.ID}) || u.DeviceLimit == nil || *u.DeviceLimit != 2 {
+		t.Errorf("created with groups %+v", u)
+	}
+
+	var e struct{ Error string }
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "eve", "groups": []string{"nope"}}), http.StatusBadRequest, &e)
+	if e.Error != "unknown_group" {
+		t.Errorf("create with unknown group: %q", e.Error)
+	}
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "eve", "device_limit": -1}), http.StatusBadRequest, &e)
+	if e.Error != "bad_limit" {
+		t.Errorf("create with negative limit: %q", e.Error)
+	}
+
+	mustDecode(t, f.call("PATCH", "/api/users/"+u.ID, map[string]any{"groups": []string{def, g.ID}}), http.StatusOK, &u)
+	if len(u.Groups) != 2 {
+		t.Errorf("patched groups %+v", u.Groups)
+	}
+	mustDecode(t, f.call("PATCH", "/api/users/"+u.ID, map[string]any{"groups": []string{"nope"}}), http.StatusBadRequest, &e)
+	if e.Error != "unknown_group" {
+		t.Errorf("patch unknown group: %q", e.Error)
+	}
+	// The refused patch changed nothing.
+	stored, _ := f.p.Store.GetUser(context.Background(), u.ID)
+	if len(stored.Groups) != 2 {
+		t.Errorf("groups after refused patch: %v", stored.Groups)
+	}
+	mustDecode(t, f.call("PATCH", "/api/users/"+u.ID, map[string]any{"device_limit": 5}), http.StatusOK, &u)
+	if u.DeviceLimit == nil || *u.DeviceLimit != 5 || len(u.Groups) != 2 {
+		t.Errorf("patched limit %+v", u)
+	}
+	mustDecode(t, f.call("PATCH", "/api/users/"+u.ID, map[string]any{"device_limit": -1}), http.StatusBadRequest, &e)
+	if e.Error != "bad_limit" {
+		t.Errorf("patch negative limit: %q", e.Error)
+	}
+	mustDecode(t, f.call("PATCH", "/api/users/"+u.ID, map[string]any{"clear_device_limit": true}), http.StatusOK, &u)
+	if u.DeviceLimit != nil {
+		t.Errorf("limit not cleared: %v", *u.DeviceLimit)
+	}
+}
+
+func TestUserDevices(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	n := f.addNode(t, "n1", realityNode(), 0)
+	var u userView
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "alice"}), http.StatusCreated, &u)
+	if _, err := f.p.Store.RecordDevices(context.Background(), n.ID, []panelsync.DeviceSeen{{UserID: u.ID, ID: "d1", Name: "Pixel"}}, f.now); err != nil {
+		t.Fatal(err)
+	}
+
+	var devs []struct {
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		FirstSeen int64  `json:"first_seen"`
+		LastSeen  int64  `json:"last_seen"`
+		LastNode  string `json:"last_node"`
+	}
+	mustDecode(t, f.call("GET", "/api/users/"+u.ID+"/devices", nil), http.StatusOK, &devs)
+	if len(devs) != 1 || devs[0].ID != "d1" || devs[0].Name != "Pixel" || devs[0].LastNode != n.ID || devs[0].LastSeen == 0 {
+		t.Fatalf("devices %+v", devs)
+	}
+	var users []userView
+	mustDecode(t, f.call("GET", "/api/users", nil), http.StatusOK, &users)
+	if users[0].Devices != 1 {
+		t.Errorf("device count %d", users[0].Devices)
+	}
+
+	if rec := f.call("DELETE", "/api/users/"+u.ID+"/devices/nope", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown device: %d", rec.Code)
+	}
+	if rec := f.call("DELETE", "/api/users/"+u.ID+"/devices/d1", nil); rec.Code != http.StatusNoContent {
+		t.Errorf("remove: %d", rec.Code)
+	}
+	mustDecode(t, f.call("GET", "/api/users/"+u.ID+"/devices", nil), http.StatusOK, &devs)
+	if len(devs) != 0 {
+		t.Errorf("devices after removal: %+v", devs)
+	}
+	if rec := f.call("GET", "/api/users/nope/devices", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown user: %d", rec.Code)
+	}
+}
+
+func TestNodeGroupRoutes(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	def := defaultGroup(t, f.p.Store)
+	g := f.newGroup(t, "Germany")
+	n := f.addNode(t, "n1", realityNode(), 0)
+
+	var nodes []nodeView
+	mustDecode(t, f.call("GET", "/api/nodes", nil), http.StatusOK, &nodes)
+	if len(nodes) != 1 || nodes[0].GroupID != def {
+		t.Fatalf("nodes %+v", nodes)
+	}
+	mustDecode(t, f.call("PATCH", "/api/nodes/"+n.ID, map[string]string{"group_id": g.ID}), http.StatusOK, &nodes[0])
+	if nodes[0].GroupID != g.ID {
+		t.Errorf("patched %+v", nodes[0])
+	}
+	var e struct{ Error string }
+	mustDecode(t, f.call("PATCH", "/api/nodes/"+n.ID, map[string]string{"group_id": "nope"}), http.StatusBadRequest, &e)
+	if e.Error != "unknown_group" {
+		t.Errorf("unknown group: %q", e.Error)
+	}
+	if rec := f.call("PATCH", "/api/nodes/nope", map[string]string{"group_id": g.ID}); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown node: %d", rec.Code)
+	}
+
+	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "n2"}), http.StatusBadRequest, &e)
+	if e.Error != "group_required" {
+		t.Errorf("create without group: %q", e.Error)
+	}
+	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "n2", "group_id": "nope"}), http.StatusBadRequest, &e)
+	if e.Error != "unknown_group" {
+		t.Errorf("create in unknown group: %q", e.Error)
+	}
+	mustDecode(t, f.call("POST", "/api/nodes", map[string]string{"name": "n2", "group_id": g.ID}), http.StatusCreated, nil)
+}
+
+func TestLinkCarriesEveryNodeOfTheUsersGroups(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	g1, g2 := f.newGroup(t, "G1"), f.newGroup(t, "G2")
+	n1 := f.addNodeIn(t, "n1", g1.ID, realityNode())
+	n2 := f.addNodeIn(t, "n2", g1.ID, realityNode())
+	n3 := f.addNodeIn(t, "n3", g2.ID, realityNode())
+	var u userView
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "alice", "groups": []string{g1.ID}}), http.StatusCreated, &u)
+
+	var res struct {
+		Link string `json:"link"`
+	}
+	mustDecode(t, f.call("GET", "/api/users/"+u.ID+"/link", nil), http.StatusOK, &res)
+	cfg, err := sharelink.Decode(res.Link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, n := range cfg.Nodes {
+		ids = append(ids, n.ID)
+		if n.ServerStaticKeyB64 != realityNode().StaticPubkeyB64 || len(n.Servers) != 1 || n.Group != "G1" {
+			t.Errorf("node %+v", n)
+		}
+	}
+	want := []string{n1.ID, n2.ID}
+	slices.Sort(want)
+	if !slices.Equal(ids, want) || slices.Contains(ids, n3.ID) {
+		t.Errorf("link nodes %v, want %v", ids, want)
+	}
+	if len(cfg.Servers) != 0 || cfg.ServerStaticKeyB64 != "" || cfg.StaticKeyInlineB64 == "" {
+		t.Errorf("top level %+v", cfg)
 	}
 }

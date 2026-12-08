@@ -1,0 +1,46 @@
+/* The groups table: the name, then the two counts beside the actions. The
+   frame, rows, figures and cards come from styles/table.css. */
+
+.groups .row {
+  grid-template-columns: minmax(160px, 1fr) 112px 112px 88px;
+}
+
+/* Cards: the name beside the actions, the counts on the line below. */
+@media (max-width: 900px) {
+  .groups .row {
+    grid-template-areas:
+      'who who acts'
+      'n u acts';
+    grid-template-columns: auto auto minmax(0, 1fr);
+    column-gap: var(--space-6);
+  }
+
+  .groups .who {
+    grid-area: who;
+  }
+
+  .groups .num {
+    color: var(--text-2);
+    font-size: var(--text-13);
+    text-align: left;
+  }
+
+  .groups .num:nth-child(2) {
+    grid-area: n;
+  }
+
+  .groups .num:nth-child(3) {
+    grid-area: u;
+  }
+
+  .groups .num::before {
+    margin-right: var(--space-2);
+    color: var(--text-3);
+    content: attr(data-k);
+  }
+
+  .groups .acts {
+    grid-area: acts;
+    align-self: center;
+  }
+}

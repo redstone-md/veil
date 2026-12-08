@@ -21,7 +21,6 @@ import (
 	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/crypto"
 	"github.com/redstone-md/veil/core/internal/dpi/decoy"
-	"github.com/redstone-md/veil/core/internal/dpi/mimicry"
 	"github.com/redstone-md/veil/core/internal/dpi/snipool"
 	"github.com/redstone-md/veil/core/internal/dpi/utlsdial"
 	"github.com/redstone-md/veil/core/internal/outbound"
@@ -45,6 +44,20 @@ const (
 	// EventStopped: the session is down for good. Client never emits
 	// it; its host (libveil) does once Run returns on its own.
 	EventStopped EventType = 6
+	// EventDeviceLimit: the user's device limit is reached, so the node
+	// gave this device a session that only lists and removes devices.
+	// Sent once per such session; a later EventConnected without it
+	// means the device was admitted.
+	EventDeviceLimit EventType = 7
+	// EventProfileUpdate: the panel sent a new node directory. Message
+	// is the profile's veil:// link with it, user key included, for the
+	// host to store in place of the old one.
+	EventProfileUpdate EventType = 8
+	// EventNoNodes: whether the subscription has a node to connect to; a
+	// chosen group or node it no longer has is read as Auto. Message "1":
+	// none, and the client waits for the directory to change; "0": it has
+	// one again.
+	EventNoNodes EventType = 9
 )
 
 // Event is the structured payload delivered to a Listener. It is
@@ -52,7 +65,8 @@ const (
 // a single string.
 type Event struct {
 	Type EventType `json:"type"`
-	// Message: an error's text, without the addresses it names.
+	// Message: an error's text, without the addresses it names; for
+	// EventProfileUpdate, the new link.
 	Message   string `json:"message,omitempty"`
 	Transport string `json:"transport,omitempty"`
 	Remote    string `json:"remote,omitempty"`
@@ -80,6 +94,28 @@ type Client struct {
 	noSOCKS5   bool
 	recvBudget uint32                          // session.Options.RecvBudget
 	router     atomic.Pointer[outbound.Router] // set by Run
+
+	// choice is the nodes Run picks from (SetNodeChoice); choiceGone: the
+	// directory last lacked its group or node, so Auto stands in for it.
+	// noNodesNow is the state EventNoNodes last reported.
+	choice     NodeChoice
+	choiceGone atomic.Bool
+	noNodesNow atomic.Bool
+
+	// cfgMu guards the config's node fields, which a hello's directory
+	// replaces during Run.
+	cfgMu sync.Mutex
+
+	// The device announced in each handshake (SetDevice), its ID derived
+	// once Run knows the user's key; nil announces none.
+	devicePlatform, deviceName string
+	device                     atomic.Pointer[session.Device]
+	// limited: the live session only manages devices (control.go).
+	// removed: this device was removed, so the client stops. wake asks
+	// the reconnect loop to act on either at once.
+	limited atomic.Bool
+	removed atomic.Bool
+	wake    chan struct{}
 
 	// handshakeTimeout bounds the session handshake over a connected
 	// transport (defaultHandshakeTimeout unless a test sets it).
@@ -209,13 +245,19 @@ func (c *Client) AddTraffic(tx, rx int64) {
 	}
 }
 
-// New constructs a Client. cfg MUST already have been validated.
+// New constructs a Client. cfg MUST already have been validated. While
+// the client runs, a node directory from the panel replaces cfg's nodes
+// and servers (EventProfileUpdate) when cfg holds the user's key inline.
 // listener is optional; pass nil for "no events".
 func New(cfg *config.ClientConfig, logger *slog.Logger, listener Listener) *Client {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Client{cfg: cfg, logger: logger, listener: listener, handshakeTimeout: defaultHandshakeTimeout}
+	return &Client{
+		cfg: cfg, logger: logger, listener: listener,
+		handshakeTimeout: defaultHandshakeTimeout,
+		wake:             make(chan struct{}, 1),
+	}
 }
 
 // SetDirectDialer replaces how flows routed around the tunnel are
@@ -236,6 +278,35 @@ func (c *Client) DisableSOCKS5() { c.noSOCKS5 = true }
 // tight.
 // Call before Run.
 func (c *Client) LimitReceive(budget uint32) { c.recvBudget = budget }
+
+// SetNodeChoice limits Run to the nodes and transport of choice. Call
+// before Run.
+func (c *Client) SetNodeChoice(choice NodeChoice) { c.choice = choice }
+
+// noteChoice logs, once each time it happens, that the directory nodes
+// lack the chosen group or node, which is then read as Auto.
+func (c *Client) noteChoice(nodes []config.ClientNode) {
+	gone := c.choice.in(nodes) != c.choice
+	if c.choiceGone.Swap(gone) || !gone {
+		return
+	}
+	c.logger.Info("the chosen server group or server is gone, connecting through Auto",
+		"group", c.choice.Group, "node", c.choice.Node)
+}
+
+// noNodes reports a change in whether the client has a node to connect
+// to as EventNoNodes: "1" when it has none left, "0" when it has one
+// again. Repeats of the same state are dropped.
+func (c *Client) noNodes(none bool) {
+	if c.noNodesNow.Swap(none) == none {
+		return
+	}
+	message := "0"
+	if none {
+		message = "1"
+	}
+	c.emit(Event{Type: EventNoNodes, Message: message})
+}
 
 // Run brings the client up and blocks until ctx is cancelled or any
 // subsystem terminates.
@@ -264,14 +335,14 @@ func (c *Client) Run(ctx context.Context) error {
 		"public_key_b64", crypto.EncodePublicKey(staticKP.Public),
 	)
 
-	serverPub, err := crypto.DecodePublicKey(c.cfg.ServerStaticKeyB64)
-	if err != nil {
-		return c.fail("server static key", err)
-	}
-
-	fb, err := BuildFallback(c.cfg, serverPub, c.logger)
-	if err != nil {
-		return c.fail("transports", err)
+	picker := NewNodePicker(c.nodeList(), c.choice, nil, nil)
+	c.noteChoice(c.nodeList())
+	nodes := newNodeDialers(picker, func(servers []config.ClientServer, pub []byte) (*transport.FallbackDialer, error) {
+		return BuildFallback(servers, pub, c.logger)
+	}, c.logger)
+	if err := nodes.prepare(); err != nil {
+		c.emitError(err)
+		return err
 	}
 
 	directRules, err := c.cfg.Routing.Rules()
@@ -318,223 +389,11 @@ func (c *Client) Run(ctx context.Context) error {
 		c.logger.Info("ready", "socks5", socksAddr)
 	}
 
-	// Reconnect loop. Each iteration: race transports, handshake,
-	// install fresh session in the SOCKS5 proxy, run until session
-	// dies. On death (not ctx cancel), exp backoff + retry.
-	return c.reconnectLoop(ctx, fb, staticKP, serverPub, socksProxy, socksErr)
-}
-
-// reconnectLoop is the heart of session resilience. It dials, runs,
-// and restarts the encrypted session as long as ctx is alive. The
-// SOCKS5 listener stays bound across iterations so user-facing
-// applications never lose their proxy port; only the encrypted
-// transport behind it churns.
-func (c *Client) reconnectLoop(
-	ctx context.Context,
-	fb *transport.FallbackDialer,
-	staticKP *crypto.Keypair,
-	serverPub []byte,
-	socksProxy *proxy.SOCKS5Server,
-	socksErr <-chan error,
-) error {
-	const (
-		minBackoff = 500 * time.Millisecond
-		maxBackoff = 30 * time.Second
-	)
-	backoff := minBackoff
-	attempt := 0
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil
-		}
-		attempt++
-		conn, backend, err := fb.Dial(ctx)
-		if err != nil {
-			c.logger.Warn("reconnect: transport dial failed",
-				"err", err, "backoff", backoff, "attempt", attempt)
-			c.emitError(fmt.Errorf("transport dial: %w", err))
-			if !sleepBackoff(ctx, backoff) {
-				return nil
-			}
-			backoff = nextBackoff(backoff, maxBackoff)
-			continue
-		}
-		label := backend.Label
-		c.emit(Event{
-			Type: EventTransportSwitch, Transport: label,
-			Remote: conn.RemoteAddr().String(),
-		})
-		c.logger.Info("transport connected",
-			"transport", label, "remote", conn.RemoteAddr().String(), "attempt", attempt)
-
-		established, err := Handshake(ctx, conn, staticKP, serverPub, c.handshakeTimeout)
-		if errors.Is(err, ErrHandshakeTimeout) {
-			// The transport let the connection through and then carried
-			// nothing: try the others first next time.
-			fb.HoldBack(backend)
-			err = fmt.Errorf("no answer from the server over %s in %s", label, c.handshakeTimeout)
-		}
-		if err != nil {
-			c.logger.Warn("reconnect: handshake failed",
-				"err", err, "backoff", backoff)
-			_ = conn.Close()
-			c.emitError(fmt.Errorf("handshake: %w", err))
-			if !sleepBackoff(ctx, backoff) {
-				return nil
-			}
-			backoff = nextBackoff(backoff, maxBackoff)
-			continue
-		}
-
-		// Backoff is NOT reset here: a server that completes the Noise
-		// handshake and then drops us (unknown key, quota, overload)
-		// would otherwise be hammered in a tight loop. It resets only
-		// once a session has proven healthy (see stableSession below).
-		sessStart := time.Now()
-		c.logger.Info("session established")
-		// What the server denies goes direct from the session's first
-		// flow on.
-		c.router.Load().SetRequired(requiredRules(established.DenyPolicy, c.logger))
-		c.emit(Event{
-			Type: EventConnected, Transport: label,
-			Remote: conn.RemoteAddr().String(),
-		})
-
-		secure := session.NewSecureChannel(conn, established)
-		var shaper session.Shaper
-		if mp := mimicry.Profile(c.cfg.Mimicry); mp != mimicry.ProfileNone {
-			shaper = mimicry.New(mp, 0)
-		}
-		sess := session.New(secure, session.Options{
-			Role:            session.RoleClient,
-			Logger:          c.logger,
-			Shaper:          shaper,
-			RecvBudget:      c.recvBudget,
-			MaxStreamWindow: c.recvBudget / 2,
-		})
-		// Hot-swap into the SOCKS5 listener so new accepts use the
-		// fresh session immediately.
-		socksProxy.SetSession(sess)
-		c.setSession(sess, conn, label)
-		c.logger.Info("transport cipher", "cipher", secure.Cipher().String(),
-			"aes_gcm_mb_s", crypto.AESGCMThroughput())
-		c.logSocketBuffers(ctx)
-
-		runErr := make(chan error, 1)
-		go func() { runErr <- sess.Run() }()
-
-		select {
-		case err := <-runErr:
-			c.setSession(nil, nil, "")
-			c.reconnects.Add(1)
-			_ = sess.Close()
-			_ = conn.Close()
-			c.emit(Event{Type: EventDisconnected, Transport: label})
-			lived := time.Since(sessStart)
-			if lived >= stableSession {
-				// The session was healthy for a while: this is a
-				// fresh outage, start the backoff ladder over, with
-				// every transport back in its place.
-				backoff = minBackoff
-				fb.Release()
-			}
-			if cause := sess.CloseCause(); cause != nil {
-				err = cause
-			}
-			if lived < stableSession && Froze(err) {
-				// The path stopped carrying this transport soon after
-				// it connected; the next race tries the others first.
-				fb.HoldBack(backend)
-			}
-			if hint := diagnoseDeath(err, sess.BytesReceived(), time.Since(sessStart)); hint != "" {
-				c.logger.Warn(hint)
-				c.emit(Event{Type: EventError, Transport: label, Message: hint})
-			}
-			if err != nil {
-				c.logger.Warn("session died, reconnecting",
-					"err", err, "backoff", backoff)
-			} else {
-				// Clean close by the peer. Right after the handshake
-				// this usually means the server rejected our key.
-				c.logger.Warn("session closed by server, reconnecting",
-					"lived", time.Since(sessStart).Round(time.Millisecond), "backoff", backoff)
-			}
-			if !sleepBackoff(ctx, backoff) {
-				return nil
-			}
-			backoff = nextBackoff(backoff, maxBackoff)
-			continue
-		case err := <-socksErr:
-			c.setSession(nil, nil, "")
-			_ = sess.Close()
-			_ = conn.Close()
-			if err != nil {
-				return c.fail("socks5", err)
-			}
-			return nil
-		case <-ctx.Done():
-			c.setSession(nil, nil, "")
-			_ = sess.Close()
-			_ = conn.Close()
-			c.emit(Event{Type: EventDisconnected, Transport: label})
-			return nil
-		}
-	}
-}
-
-// nextBackoff doubles the current delay up to a cap. A small jitter
-// would be nicer (avoid thundering-herd reconnects across clients
-// when a server reboots) but keep it deterministic for now.
-// tcpBlockSuspect is the received-bytes ceiling under which a stalled
-// session is attributed to the TSPU "16-20 KB" TCP block.
-const tcpBlockSuspect = 64 * 1024
-
-// diagnoseDeath turns a session death into an actionable hint for the
-// user, or "" when there is nothing specific to say.
-func diagnoseDeath(err error, received int64, lived time.Duration) string {
-	if !Froze(err) {
-		return ""
-	}
-	if received <= tcpBlockSuspect {
-		return fmt.Sprintf("connection froze after %d KB: this looks like the TSPU \"16-20 KB\" block "+
-			"of the server's IP/ASN (common for Hetzner, OVH, AWS, DigitalOcean). Move the server to a "+
-			"provider/ASN that is not blocked, put a Russian bridge node in front of it, or try another "+
-			"transport (QUIC / WSS through a CDN)", received/1024)
-	}
-	return fmt.Sprintf("connection froze after %s (%d KB received): the path stopped passing traffic, "+
-		"reconnecting", lived.Round(time.Second), received/1024)
-}
-
-// Froze reports whether a session died because the path went silent,
-// as opposed to an error or a close either side chose. A session that
-// froze soon after it connected should have its transport held back.
-func Froze(err error) bool {
-	return errors.Is(err, session.ErrStalled) || errors.Is(err, session.ErrKeepAliveTimeout)
-}
-
-// stableSession is how long a session must survive before its loss
-// resets the reconnect backoff to the minimum.
-const stableSession = 30 * time.Second
-
-func nextBackoff(cur, max time.Duration) time.Duration {
-	next := cur * 2
-	if next > max {
-		next = max
-	}
-	return next
-}
-
-// sleepBackoff sleeps for d or returns false if ctx is cancelled
-// first. Caller treats false as "give up the loop entirely".
-func sleepBackoff(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return true
-	case <-ctx.Done():
-		return false
-	}
+	// Reconnect loop. Each iteration: pick a node, race its
+	// transports, handshake, install fresh session in the SOCKS5
+	// proxy, run until session dies. On death (not ctx cancel), exp
+	// backoff + retry.
+	return c.reconnectLoop(ctx, nodes, staticKP, socksProxy, socksErr)
 }
 
 // Stop signals a running Client to terminate. It is safe to call
@@ -583,6 +442,9 @@ type Metrics struct {
 	// knows (preset:ru), so its targets go direct whatever the local
 	// routing rules say.
 	DirectRequired bool `json:"direct_required,omitempty"`
+	// DeviceLimit: the user's device limit holds this session to
+	// managing devices (EventDeviceLimit), so it carries no traffic.
+	DeviceLimit bool `json:"device_limit,omitempty"`
 }
 
 // Snapshot returns the current metrics.
@@ -600,6 +462,7 @@ func (c *Client) Snapshot() Metrics {
 		m.Cipher = s.Cipher().String()
 		m.Streams = s.NumStreams()
 		m.DirectRequired = c.router.Load().HasRequired()
+		m.DeviceLimit = c.limited.Load()
 		m.RTTMillis = float64(s.RTT().Microseconds()) / 1000
 		if t := c.transport.Load(); t != nil {
 			m.Transport = *t

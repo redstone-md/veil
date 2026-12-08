@@ -1,9 +1,9 @@
 // The Settings tab (a page of its own in a narrow window). Every row
 // here changes something; nothing is shown that does not.
 
-import { append, el, icon, listItem, segmented, smallButton, switchControl } from "../dom.js";
+import { append, el, icon, listItem, segmented, selectRow, smallButton, switchControl } from "../dom.js";
 import { parseNetworks } from "../networks.js";
-import { chosenTransport, transportLabel, transportsOf } from "../profiles.js";
+import { chosenTransport, groupsOf, nodeChoice, nodesOf, transportLabel, transportsOf } from "../profiles.js";
 import { state } from "../store.js";
 
 const SHAPING = [
@@ -39,12 +39,16 @@ export function renderSettings(host, app) {
       support: networks === 1 ? "1 network" : `${networks} networks`,
       trail: icon("chevron_right"), onClick: () => app.openSubpage("networks"),
     }) : null,
+    listItem({ lead: "devices", headline: "Devices", trail: icon("chevron_right"),
+      onClick: () => { app.openSubpage("devices"); app.loadDevices(); } }),
 
     el("div", { class: "subhead" }, "Traffic"),
     listItem({ lead: "graphic_eq", headline: "Cover traffic", support: "Sends decoy requests while idle. Uses data.",
       trail: switchControl(s.decoy, (v) => app.patchSettings({ decoy: v }), "Cover traffic") }),
     listItem({ lead: "tune", headline: "Traffic shaping", support: "Hides the VPN's traffic pattern from blockers. Slightly slower." }),
     segmented(SHAPING, s.mimicry || "", (v) => app.patchSettings({ mimicry: v }), "Traffic shaping"),
+
+    pinRow(app),
 
     el("div", { class: "subhead" }, "About"),
     updateRow(app),
@@ -55,13 +59,33 @@ export function renderSettings(host, app) {
 // The active server's transports to choose from, when it has more than
 // one: Auto races them all, a choice keeps only that one.
 function transportRow(app) {
-  const config = state.profiles.find((p) => p.id === state.activeId)?.config || "";
-  const transports = transportsOf(config);
+  const profile = app.activeProfile() || {};
+  const config = profile.config || "";
+  const transports = transportsOf(config, profile);
   if (transports.length < 2) return null;
   const options = [{ value: "", label: "Auto" }, ...transports.map((t) => ({ value: t, label: transportLabel(t) }))];
   return [
     listItem({ lead: "dns", headline: "Transport", support: "Auto tries each and keeps the one that answers" }),
-    segmented(options, chosenTransport(state.settings.transport, config), (v) => app.patchSettings({ transport: v }), "Transport"),
+    segmented(options, chosenTransport(state.settings.transport, config, profile), (v) => app.patchSettings({ transport: v }), "Transport"),
+  ];
+}
+
+// The active server's nodes to pin one, when it has more than one: None
+// lets core pick by latency and load within the group.
+function pinRow(app) {
+  const profile = app.activeProfile();
+  const nodes = nodesOf(profile?.config || "").filter((n) => n.id);
+  if (nodes.length < 2) return null;
+  const named = groupsOf(profile.config).length > 1;
+  return [
+    el("div", { class: "subhead" }, "Advanced"),
+    selectRow({
+      id: "pin-select", lead: "dns", label: "Pinned server",
+      options: [{ value: "", label: "None" }, ...nodes.map((n) => ({ value: n.id, label: named ? `${n.name} · ${n.group}` : n.name }))],
+      value: nodeChoice(profile, profile.config).node,
+      onChange: (pinnedNode) => app.chooseNodes({ pinnedNode }),
+      disabled: app.sessionLive(),
+    }),
   ];
 }
 

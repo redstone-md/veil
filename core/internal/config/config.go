@@ -312,6 +312,17 @@ func (s *ClientServer) InsecureSkipVerify() bool {
 	return *s.Insecure
 }
 
+// ClientNode is one node of a client's directory: the panel lists the
+// nodes of every group, and a client may connect through those of its
+// user's groups. ID is the node's panel ID and Group its group's name.
+type ClientNode struct {
+	ID                 string         `yaml:"id"`
+	Name               string         `yaml:"name"`
+	Group              string         `yaml:"group"`
+	ServerStaticKeyB64 string         `yaml:"server_static_key_b64"`
+	Servers            []ClientServer `yaml:"servers"`
+}
+
 // ClientConfig describes a client connecting to one or more servers.
 type ClientConfig struct {
 	// Servers lists every reachable server endpoint, in preference
@@ -321,6 +332,10 @@ type ClientConfig struct {
 	// went silent is tried only after the others fail, until a
 	// session stays up.
 	Servers []ClientServer `yaml:"servers"`
+
+	// Nodes lists the nodes of a multi-node link, each with its own
+	// endpoints and key. A config uses either Servers or Nodes.
+	Nodes []ClientNode `yaml:"nodes"`
 
 	// ServerStaticKeyB64 is the server's known long-term Noise XK
 	// public key, base64-encoded. This is the authentication anchor;
@@ -434,21 +449,39 @@ func (c *ServerConfig) Validate() error {
 	return nil
 }
 
-// Validate returns an error if the client configuration is incomplete.
-func (c *ClientConfig) Validate() error {
-	if len(c.Servers) == 0 {
-		return errors.New("client.servers must not be empty")
+// validateNode checks that a node, named by path in errors, has servers,
+// each with a type and an address, and a key.
+func validateNode(path string, n ClientNode) error {
+	if len(n.Servers) == 0 {
+		return fmt.Errorf("%s.servers must not be empty", path)
 	}
-	for i, s := range c.Servers {
+	for i, s := range n.Servers {
 		if s.Type == "" {
-			return fmt.Errorf("client.servers[%d].type is required", i)
+			return fmt.Errorf("%s.servers[%d].type is required", path, i)
 		}
 		if s.Addr == "" {
-			return fmt.Errorf("client.servers[%d].addr is required", i)
+			return fmt.Errorf("%s.servers[%d].addr is required", path, i)
 		}
 	}
-	if c.ServerStaticKeyB64 == "" {
-		return errors.New("client.server_static_key_b64 is required")
+	if n.ServerStaticKeyB64 == "" {
+		return fmt.Errorf("%s.server_static_key_b64 is required", path)
+	}
+	return nil
+}
+
+// Validate returns an error if the client configuration is incomplete.
+func (c *ClientConfig) Validate() error {
+	if len(c.Nodes) > 0 && (len(c.Servers) > 0 || c.ServerStaticKeyB64 != "") {
+		return errors.New("client: use nodes or servers, not both")
+	}
+	for i, n := range c.NodeList() {
+		path := "client"
+		if len(c.Nodes) > 0 {
+			path = fmt.Sprintf("client.nodes[%d]", i)
+		}
+		if err := validateNode(path, n); err != nil {
+			return err
+		}
 	}
 	if c.StaticKeyPath == "" && c.StaticKeyInlineB64 == "" {
 		return errors.New("client.static_key_path or client.static_key_inline_b64 is required")

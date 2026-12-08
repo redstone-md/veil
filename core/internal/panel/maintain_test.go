@@ -65,7 +65,7 @@ func TestMonthRolloverResetsUsage(t *testing.T) {
 	expired := addUser(t, p, store.User{Name: "d", Used: 30, Status: users.StatusExpired, ExpiresAt: ptr(nov.Add(-time.Hour))})
 	untouched := addUser(t, p, store.User{Name: "e"})
 
-	secret, err := p.Store.CreateJoinToken(ctx, "n", time.Hour, time.Now())
+	secret, err := p.Store.CreateJoinToken(ctx, "n", defaultGroup(t, p.Store), time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestMaintainIdempotentWithinMonth(t *testing.T) {
 	maintain(t, p, nov)
 	maintain(t, p, dec)
 
-	_, _, rev, err := p.Store.Changes(ctx, 0)
+	_, _, rev, err := p.Store.Changes(ctx, 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestMaintainIdempotentWithinMonth(t *testing.T) {
 	if err != nil || len(m.Changed) != 0 {
 		t.Fatalf("second Maintain changed %v, err %v", m.Changed, err)
 	}
-	if _, _, got, _ := p.Store.Changes(ctx, 0); got != rev {
+	if _, _, got, _ := p.Store.Changes(ctx, 0, ""); got != rev {
 		t.Fatalf("revision moved %d -> %d", rev, got)
 	}
 }
@@ -185,7 +185,7 @@ func TestPollAfterMidnightCountsInTheNewMonth(t *testing.T) {
 	p := newMaintainPanel(t)
 	maintain(t, p, nov)
 	u := addUser(t, p, store.User{Name: "a", Used: 90, Quota: ptr[int64](100)})
-	secret, err := p.Store.CreateJoinToken(ctx, "n", time.Hour, nov)
+	secret, err := p.Store.CreateJoinToken(ctx, "n", defaultGroup(t, p.Store), time.Hour, nov)
 	if err != nil {
 		t.Fatal(err)
 	}

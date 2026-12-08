@@ -23,7 +23,11 @@
 // core/pkg/cgo/veil.go). Either way the
 // error carries core's text, which is also left in the App Group for
 // the app. Core events wait in a queue the app drains once a second
-// with the "events" message.
+// with the "events" message. A session the user's device limit holds
+// stays up and keeps the tunnel's routes, carrying nothing, until the
+// user removes a device or disconnects: no server event lifts the
+// tunnel. The app lists and removes devices through the session with
+// the "devices" and "remove-device:<id>" messages.
 //
 // Every start points libveil's session log at veil.log in the App
 // Group container, so it outlives this process and the app can export
@@ -46,6 +50,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     private static let errorDomain = "org.veil.mobile.PacketTunnel"
     // Core events kept for the app; the oldest go first.
     private static let maxQueuedEvents = 64
+    // The app's message removing a device: this prefix, then the device ID.
+    private static let removeDevicePrefix = "remove-device:"
 
     private let log = OSLog(subsystem: "org.veil.mobile.PacketTunnel", category: "tunnel")
     private var memoryTimer: DispatchSourceTimer?
@@ -80,7 +86,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         // protocol's providerConfiguration dictionary under the
         // key "veil_config", and the "Russian sites around the VPN"
         // toggle under "ru_direct" (on unless the app saved false), and
-        // the traffic options under "traffic_options" (off if absent).
+        // the traffic options under "traffic_options" (off if absent),
+        // and this device under "device" (none if absent).
         guard
             let proto = self.protocolConfiguration as? NETunnelProviderProtocol,
             let providerCfg = proto.providerConfiguration,
@@ -91,6 +98,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         let ruDirect = providerCfg["ru_direct"] as? Bool ?? true
         let trafficOptions = providerCfg["traffic_options"] as? String ?? "{}"
+        let device = providerCfg["device"] as? String ?? ""
 
         // Standard packet-tunnel network settings: full-tunnel /0
         // routes, 10.42.0.2/24 intra-tunnel address, 1.1.1.1 DNS.
@@ -114,12 +122,12 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                     return
                 }
                 VeilSession.log("tunnel: network settings applied")
-                self.startSession(configText: configText, ruDirect: ruDirect, trafficOptions: trafficOptions)
+                self.startSession(configText: configText, ruDirect: ruDirect, trafficOptions: trafficOptions, device: device)
             }
         }
     }
 
-    private func startSession(configText: String, ruDirect: Bool, trafficOptions: String) {
+    private func startSession(configText: String, ruDirect: Bool, trafficOptions: String, device: String) {
         guard let tunFD = Self.utunFileDescriptor() else {
             end(VeilError.noTunnelSocket.localizedDescription)
             return
@@ -129,6 +137,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
                 configText: configText,
                 directRules: ruDirect ? .russia : nil,
                 trafficOptions: trafficOptions,
+                device: device,
                 tunFD: tunFD,
                 onEvent: { [weak self] kind, json in
                     self?.queue.async { self?.handle(kind: kind, json: json) }
@@ -177,10 +186,23 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
         // The host app's NETunnelProviderSession.sendProviderMessage:
-        // "metrics" (veil_get_metrics JSON), "version" (libveil's) or
-        // "events" (see drainEvents).
+        // "metrics" (veil_get_metrics JSON), "version" (libveil's),
+        // "events" (see drainEvents), or a device request (see
+        // deviceReply).
         guard let cmd = String(data: messageData, encoding: .utf8) else {
             completionHandler?(nil); return
+        }
+        if cmd == "devices" || cmd.hasPrefix(Self.removeDevicePrefix) {
+            // A device request waits up to 15 s for the node: off `queue`,
+            // so core's events and a stop are not held up behind it.
+            queue.async {
+                let session = self.session
+                DispatchQueue.global(qos: .userInitiated).async {
+                    // No reply without a session: the app reads that as "not connected".
+                    completionHandler?(session.map { Data(Self.deviceReply(cmd, $0).utf8) })
+                }
+            }
+            return
         }
         queue.async {
             let reply: String?
@@ -194,9 +216,29 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
+    /// The answer to a device request: the device list (veil_list_devices
+    /// JSON) for "devices", {} once "remove-device:<id>" removed it, or
+    /// {"error": reason}.
+    private static func deviceReply(_ cmd: String, _ session: VeilSession) -> String {
+        do {
+            if cmd == "devices" { return try session.listDevices() }
+            try session.removeDevice(String(cmd.dropFirst(removeDevicePrefix.count)))
+            return "{}"
+        } catch {
+            return errorReply(error.localizedDescription)
+        }
+    }
+
+    private static func errorReply(_ reason: String) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: ["error": reason]) else { return #"{"error":""}"# }
+        return String(decoding: data, as: UTF8.self)
+    }
+
     /// A core event: logged and queued for the app. CONNECTED completes
     /// the start, STOPPED ends the tunnel with core's text. Traffic
-    /// ticks are kept only as the latest counters.
+    /// ticks are kept only as the latest counters. A profile update's
+    /// message is the user's link, key included: it goes to the app and
+    /// is logged by its type only.
     private func handle(kind: Int32, json: String) {
         // Events still in flight from a session already torn down.
         guard session != nil else { return }
@@ -204,8 +246,9 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             latestTraffic = json
             return
         }
-        os_log("event: %{public}@", log: log, type: .info, json)
-        VeilSession.log("core event: \(json)")
+        let logged = kind == Int32(VEIL_EVENT_PROFILE_UPDATE.rawValue) ? "profile update" : json
+        os_log("event: %{public}@", log: log, type: .info, logged)
+        VeilSession.log("core event: \(logged)")
         queuedEvents.append(json)
         if queuedEvents.count > Self.maxQueuedEvents {
             queuedEvents.removeFirst()

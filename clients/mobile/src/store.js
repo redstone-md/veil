@@ -11,7 +11,11 @@ import { SETTINGS_VERSION, migrateSettings } from "./traffic";
 const KEY_PROFILES = "veil:profiles";
 const KEY_ACTIVE = "veil:active_profile";
 const KEY_SETTINGS = "veil:settings";
+const KEY_SESSION_PROFILE = "veil:session_profile";
 
+// A profile is { id, name, config } (config: its veil:// link), plus
+// the server group ("" Auto) and pinned node ID ("" none) the user
+// chose for it, absent until chosen.
 export async function loadProfiles() {
   const raw = await AsyncStorage.getItem(KEY_PROFILES);
   return raw ? JSON.parse(raw) : [];
@@ -30,6 +34,16 @@ export async function saveActiveId(id) {
   else await AsyncStorage.setItem(KEY_ACTIVE, id);
 }
 
+// The profile the last connect used: the panel's updates during that
+// session go to it, also once the app restarts under a running tunnel.
+export async function loadSessionProfileId() {
+  return AsyncStorage.getItem(KEY_SESSION_PROFILE);
+}
+
+export async function saveSessionProfileId(id) {
+  await AsyncStorage.setItem(KEY_SESSION_PROFILE, id);
+}
+
 export const DEFAULT_SETTINGS = {
   version: SETTINGS_VERSION,
   // Traffic shaping and cover traffic (see ./traffic.js), both off.
@@ -43,6 +57,9 @@ export const DEFAULT_SETTINGS = {
   ruDirect: true,
   // excludedApps (Android): package names that bypass the VPN. Absent
   // until the first-run prefill writes it, so it has no default here.
+  // seenPresetApps: the built-in Russian apps already offered (ticked
+  // once), so one the user unticks is never ticked again. Absent on an
+  // install that predates it; see syncExcludedApps.
 };
 
 // Stored settings, migrated, over the defaults, so a setting added

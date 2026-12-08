@@ -191,7 +191,7 @@ func startLegacyClient(t *testing.T, ctx context.Context, cfg *config.ClientConf
 	if err != nil {
 		t.Fatal(err)
 	}
-	fb, err := client.BuildFallback(cfg, serverPub, nil)
+	fb, err := client.BuildFallback(cfg.Servers, serverPub, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func startLegacyClient(t *testing.T, ctx context.Context, cfg *config.ClientConf
 	go func() {
 		for ctx.Err() == nil {
 			if conn, _, err := fb.Dial(ctx); err == nil {
-				if est, err := session.HandshakeAsInitiator(conn, *kp, serverPub); err == nil {
+				if est, err := session.HandshakeAsInitiator(conn, *kp, serverPub, nil); err == nil {
 					sess := session.New(session.NewSecureChannel(conn, est), session.Options{Role: session.RoleClient})
 					socks.SetSession(sess)
 					_ = sess.Run()

@@ -5,6 +5,7 @@ import { LocationProvider, Route, Router, useLocation } from 'preact-iso';
 import { TopBar } from './components/top-bar';
 import { Dialogs } from './dialogs/dialogs';
 import { queryClient } from './query-client';
+import { Groups } from './pages/groups';
 import { Login } from './pages/login';
 import { Nodes } from './pages/nodes';
 import { Users } from './pages/users';
@@ -37,6 +38,7 @@ function Routes() {
           <Route path="/" component={Users} />
           <Route path="/users" component={Users} />
           <Route path="/nodes" component={Nodes} />
+          <Route path="/groups" component={Groups} />
           <Route path="/login" component={RedirectHome} />
           <Route default component={RedirectHome} />
         </Router>

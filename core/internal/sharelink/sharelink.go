@@ -72,10 +72,11 @@ func Decode(link string) (*config.ClientConfig, error) {
 }
 
 // serverOnly is the part of c a link carries: the server's endpoints
-// and key, and the user's inline key.
+// and key (or the nodes' of a multi-node link), and the user's inline key.
 func serverOnly(c *config.ClientConfig) config.ClientConfig {
 	return config.ClientConfig{
 		Servers:            c.Servers,
+		Nodes:              c.Nodes,
 		ServerStaticKeyB64: c.ServerStaticKeyB64,
 		StaticKeyInlineB64: c.StaticKeyInlineB64,
 	}

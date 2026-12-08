@@ -8,9 +8,11 @@
 package main
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 
+	"github.com/redstone-md/veil/core/internal/client"
 	"github.com/redstone-md/veil/core/internal/config"
 )
 
@@ -24,7 +26,7 @@ func TestSetTrafficOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := setTrafficOptions(cfg, cfg.Servers, `{"mimicry":"messaging","decoy":true}`); err != nil {
+	if _, err := setTrafficOptions(cfg, `{"mimicry":"messaging","decoy":true}`); err != nil {
 		t.Fatal(err)
 	}
 	if cfg.Mimicry != "messaging" || !cfg.Decoy.Enabled {
@@ -36,7 +38,7 @@ func TestSetTrafficOptions(t *testing.T) {
 // profile says; the profile's other decoy settings stay.
 func TestSetTrafficOptionsOff(t *testing.T) {
 	cfg := config.ClientConfig{Mimicry: "video", Decoy: config.DecoyConfig{Enabled: true, Region: "ru"}}
-	if err := setTrafficOptions(&cfg, cfg.Servers, `{}`); err != nil {
+	if _, err := setTrafficOptions(&cfg, `{}`); err != nil {
 		t.Fatal(err)
 	}
 	if cfg.Mimicry != "" || cfg.Decoy != (config.DecoyConfig{Region: "ru"}) {
@@ -50,7 +52,7 @@ func TestSetTrafficOptionsOff(t *testing.T) {
 func TestSetTrafficOptionsTakesSettingValues(t *testing.T) {
 	for setting, profile := range map[string]string{"": "", "browse": "browse", "video": "video", "msg": "messaging", "messaging": "messaging"} {
 		var cfg config.ClientConfig
-		if err := setTrafficOptions(&cfg, cfg.Servers, `{"mimicry":"`+setting+`"}`); err != nil {
+		if _, err := setTrafficOptions(&cfg, `{"mimicry":"`+setting+`"}`); err != nil {
 			t.Errorf("%q: %v", setting, err)
 		} else if cfg.Mimicry != profile {
 			t.Errorf("%q became %q, want %q", setting, cfg.Mimicry, profile)
@@ -63,7 +65,7 @@ func TestSetTrafficOptionsTakesSettingValues(t *testing.T) {
 func TestSetTrafficOptionsRejects(t *testing.T) {
 	cfg := config.ClientConfig{Mimicry: "video"}
 	for _, payload := range []string{`{"mimicry":"turbo","decoy":true}`, `not json`} {
-		if err := setTrafficOptions(&cfg, cfg.Servers, payload); err == nil {
+		if _, err := setTrafficOptions(&cfg, payload); err == nil {
 			t.Errorf("%s: accepted", payload)
 		}
 	}
@@ -72,46 +74,90 @@ func TestSetTrafficOptionsRejects(t *testing.T) {
 	}
 }
 
-// TestSetTrafficOptionsTransport: a chosen transport keeps only the
-// profile's endpoints of that type; one the profile lacks is an error
-// that leaves the profile as it was.
+// TestSetTrafficOptionsTransport: a chosen transport becomes the
+// client's choice and leaves the profile's endpoints whole, so each start
+// and each directory the panel sends keep them; one the profile lacks is
+// an error that leaves the profile as it was.
 func TestSetTrafficOptionsTransport(t *testing.T) {
 	both := []config.ClientServer{
 		{Type: config.TransportReality, Addr: "203.0.113.7:443"},
 		{Type: config.TransportQUIC, Addr: "203.0.113.7:18443"},
 	}
-	for _, tc := range []struct {
-		transport string
-		want      []config.ClientServer
-	}{
-		{"", both},
-		{"reality", both[:1]},
-		{"quic", both[1:]},
-	} {
-		cfg := config.ClientConfig{Servers: both}
-		if err := setTrafficOptions(&cfg, cfg.Servers, `{"transport":"`+tc.transport+`"}`); err != nil {
-			t.Errorf("%q: %v", tc.transport, err)
-		} else if !slices.Equal(cfg.Servers, tc.want) {
-			t.Errorf("%q kept %+v, want %+v", tc.transport, cfg.Servers, tc.want)
+	for _, transport := range []config.TransportType{"", config.TransportReality, config.TransportQUIC} {
+		cfg := config.ClientConfig{Servers: both, ServerStaticKeyB64: "c2VydmVy"}
+		choice, err := setTrafficOptions(&cfg, `{"transport":"`+string(transport)+`"}`)
+		if err != nil {
+			t.Errorf("%q: %v", transport, err)
+		} else if choice.Transport != transport || !slices.Equal(cfg.Servers, both) {
+			t.Errorf("%q: choice %+v, servers %+v", transport, choice, cfg.Servers)
 		}
 	}
 
-	// Choosing again starts from the profile's list, not the last choice.
-	cfg := config.ClientConfig{Servers: both}
-	for _, transport := range []string{"quic", "reality", ""} {
-		if err := setTrafficOptions(&cfg, both, `{"transport":"`+transport+`"}`); err != nil {
-			t.Fatalf("%q after another choice: %v", transport, err)
-		}
-	}
-	if !slices.Equal(cfg.Servers, both) {
-		t.Errorf("back to Auto kept %+v, want %+v", cfg.Servers, both)
-	}
-
-	cfg = config.ClientConfig{Servers: both[:1], Mimicry: "video"}
-	if err := setTrafficOptions(&cfg, cfg.Servers, `{"transport":"wss"}`); err == nil {
+	cfg := config.ClientConfig{Servers: both[:1], ServerStaticKeyB64: "c2VydmVy", Mimicry: "video"}
+	if _, err := setTrafficOptions(&cfg, `{"transport":"wss"}`); err == nil {
 		t.Error("a transport the profile lacks was accepted")
 	}
 	if len(cfg.Servers) != 1 || cfg.Mimicry != "video" {
 		t.Errorf("profile changed: %+v", cfg)
+	}
+}
+
+// multiNode is a profile of two groups: de-1 has Reality and QUIC, de-2
+// and nl-1 QUIC only.
+func multiNode() *config.ClientConfig {
+	node := func(id, group string, types ...config.TransportType) config.ClientNode {
+		n := config.ClientNode{ID: id, Name: id, Group: group, ServerStaticKeyB64: "c2VydmVy"}
+		for _, typ := range types {
+			n.Servers = append(n.Servers, config.ClientServer{Type: typ, Addr: id + ":443"})
+		}
+		return n
+	}
+	return &config.ClientConfig{Nodes: []config.ClientNode{
+		node("de-1", "Germany", config.TransportReality, config.TransportQUIC),
+		node("de-2", "Germany", config.TransportQUIC),
+		node("nl-1", "Netherlands", config.TransportQUIC),
+	}}
+}
+
+// TestGroupAndNodeOptions: the group and node the payload names become the
+// client's choice. One the profile lacks, as after a profile update that
+// dropped it, is no error: the client reads it as Auto, as it does for a
+// directory the panel sends while it runs.
+func TestGroupAndNodeOptions(t *testing.T) {
+	for payload, want := range map[string]client.NodeChoice{
+		`{"group":"Germany","node":"de-2"}`:     {Group: "Germany", Node: "de-2"},
+		`{"group":"France"}`:                    {Group: "France"},
+		`{"node":"fr-1"}`:                       {Node: "fr-1"},
+		`{"group":"Netherlands","node":"de-2"}`: {Group: "Netherlands", Node: "de-2"},
+	} {
+		cfg := multiNode()
+		choice, err := setTrafficOptions(cfg, payload)
+		if err != nil || choice != want {
+			t.Errorf("%s: choice %+v, %v; want %+v", payload, choice, err, want)
+		}
+	}
+}
+
+// TestTransportPerNode: in a multi-node profile a transport is checked
+// against the chosen nodes; nodes without it only drop out of the choice.
+func TestTransportPerNode(t *testing.T) {
+	for payload, ok := range map[string]bool{
+		`{"transport":"reality"}`:                       true,
+		`{"transport":"reality","group":"Germany"}`:     true,
+		`{"transport":"reality","group":"Netherlands"}`: false,
+		`{"transport":"reality","node":"de-2"}`:         false,
+		`{"transport":"wss"}`:                           false,
+		`{"transport":"quic","group":"Netherlands"}`:    true,
+		`{"transport":"reality","group":"France"}`:      true,
+		`{"transport":"wss","node":"fr-1"}`:             false,
+	} {
+		cfg := multiNode()
+		_, err := setTrafficOptions(cfg, payload)
+		if (err == nil) != ok {
+			t.Errorf("%s: err = %v, want ok %v", payload, err, ok)
+		}
+		if !reflect.DeepEqual(cfg.Nodes, multiNode().Nodes) {
+			t.Errorf("%s: the profile's nodes changed", payload)
+		}
 	}
 }

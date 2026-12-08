@@ -245,6 +245,44 @@ jobs:
         working-directory: sdks/veil-rs
         run: cargo fmt --check
 
+  # The desktop app's Rust unit tests: bypass routes (only a server's own
+  # address goes around the tunnel), the device ID and the session log.
+  # They link against libveil through the Rust SDK, so it is built here.
+  desktop-rust:
+    name: desktop / Rust tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: core/go.mod
+          check-latest: true
+          cache: true
+          cache-dependency-path: core/go.sum
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: clients/desktop/src-tauri
+      - name: install Tauri Linux deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libsoup-3.0-dev
+      - name: build libveil
+        working-directory: core
+        env:
+          CGO_ENABLED: 1
+        run: go build -trimpath -buildmode=c-shared -o ../sdks/veil-rs/libveil.so ./pkg/cgo
+      - name: cargo test
+        working-directory: clients/desktop/src-tauri
+        run: |
+          mkdir -p ../dist
+          LD_LIBRARY_PATH="$GITHUB_WORKSPACE/sdks/veil-rs" cargo test
+
   sdk-python:
     name: SDK / Python check
     runs-on: ubuntu-latest

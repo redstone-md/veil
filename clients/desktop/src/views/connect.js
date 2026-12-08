@@ -1,12 +1,15 @@
 // The connect column: the state in large type, the session's numbers
 // while connected, the current server and one button. In a wide window
 // it stays on the left; in a narrow one it is the whole window, with
-// the app bar on top. Connected turns it green (style.css).
+// the app bar on top. Connected turns it green (style.css). At the
+// device limit it lists the user's devices to free a slot; a server
+// with several groups adds a group picker under the server row.
 
 import { connectView } from "../connectView.js";
 import { formatElapsed, formatLatency, formatRate } from "../format.js";
-import { serverSummary } from "../profiles.js";
-import { append, el, icon, iconButton, listItem, textButton } from "../dom.js";
+import { groupsOf, nodeChoice, serverSummary } from "../profiles.js";
+import { append, el, icon, iconButton, listItem, selectRow, textButton } from "../dom.js";
+import { deviceList } from "./devices.js";
 import { liveStats, state, throughput } from "../store.js";
 
 const elapsed = () => (state.startedAt ? Math.floor((Date.now() - state.startedAt) / 1000) : 0);
@@ -28,6 +31,9 @@ export function renderConnect(host, app, { narrow }) {
     stage: liveStats.tunProgress?.label || "",
     transport: liveStats.transport,
     hasServer: Boolean(profile),
+    noNodes: state.noNodes,
+    // The mode can't change while a session is live (setMode).
+    allApps: state.settings.mode === "tun",
   });
 
   const live = view.live ? liveValues() : null;
@@ -36,6 +42,7 @@ export function renderConnect(host, app, { narrow }) {
   if (view.detail) detail.push(el("p", { class: state.status === "error" ? "core" : "stage", id: "stage" }, view.detail));
   if (view.progress) detail.push(el("div", { class: "progress", role: "progressbar", "aria-label": "Connecting" }, el("span")));
   if (view.exportLog) detail.push(textButton("description", "Export log", app.exportLog));
+  if (view.devices) detail.push(deviceList(app));
 
   const summary = profile ? serverSummary(profile.config) : null;
   const server = listItem({
@@ -59,9 +66,23 @@ export function renderConnect(host, app, { narrow }) {
     el("div", { class: "state", "aria-live": "polite" }, el("h1", null, view.title), detail),
     el("div", { class: "spacer" }),
     live ? sessionStats(live) : null,
-    el("div", { class: "server" }, server),
+    el("div", { class: "server" }, server, profile ? groupRow(profile, app) : null),
     el("div", { class: "action" }, button),
   );
+}
+
+// Auto and each of the server's groups, when it has more than one. The
+// choice applies on the next connect, so it is fixed while connected.
+function groupRow(profile, app) {
+  const groups = groupsOf(profile.config);
+  if (groups.length < 2) return null;
+  return selectRow({
+    id: "group-select", lead: "public", label: "Server group",
+    options: [{ value: "", label: "Auto" }, ...groups.map((g) => ({ value: g.id, label: g.name }))],
+    value: nodeChoice(profile, profile.config).group,
+    onChange: (group) => app.chooseNodes({ group, pinnedNode: "" }),
+    disabled: app.sessionLive(),
+  });
 }
 
 function sessionStats(live) {

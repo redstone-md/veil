@@ -46,7 +46,7 @@ func TestHandshakeTimesOutOnASilentPath(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		kp, serverPub := handshakeKeys(t)
 		start := time.Now()
-		_, err := Handshake(t.Context(), silentPeer(t), kp, serverPub, 10*time.Second)
+		_, err := Handshake(t.Context(), silentPeer(t), kp, serverPub, 10*time.Second, nil)
 		if !errors.Is(err, ErrHandshakeTimeout) {
 			t.Fatalf("err = %v, want ErrHandshakeTimeout", err)
 		}
@@ -63,7 +63,7 @@ func TestHandshakeStopsWithTheClient(t *testing.T) {
 		kp, serverPub := handshakeKeys(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		time.AfterFunc(time.Second, cancel)
-		_, err := Handshake(ctx, silentPeer(t), kp, serverPub, 10*time.Second)
+		_, err := Handshake(ctx, silentPeer(t), kp, serverPub, 10*time.Second, nil)
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("err = %v, want context.Canceled", err)
 		}

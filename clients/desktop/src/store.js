@@ -6,18 +6,31 @@
 import { createStore } from "zustand/vanilla";
 import { SETTINGS_VERSION } from "./traffic.js";
 
+// The device list before it is loaded, and after the session ends.
+export const NO_DEVICES = { list: null, loading: false, error: "", removing: "" };
+
 const initial = {
   status: "idle",
   startedAt: 0,
   // The connected server denies some targets, so the core sends them
   // direct whatever settings.ruDirect says.
   directRequired: false,
+  // { group } while core has no server to try for the session's group
+  // ("" for Auto) and waits for one (core's event 9, main.js); else null.
+  noNodes: null,
+  // The user's devices as the connected node lists them: list is null
+  // until loaded, error the reason the last load failed, removing the ID
+  // of the device being removed.
+  devices: NO_DEVICES,
 
+  // Saved servers: { id, name, config, group, pinnedNode }. group and
+  // pinnedNode are the user's choices for that server ("" = Auto; see
+  // nodeChoice in ./profiles.js).
   profiles: [],
   activeId: null,
 
   // The pane's tab: servers | settings | log, and a page
-  // opened from it (networks), which replaces the tabs until Back.
+  // opened from it (networks, devices), which replaces the tabs until Back.
   tab: "servers",
   subpage: null,
   // A narrow window shows the tab as a page over the connect column.

@@ -8,6 +8,7 @@ package sharelink_test
 import (
 	"encoding/base64"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -165,5 +166,49 @@ func TestEncodeRejectsNil(t *testing.T) {
 	t.Parallel()
 	if _, err := sharelink.Encode(nil); err == nil {
 		t.Fatal("expected error on nil config")
+	}
+}
+
+func TestLinkRoundTripsNodes(t *testing.T) {
+	t.Parallel()
+	want := &config.ClientConfig{
+		Nodes: []config.ClientNode{
+			{ID: "n1", Name: "de-1", Group: "Germany", ServerStaticKeyB64: "a2V5",
+				Servers: []config.ClientServer{{Type: config.TransportReality, Addr: "de1.example:443", SNI: "example.com"}}},
+			{ID: "n2", Name: "nl-1", Group: "Netherlands", ServerStaticKeyB64: "a2V5Mg==",
+				Servers: []config.ClientServer{{Type: config.TransportQUIC, Addr: "nl1.example:18443"}}},
+		},
+		StaticKeyInlineB64: "Y2xpZW50",
+	}
+	link, err := sharelink.Encode(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := sharelink.Decode(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Nodes, want.Nodes) {
+		t.Fatalf("nodes = %+v, want %+v", got.Nodes, want.Nodes)
+	}
+	if err := got.Validate(); err != nil {
+		t.Fatalf("decoded link does not validate: %v", err)
+	}
+}
+
+// The v0.5 link, from before nodes, still decodes into a single node.
+func TestOldLinkStillDecodes(t *testing.T) {
+	t.Parallel()
+	const old = "veil://eyJTZXJ2ZXJzIjpbeyJUeXBlIjoicmVhbGl0eSIsIkFkZHIiOiIyMDMuMC4xMTMuNzo0NDMifV0sIlNlcnZlclN0YXRpY0tleUI2NCI6ImMyVnlkbVZ5IiwiU3RhdGljS2V5SW5saW5lQjY0IjoiWTJ4cFpXNTAifQ"
+	got, err := sharelink.Decode(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := got.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	nodes := got.NodeList()
+	if len(nodes) != 1 || nodes[0].Servers[0].Addr != "203.0.113.7:443" || nodes[0].ServerStaticKeyB64 != "c2VydmVy" {
+		t.Fatalf("NodeList() = %+v", nodes)
 	}
 }

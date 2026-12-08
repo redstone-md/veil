@@ -22,8 +22,25 @@ export const RU_APPS = [
   "com.yandex.bank",                         // Yandex Pay
   "ru.nspk.mirpay",                          // Mir Pay
   "ru.yoo.money",                            // YooMoney
-  // government and transport
+  "ru.raiffeisennews",                       // Raiffeisenbank
+  "ru.rshb.dbo",                             // Rosselkhozbank
+  "ru.otpbank.mobile",                       // OTP Bank
+  "ru.ozon.fintech.finance",                 // Ozon Bank
+  "ru.sovcomcard.halva.v1",                  // Halva
+  "ru.letobank.Prometheus",                  // Leto Bank
+  "ru.simpls.brs2.mobbank",                  // BCS Bank
+  "ru.lewis.dbo",                            // Lewis
+  // government, tax and transport
   "ru.rostel",                               // Gosuslugi
+  "ru.gosuslugi.goskey",                     // Goskey
+  "ru.gosuslugi.auto",                       // Gosuslugi Avto
+  "ru.sigma.gisgkh",                         // GIS Housing and Utilities
+  "ru.fns.lkfl",                             // Federal Tax Service, individuals
+  "ru.gnivc.lkip",                           // Federal Tax Service, sole proprietors
+  "com.gnivts.selfemployed",                 // My Tax (self-employed)
+  "com.gnivts.ausn",                         // Simplified tax system (AUSN)
+  "ru.fns.billchecker",                      // Check Receipt (FTS)
+  "com.octopod.russianpost.client.android",  // Russian Post
   "ru.rzd.pass",                             // RZD
   // social, mail and video
   "com.vkontakte.android",                   // VK
@@ -51,11 +68,56 @@ export const RU_APPS = [
   "ru.cian.main",                            // Cian
 ];
 
+// The 34 entries RU_APPS held before presetAdditions existed: an install
+// that predates it counts these as already offered, so an app the user
+// unticked then stays unticked.
+export const PRESET_BASELINE = [
+  "ru.ozon.app.android",
+  "com.wildberries.ru",
+  "ru.beru.android",
+  "com.avito.android",
+  "ru.sberbankmobile",
+  "com.idamob.tinkoff.android",
+  "ru.vtb24.mobilebanking.android",
+  "ru.alfabank.mobile.android",
+  "ru.gazprombank.android.mobilebank.app",
+  "com.yandex.bank",
+  "ru.nspk.mirpay",
+  "ru.yoo.money",
+  "ru.rostel",
+  "ru.rzd.pass",
+  "com.vkontakte.android",
+  "com.vk.vkvideo",
+  "ru.ok.android",
+  "ru.mail.mailapp",
+  "ru.oneme.app",
+  "ru.rutube.app",
+  "ru.yandex.yandexmaps",
+  "ru.yandex.yandexnavi",
+  "ru.yandex.taxi",
+  "ru.yandex.music",
+  "ru.yandex.disk",
+  "ru.yandex.mail",
+  "ru.kinopoisk",
+  "ru.mts.mymts",
+  "ru.megafon.mlk",
+  "ru.beeline.services",
+  "ru.tele2.mytele2",
+  "ru.dublgis.dgismobile",
+  "ru.hh.android",
+  "ru.cian.main",
+];
+
 const RU_APP_SET = new Set(RU_APPS);
 
-// The first-run selection: the installed apps from RU_APPS.
-export function prefillSelection(installed) {
-  return installed.map((a) => a.packageName).filter((p) => RU_APP_SET.has(p));
+// What the preset adds at a start: installed RU_APPS entries not in
+// `seen` get ticked once and remembered, so an app the user unticks is
+// never ticked again, and one that is not installed yet is offered when
+// it is. The first run has seen none, so it ticks every installed one.
+// `installed` is a list of package names.
+export function presetAdditions(installed, selected, seen) {
+  const added = installed.filter((p) => RU_APP_SET.has(p) && !seen.includes(p));
+  return { selected: [...selected, ...added], seen: [...seen, ...added] };
 }
 
 export function toggleApp(selected, packageName) {

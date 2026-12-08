@@ -2,13 +2,19 @@ import { useState } from 'preact/hooks';
 
 import { usePatchUser, useResetKey } from '../api/queries';
 import type { PatchUserBody, User } from '../api/types';
-import { DialogError, DialogTitle } from '../components/dialog';
+import { Devices } from '../components/devices';
+import { Confirmation, DialogError, DialogTitle } from '../components/dialog';
 import { PendingLabel } from '../components/pending-label';
 import { quotaLevel } from '../components/usage-bar';
 import { useClock } from '../lib/clock';
 import { formatBytes, monthName } from '../lib/format';
 import { useUi } from '../state/ui';
+import { GroupsField } from './groups-field';
 import {
+  type DeviceLimitDraft,
+  DeviceLimitField,
+  deviceLimit,
+  deviceLimitDraft,
   type ExpiryDraft,
   ExpiryField,
   expiryDraft,
@@ -21,13 +27,24 @@ import {
 
 const HINT_TONE = { near: 'warn', full: 'bad' } as const;
 
-type Draft = { active: boolean; quota: QuotaDraft; expiry: ExpiryDraft };
+type Draft = {
+  active: boolean;
+  groups: string[];
+  quota: QuotaDraft;
+  devices: DeviceLimitDraft;
+  expiry: ExpiryDraft;
+};
 
 const draftOf = (user: User): Draft => ({
   active: user.status !== 'revoked',
+  groups: user.groups,
   quota: quotaDraft(user.quota_bytes),
+  devices: deviceLimitDraft(user.device_limit),
   expiry: expiryDraft(user.expires_at),
 });
+
+const sameGroups = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((id) => b.includes(id));
 
 /**
  * Only what the operator changed from user, the user the draft started from,
@@ -37,14 +54,18 @@ const draftOf = (user: User): Draft => ({
 function changes(user: User, draft: Draft): PatchUserBody | undefined {
   const bytes = quotaBytes(draft.quota);
   const expires = expiryTime(draft.expiry);
-  if (bytes === undefined || expires === undefined) return undefined;
+  const limit = deviceLimit(draft.devices);
+  if (bytes === undefined || expires === undefined || limit === undefined) return undefined;
   const before = draftOf(user);
   const body: PatchUserBody = {};
   if (draft.active !== before.active) body.status = draft.active ? 'active' : 'revoked';
+  if (!sameGroups(draft.groups, user.groups)) body.groups = draft.groups;
   if (bytes === null && user.quota_bytes !== undefined) body.clear_quota = true;
   if (bytes !== null && bytes !== user.quota_bytes) body.quota_bytes = bytes;
   if (expires === null && user.expires_at !== undefined) body.clear_expiry = true;
   if (expires !== null && draft.expiry.day !== before.expiry.day) body.expires_at = expires;
+  if (limit === null && user.device_limit !== null) body.clear_device_limit = true;
+  if (limit !== null && limit !== user.device_limit) body.device_limit = limit;
   return body;
 }
 
@@ -59,7 +80,10 @@ function UsedHint({ used, quota }: { used: number; quota: number | null | undefi
   );
 }
 
-/** Edit: access, quota and expiry, plus the "Reset key" action, which asks first. */
+/**
+ * Edit: access, groups and limits, the user's devices (each removed at
+ * once), and the "Reset key" action, which asks first.
+ */
 export function EditUser({ user }: { user: User }) {
   const patch = usePatchUser();
   const openDialog = useUi((s) => s.openDialog);
@@ -100,12 +124,19 @@ export function EditUser({ user }: { user: User }) {
           ))}
         </div>
       </fieldset>
+      <GroupsField value={draft.groups} onChange={(groups) => setDraft({ ...draft, groups })} />
       <QuotaField
         value={draft.quota}
         onChange={(quota) => setDraft({ ...draft, quota })}
         hint={<UsedHint used={user.used_bytes} quota={quotaBytes(draft.quota)} />}
       />
+      <DeviceLimitField
+        value={draft.devices}
+        onChange={(devices) => setDraft({ ...draft, devices })}
+        offerDefault
+      />
       <ExpiryField value={draft.expiry} onChange={(expiry) => setDraft({ ...draft, expiry })} />
+      <Devices userId={user.id} />
       <div class="danger-row">
         <div>
           <div class="danger-title">Reset key</div>
@@ -140,34 +171,18 @@ export function ResetKey({ user }: { user: User }) {
   const openDialog = useUi((s) => s.openDialog);
 
   return (
-    <>
-      <DialogTitle>Reset the key for {user.name}?</DialogTitle>
-      <p class="dialog-lead">
-        This disconnects every device of this user from every node. They can connect again only with
-        a new link.
-      </p>
-      <DialogError error={reset.error} />
-      <div class="dialog-foot">
-        <button
-          class="btn"
-          type="button"
-          onClick={() => openDialog({ kind: 'edit-user', id: user.id })}
-        >
-          Cancel
-        </button>
-        <button
-          class="btn destructive"
-          type="button"
-          disabled={reset.isPending}
-          onClick={() =>
-            reset.mutate(user.id, {
-              onSuccess: () => openDialog({ kind: 'link', id: user.id }),
-            })
-          }
-        >
-          <PendingLabel pending={reset.isPending} idle="Reset key" busy="Resetting" />
-        </button>
-      </div>
-    </>
+    <Confirmation
+      title={`Reset the key for ${user.name}?`}
+      idle="Reset key"
+      busy="Resetting"
+      request={reset}
+      onConfirm={() =>
+        reset.mutate(user.id, { onSuccess: () => openDialog({ kind: 'link', id: user.id }) })
+      }
+      onCancel={() => openDialog({ kind: 'edit-user', id: user.id })}
+    >
+      This disconnects every device of this user from every node. They can connect again only with a
+      new link.
+    </Confirmation>
   );
 }

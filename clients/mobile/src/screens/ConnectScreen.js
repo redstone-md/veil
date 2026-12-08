@@ -1,22 +1,24 @@
 // The connect screen: the tunnel's state set large, the session's
 // numbers and the server near the bottom, one button under them. While
-// the tunnel is up the whole screen turns green.
+// the tunnel is up the whole screen turns green. At the device limit it
+// lists the user's devices to free a slot; a server with several
+// groups adds a group picker under the server row.
 
 import { ScrollView, StyleSheet, View, useColorScheme } from "react-native";
 import { Appbar, Button, Divider, ProgressBar, Text, ThemeProvider, useTheme } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import * as veil from "../veil";
-import { useMetrics, useStore } from "../appStore";
+import { activeProfile, chooseGroup, connect, useMetrics, useStore } from "../appStore";
 import { formatElapsed, formatLatency, formatRate } from "../format";
-import { serverAddress } from "../shareLink";
-import { connectView } from "../tunnelStatus";
+import { groupsOf, nodeChoice, serverAddress } from "../shareLink";
+import { connectView, isLive } from "../tunnelStatus";
+import { DeviceList } from "../ui/DeviceList";
 import { ICONS } from "../ui/icons";
 import { Row } from "../ui/list";
+import { MenuRow } from "../ui/MenuRow";
 import { useLogExport } from "../ui/useLogExport";
 import { appTheme, connectedTheme } from "../ui/theme";
-
-const activeProfile = (s) => s.profiles.find((p) => p.id === s.activeId);
 
 export function ConnectScreen() {
   const scheme = useColorScheme();
@@ -45,16 +47,23 @@ function ConnectField() {
       </Appbar.Header>
 
       <ScrollView style={styles.state} contentContainerStyle={styles.stateContent}>
-        {/* Display type at 57 is past any scaled body size; larger would break "Connecting" mid-word. */}
-        <Text style={[styles.headline, { color: colors.onSurface }]} maxFontSizeMultiplier={1} accessibilityRole="header">
-          {view.title}
-        </Text>
-        {phase === "connected" && <Elapsed />}
-        {view.detail ? <Text style={[styles.detail, { color: colors.onSurfaceVariant }]}>{view.detail}</Text> : null}
-        {phase === "connecting" && (
-          <ProgressBar indeterminate color={colors.primary} style={[styles.progress, { backgroundColor: colors.secondaryContainer }]} />
+        <View style={styles.inset}>
+          {/* Display type at 57 is past any scaled body size; larger would break "Connecting" mid-word. */}
+          <Text style={[styles.headline, { color: colors.onSurface }]} maxFontSizeMultiplier={1} accessibilityRole="header">
+            {view.title}
+          </Text>
+          {phase === "connected" && <Elapsed />}
+          {view.detail ? <Text style={[styles.detail, { color: colors.onSurfaceVariant }]}>{view.detail}</Text> : null}
+          {view.progress && (
+            <ProgressBar indeterminate color={colors.primary} style={[styles.progress, { backgroundColor: colors.secondaryContainer }]} />
+          )}
+          {phase === "error" && <ExportLogLink />}
+        </View>
+        {phase === "limited" && (
+          <View style={styles.devices}>
+            <DeviceList />
+          </View>
         )}
-        {phase === "error" && <ExportLogLink />}
       </ScrollView>
 
       {phase === "connected" && <SessionStats />}
@@ -63,6 +72,7 @@ function ConnectField() {
           <Divider style={styles.inset} />
           <Row leading="server" title={profile.name} description={serverAddress(profile.config)} trailing="open"
                onPress={() => openScreen("profiles")} />
+          <GroupRow profile={profile} />
         </>
       )}
       <View style={styles.action}>
@@ -78,6 +88,24 @@ function ConnectField() {
         </Button>
       </View>
     </View>
+  );
+}
+
+// Auto and each of the server's groups, when it has more than one. The
+// choice applies on the next connect, so it is fixed while live.
+function GroupRow({ profile }) {
+  const live = useStore((s) => isLive(s.tunnel));
+  const groups = groupsOf(profile.config);
+  if (groups.length < 2) return null;
+  return (
+    <MenuRow
+      leading="group"
+      title="Server group"
+      options={[{ value: "", label: "Auto" }, ...groups.map((g) => ({ value: g, label: g }))]}
+      value={nodeChoice(profile).group}
+      onValueChange={chooseGroup}
+      disabled={live}
+    />
   );
 }
 
@@ -98,14 +126,7 @@ async function runIntent(intent) {
     }
     return;
   }
-  const config = st.editor.trim();
-  if (!config) return;
-  st.dispatchTunnel({ kind: "start" });
-  try {
-    await veil.start(config, st.settings);
-  } catch (e) {
-    st.dispatchTunnel({ kind: "fail", message: veil.errorText(e) });
-  }
+  await connect();
 }
 
 const uptime = (m) => m.uptime_s ?? 0;
@@ -164,7 +185,8 @@ function ExportLogLink() {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   state: { flex: 1 },
-  stateContent: { paddingHorizontal: 24, paddingTop: 32, paddingBottom: 16 },
+  stateContent: { paddingTop: 32, paddingBottom: 16 },
+  devices: { marginTop: 16 },
   headline: { fontSize: 57, lineHeight: 60, fontWeight: "700", letterSpacing: -1.6 },
   timer: { marginTop: 8, fontSize: 80, lineHeight: 84, fontWeight: "700", letterSpacing: -2.5, fontVariant: ["tabular-nums"] },
   detail: { marginTop: 12, fontSize: 16, lineHeight: 24, letterSpacing: 0.25 },

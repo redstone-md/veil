@@ -160,7 +160,24 @@ flags bit 1 (CAP_DENY_POLICY), msg 2 only
   deny-policy section := length:u16 (big-endian) || body[length]
   body := join(domain entries, "\n") || "\n\n" ||
           join(network entries, "\n")              (UTF-8)
+
+flags bit 2 (CAP_DEVICE), msg 3 only
+  a device section follows the flags, before the padding:
+
+  device section := id[16] || name_length:u8 || name[name_length]
+  name is UTF-8, at most 64 octets
 ```
+
+**Device.** An initiator that identifies its device sets CAP_DEVICE in
+message 3 so the server can count and name the devices behind one user
+key. The ID is the first 16 octets of
+`SHA-256("veil-device-v1" || platform ID || user public key)`, so it
+differs per user. The initiator cuts the name to 64 octets on a
+character boundary. A responder keeps at most 64 octets of the
+declared name (a longer declared length is capped, not treated as an
+overrun) and drops invalid UTF-8 and control characters from it. It
+treats a section that overruns the payload as absent and never aborts
+the handshake over it.
 
 **Deny policy.** A responder that refuses some targets (`deny_domains`,
 `deny_cidrs`) lists them in message 2 so the initiator dials them itself
@@ -213,8 +230,9 @@ Without it the messages have fixed lengths and are the first
 application records after the outer TLS handshake, which makes them an
 easy signature. Message 1's payload is padding only. Messages 2 and 3
 always start with the caps header when padded, so padding can never
-be parsed as flags, and a deny-policy section is read only when its
-flag is set, so padding can never be parsed as one either. Earlier releases ignore all handshake payloads,
+be parsed as flags, and the deny-policy section (message 2) and the device
+section (message 3) are read only when their flag is set, so padding
+can never be parsed as either. Earlier releases ignore all handshake payloads,
 and the 4096-octet handshake-message limit is unchanged.
 
 With ChaCha20-Poly1305 the nonce is `0x00000000 || uint64_le(counter)`
@@ -300,7 +318,7 @@ Payload format:
 
 | Field           | Size | Description                          |
 |-----------------|------|--------------------------------------|
-| Stream Type     | 1    | `0x01` = TCP-like reliable, `0x02` = datagram (future) |
+| Stream Type     | 1    | `0x01` = TCP-like reliable, `0x02` = datagram (future), `0x03` = tunnel (§6.6), `0x04` = control (§6.7) |
 | Initial Window  | 4    | Initial receive window in bytes      |
 | Metadata Len    | 2    | Length of the metadata blob          |
 | Metadata        | var  | Stream-type-specific (e.g. SOCKS5-equivalent target address for `0x01`) |
@@ -495,7 +513,53 @@ targets.
 
 See [BRIDGES.md](BRIDGES.md) for deployment.
 
-### 6.7 Record coalescing
+### 6.7 Control streams
+
+`StreamType = 0x04` (CONTROL) carries one request and one answer
+between a client and the server its session ends at. Each is a single
+JSON object followed by `\n`; the server closes the stream after
+answering. A request over 4 KiB is answered `{"error":"request too
+large"}`. Failures are answered `{"error":"<message>"}`, where the
+message is one of `bad request`, `request too large`, `unknown op`,
+`unknown device` or `internal error`; the server never sends the cause
+of an internal error. Success answers are the values below.
+
+| Request | Answer |
+|---------|--------|
+| `{"op":"hello","nodes_digest":"<hex>"}` | `{"state":"full"\|"limited","nodes":[...],"nodes_digest":"<hex>","load":{"<node id>":<n>}}`; `nodes` only when the digest differs |
+| `{"op":"devices"}` | `[{"id":"<hex>","name":"...","last_seen":<unix>,"current":<bool>}]` |
+| `{"op":"remove_device","id":"<hex>"}` | `{}` |
+
+Any other `op` is answered `{"error":"unknown op"}`.
+
+- The STREAM_OPEN target is the placeholder `control.veil.invalid:1`;
+  a server predating control streams fails to resolve it and closes
+  the stream.
+- On a `limited` session the server closes every stream that is not a
+  control stream at once, without dialing or forwarding anything. Its
+  first hello answers `limited`; a later one answers `full` once the
+  user has a free device slot, freed by any device. The client asks
+  every 30 s while limited and on `full` opens a new session, which
+  takes the slot.
+- A server without a control handler closes control streams.
+- `nodes` is the nodes of the user's groups, group by group, and its
+  digest is that of the list. `load` covers those nodes only, whether
+  `nodes` is sent or not. An empty list is left out like an
+  unchanged one, so a new digest without `nodes` means no nodes. A
+  server that holds no node directory (no panel, or none received yet)
+  answers with the requester's own digest, so the client keeps its
+  list. So does a server for a session a bridge tunnelled to it
+  (§6.6), with no `load`: the client reaches it at the bridge's
+  address, which the directory does not list.
+- A client takes `nodes` only when they list the server its session
+  ends at (by static key). A list without it came through a bridge,
+  such as an older relay bridge that forwards control streams to its
+  exit, and the client keeps its own.
+- `devices` lists the user's devices the panel accepted, then those
+  still waiting for it. Removing the device the session belongs to
+  ends the session; the answer may not arrive before it closes.
+
+### 6.8 Record coalescing
 
 Several AEAD records MAY be written to the transport in one write;
 the receiver parses the byte stream record by record (§4) and cannot

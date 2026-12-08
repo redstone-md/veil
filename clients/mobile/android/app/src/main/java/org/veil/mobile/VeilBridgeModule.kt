@@ -23,6 +23,8 @@ import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.WritableNativeMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 class VeilBridgeModule(private val ctx: ReactApplicationContext) :
     ReactContextBaseJavaModule(ctx), ActivityEventListener {
@@ -33,9 +35,14 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
         private const val EVENT_NAME = "veil-event"
         // FileProvider authority, after the package name; see AndroidManifest.xml.
         private const val LOG_AUTHORITY_SUFFIX = ".logs"
+        // A device call's rejection code with no session to ask (src/veil.js NOT_CONNECTED).
+        private const val NOT_CONNECTED = "not_connected"
     }
 
     private var pendingStart: PendingStart? = null
+    // The device calls wait up to 15 s for the node, so they run here,
+    // one at a time, rather than on the bridge's thread.
+    private val deviceCalls = Executors.newSingleThreadExecutor()
 
     init {
         ctx.addActivityEventListener(this)
@@ -111,6 +118,57 @@ class VeilBridgeModule(private val ctx: ReactApplicationContext) :
         // Same-process call into the running VpnService's libveil
         // handle; {"running":false} when no tunnel is up.
         promise.resolve(VeilVpnService.metricsJson())
+    }
+
+    /** The user's devices as veil_list_devices JSON; rejects with libveil's reason. */
+    @ReactMethod
+    fun devices(promise: Promise) {
+        deviceCall(promise, "devices") { VeilVpnService.listDevices() }
+    }
+
+    /**
+     * Frees deviceId's slot. signOut: it is this phone, which core then
+     * signs out (STOPPED follows) and the service forgets the saved start.
+     */
+    @ReactMethod
+    fun removeDevice(deviceId: String, signOut: Boolean, promise: Promise) {
+        deviceCall(promise, "remove_device") {
+            VeilVpnService.removeDevice(deviceId, signOut)
+            null
+        }
+    }
+
+    /** Puts a profile update's link and traffic options into the saved start request; see src/veil.js updateStart. */
+    @ReactMethod
+    fun updateStart(configText: String, trafficOptions: String, promise: Promise) {
+        VeilVpnService.updateStart(ctx, configText, trafficOptions)
+        promise.resolve(null)
+    }
+
+    override fun invalidate() {
+        deviceCalls.shutdown()
+        super.invalidate()
+    }
+
+    /**
+     * Runs a device call on deviceCalls and settles promise with its
+     * result: code NOT_CONNECTED without a session, code with the reason
+     * for any other failure, a missing libveil included.
+     */
+    private fun deviceCall(promise: Promise, code: String, call: () -> Any?) {
+        try {
+            deviceCalls.execute {
+                try {
+                    promise.resolve(call())
+                } catch (e: NotConnectedException) {
+                    promise.reject(NOT_CONNECTED, e.message, e)
+                } catch (e: Throwable) {
+                    promise.reject(code, e.message ?: "the server did not answer", e)
+                }
+            }
+        } catch (e: RejectedExecutionException) {
+            promise.reject(code, "Veil is closing", e)
+        }
     }
 
     @ReactMethod

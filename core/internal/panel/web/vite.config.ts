@@ -21,6 +21,7 @@ export default defineConfig({
   },
   test: {
     environment: 'happy-dom',
+    setupFiles: ['./src/test/setup.ts'],
     // zustand imports react; inlining lets the preset's react -> preact/compat alias apply.
     server: { deps: { inline: ['zustand'] } },
     // happy-dom echoes every non-2xx fetch like a browser console; tests assert on those on purpose.

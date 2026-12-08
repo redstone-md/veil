@@ -69,7 +69,21 @@ traffic never bypasses the node behind a VPN that looks up. Core ends
 a session that gets no handshake in 45 s (`handshakeTimeout` in
 `core/pkg/cgo/veil.go`) with its last retry error, as on iOS. The
 reason is also kept in `files/veil.stop-reason` (removed at each
-start), so the log export has it after the process is gone. The
+start), so the log export has it after the process is gone.
+
+Each session names the phone to core (`veil_set_device`) by
+`Settings.Secure.ANDROID_ID`, which core hashes before it leaves, and
+"<model> · Android <version> · Veil <version>". The bridge's `devices`
+and `removeDevice` reach `veil_list_devices` / `veil_remove_device`
+through `nativeListDevices` / `nativeRemoveDevice` on a worker thread,
+since each waits up to 15 s for the node. A session the user's device
+limit holds keeps the TUN and its routes: traffic stays captured, and
+goes nowhere, until a device is removed or the user disconnects. When
+the phone signs itself out, the STOPPED that follows also deletes the
+saved start request, so Always-on cannot dial again and take the slot
+back. A profile update's link (`VEIL_EVENT_PROFILE_UPDATE`, never
+logged) goes into the saved request, and the app adds the traffic
+options it leaves (`updateStart`), so restarts dial the current nodes. The
 service sets the session log to `files/veil.log` at every start and
 writes its lifecycle steps there; Settings → Export log shares it
 through a `FileProvider`.

@@ -16,6 +16,17 @@ libveil's session log goes to `veil.log` in the app data directory
 (`veil.log.1` holds the older part); Export log, in the Log tab or
 under a failed connect, saves both as one file.
 
+A subscription link with several server groups gets a group picker
+under the server row (Auto or one group), and Settings can pin one of
+its servers; both are kept per server. Each session announces this
+computer as a device (the OS's machine ID, its host name, OS and Veil
+version). Over the subscription's device limit the connect column
+lists the user's devices with Remove; in All apps mode traffic stays
+in the tunnel meanwhile, so the internet is paused until a device is
+removed or Veil disconnects. Settings → Devices
+shows the same list while connected. When the panel changes the subscription's
+servers, the stored link is replaced in place.
+
 The window follows the mobile app's design. Wide, the connect column
 sits on the left and the Servers, Settings and Log tabs on the right;
 below 720 px it is the phone layout, where the server row and the
@@ -66,13 +77,14 @@ clients/desktop/
 ├── index.html              SPA entry point
 ├── src/
 │   ├── main.js             boot, actions, core's events, window layout
+│   ├── deviceActions.js    listing and removing the user's devices
 │   ├── views/              connect column and the Servers, Settings,
-│   │                       Networks and Log pages
+│   │                       Networks, Devices and Log pages
 │   ├── dom.js, dialogs.js  Material 3 parts, dialogs, menus, snackbar
 │   ├── icons.js            Material Symbols path data
 │   ├── store.js            app state (zustand)
 │   ├── connectView.js,     pure logic with tests (npm test)
-│   │   networks.js, profiles.js, format.js, traffic.js
+│   │   devices.js, networks.js, profiles.js, format.js, traffic.js
 │   └── style.css           styles
 └── src-tauri/
     ├── Cargo.toml          links the veil-rs SDK
@@ -81,7 +93,12 @@ clients/desktop/
     ├── capabilities/
     └── src/
         ├── main.rs         entry point
-        ├── lib.rs          #[tauri::command] surface (start/stop/metrics)
+        ├── lib.rs          #[tauri::command] surface (start/stop/metrics,
+        │                   devices)
+        ├── device.rs       the device a session announces
+        ├── tun.rs          TUN mode (Windows): Wintun adapter and routes
+        ├── bypass.rs       which server addresses get a route around
+        │                   the tunnel
         └── session_log.rs  session log file + Export log
 ```
 

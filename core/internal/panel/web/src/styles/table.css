@@ -1,6 +1,6 @@
-/* The list pages (Users, Nodes): toolbar, table frame, rows, status and the
-   empty state. Each page sets its own grid columns on .row. Below 900px a
-   row becomes a card; the page places its cells with grid areas. */
+/* The list pages (Users, Nodes, Groups): toolbar, table frame, rows, status
+   and the empty state. Each page sets its own grid columns on .row. Below
+   900px a row becomes a card; the page places its cells with grid areas. */
 
 .toolbar {
   display: flex;
@@ -69,6 +69,12 @@
 
 .cell {
   min-width: 0;
+}
+
+/* A figure's column: right-aligned, on one line. Cards place them anew. */
+.num {
+  text-align: right;
+  white-space: nowrap;
 }
 
 .who {

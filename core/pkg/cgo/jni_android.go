@@ -9,9 +9,11 @@
 //
 // Java declares these native methods on org.veil.mobile.VeilVpnService:
 //
-//	private external fun nativeStart(configText: String, tunFd: Int, ruDirect: Boolean, trafficOptions: String): Long
+//	private external fun nativeStart(configText: String, tunFd: Int, ruDirect: Boolean, trafficOptions: String, deviceJson: String): Long
 //	private external fun nativeStop(handle: Long)
 //	private external fun nativeMetrics(handle: Long): String
+//	private external fun nativeListDevices(handle: Long): String?
+//	private external fun nativeRemoveDevice(handle: Long, id: String): Int
 //
 // and, needing no running service, in its companion object:
 //
@@ -73,7 +75,8 @@ const ruDirectRules = `{"direct_domains":["preset:ru"],"direct_cidrs":["preset:r
 
 // Java_org_veil_mobile_VeilVpnService_nativeStart starts a session on
 // the TUN fd. ruDirect adds preset:ru to the direct rules;
-// trafficOptions is the veil_set_traffic_options payload. Direct
+// trafficOptions is the veil_set_traffic_options payload and
+// deviceJson the veil_set_device one ("" announces no device). Direct
 // flows dial sockets the calling service protects (VpnService.protect)
 // before they connect, so they never loop back into the TUN. Returns 0
 // on failure; nativeLastError then says why.
@@ -86,6 +89,7 @@ func Java_org_veil_mobile_VeilVpnService_nativeStart(
 	tunFd C.jint,
 	ruDirect C.jboolean,
 	trafficOptions C.jstring,
+	deviceJSON C.jstring,
 ) C.jlong {
 	cfgPtr := C.veil_jni_get_utf(env, configText)
 	if cfgPtr == nil {
@@ -118,6 +122,17 @@ func Java_org_veil_mobile_VeilVpnService_nativeStart(
 	if rc != 0 {
 		veil_destroy(handle)
 		return 0
+	}
+	if devPtr := C.veil_jni_get_utf(env, deviceJSON); devPtr != nil {
+		rc = 0
+		if *devPtr != 0 {
+			rc = veil_set_device(handle, devPtr)
+		}
+		C.veil_jni_release_utf(env, deviceJSON, devPtr)
+		if rc != 0 {
+			veil_destroy(handle)
+			return 0
+		}
 	}
 	inst := lookup(uint64(handle))
 	if inst == nil {
@@ -171,6 +186,31 @@ func Java_org_veil_mobile_VeilVpnService_nativeMetrics(env *C.JNIEnv, _ C.jobjec
 	raw := veil_get_metrics(C.uint64_t(handle))
 	defer veil_free_string(raw)
 	return C.veil_jni_new_utf(env, raw)
+}
+
+// Java_org_veil_mobile_VeilVpnService_nativeListDevices: see
+// veil_list_devices. Returns null on failure; nativeLastError says why.
+// It waits up to 15 s for the node, so call it off the main thread.
+//
+//export Java_org_veil_mobile_VeilVpnService_nativeListDevices
+func Java_org_veil_mobile_VeilVpnService_nativeListDevices(env *C.JNIEnv, _ C.jobject, handle C.jlong) C.jstring {
+	raw := veil_list_devices(C.uint64_t(handle))
+	if raw == nil {
+		return 0 // cgo's jstring is a uintptr: 0 is Java's null
+	}
+	defer veil_free_string(raw)
+	return C.veil_jni_new_utf(env, raw)
+}
+
+// Java_org_veil_mobile_VeilVpnService_nativeRemoveDevice: see
+// veil_remove_device. Waits up to 15 s for the node, like
+// nativeListDevices.
+//
+//export Java_org_veil_mobile_VeilVpnService_nativeRemoveDevice
+func Java_org_veil_mobile_VeilVpnService_nativeRemoveDevice(env *C.JNIEnv, _ C.jobject, handle C.jlong, id C.jstring) C.jint {
+	p := C.veil_jni_get_utf(env, id)
+	defer C.veil_jni_release_utf(env, id, p)
+	return C.jint(veil_remove_device(C.uint64_t(handle), p))
 }
 
 // Java_org_veil_mobile_VeilVpnService_nativeSetLogPath: see

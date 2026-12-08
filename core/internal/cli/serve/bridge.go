@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/config"
@@ -37,7 +38,11 @@ type bridge struct {
 	keyGroups      []*upstream.Group
 }
 
-func buildBridge(cfg *config.ServerConfig) (*bridge, error) {
+// buildBridge sets up the upstreams of cfg for the server whose static
+// public key is serverPub. Each announces the bridge to its exit as one
+// device, identified by that key.
+func buildBridge(cfg *config.ServerConfig, serverPub []byte) (*bridge, error) {
+	identity, name := crypto.EncodePublicKey(serverPub), bridgeDeviceName()
 	var pools []*upstream.Pool
 	for _, u := range cfg.Upstreams {
 		cc := u.ClientConfig
@@ -53,6 +58,7 @@ func buildBridge(cfg *config.ServerConfig) (*bridge, error) {
 		}
 		p, err := upstream.NewPool(upstream.PoolConfig{
 			Name: u.Name, Client: &cc, Connections: u.Connections, Logger: slog.Default(),
+			DevicePlatform: identity, DeviceName: name,
 		})
 		if err != nil {
 			return nil, err
@@ -183,4 +189,13 @@ func (a tunnelAddr) String() string {
 		return "tunnel"
 	}
 	return "tunnel-via-" + a.via.String()
+}
+
+// bridgeDeviceName is how an exit's device list shows this bridge:
+// "<hostname> · bridge".
+func bridgeDeviceName() string {
+	if host, err := os.Hostname(); err == nil && host != "" {
+		return host + " · bridge"
+	}
+	return "bridge"
 }

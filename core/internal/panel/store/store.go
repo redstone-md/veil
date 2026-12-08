@@ -1,5 +1,6 @@
 // Package store is the panel's SQLite database: users (with sealed private
-// keys), nodes, join tokens, per-node usage and admin logins.
+// keys), nodes, groups, devices, join tokens, per-node usage and admin
+// logins.
 //
 // Every user change takes the next value of one global revision counter, so
 // a node that remembers the last revision it applied can ask for exactly
@@ -42,6 +43,9 @@ var (
 	ErrTokenExpired   = errors.New("panel store: join token expired")
 	ErrBadCredentials = errors.New("panel store: invalid credentials")
 	ErrBadUsage       = errors.New("panel store: negative usage value")
+	ErrBadLimit       = errors.New("panel store: negative device limit")
+	ErrGroupNotEmpty  = errors.New("panel store: group has nodes")
+	ErrDefaultGroup   = errors.New("panel store: group is the default for new users")
 )
 
 // User is one panel user.
@@ -55,6 +59,8 @@ type User struct {
 	LastSeen            *time.Time
 	Status              users.Status
 	Revision            int64
+	DeviceLimit         *int     // nil = panel default, 0 = unlimited
+	Groups              []string // group IDs; written by CreateUser and UpdateUser
 }
 
 // Node is one joined node.
@@ -67,6 +73,12 @@ type Node struct {
 	RemoteAddr string
 	RateBps    float64 // bytes/s over the last poll interval
 	UsedMonth  int64
+	GroupID    string
+	// FullSync: the node is owed a full snapshot of its group. FullSyncRev
+	// is the revision one was answered at, 0 = not yet; the node confirms it
+	// by polling from at least that revision, and until then gets it again.
+	FullSync    bool
+	FullSyncRev int64
 }
 
 // Store is the panel database handle.
@@ -142,10 +154,11 @@ func (s *Store) inTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 // --- users ---
 
 const selectUserSQL = `SELECT id, name, pubkey_b64, privkey_sealed, created_at, expires_at,
-    quota, used, last_seen, status, revision FROM users`
+    quota, used, last_seen, status, revision, device_limit FROM users`
 
 // CreateUser inserts u, assigning its ID, creation time and revision. An
-// empty Status becomes active.
+// empty Status becomes active, and a user without Groups joins the default
+// group. An unknown group is ErrNotFound.
 func (s *Store) CreateUser(ctx context.Context, u User) (User, error) {
 	id, err := users.NewID()
 	if err != nil {
@@ -156,16 +169,33 @@ func (s *Store) CreateUser(ctx context.Context, u User) (User, error) {
 	if u.Status == "" {
 		u.Status = users.StatusActive
 	}
+	if err := checkLimit(u.DeviceLimit); err != nil {
+		return User{}, err
+	}
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
 		if u.Revision, err = nextRevision(ctx, tx); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `
-INSERT INTO users (id, name, pubkey_b64, privkey_sealed, created_at, expires_at, quota, used, last_seen, status, revision)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+INSERT INTO users (id, name, pubkey_b64, privkey_sealed, created_at, expires_at, quota, used, last_seen, status, revision, device_limit)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			u.ID, u.Name, u.PubkeyB64, u.PrivkeySealed, u.CreatedAt.Unix(), unixOrNull(u.ExpiresAt),
-			u.Quota, u.Used, unixOrNull(u.LastSeen), string(u.Status), u.Revision)
-		return classifyUserErr(err, u)
+			u.Quota, u.Used, unixOrNull(u.LastSeen), string(u.Status), u.Revision, u.DeviceLimit)
+		if err := classifyUserErr(err, u); err != nil {
+			return err
+		}
+		if len(u.Groups) == 0 {
+			d, err := getDefaults(ctx, tx)
+			if err != nil {
+				return err
+			}
+			u.Groups = []string{d.GroupID}
+		}
+		if err := insertUserGroups(ctx, tx, u.ID, u.Groups); err != nil {
+			return err
+		}
+		u.Groups, err = userGroups(ctx, tx, u.ID)
+		return err
 	})
 	if err != nil {
 		return User{}, err
@@ -178,7 +208,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 // new revision. ID, CreatedAt and Revision cannot be changed by fn. The
 // status written is settled at now (see SettleStatus), so fn states the
 // operator's intent, active or revoked, and a quota or expiry change takes
-// effect at once. If fn returns an error nothing is written.
+// effect at once. Groups fn sets replace the user's, an unknown one being
+// ErrNotFound. If fn returns an error nothing is written.
 func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn func(*User) error) (User, error) {
 	var out User
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -186,7 +217,14 @@ func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn fun
 		if err != nil {
 			return err
 		}
+		if u.Groups, err = userGroups(ctx, tx, id); err != nil {
+			return err
+		}
+		groups := slices.Clone(u.Groups)
 		if err := fn(&u); err != nil {
+			return err
+		}
+		if err := checkLimit(u.DeviceLimit); err != nil {
 			return err
 		}
 		u.ID = id
@@ -196,11 +234,22 @@ func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn fun
 		}
 		_, err = tx.ExecContext(ctx, `
 UPDATE users SET name = ?, pubkey_b64 = ?, privkey_sealed = ?, expires_at = ?, quota = ?,
-    used = ?, last_seen = ?, status = ?, revision = ? WHERE id = ?`,
+    used = ?, last_seen = ?, status = ?, revision = ?, device_limit = ? WHERE id = ?`,
 			u.Name, u.PubkeyB64, u.PrivkeySealed, unixOrNull(u.ExpiresAt), u.Quota,
-			u.Used, unixOrNull(u.LastSeen), string(u.Status), u.Revision, id)
+			u.Used, unixOrNull(u.LastSeen), string(u.Status), u.Revision, u.DeviceLimit, id)
 		if err := classifyUserErr(err, u); err != nil {
 			return err
+		}
+		if !slices.Equal(u.Groups, groups) {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM user_groups WHERE user_id = ?`, id); err != nil {
+				return fmt.Errorf("panel store: clear user groups: %w", err)
+			}
+			if err := insertUserGroups(ctx, tx, id, u.Groups); err != nil {
+				return err
+			}
+			if u.Groups, err = userGroups(ctx, tx, id); err != nil {
+				return err
+			}
 		}
 		out = u
 		return nil
@@ -234,7 +283,14 @@ func (s *Store) DeleteUser(ctx context.Context, id string) error {
 
 // GetUser fetches a user by ID.
 func (s *Store) GetUser(ctx context.Context, id string) (User, error) {
-	return scanUser(s.db.QueryRowContext(ctx, selectUserSQL+` WHERE id = ?`, id))
+	u, err := scanUser(s.db.QueryRowContext(ctx, selectUserSQL+` WHERE id = ?`, id))
+	if err != nil {
+		return User{}, err
+	}
+	if u.Groups, err = s.UserGroups(ctx, id); err != nil {
+		return User{}, err
+	}
+	return u, nil
 }
 
 // ListUsers returns every user, oldest first.
@@ -242,16 +298,28 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	return queryUsers(ctx, s.db, selectUserSQL+` ORDER BY created_at, id`)
 }
 
-// Changes returns what changed after revision since, plus the current
-// revision. since == 0 means a full sync: every user and no tombstones.
-func (s *Store) Changes(ctx context.Context, since int64) (changed []User, deleted []string, revision int64, err error) {
+// Changes returns what changed after revision since for the nodes of group
+// groupID, plus the current revision. A changed user in the group is in
+// changed; one outside it is in deleted, so a node drops a user who left its
+// group (a user it never held is a no-op there). since == 0 means a full
+// sync: every user of the group and no deletions.
+func (s *Store) Changes(ctx context.Context, since int64, groupID string) (changed []User, deleted []string, revision int64, err error) {
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
 		var err error
 		if revision, err = currentRevision(ctx, tx); err != nil {
 			return err
 		}
-		if changed, err = queryUsers(ctx, tx, selectUserSQL+` WHERE revision > ? ORDER BY revision`, since); err != nil {
+		all, err := queryUsers(ctx, tx, selectUserSQL+` WHERE revision > ? ORDER BY revision`, since)
+		if err != nil {
 			return err
+		}
+		for _, u := range all {
+			switch {
+			case slices.Contains(u.Groups, groupID):
+				changed = append(changed, u)
+			case since > 0:
+				deleted = append(deleted, u.ID)
+			}
 		}
 		if since == 0 {
 			return nil
@@ -301,10 +369,11 @@ func scanUser(r rowScanner) (User, error) {
 		u                        User
 		created                  int64
 		expires, quota, lastSeen sql.NullInt64
+		limit                    sql.NullInt64
 		status                   string
 	)
 	err := r.Scan(&u.ID, &u.Name, &u.PubkeyB64, &u.PrivkeySealed, &created, &expires,
-		&quota, &u.Used, &lastSeen, &status, &u.Revision)
+		&quota, &u.Used, &lastSeen, &status, &u.Revision, &limit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -318,10 +387,27 @@ func scanUser(r rowScanner) (User, error) {
 		u.Quota = &quota.Int64
 	}
 	u.Status = users.Status(status)
+	u.DeviceLimit = intOrNil(limit)
 	return u, nil
 }
 
+// queryUsers runs a users query and loads each user's Groups.
 func queryUsers(ctx context.Context, q execer, query string, args ...any) ([]User, error) {
+	out, err := scanUsers(ctx, q, query, args...)
+	if err != nil || len(out) == 0 {
+		return out, err
+	}
+	groups, err := groupsByUser(ctx, q, "")
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Groups = groups[out[i].ID]
+	}
+	return out, nil
+}
+
+func scanUsers(ctx context.Context, q execer, query string, args ...any) ([]User, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: query users: %w", err)
@@ -355,7 +441,8 @@ func classifyUserErr(err error, u User) error {
 
 // --- nodes and joining ---
 
-const selectNodeSQL = `SELECT id, name, created_at, last_poll, last_seq, info, remote_addr, rate_bps, used_month FROM nodes`
+const selectNodeSQL = `SELECT id, name, created_at, last_poll, last_seq, info, remote_addr, rate_bps, used_month,
+    COALESCE(group_id, ''), full_sync_rev FROM nodes`
 
 // newSecret returns a random 32-byte secret as base64url (no padding) along
 // with the SHA-256 hash that is stored in its place.
@@ -384,13 +471,15 @@ func IsJoinTokenID(id string) bool { return strings.HasPrefix(id, joinTokenPrefi
 // cannot be shown again; re-issuing is the way to a new command.
 type JoinToken struct {
 	ID, Name  string
+	GroupID   string // the group the node joins
 	CreatedAt time.Time
 	ExpiresAt time.Time
 }
 
-// CreateJoinToken issues a single-use token for a node called name. The
-// returned secret is shown once; only its hash is stored.
-func (s *Store) CreateJoinToken(ctx context.Context, name string, ttl time.Duration, now time.Time) (secret string, err error) {
+// CreateJoinToken issues a single-use token for a node called name, which
+// joins group groupID. The returned secret is shown once; only its hash is
+// stored. An unknown group is ErrNotFound.
+func (s *Store) CreateJoinToken(ctx context.Context, name, groupID string, ttl time.Duration, now time.Time) (secret string, err error) {
 	id, err := users.NewID()
 	if err != nil {
 		return "", err
@@ -399,11 +488,15 @@ func (s *Store) CreateJoinToken(ctx context.Context, name string, ttl time.Durat
 	if err != nil {
 		return "", err
 	}
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO join_tokens(id, secret_hash, name, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
-		joinTokenPrefix+id, hash, name, now.Unix(), now.Add(ttl).Unix())
+	res, err := s.db.ExecContext(ctx, `
+INSERT INTO join_tokens(id, secret_hash, name, created_at, expires_at, group_id)
+SELECT ?, ?, ?, ?, ?, id FROM groups WHERE id = ?`,
+		joinTokenPrefix+id, hash, name, now.Unix(), now.Add(ttl).Unix(), groupID)
 	if err != nil {
 		return "", fmt.Errorf("panel store: create join token: %w", err)
+	}
+	if err := notFoundIfZero(res); err != nil {
+		return "", fmt.Errorf("%w: group %s", err, groupID)
 	}
 	return secret, nil
 }
@@ -416,7 +509,7 @@ const pendingSQL = `used_at IS NULL AND expires_at >= ?`
 // oldest first.
 func (s *Store) PendingJoinTokens(ctx context.Context, now time.Time) ([]JoinToken, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, name, created_at, expires_at FROM join_tokens WHERE `+pendingSQL+` ORDER BY created_at, id`,
+		`SELECT id, name, COALESCE(group_id, ''), created_at, expires_at FROM join_tokens WHERE `+pendingSQL+` ORDER BY created_at, id`,
 		now.Unix())
 	if err != nil {
 		return nil, fmt.Errorf("panel store: list join tokens: %w", err)
@@ -428,7 +521,7 @@ func (s *Store) PendingJoinTokens(ctx context.Context, now time.Time) ([]JoinTok
 			jt               JoinToken
 			created, expires int64
 		)
-		if err := rows.Scan(&jt.ID, &jt.Name, &created, &expires); err != nil {
+		if err := rows.Scan(&jt.ID, &jt.Name, &jt.GroupID, &created, &expires); err != nil {
 			return nil, fmt.Errorf("panel store: scan join token: %w", err)
 		}
 		jt.CreatedAt, jt.ExpiresAt = time.Unix(created, 0), time.Unix(expires, 0)
@@ -438,7 +531,7 @@ func (s *Store) PendingJoinTokens(ctx context.Context, now time.Time) ([]JoinTok
 }
 
 // ReissueJoinToken replaces the secret of a pending token with a fresh one
-// valid for ttl from now, keeping its ID and name. The old secret stops
+// valid for ttl from now, keeping its ID, name and group. The old secret stops
 // working in the same write. A token that is unknown, redeemed or expired
 // yields ErrNotFound.
 func (s *Store) ReissueJoinToken(ctx context.Context, id string, ttl time.Duration, now time.Time) (JoinToken, string, error) {
@@ -449,9 +542,9 @@ func (s *Store) ReissueJoinToken(ctx context.Context, id string, ttl time.Durati
 	jt := JoinToken{ID: id, CreatedAt: time.Unix(now.Unix(), 0), ExpiresAt: time.Unix(now.Add(ttl).Unix(), 0)}
 	err = s.db.QueryRowContext(ctx,
 		`UPDATE join_tokens SET secret_hash = ?, created_at = ?, expires_at = ?
-		 WHERE id = ? AND `+pendingSQL+` RETURNING name`,
+		 WHERE id = ? AND `+pendingSQL+` RETURNING name, COALESCE(group_id, '')`,
 		hash, jt.CreatedAt.Unix(), jt.ExpiresAt.Unix(), id, now.Unix(),
-	).Scan(&jt.Name)
+	).Scan(&jt.Name, &jt.GroupID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return JoinToken{}, "", ErrNotFound
 	}
@@ -471,8 +564,8 @@ func (s *Store) DeleteJoinToken(ctx context.Context, id string) error {
 	return notFoundIfZero(res)
 }
 
-// RedeemJoinToken exchanges a join token's secret for a new node and its
-// secret, marking the token used. It fails with ErrNotFound, ErrTokenUsed or
+// RedeemJoinToken exchanges a join token's secret for a new node in the
+// token's group and the node's secret, marking the token used. It fails with ErrNotFound, ErrTokenUsed or
 // ErrTokenExpired and creates nothing in those cases.
 func (s *Store) RedeemJoinToken(ctx context.Context, secret string, now time.Time) (Node, string, error) {
 	var (
@@ -484,12 +577,13 @@ func (s *Store) RedeemJoinToken(ctx context.Context, secret string, now time.Tim
 		var (
 			hash    []byte
 			name    string
+			groupID string
 			expires int64
 			usedAt  sql.NullInt64
 		)
 		err := tx.QueryRowContext(ctx,
-			`SELECT secret_hash, name, expires_at, used_at FROM join_tokens WHERE secret_hash = ?`, want,
-		).Scan(&hash, &name, &expires, &usedAt)
+			`SELECT secret_hash, name, group_id, expires_at, used_at FROM join_tokens WHERE secret_hash = ?`, want,
+		).Scan(&hash, &name, &groupID, &expires, &usedAt)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && subtle.ConstantTimeCompare(hash, want) != 1) {
 			return ErrNotFound
 		}
@@ -512,8 +606,8 @@ func (s *Store) RedeemJoinToken(ctx context.Context, secret string, now time.Tim
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO nodes(id, name, created_at, secret_hash) VALUES (?, ?, ?, ?)`,
-			id, name, now.Unix(), secretHash); err != nil {
+			`INSERT INTO nodes(id, name, created_at, secret_hash, group_id) VALUES (?, ?, ?, ?, ?)`,
+			id, name, now.Unix(), secretHash, groupID); err != nil {
 			return fmt.Errorf("panel store: create node: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx,
@@ -521,7 +615,7 @@ func (s *Store) RedeemJoinToken(ctx context.Context, secret string, now time.Tim
 			now.Unix(), id, want); err != nil {
 			return fmt.Errorf("panel store: mark join token used: %w", err)
 		}
-		node = Node{ID: id, Name: name, CreatedAt: time.Unix(now.Unix(), 0)}
+		node = Node{ID: id, Name: name, CreatedAt: time.Unix(now.Unix(), 0), GroupID: groupID}
 		return nil
 	})
 	if err != nil {
@@ -580,8 +674,10 @@ func scanNode(r rowScanner) (Node, error) {
 		created  int64
 		lastPoll sql.NullInt64
 		info     sql.NullString
+		fullSync sql.NullInt64
 	)
-	err := r.Scan(&n.ID, &n.Name, &created, &lastPoll, &n.LastSeq, &info, &n.RemoteAddr, &n.RateBps, &n.UsedMonth)
+	err := r.Scan(&n.ID, &n.Name, &created, &lastPoll, &n.LastSeq, &info, &n.RemoteAddr, &n.RateBps, &n.UsedMonth,
+		&n.GroupID, &fullSync)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Node{}, ErrNotFound
 	}
@@ -590,6 +686,7 @@ func scanNode(r rowScanner) (Node, error) {
 	}
 	n.CreatedAt = time.Unix(created, 0)
 	n.LastPoll = timeOrNil(lastPoll)
+	n.FullSync, n.FullSyncRev = fullSync.Valid, fullSync.Int64
 	if info.Valid {
 		n.Info = new(panelsync.NodeInfo)
 		if err := json.Unmarshal([]byte(info.String), n.Info); err != nil {

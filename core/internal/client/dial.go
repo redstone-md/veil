@@ -35,12 +35,12 @@ func LoadStaticKey(cfg *config.ClientConfig) (*crypto.Keypair, error) {
 	return crypto.LoadOrCreateKeypair(cfg.StaticKeyPath)
 }
 
-// BuildFallback assembles the staggered multi-transport dialer for
-// every server entry of cfg, tried in list order. Shared by the client
-// and by bridge upstreams.
-func BuildFallback(cfg *config.ClientConfig, serverPub []byte, logger *slog.Logger) (*transport.FallbackDialer, error) {
+// BuildFallback assembles the staggered multi-transport dialer for one
+// node's endpoints, tried in list order. serverPub is that node's key.
+// Shared by the client and by bridge upstreams.
+func BuildFallback(servers []config.ClientServer, serverPub []byte, logger *slog.Logger) (*transport.FallbackDialer, error) {
 	fb := transport.NewFallback(logger)
-	for i, s := range cfg.Servers {
+	for i, s := range servers {
 		d, err := buildDialer(s, serverPub)
 		if err != nil {
 			return nil, fmt.Errorf("servers[%d]: %w", i, err)

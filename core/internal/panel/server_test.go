@@ -38,7 +38,7 @@ func get(h http.Handler, method, path string) *httptest.ResponseRecorder {
 // served.
 func joinStatus(t *testing.T, p *Panel, h http.Handler) int {
 	t.Helper()
-	secret, err := p.Store.CreateJoinToken(context.Background(), "probe", time.Hour, time.Now())
+	secret, err := p.Store.CreateJoinToken(context.Background(), "probe", defaultGroup(t, p.Store), time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestHTTPServerTimeouts(t *testing.T) {
 }
 
 func TestSPARoutesServeIndexWithNoCache(t *testing.T) {
-	for _, path := range []string{"/", "/users", "/nodes", "/login"} {
+	for _, path := range []string{"/", "/users", "/nodes", "/groups", "/login"} {
 		rec := get(spa(path != "/login"), "GET", path)
 		body, _ := io.ReadAll(rec.Body)
 		if rec.Code != 200 || !strings.Contains(string(body), "Veil panel") {
@@ -145,6 +145,7 @@ func TestSPARoutesFollowTheSession(t *testing.T) {
 	}{
 		{false, "/", "/login"},
 		{false, "/nodes", "/login"},
+		{false, "/groups", "/login"},
 		{true, "/login", "/"},
 	}
 	for _, c := range cases {

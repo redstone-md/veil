@@ -23,10 +23,11 @@
 //   4. On disconnect, tear the routes back down and let the libveil
 //      destroy path close the adapter.
 
+use std::net::IpAddr;
 use std::os::raw::{c_char, c_int, c_void};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
@@ -47,24 +48,44 @@ pub struct TunState {
 }
 
 pub struct TunSession {
-    pub veil: Veil,
+    pub veil: Arc<TunVeil>,
     /// CIDRs we explicitly routed through the original gateway. Kept
     /// so the stop path knows what to clean up.
     pub bypass_routes: Vec<String>,
     pub original_gateway: Option<String>,
-    /// Heap-allocated context the libveil event trampoline reads
-    /// through. Freed on tun_stop AFTER the SDK Drop runs veil_stop +
-    /// veil_destroy, so no late callback can dereference a freed box.
+}
+
+/// The TUN session's Veil and the heap context its event trampoline
+/// reads. Shared, so a device-list call can run without the session
+/// lock. The last owner to let go destroys the Veil (veil_stop +
+/// veil_destroy, after which no event fires) and only then frees the
+/// context, so no late callback reads freed memory.
+pub struct TunVeil {
+    veil: Option<Veil>,
     cb_ctx: *mut TunCallbackContext,
 }
 
-// SAFETY: TunSession holds a raw pointer to its own boxed context;
-// the pointer is created on tun_start and freed on tun_stop, both of
-// which run on the same thread via Tauri's command runner. The
-// libveil trampoline reads through it from a Go goroutine — that's
-// safe as long as the box outlives every callback invocation, which
-// the explicit veil_stop in tun_stop guarantees.
-unsafe impl Send for TunSession {}
+// SAFETY: cb_ctx is created before the Veil starts, only read by the
+// libveil trampoline, and freed in Drop after the Veil is destroyed;
+// the Veil itself is Send + Sync.
+unsafe impl Send for TunVeil {}
+unsafe impl Sync for TunVeil {}
+
+impl std::ops::Deref for TunVeil {
+    type Target = Veil;
+    fn deref(&self) -> &Veil {
+        self.veil.as_ref().expect("the Veil lives until drop")
+    }
+}
+
+impl Drop for TunVeil {
+    fn drop(&mut self) {
+        drop(self.veil.take());
+        // SAFETY: the box came from Box::into_raw in tun_start, and the
+        // Veil that called back through it is destroyed.
+        unsafe { drop(Box::from_raw(self.cb_ctx)) };
+    }
+}
 
 struct TunCallbackContext {
     app: AppHandle,
@@ -153,10 +174,10 @@ pub struct TunStartArgs {
     /// LAN, gaming services, etc.
     #[serde(default)]
     pub bypass_cidrs: Vec<String>,
-    /// Server IPs (or hostnames the host already resolved). We
-    /// auto-bypass these so libveil's own outbound dial doesn't
-    /// loop through its own TUN. Pass at least the IPs of every
-    /// transport in the active config.
+    /// Server hosts, IPs or names. Each gets a route to its own
+    /// IPv4 addresses only (server_routes), so libveil's own
+    /// outbound dial doesn't loop through its own TUN. Pass the
+    /// host of every endpoint of every node in the active config.
     #[serde(default)]
     pub server_ips: Vec<String>,
     /// The user's own direct rules, handed to the core like in SOCKS5
@@ -232,33 +253,22 @@ pub fn tun_start(app: &AppHandle, args: TunStartArgs) -> Result<(TunStatus, TunS
     emit(app, 2, "Initializing tunnel core");
     let v = crate::create_veil(app, &args.config_text, args.direct_rules.as_ref(), &args.traffic_options)?;
 
-    // 2. Compute the bypass route set: server IPs (mandatory — without
-    //    them libveil's outbound dial loops through its own TUN) plus
-    //    user-supplied "always direct" CIDRs.
+    // 2. Install the bypass routes BEFORE the Wintun default — they
+    //    have metric=1 so they always win over the metric=5 default:
+    //    server IPs (without them libveil's outbound dial loops through
+    //    its own TUN) plus user-supplied "always direct" CIDRs. A route
+    //    that fails goes to the Log tab, but doesn't abort the connect.
+    emit(app, 3, "Installing bypass routes");
     let mut bypass: Vec<String> = Vec::new();
-    for ip in &args.server_ips {
-        let cidr = if ip.contains('/') { ip.clone() } else { format!("{ip}/32") };
-        if !bypass.contains(&cidr) {
-            bypass.push(cidr);
-        }
+    if let Err(e) = route_servers(&args.server_ips, &original_gw_str, &mut bypass) {
+        crate::host_log(app, e);
     }
     for c in &args.bypass_cidrs {
         let c = c.trim();
         if c.is_empty() { continue; }
         let cidr = if c.contains('/') { c.into() } else { format!("{c}/32") };
-        if !bypass.contains(&cidr) {
-            bypass.push(cidr);
-        }
-    }
-
-    // Install bypass routes BEFORE the Wintun default — they have
-    // metric=1 so they always win over the metric=5 default.
-    emit(app, 3, "Installing bypass routes");
-    for cidr in &bypass {
-        if let Err(e) = add_bypass_route(cidr, &original_gw_str) {
-            // Log but don't abort; one bad CIDR shouldn't kill the
-            // whole connect.
-            eprintln!("tun: failed to add bypass route {cidr}: {e}");
+        if let Err(e) = add_route_once(cidr, &original_gw_str, &mut bypass) {
+            crate::host_log(app, format!("bypass route: {e}"));
         }
     }
 
@@ -270,8 +280,8 @@ pub fn tun_start(app: &AppHandle, args: TunStartArgs) -> Result<(TunStatus, TunS
     let handle = v.raw_handle();
     let adapter_c = std::ffi::CString::new(ADAPTER_NAME).unwrap();
     // Heap-allocate the callback context so its address is stable
-    // across the FFI call. Dropped on tun_stop AFTER veil_stop has
-    // ensured no further events can fire.
+    // across the FFI call. TunVeil's Drop frees it once the Veil is
+    // destroyed and no further events can fire.
     let cb_ctx = Box::into_raw(Box::new(TunCallbackContext { app: app.clone() }));
     let rc = unsafe {
         veil_desktop_start_with_wintun(
@@ -291,6 +301,10 @@ pub fn tun_start(app: &AppHandle, args: TunStartArgs) -> Result<(TunStatus, TunS
         }
         return Err(format!("wintun start: {}", veil::Error::from_rc(rc)));
     }
+    let veil = Arc::new(TunVeil {
+        veil: Some(v),
+        cb_ctx,
+    });
 
     // 4. Assign the adapter an IP and install the default route.
     emit(app, 5, "Configuring routes & DNS");
@@ -310,12 +324,81 @@ pub fn tun_start(app: &AppHandle, args: TunStartArgs) -> Result<(TunStatus, TunS
         original_gateway: Some(original_gw_str.clone()),
     };
     let session = TunSession {
-        veil: v,
+        veil,
         bypass_routes: bypass,
         original_gateway: Some(original_gw_str),
-        cb_ctx,
     };
     Ok((status, session))
+}
+
+/// Route the hosts of nodes a profile update added mid-session around
+/// the tunnel, as tun_start did for the first ones; tun_stop removes
+/// them with the rest. Those already routed are skipped; Err names the
+/// hosts left without a route (route_servers).
+pub fn add_bypass(session: &mut TunSession, hosts: &[String]) -> Result<(), String> {
+    let gw = session
+        .original_gateway
+        .as_deref()
+        .ok_or("no gateway to route the new servers through")?;
+    route_servers(hosts, gw, &mut session.bypass_routes)
+}
+
+/// Routes each server host's addresses (server_routes) around the
+/// tunnel through gateway, recording the installed routes in `routes`.
+/// Err names every host whose lookup or route failed: core may dial
+/// it, and the dial would loop into the tunnel.
+fn route_servers(hosts: &[String], gateway: &str, routes: &mut Vec<String>) -> Result<(), String> {
+    let failed: Vec<String> = hosts
+        .iter()
+        .filter_map(|host| {
+            route_host(host, gateway, routes)
+                .err()
+                .map(|e| format!("{host}: {e}"))
+        })
+        .collect();
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("no bypass route for {}", failed.join("; ")))
+    }
+}
+
+/// route_servers for one host; Err joins the failures of its routes.
+fn route_host(host: &str, gateway: &str, routes: &mut Vec<String>) -> Result<(), String> {
+    let errors: Vec<String> = server_routes(host)?
+        .into_iter()
+        .filter_map(|cidr| add_route_once(cidr, gateway, routes).err())
+        .collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+/// Routes cidr around the tunnel through gateway unless `routes` has it
+/// already, and records it there so tun_stop removes it.
+fn add_route_once(cidr: String, gateway: &str, routes: &mut Vec<String>) -> Result<(), String> {
+    if !routes.contains(&cidr) {
+        add_bypass_route(&cidr, gateway)?;
+        routes.push(cidr);
+    }
+    Ok(())
+}
+
+/// The bypass routes for a server host: a /32 for each of its own IPv4
+/// addresses (bypass::server_addrs). The adapter captures IPv4 only (it
+/// gets no IPv6 address or route), so IPv6 already goes around the
+/// tunnel and needs no route. Err when the name does not resolve.
+fn server_routes(host: &str) -> Result<Vec<String>, String> {
+    let addrs = crate::bypass::server_addrs(host).map_err(|e| format!("lookup: {e}"))?;
+    Ok(addrs
+        .into_iter()
+        .filter_map(|ip| match ip {
+            IpAddr::V4(v4) => Some(format!("{v4}/32")),
+            IpAddr::V6(_) => None,
+        })
+        .collect())
 }
 
 /// Tear down a previously-started TUN session. Removes every bypass
@@ -333,14 +416,12 @@ pub fn tun_stop(session: TunSession) -> Result<(), String> {
     //    routes through it implicitly, but we run the explicit
     //    cleanup so a torn-down session leaves the table clean.
     let _ = restore_routes();
-    // 3. Drop the Veil — runs veil_stop + veil_destroy → WintunPipe
-    //    → adapter handle released. After this returns no further
-    //    libveil events can fire so it's safe to free cb_ctx.
-    let cb_ctx = session.cb_ctx;
+    // 3. Stop the Veil and let go of it. The last owner (this one,
+    //    or a device-list call still running) destroys it — WintunPipe
+    //    → adapter handle released — and then frees its callback
+    //    context (TunVeil's Drop).
+    let _ = session.veil.stop();
     drop(session.veil);
-    if !cb_ctx.is_null() {
-        unsafe { drop(Box::from_raw(cb_ctx)); }
-    }
     Ok(())
 }
 
@@ -364,7 +445,8 @@ fn configure_adapter() -> Result<(), String> {
         ],
     );
     // Default route through the Veil adapter (low metric so it wins
-    // over the existing default).
+    // over the existing default). It stays at the device limit: traffic
+    // waits in the tunnel rather than leaving it on a node's word.
     sh(
         "route",
         &["add", "0.0.0.0", "mask", "0.0.0.0", TUN_GATEWAY, "metric", "5"],

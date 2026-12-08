@@ -46,7 +46,7 @@ func serve(t *testing.T, opts Options, hosts map[string][]netip.Addr) *session.S
 	}
 	cc, sc := make(chan result, 1), make(chan result, 1)
 	go func() {
-		e, err := session.HandshakeAsInitiator(testConn{a}, *cliKP, srvKP.Public)
+		e, err := session.HandshakeAsInitiator(testConn{a}, *cliKP, srvKP.Public, nil)
 		cc <- result{e, err}
 	}()
 	go func() {

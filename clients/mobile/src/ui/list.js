@@ -1,8 +1,9 @@
 // Material 3 list rows on Paper's List, inset to the screens' 24dp edge:
-// a section label, a row with a leading icon, and a row that is a switch.
+// a section label, a row with a leading icon, a row that is a switch,
+// and a note under them.
 
 import { StyleSheet, View } from "react-native";
-import { List } from "react-native-paper";
+import { List, Text, useTheme } from "react-native-paper";
 
 import { ICONS } from "./icons";
 import { Switch } from "./Switch";
@@ -47,7 +48,14 @@ export function SwitchRow({ value, onValueChange, disabled = false, ...props }) 
   );
 }
 
+/** A line of supporting text at the screens' edge. */
+export function Note({ children }) {
+  const { colors } = useTheme();
+  return <Text style={[styles.note, { color: colors.onSurfaceVariant }]}>{children}</Text>;
+}
+
 const styles = StyleSheet.create({
+  note: { paddingHorizontal: 24, paddingTop: 8, paddingBottom: 16, fontSize: 14, lineHeight: 20, letterSpacing: 0.25 },
   subheader: { paddingHorizontal: 24, paddingTop: 16, paddingBottom: 8, fontSize: 14, fontWeight: "500", letterSpacing: 0.1 },
   row: { paddingLeft: 8, minHeight: 56 },
   title: { fontSize: 16, letterSpacing: 0.5 },

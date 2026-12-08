@@ -7,8 +7,10 @@ import { Dialog } from '../components/dialog';
 import { type Dialog as DialogState, useUi } from '../state/ui';
 import { AddNode } from './add-node';
 import { AddUser } from './add-user';
+import { EditDefaults } from './defaults';
 import { DeleteUser } from './delete-user';
 import { EditUser, ResetKey } from './edit-user';
+import { AddGroup, DeleteGroup, RenameGroup } from './group';
 import { RemoveNode } from './remove-node';
 import { UserLink } from './user-link';
 import './dialogs.css';
@@ -21,31 +23,43 @@ type View = {
   stage?: string;
 };
 
-/** What a dialog shows; null when there is nothing to show (its user is unknown). */
+/**
+ * What a dialog shows; null when there is nothing to show (a dialog about a
+ * user the list no longer has). The return type has no undefined, so a kind
+ * without a case does not compile.
+ */
 function viewOf(dialog: DialogState, user: User | undefined): View | null {
-  if (dialog.kind === 'add-user') return { body: <AddUser /> };
-  if (dialog.kind === 'add-node') {
-    return { body: <AddNode issued={dialog.issued} />, stage: dialog.issued && 'issued' };
-  }
-  if (dialog.kind === 'remove-node')
-    return { body: <RemoveNode node={dialog.node} />, alert: true };
-  if (!user) return null;
   switch (dialog.kind) {
+    case 'add-user':
+      return { body: <AddUser /> };
     case 'edit-user':
-      return { body: <EditUser user={user} /> };
+      return user ? { body: <EditUser user={user} /> } : null;
     case 'reset-key':
-      return { body: <ResetKey user={user} />, alert: true };
+      return user ? { body: <ResetKey user={user} />, alert: true } : null;
     case 'link':
-      return { body: <UserLink user={user} />, fit: true };
+      return user ? { body: <UserLink user={user} />, fit: true } : null;
     case 'delete-user':
-      return { body: <DeleteUser user={user} />, alert: true };
+      return user ? { body: <DeleteUser user={user} />, alert: true } : null;
+    case 'add-node':
+      return { body: <AddNode issued={dialog.issued} />, stage: dialog.issued && 'issued' };
+    case 'remove-node':
+      return { body: <RemoveNode node={dialog.node} />, alert: true };
+    case 'add-group':
+      return { body: <AddGroup /> };
+    case 'rename-group':
+      return { body: <RenameGroup group={dialog.group} /> };
+    case 'delete-group':
+      return { body: <DeleteGroup group={dialog.group} />, alert: true };
+    case 'edit-defaults':
+      return { body: <EditDefaults defaults={dialog.defaults} /> };
   }
 }
 
 /** Which content the dialog shows: a new subject remounts it, so no state carries over. */
 function stepOf(dialog: DialogState): string {
   if ('id' in dialog) return `${dialog.kind}:${dialog.id}`;
-  if (dialog.kind === 'remove-node') return `${dialog.kind}:${dialog.node.id}`;
+  if ('node' in dialog) return `${dialog.kind}:${dialog.node.id}`;
+  if ('group' in dialog) return `${dialog.kind}:${dialog.group.id}`;
   return dialog.kind;
 }
 

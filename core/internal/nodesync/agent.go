@@ -26,14 +26,17 @@ const (
 var ErrRemoved = errors.New("this node was removed from the panel; add it again and run the new join command")
 
 // Agent keeps a node's user store in step with its panel: each poll reports
-// usage and node info, then applies the users the panel sends back.
+// usage, node info and the devices seen and removed here, then applies the
+// users, device verdicts and node directory the panel sends back.
 type Agent struct {
-	Store    *users.Store
-	Sessions *users.Sessions
-	Cred     panelsync.Credential
-	Info     func() panelsync.NodeInfo
-	Client   *http.Client // nil = built from Cred.TLSConfig()
-	Logger   *slog.Logger
+	Store     *users.Store
+	Sessions  *users.Sessions
+	Devices   *users.Devices
+	Directory *Directory
+	Cred      panelsync.Credential
+	Info      func() panelsync.NodeInfo
+	Client    *http.Client // nil = built from Cred.TLSConfig()
+	Logger    *slog.Logger
 
 	// Rejoin, when set, joins the panel again with the token the node was
 	// started with. It is tried once, the first time the panel refuses Cred:
@@ -89,7 +92,15 @@ func (a *Agent) PollOnce(ctx context.Context) (next time.Duration, err error) {
 	if err != nil {
 		return 0, err
 	}
-	req := panelsync.PollRequest{Revision: rev, Info: a.Info()}
+	req := panelsync.PollRequest{
+		Revision: rev,
+		Info:     a.Info(),
+		// Either order holds back a user's new devices behind their
+		// removals: Seen checks the outbox, and Removed marks them in flight.
+		Devices:         a.Devices.Seen(),
+		RemovedDevices:  a.Devices.Removed(),
+		DirectoryDigest: a.Directory.Digest(),
+	}
 	if len(batch.Bytes) > 0 {
 		req.Seq, req.Usage = batch.Seq, batch.Bytes
 	}
@@ -98,6 +109,8 @@ func (a *Agent) PollOnce(ctx context.Context) (next time.Duration, err error) {
 	url := strings.TrimRight(a.Cred.URL, "/") + panelsync.PollPath
 	bearer := a.Cred.NodeID + "." + a.Cred.NodeSecret
 	if err := postJSON(ctx, a.Client, url, bearer, req, &resp); err != nil {
+		// The device reports go out again with the next poll.
+		a.Devices.Unsent(req.Devices, req.RemovedDevices)
 		if refused(err) {
 			if err := a.rejoin(ctx); err != nil {
 				return 0, err
@@ -119,23 +132,9 @@ func (a *Agent) PollOnce(ctx context.Context) (next time.Duration, err error) {
 		}
 		return 0, fmt.Errorf("poll: %w", err)
 	}
-	recs, err := replicaUsers(resp.Users)
-	if err != nil {
-		return 0, err
-	}
-
-	// Ack before applying: the panel's totals already include the batch, so
-	// applying first would count its bytes twice.
-	if req.Seq != 0 && resp.AckedSeq == req.Seq {
-		if err := a.Store.AckUsageBatch(ctx, req.Seq); err != nil {
-			return 0, err
-		}
-	}
-	changed, err := a.Store.ApplyReplica(ctx, resp.Full, recs, resp.Deleted, resp.Revision)
-	if err != nil {
-		return 0, err
-	}
-	if err := a.closeStaleSessions(ctx, changed, resp.Deleted); err != nil {
+	if err := a.apply(ctx, req, resp); err != nil {
+		// Reports the panel may have applied already are safe to resend.
+		a.Devices.Unsent(req.Devices, req.RemovedDevices)
 		return 0, err
 	}
 
@@ -146,15 +145,39 @@ func (a *Agent) PollOnce(ctx context.Context) (next time.Duration, err error) {
 	return next, nil
 }
 
+// apply applies a poll answer: it acks the usage batch, stores the users,
+// keeps the directory, and closes the sessions the new state no longer allows.
+func (a *Agent) apply(ctx context.Context, req panelsync.PollRequest, resp panelsync.PollResponse) error {
+	recs, err := replicaUsers(resp.Users)
+	if err != nil {
+		return err
+	}
+	// Ack before applying: the panel's totals already include the batch, so
+	// applying first would count its bytes twice.
+	if req.Seq != 0 && resp.AckedSeq == req.Seq {
+		if err := a.Store.AckUsageBatch(ctx, req.Seq); err != nil {
+			return err
+		}
+	}
+	changed, err := a.Store.ApplyReplica(ctx, resp.Full, recs, resp.Deleted, resp.Revision)
+	if err != nil {
+		return err
+	}
+	a.Devices.Reject(resp.RejectedDevices)
+	a.Directory.Update(resp.Directory, resp.DirectoryDigest, resp.Load)
+	return a.closeStaleSessions(ctx, changed, resp.Deleted)
+}
+
 // closeStaleSessions cuts every session the new state no longer allows: users
-// that changed or were deleted, and every user that is not active. Sweeping
-// the whole store also covers a revoke that landed between a handshake's auth
-// check and its session registration.
+// that changed or were deleted, every user that is not active, and devices
+// the panel no longer lists. Sweeping the whole store also covers a revoke
+// that landed between a handshake's auth check and its session registration.
 func (a *Agent) closeStaleSessions(ctx context.Context, changed, deleted []string) error {
 	all, err := a.Store.ListUsers(ctx)
 	if err != nil {
 		return err
 	}
+	a.Devices.Reconcile(all)
 	for _, u := range all {
 		if u.Status != users.StatusActive {
 			a.Sessions.Close(u.ID)
@@ -181,6 +204,7 @@ func replicaUsers(recs []panelsync.UserRecord) ([]users.ReplicaUser, error) {
 		u := users.ReplicaUser{
 			ID: r.ID, Name: r.Name, PubkeyB64: r.PubkeyB64,
 			Status: st, QuotaBytesPerMonth: r.Quota, UsedBytes: r.Used,
+			Access: users.Access{Groups: r.Groups, DeviceLimit: r.DeviceLimit, Devices: r.Devices},
 		}
 		if r.ExpiresAt != nil {
 			t := time.Unix(*r.ExpiresAt, 0).UTC()

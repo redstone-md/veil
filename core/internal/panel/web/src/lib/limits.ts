@@ -1,5 +1,5 @@
-// The quota and expiry fields of the user dialogs, between what the operator
-// types and what the API stores (bytes and unix seconds).
+// The quota, device limit and expiry fields of the user dialogs, between what
+// the operator types and what the API stores (bytes, a count, unix seconds).
 
 const GB = 1e9;
 /**
@@ -9,6 +9,9 @@ const GB = 1e9;
  */
 export const GB_PATTERN = String.raw`\d{1,6}(?:[.,]\d{1,9})?`;
 const DECIMAL = new RegExp(`^${GB_PATTERN}$`);
+/** A device count from 1 up; "Unlimited" is its own choice, not a 0 typed in. */
+export const COUNT_PATTERN = String.raw`0*[1-9]\d{0,3}`;
+const COUNT = new RegExp(`^${COUNT_PATTERN}$`);
 const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** Decimal gigabytes ("50", "1,5") as whole bytes; undefined unless GB_PATTERN matches. */
@@ -17,6 +20,12 @@ export function parseGigabytes(text: string): number | undefined {
   if (!DECIMAL.test(trimmed)) return undefined;
   // Whole bytes: the API decodes the quota into an int64.
   return Math.round(Number(trimmed.replace(',', '.')) * GB);
+}
+
+/** A typed device count as a number; undefined unless COUNT_PATTERN matches. */
+export function parseCount(text: string): number | undefined {
+  const trimmed = text.trim();
+  return COUNT.test(trimmed) ? Number(trimmed) : undefined;
 }
 
 /** A quota in bytes as the gigabytes the field shows ("100", "0.3"). */

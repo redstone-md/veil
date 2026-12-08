@@ -107,7 +107,20 @@ drains them with the `events` message once a second while the tunnel
 is up or coming up, then emits each as `veil-event`, the same input
 Android gives `src/tunnelStatus.js`. When the tunnel goes down without
 a stop from JS, the bridge sends `STOPPED` with `lastDisconnectError`'s
-text.
+text. The `devices` and `remove-device:<id>` messages reach
+`veil_list_devices` / `veil_remove_device` off the extension's state
+queue, since each waits up to 15 s for the node.
+
+The app names the phone to core with a random ID it keeps in the
+Keychain (service `org.veil.device`, this device only, so it outlives a
+reinstall) and "<model> · iOS <version> · Veil <version>", passed to the
+extension in `providerConfiguration` for `veil_set_device`. A session
+the user's device limit holds stays up with its routes, carrying
+nothing, until a device is removed or the user disconnects. Once the
+tunnel is down, the bridge saves two edits to `providerConfiguration`:
+a profile update's link and traffic options (`updateStart`), and, after
+this phone signs itself out, the removal of `veil_config`, so a start
+from Settings cannot take the slot back.
 
 ## Session log
 
@@ -116,7 +129,8 @@ Each start points libveil's session log (`veil_set_log_path`) at
 outlives the extension; libveil moves a file that reaches 1 MiB to
 `veil.log.1`, at open or while writing. Besides core's lines, the extension
 logs its start and stop steps with the stop reason, every core event
-but traffic ticks, and its memory footprint (`phys_footprint`) at
+but traffic ticks (a profile update by its type only: its message holds
+the user's key), and its memory footprint (`phys_footprint`) at
 start and every 10 s, through `veil_log_message`. Settings → Export
 log reads both files from the app (`VeilBridge.readLog`), adds
 `lastDisconnectError` (see Tunnel status) and opens the share sheet with the

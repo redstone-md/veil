@@ -31,8 +31,23 @@ function ExpiryNote({ at }: { at: number }) {
   return note ? <small class={`note ${note.tone}`}>{note.text}</small> : null;
 }
 
-function Ago({ at }: { at: number }) {
+/** "3 min ago", kept current by the clock. */
+export function Ago({ at }: { at: number }) {
   return <span>{useClock((now) => formatAgo(at, now))}</span>;
+}
+
+/**
+ * "2 of 3" devices, amber once at the limit (the next new device is
+ * refused); just the count when the limit is unlimited or not loaded yet.
+ */
+function DeviceCount({ count, limit }: { count: number; limit: number | undefined }) {
+  const full = limit !== undefined && limit > 0 && count >= limit;
+  return (
+    <div class={full ? 'cell num devices full' : 'cell num devices'} role="cell" data-k="Devices">
+      <b>{count}</b>
+      {limit ? <span class="of"> of {limit}</span> : null}
+    </div>
+  );
 }
 
 /**
@@ -42,9 +57,11 @@ function Ago({ at }: { at: number }) {
 export const UserCard = memo(function UserCard({
   user,
   nodeNames,
+  defaultLimit,
 }: {
   user: User;
   nodeNames: ReadonlyMap<string, string>;
+  defaultLimit: number | undefined;
 }) {
   const openDialog = useUi((s) => s.openDialog);
 
@@ -55,6 +72,7 @@ export const UserCard = memo(function UserCard({
         <span class="uid">{user.id.slice(0, 8)}</span>
       </div>
       <UsageCell user={user} nodeNames={nodeNames} />
+      <DeviceCount count={user.devices} limit={user.device_limit ?? defaultLimit} />
       <div class="cell user-status" role="cell">
         <UserStatusLabel status={user.status} />
       </div>

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { chosenTransport, parseShareLink, serverAddress, transportsOf } from "./shareLink.js";
+import {
+  chosenTransport, groupsOf, nodeChoice, nodesOf, parseShareLink, serverAddress, transportsOf, withGroup,
+} from "./shareLink.js";
 
 // A veil:// link as the admin panel builds it (sharelink.Encode in core):
 // the ClientConfig as JSON with Go's field names, base64url without padding.
@@ -100,13 +102,82 @@ const twoTransports = linkFor({
 });
 
 test("a profile offers each of its transports once, in link order", () => {
-  assert.deepEqual(transportsOf(twoTransports), ["reality", "quic"]);
-  assert.deepEqual(transportsOf(link), ["reality"]);
-  assert.deepEqual(transportsOf("no link here"), []);
+  assert.deepEqual(transportsOf({ config: twoTransports }), ["reality", "quic"]);
+  assert.deepEqual(transportsOf({ config: link }), ["reality"]);
+  assert.deepEqual(transportsOf({ config: "no link here" }), []);
 });
 
 test("the transport core gets is the user's choice only when the profile offers it", () => {
-  assert.equal(chosenTransport("quic", twoTransports), "quic");
-  assert.equal(chosenTransport("quic", link), "");
-  assert.equal(chosenTransport("", twoTransports), "");
+  assert.equal(chosenTransport("quic", { config: twoTransports }), "quic");
+  assert.equal(chosenTransport("quic", { config: link }), "");
+  assert.equal(chosenTransport("", { config: twoTransports }), "");
+});
+
+// A link the panel issues for a subscription: its nodes, each with its
+// own key, name and group (config.ClientNode, Go field names).
+const node = (ID, Group, servers) => ({ ID, Name: `${ID} name`, Group, ServerStaticKeyB64: "a2V5", Servers: servers });
+const multi = {
+  Servers: null,
+  Nodes: [
+    node("de-1", "Germany", [{ Type: "reality", Addr: "198.51.100.1:443" }, { Type: "quic", Addr: "198.51.100.1:8443" }]),
+    node("nl-1", "Netherlands", [{ Type: "quic", Addr: "198.51.100.2:8443" }]),
+    node("de-2", "Germany", [{ Type: "reality", Addr: "198.51.100.3:443" }]),
+  ],
+  ServerStaticKeyB64: "",
+  StaticKeyInlineB64: "Y2xpZW50LXByaXZhdGUta2V5",
+};
+const multiLink = linkFor(multi);
+
+test("a multi-node link becomes a profile listing every node's servers", () => {
+  const parsed = parseShareLink(multiLink);
+  assert.deepEqual(parsed.addresses, ["198.51.100.1:443", "198.51.100.1:8443", "198.51.100.2:8443", "198.51.100.3:443"]);
+  assert.deepEqual(parseShareLink(parsed.link), parsed);
+});
+
+test("a multi-node link is refused as core refuses it", () => {
+  const cases = [
+    [{ ...multi, Servers: config.Servers }, "This link is damaged: it names both nodes and servers."],
+    [{ ...multi, Nodes: [{ ...multi.Nodes[0], ServerStaticKeyB64: "" }] }, "This link has no server key."],
+    [{ ...multi, Nodes: [{ ...multi.Nodes[0], Servers: [] }] }, "This link has no server address."],
+  ];
+  for (const [forged, error] of cases) {
+    assert.deepEqual(parseShareLink(linkFor(forged)), { error: `${error} Issue a new link in the admin panel.` });
+  }
+});
+
+test("an old link is one node without an ID or group", () => {
+  assert.deepEqual(nodesOf(link), [
+    { id: "", name: "", group: "", servers: [{ type: "reality", addr: "203.0.113.7:443" }] },
+  ]);
+  assert.deepEqual(groupsOf(link), []);
+});
+
+test("a link's groups come each once, in link order", () => {
+  assert.deepEqual(groupsOf(multiLink), ["Germany", "Netherlands"]);
+  assert.deepEqual(nodesOf(multiLink).map((n) => n.id), ["de-1", "nl-1", "de-2"]);
+});
+
+const multiProfile = (choices) => ({ config: multiLink, ...choices });
+
+test("core gets a group and pinned node only while the link has them, the pin with its own group", () => {
+  assert.deepEqual(nodeChoice(multiProfile({ group: "Netherlands" })), { group: "Netherlands", node: "" });
+  assert.deepEqual(nodeChoice(multiProfile({ group: "France" })), { group: "", node: "" });
+  assert.deepEqual(nodeChoice(multiProfile({ group: "Netherlands", pinnedNode: "de-2" })), { group: "Germany", node: "de-2" });
+  assert.deepEqual(nodeChoice(multiProfile({ pinnedNode: "gone" })), { group: "", node: "" });
+  assert.deepEqual(nodeChoice({ config: link }), { group: "", node: "" });
+});
+
+test("choosing a group keeps the pinned node only when it is one of that group's", () => {
+  assert.deepEqual(withGroup(multiProfile({ pinnedNode: "de-2" }), "Germany"), { group: "Germany", pinnedNode: "de-2" });
+  assert.deepEqual(withGroup(multiProfile({ pinnedNode: "de-2" }), "Netherlands"), { group: "Netherlands", pinnedNode: "" });
+  // A pin the link no longer has goes too, so it cannot override this group if it comes back elsewhere.
+  assert.deepEqual(withGroup(multiProfile({ pinnedNode: "gone" }), "Germany"), { group: "Germany", pinnedNode: "" });
+});
+
+test("the transports offered are those of the nodes the profile's choices leave", () => {
+  assert.deepEqual(transportsOf(multiProfile()), ["reality", "quic"]);
+  assert.deepEqual(transportsOf(multiProfile({ group: "Netherlands" })), ["quic"]);
+  assert.deepEqual(transportsOf(multiProfile({ pinnedNode: "de-2" })), ["reality"]);
+  assert.equal(chosenTransport("reality", multiProfile({ group: "Netherlands" })), "");
+  assert.equal(chosenTransport("quic", multiProfile({ group: "Germany" })), "quic");
 });

@@ -15,6 +15,9 @@ const alice: User = {
   used_bytes: 0,
   status: 'active',
   usage_by_node: [],
+  groups: [],
+  device_limit: null,
+  devices: 0,
 };
 
 const server = setupServer();

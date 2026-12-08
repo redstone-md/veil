@@ -201,7 +201,7 @@ func TestFlowControlViolationAbortsStream(t *testing.T) {
 	srvKP, _ := crypto.GenerateKeypair()
 	cliKP, _ := crypto.GenerateKeypair()
 	a, b := runPair(t,
-		func(c *tconn) (*Established, error) { return HandshakeAsInitiator(c, *cliKP, srvKP.Public) },
+		func(c *tconn) (*Established, error) { return HandshakeAsInitiator(c, *cliKP, srvKP.Public, nil) },
 		func(c *tconn) (*Established, error) { return HandshakeAsResponder(c, *srvKP, DenyPolicy{}) })
 	cli := New(a, Options{Role: RoleClient, KeepAlive: -1})
 	srv := New(b, Options{Role: RoleServer, KeepAlive: -1})
@@ -249,7 +249,7 @@ func TestEarlyFramesPadded(t *testing.T) {
 	srvKP, _ := crypto.GenerateKeypair()
 	cliKP, _ := crypto.GenerateKeypair()
 	a, b := runPair(t,
-		func(c *tconn) (*Established, error) { return HandshakeAsInitiator(c, *cliKP, srvKP.Public) },
+		func(c *tconn) (*Established, error) { return HandshakeAsInitiator(c, *cliKP, srvKP.Public, nil) },
 		func(c *tconn) (*Established, error) { return HandshakeAsResponder(c, *srvKP, DenyPolicy{}) })
 	cli := New(a, Options{Role: RoleClient, KeepAlive: -1})
 	defer cli.Close()

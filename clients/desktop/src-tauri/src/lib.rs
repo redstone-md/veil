@@ -24,18 +24,19 @@ use tauri::{
 };
 use tauri_plugin_autostart::{ManagerExt as AutostartManagerExt, MacosLauncher};
 use tauri_plugin_notification::NotificationExt;
-use veil::{DirectRules, Event, EventHandler, TrafficOptions, Veil};
+use veil::{DeviceInfo, DirectRules, Event, EventHandler, TrafficOptions, Veil};
 
+mod bypass;
+mod device;
 mod session_log;
 #[cfg(windows)]
 mod tun;
 
-/// Per-process Veil instance. We hold one at a time; starting a new
-/// session while another is live returns an error rather than
-/// silently leaking the previous one.
+/// The SOCKS5 session's Veil; one at a time, a new start stops the old
+/// one. Shared, so a call on it (live_veil) runs without this lock.
 #[derive(Default)]
 struct VeilState {
-    inner: Mutex<Option<Veil>>,
+    inner: Mutex<Option<Arc<Veil>>>,
 }
 
 /// JSON shape we forward to the frontend. Mirrors the SDK's Event
@@ -95,11 +96,18 @@ impl From<Event> for UiEvent {
     }
 }
 
+/// A warning of the host's own (a route, the device ID) for the Log
+/// tab, which main.js shows on the "host-log" event.
+fn host_log(app: &AppHandle, message: String) {
+    let _ = app.emit("host-log", message);
+}
+
 /// Build a Veil from the profile text plus the user's own direct
-/// rules (the "Russian sites bypass the VPN" toggle) and traffic
-/// shaping and cover traffic. SOCKS5 and TUN mode both start here, so
-/// the user's settings reach the core and the session log is opened
-/// either way. A rejected config reports libveil's own reason.
+/// rules (the "Russian sites bypass the VPN" toggle), traffic shaping,
+/// cover traffic, group and node, and this computer as the device its
+/// sessions announce. SOCKS5 and TUN mode both start here, so the
+/// user's settings reach the core and the session log is opened either
+/// way. A rejected config reports libveil's own reason.
 fn create_veil(
     app: &AppHandle,
     config_text: &str,
@@ -113,6 +121,8 @@ fn create_veil(
     }
     v.set_traffic_options(traffic_options)
         .map_err(|e| format!("traffic options: {e}"))?;
+    v.set_device(&device::this_device(app))
+        .map_err(|e| format!("device: {e}"))?;
     Ok(v)
 }
 
@@ -137,18 +147,10 @@ async fn veil_start(
         }
     }
 
-    // Build the Veil and IMMEDIATELY install it into the state slot
-    // before calling start. The veil-rs SDK records `&self as *const
-    // Veil` as the C-side user_data; if we call start while v lives
-    // on the async-fn stack and only move v into state afterwards,
-    // the user_data pointer is left dangling at the moved-from
-    // location and the first event callback corrupts memory. Putting
-    // v into the Mutex first means start() borrows from a stable
-    // location.
-    let v = create_veil(&app, &config_text, direct_rules.as_ref(), &traffic_options)?;
-    let mut guard = state.inner.lock().expect("VeilState mutex poisoned");
-    *guard = Some(v);
-    let v_ref = guard.as_ref().expect("just inserted");
+    // The veil-rs SDK records `&self as *const Veil` as the C-side
+    // user_data, so the Veil must not move once started: the Arc keeps
+    // it at one heap address for its whole life.
+    let v = Arc::new(create_veil(&app, &config_text, direct_rules.as_ref(), &traffic_options)?);
 
     let app_for_cb = app.clone();
     // The callback fires from a libveil-internal goroutine. Anything
@@ -163,8 +165,8 @@ async fn veil_start(
             notify_event(&app, &e);
         });
     });
-    v_ref.start(Some(cb)).map_err(|e| format!("start: {e}"))?;
-    drop(guard);
+    v.start(Some(cb)).map_err(|e| format!("start: {e}"))?;
+    *state.inner.lock().expect("VeilState mutex poisoned") = Some(v);
     spawn_metrics_poller(app.clone());
     Ok(())
 }
@@ -177,8 +179,8 @@ async fn veil_stop(state: State<'_, VeilState>) -> Result<(), String> {
     };
     if let Some(v) = v {
         let _ = v.stop();
-        // dropping the Veil triggers veil_destroy in the SDK;
-        // explicit drop here for clarity.
+        // The last owner's drop runs veil_destroy: this one, or a
+        // device call still waiting on the node.
         drop(v);
     }
     Ok(())
@@ -200,8 +202,7 @@ fn spawn_metrics_poller(app: AppHandle) {
         let mut idle_ticks: u32 = 0;
         loop {
             tokio::time::sleep(Duration::from_millis(250)).await;
-            let snapshot = read_metrics(&app);
-            let m = match snapshot {
+            let m = match live_veil(&app).and_then(|v| v.metrics().ok()) {
                 Some(m) => m,
                 None => return, // no active session — caller must respawn on next start
             };
@@ -239,23 +240,67 @@ fn spawn_metrics_poller(app: AppHandle) {
     });
 }
 
-fn read_metrics(app: &AppHandle) -> Option<veil::Metrics> {
-    {
-        let vs = app.state::<VeilState>();
-        let g = vs.inner.lock().expect("VeilState mutex poisoned");
-        if let Some(v) = g.as_ref() {
-            return v.metrics().ok();
+/// The live session's Veil, SOCKS5 or TUN, shared out of its state slot
+/// so a call on it holds no lock: Disconnect never waits on a node round
+/// trip, nor the metrics poller on a device list.
+enum LiveVeil {
+    Socks(Arc<Veil>),
+    #[cfg(windows)]
+    Tun(Arc<tun::TunVeil>),
+}
+
+impl std::ops::Deref for LiveVeil {
+    type Target = Veil;
+    fn deref(&self) -> &Veil {
+        match self {
+            LiveVeil::Socks(v) => v,
+            #[cfg(windows)]
+            LiveVeil::Tun(v) => v,
         }
+    }
+}
+
+fn live_veil(app: &AppHandle) -> Option<LiveVeil> {
+    let socks = app.state::<VeilState>().inner.lock().expect("VeilState mutex poisoned").clone();
+    if let Some(v) = socks {
+        return Some(LiveVeil::Socks(v));
     }
     #[cfg(windows)]
     {
         let ts = app.state::<tun::TunState>();
-        let g = ts.inner.lock().expect("TunState mutex poisoned");
-        if let Some(s) = g.as_ref() {
-            return s.veil.metrics().ok();
+        let guard = ts.inner.lock().expect("TunState mutex poisoned");
+        if let Some(s) = guard.as_ref() {
+            return Some(LiveVeil::Tun(s.veil.clone()));
         }
     }
     None
+}
+
+/// Runs f on the live session's Veil on the blocking pool: libveil's
+/// control calls wait on the node. "not connected" without a session.
+async fn on_live_veil<T: Send + 'static>(
+    app: AppHandle,
+    f: impl FnOnce(&Veil) -> Result<T, veil::Error> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let v = live_veil(&app).ok_or("not connected")?;
+        f(&v).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
+}
+
+/// The user's devices, as the connected node lists them.
+#[tauri::command]
+async fn veil_devices(app: AppHandle) -> Result<Vec<DeviceInfo>, String> {
+    on_live_veil(app, |v| v.devices()).await
+}
+
+/// Free the slot of device `id`. On this device it signs out: core ends
+/// the session (Stopped, "session ended").
+#[tauri::command]
+async fn veil_remove_device(app: AppHandle, id: String) -> Result<(), String> {
+    on_live_veil(app, move |v| v.remove_device(&id)).await
 }
 
 #[tauri::command]
@@ -654,6 +699,31 @@ async fn tun_stop(_state: State<'_, VeilState>) -> Result<(), String> {
     Ok(())
 }
 
+/// Route the hosts of nodes a profile update added around the running
+/// TUN session's tunnel, if any; Err names the hosts left without a
+/// route. Name lookups and route.exe block, so it runs on the blocking
+/// pool.
+#[cfg(windows)]
+#[tauri::command]
+async fn tun_add_bypass(app: AppHandle, hosts: Vec<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ts = app.state::<tun::TunState>();
+        let mut guard = ts.inner.lock().expect("TunState mutex poisoned");
+        match guard.as_mut() {
+            Some(session) => tun::add_bypass(session, &hosts),
+            None => Ok(()),
+        }
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+async fn tun_add_bypass(_hosts: Vec<String>) -> Result<(), String> {
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -687,6 +757,9 @@ pub fn run() {
             apply_update,
             tun_start,
             tun_stop,
+            tun_add_bypass,
+            veil_devices,
+            veil_remove_device,
             elevation_status,
             request_elevation,
             session_log::export_log,

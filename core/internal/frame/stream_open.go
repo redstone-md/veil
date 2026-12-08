@@ -21,9 +21,13 @@ const (
 	StreamTypeDatagram StreamType = 0x02
 	// StreamTypeTunnel carries a complete, still-encrypted VWP/1
 	// session of another client (bridge "tunnel" mode, PROTOCOL.md
-	// §6.7). The receiving server runs a Noise XK responder on the
+	// §6.6). The receiving server runs a Noise XK responder on the
 	// stream exactly as if it were a fresh transport connection.
 	StreamTypeTunnel StreamType = 0x03
+	// StreamTypeControl carries one request and one answer between a
+	// client and the server it is connected to (session state, node
+	// directory, devices). See docs/PROTOCOL.md §6.7.
+	StreamTypeControl StreamType = 0x04
 )
 
 // TunnelTarget is the placeholder STREAM_OPEN target of tunnel
@@ -31,6 +35,11 @@ const (
 // predating tunnel support, which would try to dial it as a TCP
 // destination, fails fast instead of connecting anywhere.
 var TunnelTarget = Address{Host: "tunnel.veil.invalid", Port: 1}
+
+// ControlTarget is the placeholder STREAM_OPEN target of control
+// streams. Like TunnelTarget it sits under ".invalid", so a server
+// predating control streams fails to resolve it and closes the stream.
+var ControlTarget = Address{Host: "control.veil.invalid", Port: 1}
 
 // Address-type codes inside a STREAM_OPEN payload.
 const (
