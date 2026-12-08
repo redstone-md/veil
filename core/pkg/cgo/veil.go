@@ -219,7 +219,7 @@ func create(payload string) (uint64, error) {
 		return 0, err
 	}
 	journal.Redact(cfg.StaticKeyInlineB64)
-	logger.Info("libveil: config loaded", "version", buildinfo.Version, "servers", len(cfg.Servers))
+	logger.Info("libveil: config loaded", "version", buildinfo.Version, "nodes", len(cfg.NodeList()))
 	return newHandle(&instance{cfg: cfg, logger: logger}), nil
 }
 

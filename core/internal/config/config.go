@@ -449,43 +449,38 @@ func (c *ServerConfig) Validate() error {
 	return nil
 }
 
-// validateServers checks that a server list, named by path in errors, is
-// non-empty and that every entry has a type and an address.
-func validateServers(path string, servers []ClientServer) error {
-	if len(servers) == 0 {
-		return fmt.Errorf("%s must not be empty", path)
+// validateNode checks that a node, named by path in errors, has servers,
+// each with a type and an address, and a key.
+func validateNode(path string, n ClientNode) error {
+	if len(n.Servers) == 0 {
+		return fmt.Errorf("%s.servers must not be empty", path)
 	}
-	for i, s := range servers {
+	for i, s := range n.Servers {
 		if s.Type == "" {
-			return fmt.Errorf("%s[%d].type is required", path, i)
+			return fmt.Errorf("%s.servers[%d].type is required", path, i)
 		}
 		if s.Addr == "" {
-			return fmt.Errorf("%s[%d].addr is required", path, i)
+			return fmt.Errorf("%s.servers[%d].addr is required", path, i)
 		}
+	}
+	if n.ServerStaticKeyB64 == "" {
+		return fmt.Errorf("%s.server_static_key_b64 is required", path)
 	}
 	return nil
 }
 
 // Validate returns an error if the client configuration is incomplete.
 func (c *ClientConfig) Validate() error {
-	if len(c.Nodes) > 0 {
-		if len(c.Servers) > 0 || c.ServerStaticKeyB64 != "" {
-			return errors.New("client: use nodes or servers, not both")
+	if len(c.Nodes) > 0 && (len(c.Servers) > 0 || c.ServerStaticKeyB64 != "") {
+		return errors.New("client: use nodes or servers, not both")
+	}
+	for i, n := range c.NodeList() {
+		path := "client"
+		if len(c.Nodes) > 0 {
+			path = fmt.Sprintf("client.nodes[%d]", i)
 		}
-		for i, n := range c.Nodes {
-			if n.ServerStaticKeyB64 == "" {
-				return fmt.Errorf("client.nodes[%d]: server_static_key_b64 is required", i)
-			}
-			if err := validateServers(fmt.Sprintf("client.nodes[%d].servers", i), n.Servers); err != nil {
-				return err
-			}
-		}
-	} else {
-		if err := validateServers("client.servers", c.Servers); err != nil {
+		if err := validateNode(path, n); err != nil {
 			return err
-		}
-		if c.ServerStaticKeyB64 == "" {
-			return errors.New("client.server_static_key_b64 is required")
 		}
 	}
 	if c.StaticKeyPath == "" && c.StaticKeyInlineB64 == "" {
