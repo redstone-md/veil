@@ -76,7 +76,13 @@ final class VeilBridge: RCTEventEmitter {
     // Edits to the tunnel's providerConfiguration (NSNull removes a key)
     // that wait for the tunnel to be down: the next start, whoever makes
     // it, reads them, and a running tunnel's configuration is left alone.
+    // They stay queued until a save takes them, so a failed one is tried
+    // again on the next edit or the next time the tunnel goes down.
     private var pendingConfig: [String: Any] = [:]
+    // Bumped by every edit, so a save tells whether more came meanwhile.
+    private var pendingRevision = 0
+    // A save of pendingConfig is running; one at a time.
+    private var savingConfig = false
 
     override static func requiresMainQueueSetup() -> Bool { false }
     override func supportedEvents() -> [String]! { ["veil-event"] }
@@ -422,28 +428,56 @@ final class VeilBridge: RCTEventEmitter {
     private func editConfig(_ edits: [String: Any]) {
         DispatchQueue.main.async {
             self.pendingConfig.merge(edits) { $1 }
-            if Self.isDown(self.connection?.status ?? .disconnected) { self.saveConfigEdits() }
+            self.pendingRevision += 1
+            self.saveConfigEdits()
         }
     }
 
-    /// Saves the waiting edits into the Veil tunnel's providerConfiguration. Main queue.
+    /// Saves the waiting edits into the Veil tunnel's providerConfiguration
+    /// while the tunnel is down and no other save runs. Main queue.
     private func saveConfigEdits() {
-        guard !pendingConfig.isEmpty else { return }
+        guard !savingConfig, !pendingConfig.isEmpty,
+              Self.isDown(connection?.status ?? .disconnected)
+        else { return }
+        savingConfig = true
         let edits = pendingConfig
-        pendingConfig = [:]
-        NETunnelProviderManager.loadAllFromPreferences { managers, _ in
+        let revision = pendingRevision
+        NETunnelProviderManager.loadAllFromPreferences { managers, loadErr in
+            if let loadErr = loadErr {
+                NSLog("Veil: loading the tunnel configuration failed: %@", loadErr.localizedDescription)
+                self.finishConfigSave(succeeded: false, revision: revision)
+                return
+            }
+            // Without a saved tunnel there is no configuration to edit or
+            // redial with; the next start writes its own.
             guard let manager = managers?.first(where: Self.isVeilTunnel),
                   let proto = manager.protocolConfiguration as? NETunnelProviderProtocol
-            else { return }
+            else {
+                self.finishConfigSave(succeeded: true, revision: revision)
+                return
+            }
             var providerCfg = proto.providerConfiguration ?? [:]
             for (key, value) in edits { providerCfg[key] = value is NSNull ? nil : value }
             proto.providerConfiguration = providerCfg
             manager.protocolConfiguration = proto
-            manager.saveToPreferences { error in
-                if let error = error {
-                    NSLog("Veil: saving the tunnel configuration failed: %@", error.localizedDescription)
+            manager.saveToPreferences { saveErr in
+                if let saveErr = saveErr {
+                    NSLog("Veil: saving the tunnel configuration failed: %@", saveErr.localizedDescription)
                 }
+                self.finishConfigSave(succeeded: saveErr == nil, revision: revision)
             }
+        }
+    }
+
+    /// Ends a save of the edits queued at revision. A failed one keeps
+    /// them for the next try; a done one clears them, unless more came
+    /// meanwhile: then all go again, saved ones included.
+    private func finishConfigSave(succeeded: Bool, revision: Int) {
+        DispatchQueue.main.async {
+            self.savingConfig = false
+            guard succeeded else { return }
+            if self.pendingRevision == revision { self.pendingConfig = [:] }
+            self.saveConfigEdits()
         }
     }
 
