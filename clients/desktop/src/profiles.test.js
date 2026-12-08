@@ -88,12 +88,29 @@ test("a one-server link, a YAML config and garbage have no groups", () => {
   assert.deepEqual(groupsOf("veil://%%%"), []);
 });
 
-test("a link's nodes are listed with their ID, name and group", () => {
-  assert.deepEqual(nodesOf(twoNodes).map(({ id, name, group }) => ({ id, name, group })), [
-    { id: "n1", name: "de-1", group: "Germany" },
-    { id: "n2", name: "nl-1", group: "Netherlands" },
-    { id: "n3", name: "de-2", group: "Germany" },
+test("a link's nodes are listed with their ID, name and groups", () => {
+  assert.deepEqual(nodesOf(twoNodes).map(({ id, name, groups }) => ({ id, name, groups })), [
+    { id: "n1", name: "de-1", groups: ["Germany"] },
+    { id: "n2", name: "nl-1", groups: ["Netherlands"] },
+    { id: "n3", name: "de-2", groups: ["Germany"] },
   ]);
+});
+
+// The panel names every group of a node in Groups, and the first in Group
+// for apps before v0.7.0.
+const sharedNode = link({
+  Nodes: [
+    { ID: "n1", Name: "de-1", Group: "Germany", Groups: ["Germany", "Premium"], ServerStaticKeyB64: "a2V5", Servers: [{ Type: "quic", Addr: "95.216.14.70:443" }] },
+    { ID: "n2", Name: "nl-1", Group: "Netherlands", Groups: ["Netherlands"], ServerStaticKeyB64: "a2V5Mg==", Servers: [{ Type: "reality", Addr: "[2a01:4f9::1]:443" }] },
+  ],
+});
+
+test("a node in two groups is in each of them", () => {
+  assert.deepEqual(groupsOf(sharedNode).map((g) => g.name), ["Germany", "Premium", "Netherlands"]);
+  assert.deepEqual(transportsOf(sharedNode, { group: "Premium" }), ["quic"]);
+  // A pin keeps the chosen group when the node is in it, else takes its first.
+  assert.deepEqual(nodeChoice({ group: "Premium", pinnedNode: "n1" }, sharedNode), { group: "Premium", node: "n1" });
+  assert.deepEqual(nodeChoice({ group: "Netherlands", pinnedNode: "n1" }, sharedNode), { group: "Germany", node: "n1" });
 });
 
 test("core gets the profile's group and pinned node only when the link has them", () => {

@@ -81,7 +81,7 @@ function pinRow(app) {
     el("div", { class: "subhead" }, "Advanced"),
     selectRow({
       id: "pin-select", lead: "dns", label: "Pinned server",
-      options: [{ value: "", label: "None" }, ...nodes.map((n) => ({ value: n.id, label: named ? `${n.name} · ${n.group}` : n.name }))],
+      options: [{ value: "", label: "None" }, ...nodes.map((n) => ({ value: n.id, label: named ? `${n.name} · ${n.groups.join(", ")}` : n.name }))],
       value: nodeChoice(profile, profile.config).node,
       onChange: (pinnedNode) => app.chooseNodes({ pinnedNode }),
       disabled: app.sessionLive(),

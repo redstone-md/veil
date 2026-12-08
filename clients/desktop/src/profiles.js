@@ -10,9 +10,9 @@ const TRANSPORT_LABELS = { quic: "QUIC", wss: "WebSocket", reality: "Reality", m
 export const transportLabel = (transport) => TRANSPORT_LABELS[transport] ?? transport;
 
 /**
- * The nodes a config names, as { id, name, group, servers: [{ type, addr }] }.
- * A link from before groups, with top-level servers, is one node without
- * an ID or group. A client.yaml is read as one node holding every
+ * The nodes a config names, as { id, name, groups, servers: [{ type, addr }] },
+ * groups being the names of the user's groups the node is in. A link from
+ * before groups, with top-level servers, is one node without an ID or group. A client.yaml is read as one node holding every
  * server it names: groups and pins come from veil:// links only.
  */
 export function nodesOf(config) {
@@ -22,7 +22,7 @@ export function nodesOf(config) {
       const link = decodeShareLink(config);
       const nodes = field(link, "nodes") || [{ servers: field(link, "servers") }];
       return nodes.map((n) => ({
-        id: field(n, "id") || "", name: field(n, "name") || "", group: field(n, "group") || "",
+        id: field(n, "id") || "", name: field(n, "name") || "", groups: groupsOfNode(n),
         servers: (field(n, "servers") || []).map((s) => ({ type: field(s, "type"), addr: field(s, "addr") || "" })),
       }));
     } catch {
@@ -31,7 +31,7 @@ export function nodesOf(config) {
   }
   const addrs = [...config.matchAll(/addr:\s*([^\s\n]+)/g)].map((m) => m[1].replace(/['"]/g, ""));
   const types = [...config.matchAll(/type:\s*["']?(\w+)/g)].map((m) => m[1]);
-  return [{ id: "", name: "", group: "", servers: types.map((type, i) => ({ type, addr: addrs[i] || "" })) }];
+  return [{ id: "", name: "", groups: [], servers: types.map((type, i) => ({ type, addr: addrs[i] || "" })) }];
 }
 
 /** Every node's servers, in link order. */
@@ -39,8 +39,19 @@ const servers = (config) => nodesOf(config).flatMap((n) => n.servers);
 
 /** The server groups a link's nodes belong to, each once, in link order; id is what core takes. */
 export function groupsOf(config) {
-  return [...new Set(nodesOf(config).map((n) => n.group).filter(Boolean))].map((name) => ({ id: name, name }));
+  return [...new Set(nodesOf(config).flatMap((n) => n.groups))].map((name) => ({ id: name, name }));
 }
+
+// A link node's group names: Groups, or the one Group of a link from
+// before nodes could be in several groups.
+function groupsOfNode(n) {
+  const groups = field(n, "groups");
+  if (Array.isArray(groups) && groups.length > 0) return groups;
+  return field(n, "group") ? [field(n, "group")] : [];
+}
+
+/** The group a pinned node goes with: the chosen one when it is in it, else its first. */
+const pinnedGroup = (node, group) => (node.groups.includes(group) ? group : node.groups[0] || "");
 
 /**
  * The group and pinned node to ask core for, from a profile's choices
@@ -51,8 +62,8 @@ export function groupsOf(config) {
 export function nodeChoice({ group = "", pinnedNode = "" }, config) {
   const nodes = nodesOf(config);
   const pinned = pinnedNode && nodes.find((n) => n.id === pinnedNode);
-  if (pinned) return { group: pinned.group, node: pinned.id };
-  return { group: nodes.some((n) => n.group && n.group === group) ? group : "", node: "" };
+  if (pinned) return { group: pinnedGroup(pinned, group), node: pinned.id };
+  return { group: nodes.some((n) => group && n.groups.includes(group)) ? group : "", node: "" };
 }
 
 /** The first server's host:port and its transports, each once, in link order. */
@@ -68,7 +79,7 @@ export function serverSummary(config) {
  */
 export function transportsOf(config, choices = {}) {
   const { group, node } = nodeChoice(choices, config);
-  const nodes = nodesOf(config).filter((n) => (node ? n.id === node : !group || n.group === group));
+  const nodes = nodesOf(config).filter((n) => (node ? n.id === node : !group || n.groups.includes(group)));
   return [...new Set(nodes.flatMap((n) => n.servers).map((s) => s.type).filter(Boolean))];
 }
 
