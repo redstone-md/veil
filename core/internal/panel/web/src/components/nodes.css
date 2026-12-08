@@ -2,11 +2,20 @@
    block). The table frame, rows, status and cards come from styles/table.css;
    the panel's build below it from styles/info.css. */
 
+/* The minimums plus gaps come to 1146px: the row's width in a 1200px page
+   (less its border and 20 + 8 padding) down to a 1241px window. */
 .nodes .row {
   grid-template-columns:
-    minmax(120px, 1fr) 128px 188px 112px 64px 96px 128px minmax(140px, 1.2fr)
+    minmax(110px, 1fr) 112px 188px 112px 64px 96px 128px minmax(120px, 1.2fr)
     88px;
   column-gap: var(--space-4);
+}
+
+/* The host under the name gives way before the group beside it. */
+.nodes .uid {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .nodes .grp {
@@ -85,8 +94,19 @@
   }
 }
 
-/* Cards: name, health, the three figures, transports, then group and version
-   beside the actions. */
+/* Down to the cards at 900px: every column at its narrowest and 8 between
+   them (792px, the row's width in a 901px window). Health and version wrap. */
+@media (max-width: 1080px) {
+  .nodes .row {
+    grid-template-columns:
+      minmax(72px, 1fr) 88px 128px 88px 48px 72px 88px minmax(64px, 1.2fr)
+      80px;
+    column-gap: var(--space-2);
+  }
+}
+
+/* Cards: name, health, the three figures, transports, then group over
+   version beside the actions. */
 @media (max-width: 900px) {
   .nodes .row {
     grid-template-areas:
@@ -94,7 +114,8 @@
       'health health health'
       'ns nt nu'
       'tp tp tp'
-      'grp ver acts';
+      'grp grp acts'
+      'ver ver acts';
     grid-template-columns: repeat(3, minmax(0, 1fr));
     row-gap: var(--space-3);
     padding-bottom: var(--space-2);
@@ -131,15 +152,24 @@
     grid-area: acts;
   }
 
+  /* "Group" before the picker on one line, as "Version" is beside its value. */
   .nodes .grp {
-    grid-area: grp;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
     align-self: center;
+    column-gap: var(--space-2);
+    font-size: var(--text-13);
+    grid-area: grp;
   }
 
   .nodes .grp::before {
     color: var(--text-3);
-    font-size: var(--text-13);
     content: attr(data-k);
+  }
+
+  .nodes .grp .picker.quiet {
+    margin-left: 0;
   }
 
   .nodes .num {

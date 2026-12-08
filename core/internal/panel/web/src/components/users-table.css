@@ -33,11 +33,12 @@
   white-space: nowrap;
 }
 
-/* Narrower desktops: the same columns, tighter. */
+/* Narrower desktops: the same columns, tighter; 792px at the narrowest, the
+   row's width in a 901px window. */
 @media (max-width: 1240px) {
   .users .row:not(.row-empty) {
-    grid-template-columns: minmax(120px, 1fr) minmax(150px, 1.3fr) 64px 108px 112px 96px 120px;
-    column-gap: var(--space-4);
+    grid-template-columns: minmax(120px, 1fr) minmax(140px, 1.3fr) 56px 96px 100px 88px 120px;
+    column-gap: var(--space-3);
   }
 }
 
