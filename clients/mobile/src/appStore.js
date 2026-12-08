@@ -14,7 +14,7 @@ import * as nativeStore from "./store";
 import * as veil from "./veil";
 import { PRESET_BASELINE, presetAdditions } from "./excludedApps";
 import { profileUpdate } from "./devices";
-import { nodeChoice, nodesOf } from "./shareLink";
+import { nodeChoice, nodesOf, withGroup } from "./shareLink";
 import { EVENT_TYPES, canListDevices, idleTunnel, isLive, reduceTunnel } from "./tunnelStatus";
 
 // The screen each screen's back arrow returns to; "connect" has none.
@@ -288,8 +288,7 @@ export const activeProfile = (s) => s.profiles.find((p) => p.id === s.activeId);
 /** The active profile's server group ("" Auto); a pinned node outside it is unpinned. */
 export function chooseGroup(group) {
   const p = activeProfile(useStore.getState());
-  const pinned = nodesOf(p.config).find((n) => n.id === p.pinnedNode);
-  return patchProfile(p.id, { group, pinnedNode: pinned && pinned.group !== group ? "" : p.pinnedNode || "" });
+  return patchProfile(p.id, withGroup(p, group));
 }
 
 /** The active profile's pinned node ("" none); pinning a node chooses its group. */

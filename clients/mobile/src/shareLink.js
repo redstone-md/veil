@@ -81,6 +81,16 @@ export function nodeChoice({ config, group = "", pinnedNode = "" }) {
 }
 
 /**
+ * What choosing group changes in a profile ({ config, pinnedNode }): the
+ * group, and the pinned node, kept only while it is one of that group's
+ * nodes in the link.
+ */
+export function withGroup({ config, pinnedNode = "" }, group) {
+  const pinned = nodesOf(config).find((n) => n.id === pinnedNode);
+  return { group, pinnedNode: pinned?.group === group ? pinnedNode : "" };
+}
+
+/**
  * The transports a profile offers, each once, in link order (core's
  * names): those of the nodes its group and pinned node leave.
  */

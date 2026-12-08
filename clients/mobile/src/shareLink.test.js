@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { chosenTransport, groupsOf, nodeChoice, nodesOf, parseShareLink, serverAddress, transportsOf } from "./shareLink.js";
+import {
+  chosenTransport, groupsOf, nodeChoice, nodesOf, parseShareLink, serverAddress, transportsOf, withGroup,
+} from "./shareLink.js";
 
 // A veil:// link as the admin panel builds it (sharelink.Encode in core):
 // the ClientConfig as JSON with Go's field names, base64url without padding.
@@ -163,6 +165,13 @@ test("core gets a group and pinned node only while the link has them, the pin wi
   assert.deepEqual(nodeChoice(multiProfile({ group: "Netherlands", pinnedNode: "de-2" })), { group: "Germany", node: "de-2" });
   assert.deepEqual(nodeChoice(multiProfile({ pinnedNode: "gone" })), { group: "", node: "" });
   assert.deepEqual(nodeChoice({ config: link }), { group: "", node: "" });
+});
+
+test("choosing a group keeps the pinned node only when it is one of that group's", () => {
+  assert.deepEqual(withGroup(multiProfile({ pinnedNode: "de-2" }), "Germany"), { group: "Germany", pinnedNode: "de-2" });
+  assert.deepEqual(withGroup(multiProfile({ pinnedNode: "de-2" }), "Netherlands"), { group: "Netherlands", pinnedNode: "" });
+  // A pin the link no longer has goes too, so it cannot override this group if it comes back elsewhere.
+  assert.deepEqual(withGroup(multiProfile({ pinnedNode: "gone" }), "Germany"), { group: "Germany", pinnedNode: "" });
 });
 
 test("the transports offered are those of the nodes the profile's choices leave", () => {
