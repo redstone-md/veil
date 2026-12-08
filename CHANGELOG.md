@@ -16,6 +16,16 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+## [0.8.1] – 2026-12-09
+
+### Fixed
+
+- Desktop: switching tabs no longer flashes the previous tab over the
+  new one; the old tab fades out and stays out before the new one fades
+  in. The connect column in a narrow window holds the same way.
+- Mobile: moving between screens no longer flashes the light window
+  background between the outgoing and incoming screen.
+
 ## [0.8.0] – 2026-12-08
 
 ### Added
@@ -956,7 +966,8 @@ Release-pipeline iterations on top of alpha.1.
 
 ---
 
-[Unreleased]: https://github.com/redstone-md/veil/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/redstone-md/veil/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/redstone-md/veil/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/redstone-md/veil/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/redstone-md/veil/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/redstone-md/veil/compare/v0.5.0...v0.6.0
