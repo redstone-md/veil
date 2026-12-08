@@ -27,6 +27,7 @@ function RedirectHome() {
  */
 function Routes() {
   const signedIn = useUi((s) => s.signedIn);
+  const { path } = useLocation();
   if (!signedIn) {
     return <Login />;
   }
@@ -34,14 +35,17 @@ function Routes() {
     <>
       <TopBar />
       <main class="page">
-        <Router>
-          <Route path="/" component={Users} />
-          <Route path="/users" component={Users} />
-          <Route path="/nodes" component={Nodes} />
-          <Route path="/groups" component={Groups} />
-          <Route path="/login" component={RedirectHome} />
-          <Route default component={RedirectHome} />
-        </Router>
+        {/* Keyed by path, so a new tab's page mounts afresh and fades in (top-bar.css). */}
+        <div class="route" key={path}>
+          <Router>
+            <Route path="/" component={Users} />
+            <Route path="/users" component={Users} />
+            <Route path="/nodes" component={Nodes} />
+            <Route path="/groups" component={Groups} />
+            <Route path="/login" component={RedirectHome} />
+            <Route default component={RedirectHome} />
+          </Router>
+        </div>
       </main>
       <Dialogs />
     </>

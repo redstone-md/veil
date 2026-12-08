@@ -59,7 +59,9 @@
   color: var(--text);
 }
 
-.tabs a[aria-current]::after {
+/* Every tab holds its underline; the current one's grows in from the
+   middle as the last one's shrinks away. */
+.tabs a::after {
   position: absolute;
   right: var(--space-3);
   bottom: -1px;
@@ -67,6 +69,34 @@
   height: 2px;
   background: var(--text);
   content: '';
+  opacity: 0;
+  transform: scaleX(0.5);
+  transition:
+    opacity var(--duration-quick) var(--ease-smooth-out),
+    transform var(--duration-fast) var(--ease-smooth-out);
+}
+
+.tabs a[aria-current]::after {
+  opacity: 1;
+  transform: none;
+}
+
+/* A tab's page fades in as it mounts (app.tsx keys it by path). */
+.route {
+  animation: route-in var(--duration-fast) var(--ease-smooth-out);
+}
+
+@keyframes route-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--distance-micro));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabs a::after {
+    transform: none;
+  }
 }
 
 .host {
