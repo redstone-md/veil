@@ -9,6 +9,7 @@ require (
 	github.com/caddyserver/certmagic v0.25.3
 	github.com/coder/websocket v1.8.14
 	github.com/flynn/noise v1.1.0
+	github.com/google/uuid v1.6.0
 	github.com/makiuchi-d/gozxing v0.1.1
 	github.com/quic-go/masque-go v0.3.0
 	github.com/quic-go/quic-go v0.59.1
@@ -70,7 +71,6 @@ require (
 	github.com/google/btree v1.1.3 // indirect
 	github.com/google/certificate-transparency-go v1.4.0 // indirect
 	github.com/google/go-containerregistry v0.22.1 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 // indirect
 	github.com/in-toto/attestation v1.2.0 // indirect
 	github.com/in-toto/in-toto-golang v0.11.0 // indirect
