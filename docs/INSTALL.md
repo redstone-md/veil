@@ -182,10 +182,11 @@ systemctl enable --now veil-panel
 Nodes are organised in groups. A node sits in one group, a user may be
 in several, and a user's `veil://` link carries every node of their
 groups, so the app can choose among them and fail over. Everything
-starts in "Default". Each user also has a device limit (3 by default,
-changeable per user and in the Groups page defaults); a device over it
-gets no traffic until the user removes another from the app or the
-panel. Update the apps before you upgrade nodes to this version, since
+starts in "Default". Apps remember a chosen group by its name, so
+renaming a group moves the apps that chose it to Auto. Each user also
+has a device limit (3 by default, changeable per user and in the Groups
+page defaults); a device over it gets no traffic until the user removes
+another from the app or the panel. Update the apps before you upgrade nodes to this version, since
 an older app announces no device and a limited node refuses it, and
 older apps cannot read a link with several nodes.
 
