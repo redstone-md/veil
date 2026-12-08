@@ -104,10 +104,12 @@ function applyEvent(state, e) {
 }
 
 // A poll connects a session still connecting, and holds one whose
-// device-limit event the app missed (its JS restarted).
+// device-limit event the app missed (its JS restarted). The next poll
+// undoes a stale one that lands after the admitting CONNECTED.
 function applyMetrics(state, metrics) {
-  if (metrics.connected && metrics.device_limit) return state.phase === "limited" ? state : limited(state);
-  return state.phase === "connecting" && metrics.connected ? connected(state, metrics) : state;
+  if (!metrics.connected) return state;
+  if (metrics.device_limit) return state.phase === "limited" ? state : limited(state);
+  return state.phase === "connecting" || state.phase === "limited" ? connected(state, metrics) : state;
 }
 
 function restore(metrics, profileId) {

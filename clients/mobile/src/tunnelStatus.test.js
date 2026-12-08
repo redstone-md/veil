@@ -194,7 +194,10 @@ test("a device limit the app missed is read from the metrics", () => {
   assert.equal(run({ kind: "restore", metrics }).phase, "limited");
   assert.equal(run({ kind: "start" }, { kind: "metrics", metrics }).phase, "limited");
   const up = run({ kind: "start" }, event({ type: EVENT_TYPES.CONNECTED, transport: "quic" }));
-  assert.equal(reduceTunnel(up, { kind: "metrics", metrics }).phase, "limited");
+  const held = reduceTunnel(up, { kind: "metrics", metrics });
+  assert.equal(held.phase, "limited");
+  // A poll read before the admitting reconnect, landing after it, is undone by the next.
+  assert.equal(reduceTunnel(held, { kind: "metrics", metrics: { running: true, connected: true, transport: "quic" } }).phase, "connected");
 });
 
 test("signing this device out ends the session as a disconnect, not a failure", () => {
