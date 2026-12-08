@@ -24,8 +24,9 @@ announces no device, so a node with a limit refuses it.
 
 - Panel: server groups. A node belongs to one group and a user to
   several; the migration puts every node and user into "Default". The
-  Groups page sets each group's defaults, and a node's group can be
-  chosen and changed on the Nodes page.
+  Groups page also holds the panel's defaults (the group for new users
+  and the device limit), and a node's group can be chosen and changed on
+  the Nodes page.
 - Panel: a device limit per user, a number, unlimited, or the panel's
   default (3). Each user has a list of devices with Remove. The
   selects and date pickers are now the UI SDK's, not the browser's.
