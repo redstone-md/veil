@@ -24,7 +24,7 @@ const SKELETON_CELLS = [
 function Head({ month }: { month: string }) {
   const columns = [
     ['Node', ''],
-    ['Group', ''],
+    ['Groups', ''],
     ['Health', ''],
     ['Version', ''],
     ['Sessions', 'num'],
