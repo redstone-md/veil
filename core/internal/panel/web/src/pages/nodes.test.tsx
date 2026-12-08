@@ -90,7 +90,13 @@ const NODES: Node[] = [
     info: info('v0.4.1', 0, 'tr1.veil.example', ['reality 443', 'quic 443']),
     used_month: 54.4 * GB,
   }),
-  { id: 'join-waw', name: 'waw-1', state: 'waiting', expires_at: NOW + 23 * HOUR + 1800 },
+  {
+    id: 'join-waw',
+    name: 'waw-1',
+    state: 'waiting',
+    expires_at: NOW + 23 * HOUR + 1800,
+    group_id: 'g-edge',
+  },
 ];
 
 const GROUPS: Group[] = [
@@ -385,22 +391,26 @@ describe('Add node', () => {
         return HttpResponse.json(DEFAULTS);
       }),
     );
-    mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Add node' }));
-    const form = await screen.findByRole('dialog', { name: 'Add node' });
-    fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'waw-2' } });
-    const group = within(form).getByLabelText<HTMLSelectElement>('Group');
-    await within(form).findByRole('option', { name: 'edge' });
-    expect(group.value).toBe('');
-    expect(group.checkValidity()).toBe(false);
-    fireEvent.submit(form.querySelector('form') ?? form);
-    expect(writes(seen)).toEqual([]);
+    try {
+      mount();
+      fireEvent.click(await screen.findByRole('button', { name: 'Add node' }));
+      const form = await screen.findByRole('dialog', { name: 'Add node' });
+      fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'waw-2' } });
+      const group = within(form).getByLabelText<HTMLSelectElement>('Group');
+      await within(form).findByRole('option', { name: 'edge' });
+      expect(group.value).toBe('');
+      expect(group.checkValidity()).toBe(false);
+      fireEvent.submit(form.querySelector('form') ?? form);
+      expect(writes(seen)).toEqual([]);
 
-    fireEvent.change(group, { target: { value: 'g-edge' } });
-    fireEvent.submit(form.querySelector('form') ?? form);
-    await within(form).findByRole('button', { name: 'Copy command' });
-    expect(writes(seen).map((s) => s.body)).toEqual([{ name: 'waw-2', group_id: 'g-edge' }]);
-    release();
+      fireEvent.change(group, { target: { value: 'g-edge' } });
+      fireEvent.submit(form.querySelector('form') ?? form);
+      await within(form).findByRole('button', { name: 'Copy command' });
+      expect(writes(seen).map((s) => s.body)).toEqual([{ name: 'waw-2', group_id: 'g-edge' }]);
+    } finally {
+      // A held fetch would keep the afterEach waiting.
+      release();
+    }
   });
 
   it('issues a new join command for a waiting node and shows it in step 2', async () => {
@@ -447,6 +457,33 @@ describe('Move node', () => {
       ]),
     );
     expect(group.value).toBe('g-edge');
+  });
+
+  it('shows why a move was refused under the picker and keeps the group', async () => {
+    serve();
+    server.use(
+      http.patch('/api/nodes/:id', () =>
+        HttpResponse.json({ error: 'unknown_group' }, { status: 400 }),
+      ),
+    );
+    mount();
+    const group = await within(await screen.findByRole('table')).findByLabelText<HTMLSelectElement>(
+      'Group of ams-1',
+    );
+    await waitFor(() => expect(group.value).toBe('g-default'));
+    fireEvent.change(group, { target: { value: 'g-edge' } });
+
+    const cell = within(rowOf('ams-1').querySelector<HTMLElement>('.grp') ?? document.body);
+    expect(await cell.findByText('That group no longer exists.')).toBeTruthy();
+    expect(group.value).toBe('g-default');
+  });
+
+  it("shows a waiting node's group, which it cannot be moved out of yet", async () => {
+    serve();
+    mount();
+    const waw = within(await screen.findByText('waw-1').then(() => rowOf('waw-1')));
+    expect(await waw.findByText('edge')).toBeTruthy();
+    expect(waw.queryByRole('combobox')).toBeNull();
   });
 });
 

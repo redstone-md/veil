@@ -1,6 +1,22 @@
 import { useUi } from '../state/ui';
 
-/** A non-2xx answer: the HTTP status plus the server's `{error}` text when it sent one. */
+/** The panel's words for the error codes the API answers with (groups_api.go). */
+const REASONS = new Map([
+  [
+    'group_not_empty',
+    'Only an empty group can be deleted. Move its nodes and users to other groups first.',
+  ],
+  ['default_group', 'New users join this group. Choose another group for new users first.'],
+  ['unknown_group', 'That group no longer exists.'],
+  ['group_required', 'Choose a group.'],
+  ['bad_limit', 'The device limit cannot be negative.'],
+  ['no_nodes', "This user's groups have no nodes yet."],
+]);
+
+/**
+ * A non-2xx answer: the HTTP status plus the server's `{error}` text when it
+ * sent one, in the panel's words when it is one of the codes above.
+ */
 export class ApiError extends Error {
   readonly status: number;
 
@@ -28,7 +44,7 @@ async function errorMessage(res: Response): Promise<string> {
   try {
     const body: unknown = await res.json();
     if (typeof body === 'object' && body !== null && 'error' in body) {
-      return typeof body.error === 'string' ? body.error : fallback;
+      return typeof body.error === 'string' ? (REASONS.get(body.error) ?? body.error) : fallback;
     }
   } catch {
     // Empty or non-JSON body.

@@ -60,8 +60,10 @@
   border-bottom: 0;
 }
 
-/* The icon's 16px sits centred in 40, so pull the button 12 to the right. */
+/* The icon's 16px sits centred in 40: the button ends its track and is
+   pulled 12 past it, so the glyph meets the dialog's edge. */
 .device .ib {
+  justify-self: end;
   margin-right: calc(var(--space-3) * -1);
 }
 

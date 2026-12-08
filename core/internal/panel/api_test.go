@@ -612,14 +612,18 @@ func TestWaitingNodes(t *testing.T) {
 	}
 	waiting := items[1]
 	keys := slices.Sorted(maps.Keys(waiting))
-	if !slices.Equal(keys, []string{"expires_at", "id", "name", "state"}) {
+	if !slices.Equal(keys, []string{"expires_at", "group_id", "id", "name", "state"}) {
 		t.Fatalf("waiting item keys %v", keys)
 	}
-	var id, state string
+	var id, state, group string
 	var expires int64
 	_ = json.Unmarshal(waiting["id"], &id)
 	_ = json.Unmarshal(waiting["state"], &state)
 	_ = json.Unmarshal(waiting["expires_at"], &expires)
+	// The group the node joins, so the list can show it before the node connects.
+	if _ = json.Unmarshal(waiting["group_id"], &group); group != defaultGroup(t, f.p.Store) {
+		t.Errorf("waiting item group_id %q", group)
+	}
 	if !strings.HasPrefix(id, "join-") || id == joined.ID || state != "waiting" || expires < first.ExpiresAt-5 {
 		t.Fatalf("waiting item %s %s %d, created expiring %d", id, state, expires, first.ExpiresAt)
 	}

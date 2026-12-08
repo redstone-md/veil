@@ -73,6 +73,16 @@ function GroupCell({ node }: { node: JoinedNode }) {
   );
 }
 
+/** A waiting node's group, as text: the API moves a node only once it has joined. */
+function GroupName({ id }: { id: string }) {
+  const name = useGroupOptions().data?.find((g) => g.value === id)?.label;
+  return (
+    <div class="cell grp" role="cell" data-k="Group">
+      {name ?? <Dash />}
+    </div>
+  );
+}
+
 function RemoveButton({ node }: { node: Node }) {
   const openDialog = useUi((s) => s.openDialog);
   return (
@@ -101,9 +111,7 @@ function WaitingCells({ node }: { node: WaitingNode }) {
         <span class="row-name">{node.name}</span>
         <span class="uid">No host yet</span>
       </div>
-      <div class="cell grp" role="cell">
-        <Dash />
-      </div>
+      <GroupName id={node.group_id} />
       <div class="cell health" role="cell">
         <Status tone={HEALTH.waiting.tone}>{HEALTH.waiting.label}</Status>
         {issue.error ? (

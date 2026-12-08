@@ -199,7 +199,6 @@
 
   .nodes .is-waiting .num,
   .nodes .is-waiting .tports,
-  .nodes .is-waiting .grp,
   .nodes .is-waiting .ver {
     display: none;
   }
@@ -207,6 +206,7 @@
   .nodes .row.is-waiting {
     grid-template-areas:
       'who who who'
-      'health health acts';
+      'health health acts'
+      'grp grp acts';
   }
 }

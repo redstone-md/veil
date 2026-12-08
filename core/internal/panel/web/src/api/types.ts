@@ -84,6 +84,8 @@ export type WaitingNode = {
   name: string;
   state: 'waiting';
   expires_at: number;
+  /** The group it joins when it connects; it can be moved only after that. */
+  group_id: string;
 };
 
 /** One item of GET /api/nodes: joined nodes first, then waiting ones. */

@@ -385,6 +385,7 @@ type waitingNodeView struct {
 	Name      string `json:"name"`
 	State     string `json:"state"`
 	ExpiresAt int64  `json:"expires_at"`
+	GroupID   string `json:"group_id"`
 }
 
 // online reports whether the node polled recently. A poll in the future,
@@ -433,7 +434,7 @@ func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
 		out = append(out, p.toNodeView(n))
 	}
 	for _, jt := range pending {
-		out = append(out, waitingNodeView{ID: jt.ID, Name: jt.Name, State: stateWaiting, ExpiresAt: jt.ExpiresAt.Unix()})
+		out = append(out, waitingNodeView{ID: jt.ID, Name: jt.Name, State: stateWaiting, ExpiresAt: jt.ExpiresAt.Unix(), GroupID: jt.GroupID})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

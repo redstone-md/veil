@@ -481,6 +481,22 @@ describe('Groups and devices', () => {
     });
   });
 
+  it('keeps the default group checked when the last group is unchecked, and leaves groups to the server', async () => {
+    const seen = serve();
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
+    const form = await dialog('Add user');
+    const fallback = await within(form).findByLabelText<HTMLInputElement>('default');
+    await waitFor(() => expect(fallback.checked).toBe(true));
+    fireEvent.click(fallback);
+    expect(fallback.checked).toBe(true);
+    fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
+    fireEvent.submit(form.querySelector('form') ?? form);
+
+    await dialog('Link for sasha-pixel');
+    expect(writes(seen)[0]?.body).toEqual({ name: 'sasha-pixel' });
+  });
+
   it("sends the user's groups as PATCH {groups}", async () => {
     const seen = serve();
     mount();
@@ -543,6 +559,20 @@ describe('Groups and devices', () => {
       ['DELETE', `/api/users/${ALICE.id}/devices/d-pixel`],
     ]);
     expect(useUi.getState().dialog).toEqual({ kind: 'edit-user', id: ALICE.id });
+  });
+
+  it('says so when the devices cannot be loaded', async () => {
+    serve();
+    server.use(
+      http.get('/api/users/:id/devices', () =>
+        HttpResponse.json({ error: 'internal error' }, { status: 500 }),
+      ),
+    );
+    mount();
+    await openRow('Edit alice');
+    const form = await dialog('Edit alice');
+    expect(await within(form).findByText('internal error')).toBeTruthy();
+    expect(within(form).queryByRole('list', { name: 'Devices' })).toBeNull();
   });
 
   it("keeps the device and shows the server's reason when removing fails", async () => {

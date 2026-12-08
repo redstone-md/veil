@@ -1,4 +1,4 @@
-import { useId } from 'preact/hooks';
+import { useId, useMemo } from 'preact/hooks';
 
 import { useNodeNames, useRemoveDevice, useUserDevices } from '../api/queries';
 import type { Device } from '../api/types';
@@ -42,15 +42,19 @@ function DeviceRow({
 
 /** The devices that have connected with the user's key, in the order they first did. */
 export function Devices({ userId }: { userId: string }) {
-  const devices = useUserDevices(userId).data;
-  const nodeNames = new Map(useNodeNames().data);
+  const query = useUserDevices(userId);
+  const devices = query.data;
+  const namePairs = useNodeNames().data;
+  const nodeNames = useMemo(() => new Map(namePairs), [namePairs]);
   const titleId = useId();
   return (
     <section class="user-devices">
       <h3 id={titleId} class="user-devices-title">
         Devices
       </h3>
-      {devices?.length === 0 ? (
+      {query.error ? (
+        <p class="user-devices-none">{failureText(query.error)}</p>
+      ) : devices?.length === 0 ? (
         <p class="user-devices-none">None yet</p>
       ) : (
         <ul aria-labelledby={titleId} aria-busy={devices === undefined}>

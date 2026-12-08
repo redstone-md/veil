@@ -1,4 +1,4 @@
-import { useGroups } from '../api/queries';
+import { useGroupOptions } from '../api/queries';
 
 /** Adds or takes away one group, keeping the order they were picked in. */
 const toggle = (ids: readonly string[], id: string) =>
@@ -12,19 +12,19 @@ export function GroupsField({
   value: readonly string[];
   onChange: (next: string[]) => void;
 }) {
-  const groups = useGroups().data;
+  const groups = useGroupOptions().data;
   return (
     <fieldset>
       <legend>Groups</legend>
       <div class="checks">
         {groups?.map((group) => (
-          <label key={group.id} class="check">
+          <label key={group.value} class="check">
             <input
               type="checkbox"
-              checked={value.includes(group.id)}
-              onChange={() => onChange(toggle(value, group.id))}
+              checked={value.includes(group.value)}
+              onChange={() => onChange(toggle(value, group.value))}
             />
-            <span>{group.name}</span>
+            <span>{group.label}</span>
           </label>
         ))}
       </div>

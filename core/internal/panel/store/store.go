@@ -459,6 +459,7 @@ func IsJoinTokenID(id string) bool { return strings.HasPrefix(id, joinTokenPrefi
 // cannot be shown again; re-issuing is the way to a new command.
 type JoinToken struct {
 	ID, Name  string
+	GroupID   string // the group the node joins
 	CreatedAt time.Time
 	ExpiresAt time.Time
 }
@@ -496,7 +497,7 @@ const pendingSQL = `used_at IS NULL AND expires_at >= ?`
 // oldest first.
 func (s *Store) PendingJoinTokens(ctx context.Context, now time.Time) ([]JoinToken, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, name, created_at, expires_at FROM join_tokens WHERE `+pendingSQL+` ORDER BY created_at, id`,
+		`SELECT id, name, COALESCE(group_id, ''), created_at, expires_at FROM join_tokens WHERE `+pendingSQL+` ORDER BY created_at, id`,
 		now.Unix())
 	if err != nil {
 		return nil, fmt.Errorf("panel store: list join tokens: %w", err)
@@ -508,7 +509,7 @@ func (s *Store) PendingJoinTokens(ctx context.Context, now time.Time) ([]JoinTok
 			jt               JoinToken
 			created, expires int64
 		)
-		if err := rows.Scan(&jt.ID, &jt.Name, &created, &expires); err != nil {
+		if err := rows.Scan(&jt.ID, &jt.Name, &jt.GroupID, &created, &expires); err != nil {
 			return nil, fmt.Errorf("panel store: scan join token: %w", err)
 		}
 		jt.CreatedAt, jt.ExpiresAt = time.Unix(created, 0), time.Unix(expires, 0)
@@ -518,7 +519,7 @@ func (s *Store) PendingJoinTokens(ctx context.Context, now time.Time) ([]JoinTok
 }
 
 // ReissueJoinToken replaces the secret of a pending token with a fresh one
-// valid for ttl from now, keeping its ID and name. The old secret stops
+// valid for ttl from now, keeping its ID, name and group. The old secret stops
 // working in the same write. A token that is unknown, redeemed or expired
 // yields ErrNotFound.
 func (s *Store) ReissueJoinToken(ctx context.Context, id string, ttl time.Duration, now time.Time) (JoinToken, string, error) {
@@ -529,9 +530,9 @@ func (s *Store) ReissueJoinToken(ctx context.Context, id string, ttl time.Durati
 	jt := JoinToken{ID: id, CreatedAt: time.Unix(now.Unix(), 0), ExpiresAt: time.Unix(now.Add(ttl).Unix(), 0)}
 	err = s.db.QueryRowContext(ctx,
 		`UPDATE join_tokens SET secret_hash = ?, created_at = ?, expires_at = ?
-		 WHERE id = ? AND `+pendingSQL+` RETURNING name`,
+		 WHERE id = ? AND `+pendingSQL+` RETURNING name, COALESCE(group_id, '')`,
 		hash, jt.CreatedAt.Unix(), jt.ExpiresAt.Unix(), id, now.Unix(),
-	).Scan(&jt.Name)
+	).Scan(&jt.Name, &jt.GroupID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return JoinToken{}, "", ErrNotFound
 	}
