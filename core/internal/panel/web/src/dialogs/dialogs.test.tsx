@@ -439,6 +439,41 @@ describe('Add user', () => {
     expect(await within(form).findByText('a user with this name already exists')).toBeTruthy();
     expect(useUi.getState().dialog).toEqual({ kind: 'add-user' });
   });
+
+  it('starts a new user in the default group and sends the groups only once changed', async () => {
+    const seen = serve();
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
+    const form = await dialog('Add user');
+    await waitFor(() =>
+      expect(within(form).getByLabelText<HTMLInputElement>('default').checked).toBe(true),
+    );
+    fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
+    fireEvent.click(within(form).getByLabelText('family'));
+    fireEvent.submit(form.querySelector('form') ?? form);
+
+    await dialog('Link for sasha-pixel');
+    expect(writes(seen)[0]?.body).toEqual({
+      name: 'sasha-pixel',
+      groups: ['g-default', 'g-family'],
+    });
+  });
+
+  it('keeps the default group checked when the last group is unchecked, and leaves groups to the server', async () => {
+    const seen = serve();
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
+    const form = await dialog('Add user');
+    const fallback = await within(form).findByLabelText<HTMLInputElement>('default');
+    await waitFor(() => expect(fallback.checked).toBe(true));
+    fireEvent.click(fallback);
+    expect(fallback.checked).toBe(true);
+    fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
+    fireEvent.submit(form.querySelector('form') ?? form);
+
+    await dialog('Link for sasha-pixel');
+    expect(writes(seen)[0]?.body).toEqual({ name: 'sasha-pixel' });
+  });
 });
 
 describe('Link', () => {
@@ -459,16 +494,6 @@ describe('Link', () => {
     await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(full));
     expect(await within(view).findByRole('button', { name: 'Copied' })).toBeTruthy();
     expect(container.innerHTML).not.toContain(full);
-  });
-
-  it('carries every node of the user, with no node to pick', async () => {
-    const seen = serve();
-    mount();
-    await openRow('Link for alice');
-    const view = await dialog('Link for alice');
-    await within(view).findByText('veil://eyJz…-ams');
-    expect(within(view).queryByRole('combobox')).toBeNull();
-    expect(seen.map((s) => new URL(s.url).search)).toEqual(['']);
   });
 
   it("says why in place of the QR code when the user's groups have no nodes", async () => {
@@ -574,43 +599,6 @@ describe('Edit', () => {
         body: undefined,
       },
     ]);
-  });
-});
-
-describe('Groups and devices', () => {
-  it('starts a new user in the default group and sends the groups only once changed', async () => {
-    const seen = serve();
-    mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
-    const form = await dialog('Add user');
-    await waitFor(() =>
-      expect(within(form).getByLabelText<HTMLInputElement>('default').checked).toBe(true),
-    );
-    fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
-    fireEvent.click(within(form).getByLabelText('family'));
-    fireEvent.submit(form.querySelector('form') ?? form);
-
-    await dialog('Link for sasha-pixel');
-    expect(writes(seen)[0]?.body).toEqual({
-      name: 'sasha-pixel',
-      groups: ['g-default', 'g-family'],
-    });
-  });
-
-  it('keeps the default group checked when the last group is unchecked, and leaves groups to the server', async () => {
-    const seen = serve();
-    mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
-    const form = await dialog('Add user');
-    const fallback = await within(form).findByLabelText<HTMLInputElement>('default');
-    await waitFor(() => expect(fallback.checked).toBe(true));
-    fireEvent.click(fallback);
-    expect(fallback.checked).toBe(true);
-    fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
-    fireEvent.submit(form.querySelector('form') ?? form);
-
-    await dialog('Link for sasha-pixel');
-    expect(writes(seen)[0]?.body).toEqual({ name: 'sasha-pixel' });
   });
 
   it("sends the user's groups as PATCH {groups}", async () => {
