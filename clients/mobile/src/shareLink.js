@@ -50,22 +50,34 @@ export function parseShareLink(text) {
 export const serverAddress = (config) => parseShareLink(config).addresses?.[0] ?? "";
 
 /**
- * The nodes a profile's link names, as { id, name, group, servers:
- * [{ type, addr }] }; [] when its config is no valid link. An older
- * link is one node without an ID or group.
+ * The nodes a profile's link names, as { id, name, groups, servers:
+ * [{ type, addr }] }, groups being the names of the user's groups the
+ * node is in; [] when its config is no valid link. An older link is one
+ * node without an ID or group.
  */
 export function nodesOf(config) {
   if (!parseShareLink(config).link) return [];
   return linkNodes(decodeConfig(LINK.exec(config)[1])).map((n) => ({
     id: field(n, "ID") || "",
     name: field(n, "Name") || "",
-    group: field(n, "Group") || "",
+    groups: groupsOfNode(n),
     servers: field(n, "Servers").map((s) => ({ type: field(s, "Type"), addr: field(s, "Addr") })),
   }));
 }
 
 /** The server groups a link's nodes belong to, each once, in link order (core takes the name). */
-export const groupsOf = (config) => [...new Set(nodesOf(config).map((n) => n.group).filter(Boolean))];
+export const groupsOf = (config) => [...new Set(nodesOf(config).flatMap((n) => n.groups))];
+
+// A link node's group names: Groups, or the one Group of a link from
+// before nodes could be in several groups.
+function groupsOfNode(n) {
+  const groups = field(n, "Groups");
+  if (Array.isArray(groups) && groups.length > 0) return groups;
+  return field(n, "Group") ? [field(n, "Group")] : [];
+}
+
+/** The group a pinned node goes with: the chosen one when it is in it, else its first. */
+export const pinnedGroup = (node, group) => (node.groups.includes(group) ? group : node.groups[0] || "");
 
 /**
  * The group and pinned node to ask core for, from a profile ({ config,
@@ -76,8 +88,8 @@ export const groupsOf = (config) => [...new Set(nodesOf(config).map((n) => n.gro
 export function nodeChoice({ config, group = "", pinnedNode = "" }) {
   const nodes = nodesOf(config);
   const pinned = pinnedNode && nodes.find((n) => n.id === pinnedNode);
-  if (pinned) return { group: pinned.group, node: pinned.id };
-  return { group: nodes.some((n) => n.group && n.group === group) ? group : "", node: "" };
+  if (pinned) return { group: pinnedGroup(pinned, group), node: pinned.id };
+  return { group: nodes.some((n) => group && n.groups.includes(group)) ? group : "", node: "" };
 }
 
 /**
@@ -87,7 +99,7 @@ export function nodeChoice({ config, group = "", pinnedNode = "" }) {
  */
 export function withGroup({ config, pinnedNode = "" }, group) {
   const pinned = nodesOf(config).find((n) => n.id === pinnedNode);
-  return { group, pinnedNode: pinned?.group === group ? pinnedNode : "" };
+  return { group, pinnedNode: pinned?.groups.includes(group) ? pinnedNode : "" };
 }
 
 /**
@@ -96,7 +108,7 @@ export function withGroup({ config, pinnedNode = "" }, group) {
  */
 export function transportsOf(profile) {
   const { group, node } = nodeChoice(profile);
-  const nodes = nodesOf(profile.config).filter((n) => (node ? n.id === node : !group || n.group === group));
+  const nodes = nodesOf(profile.config).filter((n) => (node ? n.id === node : !group || n.groups.includes(group)));
   return [...new Set(nodes.flatMap((n) => n.servers.map((s) => s.type)))];
 }
 

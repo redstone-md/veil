@@ -14,7 +14,7 @@ import * as nativeStore from "./store";
 import * as veil from "./veil";
 import { PRESET_BASELINE, presetAdditions } from "./excludedApps";
 import { profileUpdate } from "./devices";
-import { nodeChoice, nodesOf, withGroup } from "./shareLink";
+import { nodeChoice, nodesOf, pinnedGroup, withGroup } from "./shareLink";
 import { EVENT_TYPES, canListDevices, idleTunnel, isLive, reduceTunnel } from "./tunnelStatus";
 
 // The screen each screen's back arrow returns to; "connect" has none.
@@ -295,7 +295,7 @@ export function chooseGroup(group) {
 export function pinNode(id) {
   const p = activeProfile(useStore.getState());
   const node = nodesOf(p.config).find((n) => n.id === id);
-  return patchProfile(p.id, { pinnedNode: node ? id : "", group: node ? node.group : p.group || "" });
+  return patchProfile(p.id, { pinnedNode: node ? id : "", group: node ? pinnedGroup(node, p.group) : p.group || "" });
 }
 
 export async function patchSettings(patch) {
