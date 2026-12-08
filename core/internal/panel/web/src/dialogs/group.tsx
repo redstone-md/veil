@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks';
 
 import { useCreateGroup, useDeleteGroup, useRenameGroup } from '../api/queries';
 import type { Group } from '../api/types';
-import { DialogError, DialogTitle } from '../components/dialog';
+import { Confirmation, DialogError, type DialogRequest, DialogTitle } from '../components/dialog';
 import { PendingLabel } from '../components/pending-label';
 import { useUi } from '../state/ui';
 
@@ -11,13 +11,12 @@ type NameFormProps = {
   initial: string;
   idle: string;
   busy: string;
-  pending: boolean;
-  error: Error | null;
+  request: DialogRequest;
   onSave: (name: string) => void;
 };
 
 /** A group's name, for Add group and Rename. */
-function GroupNameForm({ title, initial, idle, busy, pending, error, onSave }: NameFormProps) {
+function GroupNameForm({ title, initial, idle, busy, request, onSave }: NameFormProps) {
   const closeDialog = useUi((s) => s.closeDialog);
   const [name, setName] = useState(initial);
 
@@ -47,13 +46,13 @@ function GroupNameForm({ title, initial, idle, busy, pending, error, onSave }: N
           onInput={(event) => setName(event.currentTarget.value)}
         />
       </label>
-      <DialogError error={error} />
+      <DialogError error={request.error} />
       <div class="dialog-foot">
         <button class="btn" type="button" onClick={closeDialog}>
           Cancel
         </button>
-        <button class="btn primary" type="submit" disabled={pending}>
-          <PendingLabel pending={pending} idle={idle} busy={busy} />
+        <button class="btn primary" type="submit" disabled={request.isPending}>
+          <PendingLabel pending={request.isPending} idle={idle} busy={busy} />
         </button>
       </div>
     </form>
@@ -69,8 +68,7 @@ export function AddGroup() {
       initial=""
       idle="Add group"
       busy="Adding"
-      pending={create.isPending}
-      error={create.error}
+      request={create}
       onSave={(name) => create.mutate(name, { onSuccess: closeDialog })}
     />
   );
@@ -85,8 +83,7 @@ export function RenameGroup({ group }: { group: Group }) {
       initial={group.name}
       idle="Save"
       busy="Saving"
-      pending={rename.isPending}
-      error={rename.error}
+      request={rename}
       onSave={(name) => rename.mutate({ id: group.id, name }, { onSuccess: closeDialog })}
     />
   );
@@ -98,23 +95,15 @@ export function DeleteGroup({ group }: { group: Group }) {
   const closeDialog = useUi((s) => s.closeDialog);
 
   return (
-    <>
-      <DialogTitle>Delete {group.name}?</DialogTitle>
-      <p class="dialog-lead">This cannot be undone.</p>
-      <DialogError error={remove.error} />
-      <div class="dialog-foot">
-        <button class="btn" type="button" onClick={closeDialog}>
-          Cancel
-        </button>
-        <button
-          class="btn destructive"
-          type="button"
-          disabled={remove.isPending}
-          onClick={() => remove.mutate(group.id, { onSuccess: closeDialog })}
-        >
-          <PendingLabel pending={remove.isPending} idle="Delete group" busy="Deleting" />
-        </button>
-      </div>
-    </>
+    <Confirmation
+      title={`Delete ${group.name}?`}
+      idle="Delete group"
+      busy="Deleting"
+      request={remove}
+      onConfirm={() => remove.mutate(group.id, { onSuccess: closeDialog })}
+      onCancel={closeDialog}
+    >
+      This cannot be undone.
+    </Confirmation>
   );
 }

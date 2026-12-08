@@ -3,7 +3,7 @@ import { useState } from 'preact/hooks';
 import { useDefaults, usePatchUser, useResetKey } from '../api/queries';
 import type { PatchUserBody, User } from '../api/types';
 import { Devices } from '../components/devices';
-import { DialogError, DialogTitle } from '../components/dialog';
+import { Confirmation, DialogError, DialogTitle } from '../components/dialog';
 import { PendingLabel } from '../components/pending-label';
 import { quotaLevel } from '../components/usage-bar';
 import { useClock } from '../lib/clock';
@@ -173,34 +173,18 @@ export function ResetKey({ user }: { user: User }) {
   const openDialog = useUi((s) => s.openDialog);
 
   return (
-    <>
-      <DialogTitle>Reset the key for {user.name}?</DialogTitle>
-      <p class="dialog-lead">
-        This disconnects every device of this user from every node. They can connect again only with
-        a new link.
-      </p>
-      <DialogError error={reset.error} />
-      <div class="dialog-foot">
-        <button
-          class="btn"
-          type="button"
-          onClick={() => openDialog({ kind: 'edit-user', id: user.id })}
-        >
-          Cancel
-        </button>
-        <button
-          class="btn destructive"
-          type="button"
-          disabled={reset.isPending}
-          onClick={() =>
-            reset.mutate(user.id, {
-              onSuccess: () => openDialog({ kind: 'link', id: user.id }),
-            })
-          }
-        >
-          <PendingLabel pending={reset.isPending} idle="Reset key" busy="Resetting" />
-        </button>
-      </div>
-    </>
+    <Confirmation
+      title={`Reset the key for ${user.name}?`}
+      idle="Reset key"
+      busy="Resetting"
+      request={reset}
+      onConfirm={() =>
+        reset.mutate(user.id, { onSuccess: () => openDialog({ kind: 'link', id: user.id }) })
+      }
+      onCancel={() => openDialog({ kind: 'edit-user', id: user.id })}
+    >
+      This disconnects every device of this user from every node. They can connect again only with a
+      new link.
+    </Confirmation>
   );
 }

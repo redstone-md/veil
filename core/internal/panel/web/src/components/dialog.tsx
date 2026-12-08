@@ -2,6 +2,7 @@ import { type ComponentChildren, createContext } from 'preact';
 import { useContext, useEffect, useId, useRef } from 'preact/hooks';
 
 import { ApiError } from '../api/client';
+import { PendingLabel } from './pending-label';
 import './dialog.css';
 
 const FOCUSABLE =
@@ -33,6 +34,57 @@ export function failureText(error: Error): string {
 /** A failed request's reason, inline above the dialog's buttons. */
 export function DialogError({ error }: { error: Error | null }) {
   return error && <p class="dialog-error">{failureText(error)}</p>;
+}
+
+/** The request a dialog's action sends, as a mutation reports it. */
+export type DialogRequest = { isPending: boolean; error: Error | null };
+
+type ConfirmationProps = {
+  title: string;
+  /** What confirming does, under the title. */
+  children: ComponentChildren;
+  /** The action's label, and its label while `request` is on its way. */
+  idle: string;
+  busy: string;
+  request: DialogRequest;
+  onConfirm: () => void;
+  onCancel: () => void;
+};
+
+/**
+ * A confirmation's content (shown as an alert dialog): the question, what
+ * confirming does, and the destructive action, which shows its request's
+ * progress and why it failed.
+ */
+export function Confirmation({
+  title,
+  children,
+  idle,
+  busy,
+  request,
+  onConfirm,
+  onCancel,
+}: ConfirmationProps) {
+  return (
+    <>
+      <DialogTitle>{title}</DialogTitle>
+      <p class="dialog-lead">{children}</p>
+      <DialogError error={request.error} />
+      <div class="dialog-foot">
+        <button class="btn" type="button" onClick={onCancel}>
+          Cancel
+        </button>
+        <button
+          class="btn destructive"
+          type="button"
+          disabled={request.isPending}
+          onClick={onConfirm}
+        >
+          <PendingLabel pending={request.isPending} idle={idle} busy={busy} />
+        </button>
+      </div>
+    </>
+  );
 }
 
 type Props = {
