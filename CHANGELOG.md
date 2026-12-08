@@ -16,6 +16,28 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+## [0.8.0] – 2026-12-08
+
+### Added
+
+- Desktop: the window moves between its states. Connecting washes the
+  connect column green, the tab underline slides to the chosen tab,
+  pages slide in and back out, and dialogs, menus, the server picker
+  and the snackbar fade and scale in and out. With reduced motion only
+  the fades are left; a webview without view transitions switches at
+  once as before.
+- Mobile: screens slide in from the side they are opened from, the
+  connect screen washes green as the tunnel comes up, the timer, stats
+  and device list fade in and out with the tunnel's state, and the
+  segmented buttons' selection fades across. The system's reduce-motion
+  setting is followed.
+- Panel: a tab's page fades in when opened, and the underline grows
+  under the new tab.
+
+### Changed
+
+- Panel: the Nodes table's column is named Groups.
+
 ## [0.7.0] – 2026-12-08
 
 ### Added
@@ -934,7 +956,8 @@ Release-pipeline iterations on top of alpha.1.
 
 ---
 
-[Unreleased]: https://github.com/redstone-md/veil/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/redstone-md/veil/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/redstone-md/veil/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/redstone-md/veil/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/redstone-md/veil/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/redstone-md/veil/compare/v0.4.1...v0.5.0
