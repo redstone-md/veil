@@ -237,5 +237,28 @@ test("the session remembers which profile and group it started with", () => {
   const up = run({ kind: "start", profileId: "a", group: "Germany" }, event({ type: EVENT_TYPES.CONNECTED, transport: "quic" }));
   assert.equal(up.profileId, "a");
   assert.equal(up.group, "Germany");
-  assert.equal(run({ kind: "restore", profileId: "b", metrics: { running: true, connected: true } }).profileId, "b");
+  const restored = run({ kind: "restore", profileId: "b", group: "Germany", metrics: { running: true, connected: true } });
+  assert.equal(restored.profileId, "b");
+  assert.equal(restored.group, "Germany");
+});
+
+test("a poll read before a session event, landing after it, changes nothing", () => {
+  const up = run({ kind: "start" }, event({ type: EVENT_TYPES.CONNECTED, transport: "quic", remote: "203.0.113.7:443" }));
+  const held = reduceTunnel(up, event({ type: EVENT_TYPES.DEVICE_LIMIT }));
+  const admitted = [
+    event({ type: EVENT_TYPES.DISCONNECTED }),
+    event({ type: EVENT_TYPES.CONNECTED, transport: "quic", remote: "203.0.113.7:443" }),
+  ].reduce(reduceTunnel, held);
+  const free = { running: true, connected: true, transport: "quic" };
+  const limit = { running: true, connected: true, device_limit: true };
+
+  // Read before core's device limit: the session stays held.
+  assert.equal(reduceTunnel(held, { kind: "metrics", metrics: free, epoch: up.epoch }).phase, "limited");
+  // Read before the admitting reconnect: the session stays connected.
+  assert.equal(reduceTunnel(admitted, { kind: "metrics", metrics: limit, epoch: held.epoch }).phase, "connected");
+  // A poll read since the last event still counts.
+  assert.equal(reduceTunnel(admitted, { kind: "metrics", metrics: limit, epoch: admitted.epoch }).phase, "limited");
+  // Traffic ticks are no session event.
+  const ticked = reduceTunnel(admitted, event({ type: EVENT_TYPES.TRAFFIC, bytes_tx: 1, bytes_rx: 1 }));
+  assert.equal(reduceTunnel(ticked, { kind: "metrics", metrics: limit, epoch: admitted.epoch }).phase, "limited");
 });

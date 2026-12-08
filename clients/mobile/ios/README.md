@@ -116,7 +116,11 @@ Keychain (service `org.veil.device`, this device only, so it outlives a
 reinstall) and "<model> · iOS <version> · Veil <version>", passed to the
 extension in `providerConfiguration` for `veil_set_device`. A session
 the user's device limit holds stays up with its routes, carrying
-nothing, until a device is removed or the user disconnects.
+nothing, until a device is removed or the user disconnects. Once the
+tunnel is down, the bridge saves two edits to `providerConfiguration`:
+a profile update's link and traffic options (`updateStart`), and, after
+this phone signs itself out, the removal of `veil_config`, so a start
+from Settings cannot take the slot back.
 
 ## Session log
 

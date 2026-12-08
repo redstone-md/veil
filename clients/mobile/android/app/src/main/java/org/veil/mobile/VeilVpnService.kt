@@ -57,6 +57,10 @@ class VeilVpnService : VpnService() {
     // Read off the main thread by the device calls.
     @Volatile
     private var sessionHandle: Long = 0L
+    // This phone is removing itself from the user's devices: the session's
+    // STOPPED is a sign-out.
+    @Volatile
+    private var signingOut = false
     private val main = Handler(Looper.getMainLooper())
 
     companion object {
@@ -78,25 +82,47 @@ class VeilVpnService : VpnService() {
             return svc.metrics()
         }
 
-        private const val NOT_CONNECTED = "Not connected"
         /** veil_set_device cuts a longer name; this one is cut whole characters first. */
         private const val DEVICE_NAME_BYTES = 64
+        private const val NO_ANSWER = "the server did not answer"
 
         /**
          * The user's devices as the session's node lists them (veil_list_devices
          * JSON). Waits up to 15 s for the node: call it off the main thread.
-         * Throws with libveil's reason when there is no session or no answer.
+         * Throws NotConnectedException without a session, else with libveil's
+         * reason when the node does not answer.
          */
         fun listDevices(): String {
-            val svc = running ?: throw IllegalStateException(NOT_CONNECTED)
-            return svc.deviceCall { svc.nativeListDevices(it) ?: throw IllegalStateException(nativeLastError()) }
+            val svc = running ?: throw NotConnectedException()
+            return svc.deviceCall { svc.nativeListDevices(it) ?: throw IllegalStateException(lastErrorOr(NO_ANSWER)) }
         }
 
-        /** Frees device id's slot (veil_remove_device); like listDevices, off the main thread. */
-        fun removeDevice(id: String) {
-            val svc = running ?: throw IllegalStateException(NOT_CONNECTED)
-            svc.deviceCall { if (svc.nativeRemoveDevice(it, id) != 0) throw IllegalStateException(nativeLastError()) }
+        /**
+         * Frees device id's slot (veil_remove_device); like listDevices, off
+         * the main thread. signOut: id is this phone, so the STOPPED that
+         * follows forgets the saved start request (see onNativeEvent).
+         */
+        fun removeDevice(id: String, signOut: Boolean) {
+            val svc = running ?: throw NotConnectedException()
+            svc.signingOut = signOut
+            try {
+                svc.deviceCall { check(svc.nativeRemoveDevice(it, id) == 0) { lastErrorOr(NO_ANSWER) } }
+            } catch (e: Throwable) {
+                svc.signingOut = false
+                throw e
+            }
         }
+
+        /**
+         * Puts a profile's new link and traffic options into the saved start
+         * request, keeping its other settings, so Always-on and sticky
+         * restarts dial the current nodes. Does nothing without one.
+         */
+        fun updateStart(context: Context, config: String, trafficOptions: String) {
+            StartRequest.load(context)?.copy(config = config, trafficOptions = trafficOptions)?.save(context)
+        }
+
+        private fun lastErrorOr(fallback: String) = nativeLastError().ifBlank { fallback }
 
         const val ACTION_START = "org.veil.mobile.START"
         const val ACTION_STOP  = "org.veil.mobile.STOP"
@@ -112,6 +138,8 @@ class VeilVpnService : VpnService() {
 
         /** veil.h VEIL_EVENT_STOPPED; the service sends it too, see stopSession. */
         const val EVENT_STOPPED = 6
+        /** veil.h VEIL_EVENT_PROFILE_UPDATE: the message is the new link, the user's key in it. */
+        const val EVENT_PROFILE_UPDATE = 8
         const val REVOKED = "VPN was turned off: another VPN app took over"
 
         /** Receives veil-event payloads for JS; set by VeilBridgeModule. */
@@ -227,6 +255,7 @@ class VeilVpnService : VpnService() {
         }
         journal("starting")
         stopReasonFile(this).delete()
+        signingOut = false
 
         // 1. open the TUN.
         val builder = Builder()
@@ -292,15 +321,25 @@ class VeilVpnService : VpnService() {
      * session [handle], with the event's JSON as UTF-8. The JNI side
      * holds a lock across this call that nativeStop takes, so a STOPPED
      * is handled on the main thread rather than in place.
+     *
+     * After this phone signed itself out, STOPPED also forgets the saved
+     * start request, so neither Always-on nor a sticky restart dials
+     * again and takes the slot back. A profile update's link goes into
+     * that request; like every payload here, it is never logged.
      */
     @Keep
     @Suppress("unused")
     private fun onNativeEvent(handle: Long, type: Int, json: ByteArray) {
         val event = JSONObject(String(json, Charsets.UTF_8))
         if (type == EVENT_STOPPED) {
+            if (signingOut) StartRequest.forget(this)
             val reason = event.optString("message")
             main.post { if (sessionHandle == handle) stopSession(reason) }
             return
+        }
+        if (type == EVENT_PROFILE_UPDATE) {
+            val link = event.optString("message")
+            if (link.isNotEmpty()) StartRequest.load(this)?.copy(config = link)?.save(this)
         }
         eventSink?.invoke(event.keys().asSequence().associateWith { event.get(it) })
     }
@@ -326,7 +365,7 @@ class VeilVpnService : VpnService() {
      */
     private fun <T> deviceCall(call: (Long) -> T): T {
         val h = sessionHandle
-        if (h == 0L) throw IllegalStateException(NOT_CONNECTED)
+        if (h == 0L) throw NotConnectedException()
         return call(h)
     }
 
@@ -484,5 +523,13 @@ internal data class StartRequest(
             VeilVpnService.journal("reading the saved start request failed: ${e.message}")
             null
         }
+
+        /** Removes the saved request: a restart the app did not ask for then has nothing to dial. */
+        fun forget(context: Context) {
+            if (!file(context).delete()) VeilVpnService.journal("no saved start request to forget")
+        }
     }
 }
+
+/** A device call with no session to ask. */
+internal class NotConnectedException : IllegalStateException("Not connected")

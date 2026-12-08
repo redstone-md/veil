@@ -78,7 +78,12 @@ and `removeDevice` reach `veil_list_devices` / `veil_remove_device`
 through `nativeListDevices` / `nativeRemoveDevice` on a worker thread,
 since each waits up to 15 s for the node. A session the user's device
 limit holds keeps the TUN and its routes: traffic stays captured, and
-goes nowhere, until a device is removed or the user disconnects. The
+goes nowhere, until a device is removed or the user disconnects. When
+the phone signs itself out, the STOPPED that follows also deletes the
+saved start request, so Always-on cannot dial again and take the slot
+back. A profile update's link (`VEIL_EVENT_PROFILE_UPDATE`, never
+logged) goes into the saved request, and the app adds the traffic
+options it leaves (`updateStart`), so restarts dial the current nodes. The
 service sets the session log to `files/veil.log` at every start and
 writes its lifecycle steps there; Settings → Export log shares it
 through a `FileProvider`.

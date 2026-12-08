@@ -47,18 +47,32 @@ export const errorText = (e) => (e instanceof Error ? e.message : String(e));
  * Returns a Promise that resolves once the native side has accepted the
  * request; runtime state surfaces through onEvent().
  */
-export async function start(
-  configText,
-  { ruDirect = true, excludedApps = [], mimicry = "", decoy = false, transport = "" } = {},
-  choices = {},
-) {
+export async function start(configText, settings = {}, choices = {}) {
   if (!VeilBridge) throw new Error("Veil native bridge not available");
-  const trafficOptions = {
+  const { ruDirect = true, excludedApps = [] } = settings;
+  return VeilBridge.start(configText, { ruDirect, excludedApps, trafficOptions: trafficOptions(configText, settings, choices) });
+}
+
+/**
+ * Puts the panel's new link for the running session's profile into what
+ * the platform starts the tunnel with on its own (Android's Always-on,
+ * iOS starts from Settings), with the traffic options it now leaves, so
+ * those starts dial the current nodes. The running session already has it.
+ */
+export async function updateStart(configText, settings = {}, choices = {}) {
+  if (!VeilBridge) return;
+  await VeilBridge.updateStart(configText, trafficOptions(configText, settings, choices));
+}
+
+// veil_set_traffic_options JSON for a profile's config, the settings and
+// the profile's choices: the transport, group and pinned node only while
+// the config has them.
+function trafficOptions(configText, { mimicry = "", decoy = false, transport = "" }, choices) {
+  return JSON.stringify({
     mimicry, decoy,
     transport: chosenTransport(transport, configText, choices),
     ...nodeChoice(choices, configText),
-  };
-  return VeilBridge.start(configText, { ruDirect, excludedApps, trafficOptions: JSON.stringify(trafficOptions) });
+  });
 }
 
 /**
@@ -72,14 +86,19 @@ export async function devices() {
 }
 
 /**
- * Frees device id's slot. Removing this device signs it out: core ends
- * the session (STOPPED). Removing another from a session held at the
- * device limit reconnects it.
+ * Frees device id's slot. Removing this device (signOut) signs it out:
+ * core ends the session (STOPPED), and the platform forgets the saved
+ * start so no restart it makes on its own takes the slot back. Removing
+ * another from a session held at the device limit reconnects it. Rejects
+ * with code NOT_CONNECTED when there is no session to ask.
  */
-export async function removeDevice(id) {
+export async function removeDevice(id, { signOut = false } = {}) {
   if (!VeilBridge) throw new Error("Veil native bridge not available");
-  return VeilBridge.removeDevice(id);
+  return VeilBridge.removeDevice(id, signOut);
 }
+
+/** The bridges' rejection code for a call that needs a session when none runs. */
+export const NOT_CONNECTED = "not_connected";
 
 /**
  * Android: the launchable apps installed on the device, other than

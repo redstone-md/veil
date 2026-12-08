@@ -198,7 +198,8 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
             queue.async {
                 let session = self.session
                 DispatchQueue.global(qos: .userInitiated).async {
-                    completionHandler?(Data(Self.deviceReply(cmd, session).utf8))
+                    // No reply without a session: the app reads that as "not connected".
+                    completionHandler?(session.map { Data(Self.deviceReply(cmd, $0).utf8) })
                 }
             }
             return
@@ -218,8 +219,7 @@ class PacketTunnelProvider: NEPacketTunnelProvider {
     /// The answer to a device request: the device list (veil_list_devices
     /// JSON) for "devices", {} once "remove-device:<id>" removed it, or
     /// {"error": reason}.
-    private static func deviceReply(_ cmd: String, _ session: VeilSession?) -> String {
-        guard let session = session else { return errorReply("Not connected") }
+    private static func deviceReply(_ cmd: String, _ session: VeilSession) -> String {
         do {
             if cmd == "devices" { return try session.listDevices() }
             try session.removeDevice(String(cmd.dropFirst(removeDevicePrefix.count)))

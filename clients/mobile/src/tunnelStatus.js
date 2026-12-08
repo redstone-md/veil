@@ -10,9 +10,11 @@
 //   { kind: "fail", message }             the platform refused to start
 //   { kind: "event", event }              a veil-event payload: libveil's
 //                                         event, or the host's STOPPED
-//   { kind: "metrics", metrics }          a veil_get_metrics poll
-//   { kind: "restore", metrics, profileId } the same, read once at launch,
-//                                         with the profile last connected
+//   { kind: "metrics", metrics, epoch }   a veil_get_metrics poll, with the
+//                                         state's epoch when it was asked
+//   { kind: "restore", metrics, profileId, group }  the same, read once at
+//                                         launch, with the profile and
+//                                         group last connected
 //   { kind: "signOut" } / { kind: "signOutFailed" }  this device's removal
 //                                         from the user's devices, asked
 //                                         for and refused
@@ -45,11 +47,16 @@ export const EVENT_TYPES = {
 
 // profileId and group: what the session started with. noNodes: core has
 // no server to try. signingOut: this device is being removed, so the
-// session's end is a sign-out.
+// session's end is a sign-out. epoch counts the session events
+// (SESSION_EVENTS) taken, so a poll asked before one is known as stale.
 export const idleTunnel = {
   phase: "idle", stage: "", error: "", transport: "", remote: "",
-  profileId: null, group: "", noNodes: false, signingOut: false,
+  profileId: null, group: "", noNodes: false, signingOut: false, epoch: 0,
 };
+
+// The events that move the session between connecting, connected and
+// held at the device limit.
+const SESSION_EVENTS = [EVENT_TYPES.CONNECTED, EVENT_TYPES.DISCONNECTED, EVENT_TYPES.DEVICE_LIMIT];
 
 export function reduceTunnel(state, action) {
   switch (action.kind) {
@@ -64,11 +71,13 @@ export function reduceTunnel(state, action) {
       return failed(action.message);
     case "event":
       // Only a session the user wants up speaks for the tunnel.
-      return isLive(state) ? applyEvent(state, action.event) : state;
+      return isLive(state) ? takeEvent(state, action.event) : state;
     case "metrics":
+      // A poll asked before the latest session event says less than it.
+      if (action.epoch !== undefined && action.epoch !== state.epoch) return state;
       return isLive(state) ? applyMetrics(state, action.metrics) : state;
     case "restore":
-      return state.phase === "idle" ? restore(action.metrics, action.profileId ?? null) : state;
+      return state.phase === "idle" ? restore(action) : state;
     case "signOut":
       return isLive(state) ? { ...state, signingOut: true } : state;
     case "signOutFailed":
@@ -76,6 +85,11 @@ export function reduceTunnel(state, action) {
     default:
       return state;
   }
+}
+
+function takeEvent(state, e) {
+  const next = applyEvent(state, e);
+  return SESSION_EVENTS.includes(e.type) && isLive(next) ? { ...next, epoch: state.epoch + 1 } : next;
 }
 
 function applyEvent(state, e) {
@@ -103,17 +117,17 @@ function applyEvent(state, e) {
   }
 }
 
-// A poll connects a session still connecting, and holds one whose
-// device-limit event the app missed (its JS restarted). The next poll
-// undoes a stale one that lands after the admitting CONNECTED.
+// A poll connects a session still connecting, holds one whose
+// device-limit event the app missed (its JS restarted), and releases
+// one held since then.
 function applyMetrics(state, metrics) {
   if (!metrics.connected) return state;
   if (metrics.device_limit) return state.phase === "limited" ? state : limited(state);
   return state.phase === "connecting" || state.phase === "limited" ? connected(state, metrics) : state;
 }
 
-function restore(metrics, profileId) {
-  const session = { ...idleTunnel, profileId };
+function restore({ metrics, profileId = null, group = "" }) {
+  const session = { ...idleTunnel, profileId, group };
   if (metrics.connected) return metrics.device_limit ? limited(session) : connected(session, metrics);
   if (metrics.running) return { ...session, phase: "connecting", stage: "Reconnecting" };
   return idleTunnel;

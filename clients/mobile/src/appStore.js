@@ -66,7 +66,7 @@ export const useStore = create((set, get) => ({
  */
 export function takeEvent(event) {
   if (event.type === EVENT_TYPES.PROFILE_UPDATE) {
-    applyProfileUpdate(event.message);
+    applyProfileUpdate(event.message).catch((e) => console.warn("Veil: saving the profile update failed:", veil.errorText(e)));
     return;
   }
   useStore.getState().dispatchTunnel({ kind: "event", event });
@@ -75,15 +75,16 @@ export function takeEvent(event) {
 // The panel's new link for the session's profile, which keeps its
 // name and the choices the link still has. Without a known session
 // profile the update is dropped: one subscription's key must never
-// land on another profile.
+// land on another profile. The platform's saved start gets it too.
 async function applyProfileUpdate(link) {
-  const { tunnel, profiles, activeId, editor } = useStore.getState();
+  const { tunnel, profiles, activeId, editor, settings } = useStore.getState();
   if (!isLive(tunnel) || !tunnel.profileId) return;
   const next = profileUpdated(profiles, tunnel.profileId, link);
   if (next === profiles) return;
-  const active = activeId === tunnel.profileId;
-  useStore.setState({ profiles: next, editor: active ? next.find((p) => p.id === activeId).config : editor });
+  const updated = next.find((p) => p.id === tunnel.profileId);
+  useStore.setState({ profiles: next, editor: activeId === updated.id ? updated.config : editor });
   await nativeStore.saveProfiles(next);
+  await veil.updateStart(updated.config, settings, updated);
 }
 
 // ── QueryClient ─────────────────────────────────────────────────
@@ -114,8 +115,9 @@ const readMetrics = async () => JSON.parse((await veil.metricsJson()) || "{}");
 const metricsQuery = {
   queryKey: metricsKey,
   queryFn: async () => {
+    const { epoch } = useStore.getState().tunnel;
     const metrics = await readMetrics();
-    useStore.getState().dispatchTunnel({ kind: "metrics", metrics });
+    useStore.getState().dispatchTunnel({ kind: "metrics", metrics, epoch });
     return metrics;
   },
   staleTime: 0,
@@ -154,10 +156,11 @@ export const canListDevices = (tunnel) => tunnel.phase === "connected" || tunnel
 // again rather than retrying unseen.
 const devicesQuery = { queryKey: devicesKey, queryFn: veil.devices, retry: false, staleTime: 0 };
 
-/** The user's devices while a session can list them: TanStack's query result, plus enabled. */
+/** The user's devices while a session can list them: { query, enabled }, query TanStack's result. */
 export function useDevices() {
   const enabled = useStore((s) => canListDevices(s.tunnel));
-  return { ...useQuery({ ...devicesQuery, enabled }), enabled };
+  const query = useQuery({ ...devicesQuery, enabled });
+  return { query, enabled };
 }
 
 /**
@@ -174,15 +177,16 @@ export async function removeOtherDevice(device) {
 /**
  * Signs this device out: core ends the session, which the tunnel takes
  * as a disconnect (see tunnelStatus). Rejects only while the session is
- * still up, since on iOS the extension may end before it answers.
+ * up to answer: on iOS the extension may end before it does, and the
+ * STOPPED that follows is still the sign-out.
  */
 export async function signOutDevice(device) {
   const { dispatchTunnel } = useStore.getState();
   dispatchTunnel({ kind: "signOut" });
   try {
-    await veil.removeDevice(device.id);
+    await veil.removeDevice(device.id, { signOut: true });
   } catch (e) {
-    if (!isLive(useStore.getState().tunnel)) return;
+    if (e?.code === veil.NOT_CONNECTED || !isLive(useStore.getState().tunnel)) return;
     dispatchTunnel({ kind: "signOutFailed" });
     throw e;
   }
@@ -210,12 +214,16 @@ async function loadPersistedState() {
 }
 
 // The tunnel outlives the app's JS: as the store loads, pick up one
-// still up, with the profile it was started for. No answer (no tunnel
-// to ask on iOS) leaves the status idle.
+// still up, with the profile and group it was started for. No answer
+// (no tunnel to ask on iOS) leaves the status idle.
 async function restoreTunnel() {
   try {
-    const [metrics, profileId] = await Promise.all([readMetrics(), nativeStore.loadSessionProfileId()]);
-    useStore.getState().dispatchTunnel({ kind: "restore", metrics, profileId });
+    const [metrics, profileId, profiles] = await Promise.all([
+      readMetrics(), nativeStore.loadSessionProfileId(), nativeStore.loadProfiles(),
+    ]);
+    const profile = profiles.find((p) => p.id === profileId);
+    const group = profile ? nodeChoice(profile, profile.config).group : "";
+    useStore.getState().dispatchTunnel({ kind: "restore", metrics, profileId, group });
   } catch (e) {
     console.info("Veil: no running tunnel to pick up:", e);
   }
@@ -285,11 +293,13 @@ export async function connect() {
   if (!profile || !config) return;
   st.dispatchTunnel({ kind: "start", profileId: profile.id, group: nodeChoice(profile, config).group });
   try {
-    await nativeStore.saveSessionProfileId(profile.id);
     await veil.start(config, st.settings, profile);
   } catch (e) {
     st.dispatchTunnel({ kind: "fail", message: veil.errorText(e) });
+    return;
   }
+  await nativeStore.saveSessionProfileId(profile.id)
+    .catch((e) => console.warn("Veil: saving the session's profile failed:", veil.errorText(e)));
 }
 
 /** The profile Connect uses, or undefined: a store selector. */

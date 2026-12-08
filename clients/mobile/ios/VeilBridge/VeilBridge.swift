@@ -22,8 +22,12 @@
 //                       its file:// URL for the share sheet
 //   devices()         → the user's devices (veil_list_devices JSON),
 //                       asked of the running session via the extension
-//   removeDevice(id)  → frees that device's slot; this device's own
-//                       removal ends the session (STOPPED follows)
+//   removeDevice(deviceId, signOut) → frees that device's slot; signOut
+//                       (this device) ends the session, STOPPED follows,
+//                       and the saved config goes once the tunnel is down
+//   updateStart(configText, trafficOptions) → a profile update's link
+//                       and options for the next start, once the tunnel
+//                       is down
 //   addListener / removeListeners → required by NativeEventEmitter
 //
 // veil-event carries core's own events, as on Android: while the
@@ -56,6 +60,8 @@ final class VeilBridge: RCTEventEmitter {
     private static let deviceKey = "device"
     // veil.h VEIL_EVENT_STOPPED.
     private static let eventStopped = 6
+    // A device call's rejection code with no session to ask (src/veil.js NOT_CONNECTED).
+    private static let notConnected = "not_connected"
 
     private var hasObservers = false
     // The tunnel's status tracking below runs on the main queue.
@@ -67,6 +73,10 @@ final class VeilBridge: RCTEventEmitter {
     private var eventDrain: DispatchSourceTimer?
     // JS stopped the tunnel that is going down, so its end is no STOPPED.
     private var stopRequested = false
+    // Edits to the tunnel's providerConfiguration (NSNull removes a key)
+    // that wait for the tunnel to be down: the next start, whoever makes
+    // it, reads them, and a running tunnel's configuration is left alone.
+    private var pendingConfig: [String: Any] = [:]
 
     override static func requiresMainQueueSetup() -> Bool { false }
     override func supportedEvents() -> [String]! { ["veil-event"] }
@@ -111,6 +121,8 @@ final class VeilBridge: RCTEventEmitter {
                     reject("no_proto", "manager has no NETunnelProviderProtocol", nil)
                     return
                 }
+                // This start's settings replace any edit still waiting.
+                DispatchQueue.main.async { self.pendingConfig = [:] }
                 var providerCfg = proto.providerConfiguration ?? [:]
                 providerCfg[Self.configKey] = configText
                 providerCfg[Self.ruDirectKey] = options?["ruDirect"] as? Bool ?? true
@@ -213,13 +225,37 @@ final class VeilBridge: RCTEventEmitter {
         askSession("devices", resolve: resolve, reject: reject)
     }
 
-    @objc(removeDevice:resolver:rejecter:)
+    /// Frees deviceId's slot. signOut: it is this phone, so the saved
+    /// config goes once the session has ended, and a start iOS makes on
+    /// its own (from Settings) cannot dial again and take the slot back.
+    /// A removal the session refuses keeps it.
+    @objc(removeDevice:signOut:resolver:rejecter:)
     func removeDevice(
-        id: String,
+        deviceId: String,
+        signOut: Bool,
         resolver resolve: @escaping RCTPromiseResolveBlock,
         rejecter reject: @escaping RCTPromiseRejectBlock
     ) {
-        askSession("remove-device:\(id)", resolve: resolve, reject: reject)
+        if signOut { editConfig([Self.configKey: NSNull()]) }
+        askSession("remove-device:\(deviceId)", resolve: resolve) { code, message, error in
+            if signOut && code != Self.notConnected {
+                DispatchQueue.main.async { self.pendingConfig[Self.configKey] = nil }
+            }
+            reject(code, message, error)
+        }
+    }
+
+    /// A profile update's link and traffic options for the next start the
+    /// system makes on its own; the running session already has them.
+    @objc(updateStart:trafficOptions:resolver:rejecter:)
+    func updateStart(
+        configText: String,
+        trafficOptions: String,
+        resolver resolve: @escaping RCTPromiseResolveBlock,
+        rejecter reject: @escaping RCTPromiseRejectBlock
+    ) {
+        editConfig([Self.configKey: configText, Self.trafficOptionsKey: trafficOptions])
+        resolve(nil)
     }
 
     // --- internals ---
@@ -234,13 +270,13 @@ final class VeilBridge: RCTEventEmitter {
     ) {
         Self.findManager(reject: reject) { manager in
             guard let session = manager?.connection as? NETunnelProviderSession, !Self.isDown(session.status) else {
-                reject("not_connected", "Not connected", nil)
+                reject(Self.notConnected, "Not connected", nil)
                 return
             }
             do {
                 try session.sendProviderMessage(Data(message.utf8)) { reply in
                     guard let reply = reply else {
-                        reject("not_connected", "Not connected", nil)
+                        reject(Self.notConnected, "Not connected", nil)
                         return
                     }
                     if let failure = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any],
@@ -370,6 +406,7 @@ final class VeilBridge: RCTEventEmitter {
             return
         }
         stopDrainingEvents()
+        saveConfigEdits()
         let asked = stopRequested
         stopRequested = false
         if wasDown || asked { return }
@@ -377,6 +414,36 @@ final class VeilBridge: RCTEventEmitter {
         Self.disconnectReason(of: conn) { reason in
             let message = reason.isEmpty && removed ? "The VPN configuration was removed" : reason
             DispatchQueue.main.async { self.emit(["type": Self.eventStopped, "message": message]) }
+        }
+    }
+
+    /// Queues edits to the tunnel's providerConfiguration and saves them
+    /// once the tunnel is down; at once if it is.
+    private func editConfig(_ edits: [String: Any]) {
+        DispatchQueue.main.async {
+            self.pendingConfig.merge(edits) { $1 }
+            if Self.isDown(self.connection?.status ?? .disconnected) { self.saveConfigEdits() }
+        }
+    }
+
+    /// Saves the waiting edits into the Veil tunnel's providerConfiguration. Main queue.
+    private func saveConfigEdits() {
+        guard !pendingConfig.isEmpty else { return }
+        let edits = pendingConfig
+        pendingConfig = [:]
+        NETunnelProviderManager.loadAllFromPreferences { managers, _ in
+            guard let manager = managers?.first(where: Self.isVeilTunnel),
+                  let proto = manager.protocolConfiguration as? NETunnelProviderProtocol
+            else { return }
+            var providerCfg = proto.providerConfiguration ?? [:]
+            for (key, value) in edits { providerCfg[key] = value is NSNull ? nil : value }
+            proto.providerConfiguration = providerCfg
+            manager.protocolConfiguration = proto
+            manager.saveToPreferences { error in
+                if let error = error {
+                    NSLog("Veil: saving the tunnel configuration failed: %@", error.localizedDescription)
+                }
+            }
         }
     }
 

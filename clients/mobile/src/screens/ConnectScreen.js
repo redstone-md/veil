@@ -13,12 +13,12 @@ import { activeProfile, chooseGroup, connect, useMetrics, useStore } from "../ap
 import { formatElapsed, formatLatency, formatRate } from "../format";
 import { groupsOf, nodeChoice, serverAddress } from "../shareLink";
 import { connectView, isLive } from "../tunnelStatus";
+import { DeviceList } from "../ui/DeviceList";
 import { ICONS } from "../ui/icons";
 import { Row } from "../ui/list";
 import { MenuRow } from "../ui/MenuRow";
 import { useLogExport } from "../ui/useLogExport";
 import { appTheme, connectedTheme } from "../ui/theme";
-import { DeviceList } from "./DevicesScreen";
 
 export function ConnectScreen() {
   const scheme = useColorScheme();
