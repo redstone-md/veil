@@ -256,6 +256,7 @@ pub struct DirectRules {
 /// keeps only the endpoints of that type, and the nodes that have one,
 /// `""` races them all; `group` connects through that group's nodes
 /// (`""` = Auto, every node); `node` pins one node by ID, over `group`.
+/// A group or node the profile lacks is read as Auto.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct TrafficOptions {
     #[serde(default)]

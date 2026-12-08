@@ -338,6 +338,8 @@ class VeilVpnService : VpnService() {
             return
         }
         if (type == EVENT_PROFILE_UPDATE) {
+            // The saved traffic options stay: libveil reads a group or node
+            // the new link lacks as Auto, so an Always-on restart still starts.
             val link = event.optString("message")
             if (link.isNotEmpty()) StartRequest.load(this)?.copy(config = link)?.save(this)
         }

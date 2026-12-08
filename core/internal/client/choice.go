@@ -15,31 +15,19 @@ import (
 // NodeChoice is which nodes a client connects through and over what: the
 // node pinned by ID, else the nodes of Group ("" = Auto, every node), each
 // over its endpoints of Transport only ("" = all of them). The directory
-// itself stays whole, so a choice applies to whatever directory the panel
-// sends next, which reads it as Auto when it lacks the group or node.
-// Check refuses such a choice up front.
+// itself stays whole, so a choice applies to whatever directory the client
+// starts with or the panel sends next, and either reads it as Auto when it
+// lacks the group or node.
 type NodeChoice struct {
 	Group     string
 	Node      string
 	Transport config.TransportType
 }
 
-// Check reports whether ch fits the directory nodes: Group must name a
-// group of them and Node one of the nodes, of Group when both are set,
-// and some chosen node must have a Transport endpoint.
+// Check reports whether ch fits the directory nodes: some node it chooses
+// (in, so a group or node they lack reads as Auto) must have a Transport
+// endpoint.
 func (ch NodeChoice) Check(nodes []config.ClientNode) error {
-	if ch.Group != "" && !slices.ContainsFunc(nodes, func(n config.ClientNode) bool { return n.Group == ch.Group }) {
-		return fmt.Errorf("no server group %q", ch.Group)
-	}
-	if ch.Node != "" {
-		i := slices.IndexFunc(nodes, func(n config.ClientNode) bool { return n.ID == ch.Node })
-		if i < 0 {
-			return fmt.Errorf("no server %q", ch.Node)
-		}
-		if ch.Group != "" && nodes[i].Group != ch.Group {
-			return fmt.Errorf("server %q is not in group %q", ch.Node, ch.Group)
-		}
-	}
 	if ch.Transport == "" || len(ch.of(nodes)) > 0 {
 		return nil
 	}

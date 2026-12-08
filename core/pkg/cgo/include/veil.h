@@ -129,13 +129,14 @@ typedef void (*VeilEventCallback)(
  *               ("reality", "quic", ...) and, in a multi-node profile,
  *               only the nodes that have one; group connects through
  *               the nodes of that group ("" = Auto, every node) and node
- *               pins one node by ID, over group. A key left out is off,
- *               and no transport races every endpoint. Each call
- *               starts from the profile, not the last call. Returns
- *               VEIL_OK, VEIL_ERR_INVALID_CONFIG for a payload that
- *               doesn't parse, an unknown profile, a group or node the
- *               profile lacks, or a transport no chosen node has an
- *               endpoint for, VEIL_ERR_ALREADY_RUNNING once started, or
+ *               pins one node by ID, over group; a group or node the
+ *               profile lacks (one a profile update dropped) is read as
+ *               Auto. A key left out is off, and no transport races
+ *               every endpoint. Each call starts from the profile, not
+ *               the last call. Returns VEIL_OK, VEIL_ERR_INVALID_CONFIG
+ *               for a payload that doesn't parse, an unknown profile, or
+ *               a transport no chosen node has an endpoint for,
+ *               VEIL_ERR_ALREADY_RUNNING once started, or
  *               VEIL_ERR_BAD_HANDLE.
  *
  * veil_set_device — name the device this handle's handshakes announce,

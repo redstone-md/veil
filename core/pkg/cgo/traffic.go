@@ -39,9 +39,10 @@ var mimicrySettings = map[string]mimicry.Profile{"msg": mimicry.ProfileMessaging
 // traffic over the profile's own and returns its node and transport
 // choice, for the client to apply to every directory it gets. Within a
 // multi-node profile a node without the chosen transport only drops out
-// of the choice. A payload that does not fit the profile (an unknown
-// mimicry value, group or node, or a transport no chosen node has) is an
-// error and leaves cfg as it was.
+// of the choice, and a group or node the profile lacks (a saved choice a
+// profile update dropped) is read as Auto. A payload that does not fit
+// the profile (an unknown mimicry value, or a transport no chosen node
+// has) is an error and leaves cfg as it was.
 func setTrafficOptions(cfg *config.ClientConfig, payload string) (client.NodeChoice, error) {
 	var in trafficOptionsJSON
 	if err := json.Unmarshal([]byte(payload), &in); err != nil {

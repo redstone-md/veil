@@ -119,29 +119,22 @@ func multiNode() *config.ClientConfig {
 	}}
 }
 
-// TestGroupAndNodeOptions: a group or node the profile names becomes the
-// client's choice; one it lacks is an error that leaves the profile as it
-// was.
+// TestGroupAndNodeOptions: the group and node the payload names become the
+// client's choice. One the profile lacks, as after a profile update that
+// dropped it, is no error: the client reads it as Auto, as it does for a
+// directory the panel sends while it runs.
 func TestGroupAndNodeOptions(t *testing.T) {
-	cfg := multiNode()
-	choice, err := setTrafficOptions(cfg, `{"group":"Germany","node":"de-2","mimicry":"video"}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if choice != (client.NodeChoice{Group: "Germany", Node: "de-2"}) || cfg.Mimicry != "video" {
-		t.Fatalf("choice %+v, mimicry %q", choice, cfg.Mimicry)
-	}
-	for _, payload := range []string{
-		`{"group":"France","decoy":true,"mimicry":"browse"}`,
-		`{"node":"fr-1","decoy":true,"mimicry":"browse"}`,
-		`{"group":"Netherlands","node":"de-2","decoy":true,"mimicry":"browse"}`,
+	for payload, want := range map[string]client.NodeChoice{
+		`{"group":"Germany","node":"de-2"}`:     {Group: "Germany", Node: "de-2"},
+		`{"group":"France"}`:                    {Group: "France"},
+		`{"node":"fr-1"}`:                       {Node: "fr-1"},
+		`{"group":"Netherlands","node":"de-2"}`: {Group: "Netherlands", Node: "de-2"},
 	} {
-		if _, err := setTrafficOptions(cfg, payload); err == nil {
-			t.Errorf("%s: accepted", payload)
+		cfg := multiNode()
+		choice, err := setTrafficOptions(cfg, payload)
+		if err != nil || choice != want {
+			t.Errorf("%s: choice %+v, %v; want %+v", payload, choice, err, want)
 		}
-	}
-	if cfg.Mimicry != "video" || cfg.Decoy.Enabled {
-		t.Errorf("profile changed: mimicry %q, decoy %+v", cfg.Mimicry, cfg.Decoy)
 	}
 }
 
@@ -155,6 +148,8 @@ func TestTransportPerNode(t *testing.T) {
 		`{"transport":"reality","node":"de-2"}`:         false,
 		`{"transport":"wss"}`:                           false,
 		`{"transport":"quic","group":"Netherlands"}`:    true,
+		`{"transport":"reality","group":"France"}`:      true,
+		`{"transport":"wss","node":"fr-1"}`:             false,
 	} {
 		cfg := multiNode()
 		_, err := setTrafficOptions(cfg, payload)
