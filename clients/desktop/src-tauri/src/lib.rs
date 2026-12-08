@@ -721,23 +721,9 @@ async fn tun_add_bypass(app: AppHandle, hosts: Vec<String>) -> Result<(), String
     .await
 }
 
-/// Lift the running TUN session's capture while core holds it at the
-/// device limit (capture false), or restore it once admitted.
-#[cfg(windows)]
-#[tauri::command]
-async fn tun_set_capture(app: AppHandle, capture: bool) -> Result<(), String> {
-    on_tun_session(app, move |session| tun::set_capture(session, capture)).await
-}
-
 #[cfg(not(windows))]
 #[tauri::command]
 async fn tun_add_bypass(_hosts: Vec<String>) -> Result<(), String> {
-    Ok(())
-}
-
-#[cfg(not(windows))]
-#[tauri::command]
-async fn tun_set_capture(_capture: bool) -> Result<(), String> {
     Ok(())
 }
 
@@ -775,7 +761,6 @@ pub fn run() {
             tun_start,
             tun_stop,
             tun_add_bypass,
-            tun_set_capture,
             veil_devices,
             veil_remove_device,
             elevation_status,

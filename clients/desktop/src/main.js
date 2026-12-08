@@ -308,7 +308,7 @@ const sessionLive = () => ["connected", "connecting", "device_limit"].includes(s
 // What a session leaves behind in the store once it is over.
 const SESSION_ENDED = { startedAt: 0, directRequired: false, noNodes: null, devices: NO_DEVICES };
 
-const devices = new DeviceActions({ pushLog, persistProfiles, currentSession: () => session });
+const devices = new DeviceActions({ pushLog, persistProfiles });
 
 async function connect() {
   const profile = activeProfile();
@@ -362,8 +362,7 @@ async function connect() {
     : invoke("veil_start", { configText: cfg, directRules, trafficOptions: traffic });
   // A profile update during the session goes to this profile, whichever
   // is current by then; "No servers" names the group it asked for.
-  // lifted: TUN capture is off at the device limit (deviceActions.js).
-  session = { mode, started, profileId: profile.id, group: traffic.group, lifted: false };
+  session = { mode, started, profileId: profile.id, group: traffic.group };
   try {
     await started;
   } catch (e) {
@@ -548,7 +547,7 @@ listen("veil-event", (msg) => {
       liveStats.message = "";
       set(patch);
       pushLog(e.remote ? `connected via ${e.transport} → ${e.remote}` : "connected");
-      devices.connected(e, session);
+      devices.connected();
       break;
     }
     case 2:

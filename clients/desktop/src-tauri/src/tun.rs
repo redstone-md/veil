@@ -53,9 +53,6 @@ pub struct TunSession {
     /// so the stop path knows what to clean up.
     pub bypass_routes: Vec<String>,
     pub original_gateway: Option<String>,
-    /// Whether the default route sends traffic into the adapter; lifted
-    /// while the session is held at the device limit (set_capture).
-    captured: bool,
 }
 
 /// The TUN session's Veil and the heap context its event trampoline
@@ -342,7 +339,6 @@ pub fn tun_start(app: &AppHandle, args: TunStartArgs) -> Result<(TunStatus, TunS
         veil,
         bypass_routes: bypass,
         original_gateway: Some(original_gw_str),
-        captured: true,
     };
     Ok((status, session))
 }
@@ -377,23 +373,6 @@ fn server_routes(host: &str) -> Vec<String> {
             IpAddr::V6(_) => None,
         })
         .collect()
-}
-
-/// Send all IPv4 traffic into the tunnel (the adapter's default route),
-/// or lift that while the session is held at the device limit, so the
-/// computer stays online while it only lists and removes devices. The
-/// session, its adapter and its bypass routes stay as they are.
-pub fn set_capture(session: &mut TunSession, capture: bool) -> Result<(), String> {
-    if session.captured == capture {
-        return Ok(());
-    }
-    if capture {
-        add_capture_route()?;
-    } else {
-        sh("route", &["delete", "0.0.0.0", "mask", "0.0.0.0", TUN_GATEWAY])?;
-    }
-    session.captured = capture;
-    Ok(())
 }
 
 /// Tear down a previously-started TUN session. Removes every bypass
@@ -439,7 +418,13 @@ fn configure_adapter() -> Result<(), String> {
             "admin=enabled",
         ],
     );
-    add_capture_route()?;
+    // Default route through the Veil adapter (low metric so it wins
+    // over the existing default). It stays at the device limit: traffic
+    // waits in the tunnel rather than leaving it on a node's word.
+    sh(
+        "route",
+        &["add", "0.0.0.0", "mask", "0.0.0.0", TUN_GATEWAY, "metric", "5"],
+    )?;
     // 1.1.1.1 / 9.9.9.9 DNS so the OS resolver doesn't hang on a
     // route-loop.
     sh(
@@ -459,15 +444,6 @@ fn configure_adapter() -> Result<(), String> {
         ],
     );
     Ok(())
-}
-
-/// The default route through the Veil adapter (low metric so it wins
-/// over the existing default).
-fn add_capture_route() -> Result<(), String> {
-    sh(
-        "route",
-        &["add", "0.0.0.0", "mask", "0.0.0.0", TUN_GATEWAY, "metric", "5"],
-    )
 }
 
 fn restore_routes() -> Result<(), String> {

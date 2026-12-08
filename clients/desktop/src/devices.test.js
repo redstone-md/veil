@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { captureLifted, lastSeen, profileUpdated, sessionEventPatch, sortDevices } from "./devices.js";
+import { lastSeen, profileUpdated, sessionEventPatch, sortDevices } from "./devices.js";
 
 const link = (config) => "veil://" + Buffer.from(JSON.stringify(config)).toString("base64url");
 const node = (ID, Group) => ({ ID, Name: ID, Group, ServerStaticKeyB64: "a2V5", Servers: [{ Type: "quic", Addr: `${ID}.example:443` }] });
@@ -59,19 +59,6 @@ test("a no-nodes event marks the session as waiting for servers of the group it 
 test("a no-nodes event saying servers are back clears the wait", () => {
   assert.deepEqual(sessionEventPatch(at("connecting", { noNodes: { group: "" } }), { type: 9, message: "0" }, { profileId: "a", now: NOW }),
     { noNodes: null });
-});
-
-test("TUN capture lifts at the device limit and returns only when core admits the device", () => {
-  const limit = { type: 7 };
-  const admitted = { type: 1, remote: "95.216.14.70:443" };
-  // The limit may arrive before tun_start returns; it lifts all the same.
-  assert.equal(captureLifted(false, limit), true);
-  // A drop and the TUN host's own Connected keep it lifted.
-  assert.equal(captureLifted(true, { type: 2 }), true);
-  assert.equal(captureLifted(true, { type: 1 }), true);
-  assert.equal(captureLifted(true, admitted), false);
-  assert.equal(captureLifted(false, admitted), false);
-  assert.equal(captureLifted(false, { type: 4 }), false);
 });
 
 test("this device leads the list, then the most recently seen", () => {

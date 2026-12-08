@@ -32,6 +32,8 @@ export function renderConnect(host, app, { narrow }) {
     transport: liveStats.transport,
     hasServer: Boolean(profile),
     noNodes: state.noNodes,
+    // The mode can't change while a session is live (setMode).
+    allApps: state.settings.mode === "tun",
   });
 
   const live = view.live ? liveValues() : null;

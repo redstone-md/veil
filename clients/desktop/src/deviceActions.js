@@ -1,14 +1,13 @@
 // The app's actions on the user's devices and core's session events
 // about them: listing and removing devices, signing this computer out,
-// the panel's profile updates, the no-servers wait, and TUN capture at
-// the device limit. main.js builds one and hands it core's events; the
-// pure rules live in ./devices.js.
+// the panel's profile updates and the no-servers wait. main.js builds
+// one and hands it core's events; the pure rules live in ./devices.js.
 
 import { invoke } from "@tauri-apps/api/core";
 import { state, set } from "./store.js";
 import { openModal, toast } from "./dialogs.js";
 import { nodesOf, serverHosts } from "./profiles.js";
-import { DEVICE_LIMIT, NO_NODES, PROFILE_UPDATE, captureLifted, sessionEventPatch } from "./devices.js";
+import { DEVICE_LIMIT, NO_NODES, PROFILE_UPDATE, sessionEventPatch } from "./devices.js";
 
 export class DeviceActions {
   // Set while this device removes itself: core then ends the session,
@@ -16,21 +15,13 @@ export class DeviceActions {
   #signingOut = false;
   // Counts device-list loads; only the latest one's answer is kept.
   #loads = 0;
-  // TUN capture changes, applied one after another.
-  #captureQueue = Promise.resolve();
   #pushLog;
   #persistProfiles;
-  #currentSession;
 
-  /**
-   * pushLog adds a line to the Log tab, persistProfiles saves the
-   * profiles, and currentSession returns main.js's running session
-   * ({ mode, started, profileId, group, lifted }) or null.
-   */
-  constructor({ pushLog, persistProfiles, currentSession }) {
+  /** pushLog adds a line to the Log tab; persistProfiles saves the profiles. */
+  constructor({ pushLog, persistProfiles }) {
     this.#pushLog = pushLog;
     this.#persistProfiles = persistProfiles;
-    this.#currentSession = currentSession;
   }
 
   // The views' actions, bound so they can be passed around.
@@ -103,15 +94,13 @@ export class DeviceActions {
       return true;
     }
     this.#pushLog("device limit reached");
-    this.#trackCapture(e, session);
     this.loadDevices();
     return true;
   }
 
-  // After core event 1: restores capture once the device is admitted,
-  // and reloads a list the user may be looking at.
-  connected(e, session) {
-    this.#trackCapture(e, session);
+  // After core event 1: a device admitted after a removal changes the
+  // list, so one the user may be looking at reloads.
+  connected() {
     if (state.devices.list || state.subpage === "devices") this.loadDevices();
   }
 
@@ -124,24 +113,6 @@ export class DeviceActions {
       throw new Error("Couldn't sign out: " + e);
     }
     this.#pushLog("signed out this device");
-  }
-
-  // Lifts or restores a TUN session's capture as core event e calls for
-  // (captureLifted). The limit can arrive before tun_start returns, so
-  // each change waits for the start call, and skips a session since stopped.
-  #trackCapture(e, session) {
-    if (session?.mode !== "tun") return;
-    const lifted = captureLifted(session.lifted, e);
-    if (lifted === session.lifted) return;
-    session.lifted = lifted;
-    this.#captureQueue = this.#captureQueue
-      .then(() => session.started.catch(() => {}))
-      .then(async () => {
-        if (this.#currentSession() !== session) return;
-        await invoke("tun_set_capture", { capture: !lifted });
-        this.#pushLog(lifted ? "traffic goes direct until a device slot frees" : "traffic goes through the VPN");
-      })
-      .catch((err) => this.#pushLog("capture: " + err));
   }
 
   // The panel's new link for the session's profile. It carries the user's

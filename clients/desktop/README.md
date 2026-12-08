@@ -21,8 +21,9 @@ under the server row (Auto or one group), and Settings can pin one of
 its servers; both are kept per server. Each session announces this
 computer as a device (the OS's machine ID, its host name, OS and Veil
 version). Over the subscription's device limit the connect column
-lists the user's devices with Remove, and in All apps mode traffic
-goes direct meanwhile, so the computer stays online; Settings → Devices
+lists the user's devices with Remove; in All apps mode traffic stays
+in the tunnel meanwhile, so the internet is paused until a device is
+removed or Veil disconnects. Settings → Devices
 shows the same list while connected. When the panel changes the subscription's
 servers, the stored link is replaced in place.
 
@@ -76,8 +77,7 @@ clients/desktop/
 ├── index.html              SPA entry point
 ├── src/
 │   ├── main.js             boot, actions, core's events, window layout
-│   ├── deviceActions.js    devices, profile updates, TUN capture at the
-│   │                       device limit
+│   ├── deviceActions.js    devices, profile updates, no-servers wait
 │   ├── views/              connect column and the Servers, Settings,
 │   │                       Networks, Devices and Log pages
 │   ├── dom.js, dialogs.js  Material 3 parts, dialogs, menus, snackbar

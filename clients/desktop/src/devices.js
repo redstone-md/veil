@@ -36,18 +36,6 @@ export function sessionEventPatch(s, e, { profileId, group = "", now }) {
 }
 
 /**
- * Whether a TUN session's capture is lifted after core event e: the
- * device limit lifts it, so the computer stays online while the session
- * only lists and removes devices, and only core's own Connected (it
- * names the remote) restores it, since it means the device is admitted.
- */
-export function captureLifted(lifted, e) {
-  if (e.type === DEVICE_LIMIT) return true;
-  if (e.type === CONNECTED && e.remote) return false;
-  return lifted;
-}
-
-/**
  * profiles with profile id's config replaced by link, the panel's new
  * one. Its name stays, and so do its group and pinned node while the
  * link still has them; otherwise they go back to Auto.

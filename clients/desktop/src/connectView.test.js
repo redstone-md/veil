@@ -61,6 +61,10 @@ test("the device limit keeps the session and offers Disconnect", () => {
   assert.equal(view("connected").devices, false);
 });
 
+test("in All apps mode the device limit says the internet is paused", () => {
+  assert.equal(view("device_limit", { allApps: true }).detail, "Your internet is paused until you remove a device or disconnect.");
+});
+
 test("with no servers to connect to, it says so and waits", () => {
   const v = view("connecting", { noNodes: { group: "" } });
   assert.equal(v.title, "No servers");
