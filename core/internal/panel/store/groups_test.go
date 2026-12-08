@@ -237,6 +237,12 @@ func TestSetNodeGroupsRequestsFullSync(t *testing.T) {
 	if got := nodeAt(t, s); !slices.Equal(slices.Sorted(slices.Values(got.GroupIDs)), want) || !got.FullSync {
 		t.Errorf("node = %+v, want in both groups with FullSync", got)
 	}
+	if err := s.ClearFullSync(ctx, n.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetNodeGroups(ctx, n.ID, []string{g.ID, defaultGroup(t, s)}); err != nil || nodeAt(t, s).FullSync {
+		t.Errorf("the same groups again: %v, FullSync %v; want no new snapshot", err, nodeAt(t, s).FullSync)
+	}
 	if err := s.SetNodeGroups(ctx, n.ID, nil); !errors.Is(err, ErrNoGroups) {
 		t.Errorf("no groups: %v, want ErrNoGroups", err)
 	}

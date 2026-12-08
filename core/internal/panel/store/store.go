@@ -651,7 +651,11 @@ func (s *Store) AuthNode(ctx context.Context, nodeID, nodeSecret string) (Node, 
 	if subtle.ConstantTimeCompare(hash, hashSecret(nodeSecret)) != 1 {
 		return Node{}, ErrBadCredentials
 	}
-	return s.GetNode(ctx, nodeID)
+	n, err := s.GetNode(ctx, nodeID)
+	if errors.Is(err, ErrNotFound) { // deleted since the lookup
+		return Node{}, ErrBadCredentials
+	}
+	return n, err
 }
 
 // GetNode returns one node; an unknown ID is ErrNotFound.

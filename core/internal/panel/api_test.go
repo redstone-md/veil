@@ -977,7 +977,8 @@ func TestNodeGroupRoutes(t *testing.T) {
 	}
 	both := map[string][]string{"group_ids": {def, g.ID}}
 	mustDecode(t, f.call("PATCH", "/api/nodes/"+n.ID, both), http.StatusOK, &nodes[0])
-	if !slices.Equal(nodes[0].GroupIDs, both["group_ids"]) {
+	// Groups created the same second come in ID order, so compare as sets.
+	if !slices.Equal(slices.Sorted(slices.Values(nodes[0].GroupIDs)), slices.Sorted(slices.Values(both["group_ids"]))) {
 		t.Errorf("patched %+v", nodes[0])
 	}
 	var e struct{ Error string }

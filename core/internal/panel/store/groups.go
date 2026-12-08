@@ -130,13 +130,21 @@ func userGroups(ctx context.Context, q execer, userID string) ([]string, error) 
 // a full sync, since the users it should hold change wholesale. The change
 // takes a new revision, so the snapshot's revision is above any the node
 // held before and a node that lost the snapshot cannot pass for one that
-// confirmed it. No group is ErrNoGroups; an unknown node or group is
-// ErrNotFound.
+// confirmed it. The groups it is already in change nothing. No group is
+// ErrNoGroups; an unknown node or group is ErrNotFound.
 func (s *Store) SetNodeGroups(ctx context.Context, nodeID string, groupIDs []string) error {
 	if len(groupIDs) == 0 {
 		return ErrNoGroups
 	}
 	return s.inTx(ctx, func(tx *sql.Tx) error {
+		current, err := nodeGroups(ctx, tx, nodeID)
+		if err != nil {
+			return err
+		}
+		want := slices.Compact(slices.Sorted(slices.Values(groupIDs)))
+		if len(current) > 0 && slices.Equal(slices.Sorted(slices.Values(current)), want) {
+			return nil
+		}
 		rev, err := nextRevision(ctx, tx)
 		if err != nil {
 			return err
