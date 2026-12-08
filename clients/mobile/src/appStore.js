@@ -15,7 +15,7 @@ import * as veil from "./veil";
 import { PRESET_BASELINE, presetAdditions } from "./excludedApps";
 import { profileUpdated } from "./devices";
 import { nodeChoice, nodesOf } from "./shareLink";
-import { EVENT_TYPES, idleTunnel, isLive, reduceTunnel } from "./tunnelStatus";
+import { EVENT_TYPES, canListDevices, idleTunnel, isLive, reduceTunnel } from "./tunnelStatus";
 
 // The screen each screen's back arrow returns to; "connect" has none.
 const PARENT_SCREEN = { settings: "connect", profiles: "connect", apps: "settings", devices: "settings" };
@@ -111,13 +111,14 @@ const metricsKey = ["metrics"];
 const readMetrics = async () => JSON.parse((await veil.metricsJson()) || "{}");
 
 // libveil's metrics JSON (see veil_get_metrics). Each read also reaches
-// the tunnel status, in case core's CONNECTED event was missed.
+// the tunnel status, in case core's CONNECTED or DEVICE_LIMIT event was
+// missed; one that lands after the status moved is dropped.
 const metricsQuery = {
   queryKey: metricsKey,
   queryFn: async () => {
-    const { epoch } = useStore.getState().tunnel;
+    const asked = useStore.getState().tunnel;
     const metrics = await readMetrics();
-    useStore.getState().dispatchTunnel({ kind: "metrics", metrics, epoch });
+    useStore.getState().dispatchTunnel({ kind: "metrics", metrics, asked });
     return metrics;
   },
   staleTime: 0,
@@ -148,9 +149,6 @@ const dropSession = () => {
 
 // ── Devices ─────────────────────────────────────────────────────
 const devicesKey = ["devices"];
-
-/** Only a session that is up, or held at the device limit, can ask its node. */
-export const canListDevices = (tunnel) => tunnel.phase === "connected" || tunnel.phase === "limited";
 
 // Each read waits up to 15 s for the node; a failure shows with Try
 // again rather than retrying unseen.

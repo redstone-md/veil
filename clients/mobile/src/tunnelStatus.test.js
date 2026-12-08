@@ -130,10 +130,11 @@ test("idle offers to connect, or to add a server when there is none", () => {
     { label: "Add a server", intent: "addServer", icon: ICONS.addServer, tonal: false });
 });
 
-test("connecting shows the stage and offers to cancel", () => {
+test("connecting shows the stage and its progress, and offers to cancel", () => {
   const retrying = run({ kind: "start" }, event({ type: EVENT_TYPES.ERROR, message: "handshake: EOF" }));
   assert.deepEqual(connectView(retrying, { hasServer: true }), {
     title: "Connecting", detail: "Retrying: handshake: EOF", action: { label: "Cancel", intent: "stop", icon: undefined, tonal: true },
+    progress: true,
   });
 });
 
@@ -189,15 +190,32 @@ test("a held session that frees a slot reconnects and is admitted", () => {
   assert.equal(admitted.phase, "connected");
 });
 
-test("a device limit the app missed is read from the metrics", () => {
-  const metrics = { running: true, connected: true, device_limit: true };
-  assert.equal(run({ kind: "restore", metrics }).phase, "limited");
-  assert.equal(run({ kind: "start" }, { kind: "metrics", metrics }).phase, "limited");
+const free = { running: true, connected: true, transport: "quic" };
+const limit = { running: true, connected: true, device_limit: true };
+
+test("a poll puts a session that is up in the phase core reports, in case the app missed the event", () => {
+  assert.equal(run({ kind: "restore", metrics: limit }).phase, "limited");
+  assert.equal(run({ kind: "start" }, { kind: "metrics", metrics: limit }).phase, "limited");
   const up = run({ kind: "start" }, event({ type: EVENT_TYPES.CONNECTED, transport: "quic" }));
-  const held = reduceTunnel(up, { kind: "metrics", metrics });
+  const held = reduceTunnel(up, { kind: "metrics", metrics: limit });
   assert.equal(held.phase, "limited");
-  // A poll read before the admitting reconnect, landing after it, is undone by the next.
-  assert.equal(reduceTunnel(held, { kind: "metrics", metrics: { running: true, connected: true, transport: "quic" } }).phase, "connected");
+  assert.equal(reduceTunnel(held, { kind: "metrics", metrics: free }).phase, "connected");
+});
+
+test("a poll asked before the status moved, landing after it, changes nothing", () => {
+  const up = run({ kind: "start" }, event({ type: EVENT_TYPES.CONNECTED, transport: "quic", remote: "203.0.113.7:443" }));
+  const held = reduceTunnel(up, event({ type: EVENT_TYPES.DEVICE_LIMIT }));
+  const admitted = [
+    event({ type: EVENT_TYPES.DISCONNECTED }),
+    event({ type: EVENT_TYPES.CONNECTED, transport: "quic", remote: "203.0.113.7:443" }),
+  ].reduce(reduceTunnel, held);
+
+  assert.equal(reduceTunnel(held, { kind: "metrics", metrics: free, asked: up }), held);
+  assert.equal(reduceTunnel(admitted, { kind: "metrics", metrics: limit, asked: held }), admitted);
+  assert.equal(reduceTunnel(admitted, { kind: "metrics", metrics: limit, asked: admitted }).phase, "limited");
+  // Traffic ticks leave the status as it is, so a poll asked before one still counts.
+  const ticked = reduceTunnel(admitted, event({ type: EVENT_TYPES.TRAFFIC, bytes_tx: 1, bytes_rx: 1 }));
+  assert.equal(reduceTunnel(ticked, { kind: "metrics", metrics: limit, asked: admitted }).phase, "limited");
 });
 
 test("signing this device out ends the session as a disconnect, not a failure", () => {
@@ -240,25 +258,4 @@ test("the session remembers which profile and group it started with", () => {
   const restored = run({ kind: "restore", profileId: "b", group: "Germany", metrics: { running: true, connected: true } });
   assert.equal(restored.profileId, "b");
   assert.equal(restored.group, "Germany");
-});
-
-test("a poll read before a session event, landing after it, changes nothing", () => {
-  const up = run({ kind: "start" }, event({ type: EVENT_TYPES.CONNECTED, transport: "quic", remote: "203.0.113.7:443" }));
-  const held = reduceTunnel(up, event({ type: EVENT_TYPES.DEVICE_LIMIT }));
-  const admitted = [
-    event({ type: EVENT_TYPES.DISCONNECTED }),
-    event({ type: EVENT_TYPES.CONNECTED, transport: "quic", remote: "203.0.113.7:443" }),
-  ].reduce(reduceTunnel, held);
-  const free = { running: true, connected: true, transport: "quic" };
-  const limit = { running: true, connected: true, device_limit: true };
-
-  // Read before core's device limit: the session stays held.
-  assert.equal(reduceTunnel(held, { kind: "metrics", metrics: free, epoch: up.epoch }).phase, "limited");
-  // Read before the admitting reconnect: the session stays connected.
-  assert.equal(reduceTunnel(admitted, { kind: "metrics", metrics: limit, epoch: held.epoch }).phase, "connected");
-  // A poll read since the last event still counts.
-  assert.equal(reduceTunnel(admitted, { kind: "metrics", metrics: limit, epoch: admitted.epoch }).phase, "limited");
-  // Traffic ticks are no session event.
-  const ticked = reduceTunnel(admitted, event({ type: EVENT_TYPES.TRAFFIC, bytes_tx: 1, bytes_rx: 1 }));
-  assert.equal(reduceTunnel(ticked, { kind: "metrics", metrics: limit, epoch: admitted.epoch }).phase, "limited");
 });

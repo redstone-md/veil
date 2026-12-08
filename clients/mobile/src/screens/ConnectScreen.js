@@ -54,7 +54,7 @@ function ConnectField() {
           </Text>
           {phase === "connected" && <Elapsed />}
           {view.detail ? <Text style={[styles.detail, { color: colors.onSurfaceVariant }]}>{view.detail}</Text> : null}
-          {phase === "connecting" && !tunnel.noNodes && (
+          {view.progress && (
             <ProgressBar indeterminate color={colors.primary} style={[styles.progress, { backgroundColor: colors.secondaryContainer }]} />
           )}
           {phase === "error" && <ExportLogLink />}
