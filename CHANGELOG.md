@@ -18,7 +18,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 Update the apps before the nodes and the panel. The default limit of 3
 devices applies to existing users too, and an app that predates it
-announces no device, so a node with a limit refuses it.
+announces no device, so a node with a limit refuses it. For the same
+reason, update bridges before the exits they connect to.
 
 ### Added
 
