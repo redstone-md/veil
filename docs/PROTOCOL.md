@@ -519,8 +519,10 @@ See [BRIDGES.md](BRIDGES.md) for deployment.
 between a client and the server its session ends at. Each is a single
 JSON object followed by `\n`; the server closes the stream after
 answering. A request over 4 KiB is answered `{"error":"request too
-large"}`. Failures are answered `{"error":"<message>"}`; success
-answers are the values below.
+large"}`. Failures are answered `{"error":"<message>"}`, where the
+message is one of `bad request`, `request too large`, `unknown op`,
+`unknown device` or `internal error`; the server never sends the cause
+of an internal error. Success answers are the values below.
 
 | Request | Answer |
 |---------|--------|
