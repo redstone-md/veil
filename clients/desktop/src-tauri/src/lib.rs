@@ -693,32 +693,21 @@ async fn tun_stop(_state: State<'_, VeilState>) -> Result<(), String> {
     Ok(())
 }
 
-/// Runs f on the running TUN session, if any, on the blocking pool:
-/// route.exe takes a moment.
-#[cfg(windows)]
-async fn on_tun_session(
-    app: AppHandle,
-    f: impl FnOnce(&mut tun::TunSession) -> Result<(), String> + Send + 'static,
-) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let ts = app.state::<tun::TunState>();
-        let mut guard = ts.inner.lock().expect("TunState mutex poisoned");
-        guard.as_mut().map_or(Ok(()), f)
-    })
-    .await
-    .map_err(|e| format!("join: {e}"))?
-}
-
 /// Route the hosts of nodes a profile update added around the running
-/// TUN session's tunnel.
+/// TUN session's tunnel, if any. Name lookups and route.exe block, so
+/// it runs on the blocking pool.
 #[cfg(windows)]
 #[tauri::command]
 async fn tun_add_bypass(app: AppHandle, hosts: Vec<String>) -> Result<(), String> {
-    on_tun_session(app, move |session| {
-        tun::add_bypass(session, &hosts);
-        Ok(())
+    tauri::async_runtime::spawn_blocking(move || {
+        let ts = app.state::<tun::TunState>();
+        let mut guard = ts.inner.lock().expect("TunState mutex poisoned");
+        if let Some(session) = guard.as_mut() {
+            tun::add_bypass(session, &hosts);
+        }
     })
     .await
+    .map_err(|e| format!("join: {e}"))
 }
 
 #[cfg(not(windows))]
