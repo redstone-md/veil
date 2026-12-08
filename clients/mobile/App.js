@@ -12,7 +12,7 @@ import { BackHandler, StyleSheet, View, useColorScheme } from "react-native";
 import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 import { StatusBar } from "expo-status-bar";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
-import { PaperProvider } from "react-native-paper";
+import { PaperProvider, useTheme } from "react-native-paper";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { QueryClientProvider } from "@tanstack/react-query";
 
@@ -74,11 +74,14 @@ function Root() {
   const screen = useStore((s) => s.screen);
   const direction = useStore((s) => s.direction);
   const Screen = SCREENS[screen];
+  const { colors } = useTheme();
   // Keyed by screen, so a move mounts the new one as the old one leaves
-  // (ui/motion.js); the first screen just appears.
+  // (ui/motion.js); the first screen just appears. The stage carries the
+  // theme background: between the two screens nothing else covers the
+  // native window, which is light.
   return (
     <LayoutAnimationConfig skipEntering>
-      <View style={styles.stage}>
+      <View style={[styles.stage, { backgroundColor: colors.background }]}>
         <Animated.View key={screen} style={StyleSheet.absoluteFill} {...SCREEN[direction]}>
           <Screen />
         </Animated.View>

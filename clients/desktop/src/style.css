@@ -327,10 +327,13 @@ button:disabled { cursor: default; }
 }
 /* The page only changes place when the window narrows, so it never stretches. */
 ::view-transition-group(page) { animation: none; }
-html[data-motion="tab"]::view-transition-old(page),
-html[data-motion="tab"]::view-transition-new(page) { animation-duration: var(--duration-quick); }
 
-/* The screen being left clears before the new one arrives, so the two never show through each other. */
+/* The screen being left clears before the new one arrives, so the two never
+   show through each other. Every shortened animation fills both ways: the
+   transition lasts as long as its longest part, and an old snapshot whose
+   fade ended early would pop back at full opacity until then. */
+html[data-motion="tab"]::view-transition-old(page) { animation: var(--duration-micro) linear both page-out; }
+html[data-motion="tab"]::view-transition-new(page) { animation: var(--duration-quick) var(--ease-smooth-out) var(--duration-micro) both page-in; }
 html[data-motion="forward"]::view-transition-old(page) { animation: var(--duration-quick) var(--ease-smooth-out) both page-to-left; }
 html[data-motion="forward"]::view-transition-new(page) { animation: var(--duration-fast) var(--ease-smooth-out) var(--duration-micro) both page-from-right; }
 html[data-motion="back"]::view-transition-old(page) { animation: var(--duration-quick) var(--ease-smooth-out) both page-to-right; }
@@ -338,9 +341,11 @@ html[data-motion="back"]::view-transition-new(page) { animation: var(--duration-
 /* In a narrow window the connect column itself leaves or comes back
    (only-child: it is on one side of the change only). */
 html[data-motion="forward"]::view-transition-old(connect):only-child,
-html[data-motion="back"]::view-transition-old(connect):only-child { animation-duration: var(--duration-quick); }
+html[data-motion="back"]::view-transition-old(connect):only-child { animation-duration: var(--duration-quick); animation-fill-mode: both; }
 html[data-motion="forward"]::view-transition-new(connect):only-child,
 html[data-motion="back"]::view-transition-new(connect):only-child { animation-delay: var(--duration-micro); animation-fill-mode: both; }
+@keyframes page-out { to { opacity: 0; } }
+@keyframes page-in { from { opacity: 0; } }
 @keyframes page-from-right { from { opacity: 0; transform: translateX(var(--distance-base)); } }
 @keyframes page-from-left { from { opacity: 0; transform: translateX(calc(-1 * var(--distance-base))); } }
 @keyframes page-to-left { to { opacity: 0; transform: translateX(calc(-1 * var(--distance-base))); } }
