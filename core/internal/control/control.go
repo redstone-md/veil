@@ -61,10 +61,7 @@ type DeviceInfo struct {
 // of SHA-256 over its JSON encoding. Clients and nodes compute it each on
 // their own, so these bytes are part of the protocol.
 func NodesDigest(nodes []config.ClientNode) string {
-	b, err := json.Marshal(nodes)
-	if err != nil { // a slice of plain structs always encodes
-		panic("control: nodes digest: " + err.Error())
-	}
+	b, _ := json.Marshal(nodes) // strings and plain structs cannot fail to marshal
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
 }

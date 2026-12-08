@@ -29,10 +29,7 @@ func (d Directory) Nodes(groups []string) []config.ClientNode {
 // back the digest of the directory it holds and gets a new one only when the
 // panel's differs.
 func (d Directory) Digest() string {
-	b, err := json.Marshal(d)
-	if err != nil { // a map of plain structs always encodes
-		panic("panelsync: directory digest: " + err.Error())
-	}
+	b, _ := json.Marshal(d) // strings and plain structs cannot fail to marshal
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
 }
