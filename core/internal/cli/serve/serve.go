@@ -461,10 +461,12 @@ type admission struct {
 // revoke, delete or re-key the user between the auth check and the
 // registration, too late to close a session it cannot see yet; checking
 // after registering means a change applied before the check refuses the
-// session here, and one applied after it closes the registered session. The
-// device limit is checked last, so a refused session leaves no device
-// waiting for the panel. A limited session holds no device slot and is
-// registered as limited instead.
+// session here, and one applied after it closes the registered session; the
+// same holds for removing an admitted device. A device seen for the first
+// time is left alone by a poll until Admit has decided on it. The device
+// limit is checked last, so a refused session leaves no device waiting for
+// the panel. A limited session holds no device slot and is registered as
+// limited instead.
 func (s *server) admit(ctx context.Context, res *auth.Result, peerB64 string, dev *session.Device, cancel context.CancelFunc, logger *slog.Logger) (admission, error) {
 	if res.UserID == "" {
 		return admission{remove: func() {}}, nil

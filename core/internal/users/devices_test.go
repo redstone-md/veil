@@ -88,21 +88,18 @@ func TestAdmit(t *testing.T) {
 	}
 }
 
-// A device is reported in the poll after it connects, and a new one in
-// every poll until the panel decides on it, even after it left. A session
-// that stays connected is not reported again: the panel would put a device
-// it removed meanwhile back into the freed slot. A limited session holds no
-// slot and is not reported.
+// A device is reported in the poll after it is admitted, and a new one in
+// every poll until the panel decides on it. A known device is not reported
+// again while it stays connected: the panel would put a device it removed
+// meanwhile back into the freed slot. A limited device is never reported.
 func TestSeenReportsNewAndPendingDevices(t *testing.T) {
 	a, b, c := device(1, "phone"), device(2, "laptop"), device(3, "tablet")
-	d, s := newDevices(t)
+	d, _ := newDevices(t)
 	d.Admit(limitedUser(2, a), a)
-	s.Add("u1", hexID(a), func() {})
-	d.Admit(limitedUser(2, a), b) // pending, and gone before the poll
+	d.Admit(limitedUser(2, a), b) // pending
 	if got := d.Admit(limitedUser(2, a), c); got != AdmitLimited {
 		t.Fatalf("Admit(c) = %v, want limited", got)
 	}
-	s.AddLimited("u1", func() {})
 
 	for poll, want := range [][]string{{hexID(a), hexID(b)}, {hexID(b)}} {
 		got := d.Seen()
@@ -221,6 +218,7 @@ func TestReconcileClosesDroppedDevices(t *testing.T) {
 	s.AddLimited("u1", func() { live["u1/limited"] = false })
 	unlimited := &User{ID: "u2", Status: StatusActive}
 	unlimited.Devices = []string{hexID(a)}
+	d.Admit(unlimited, a)
 	d.Admit(unlimited, b) // pending
 	open("u2", hexID(a))
 	open("u2", hexID(b))
@@ -236,6 +234,44 @@ func TestReconcileClosesDroppedDevices(t *testing.T) {
 		if live[key] != alive {
 			t.Errorf("%s live = %v, want %v", key, live[key], alive)
 		}
+	}
+}
+
+// admit registers a session with its device before it reads the user and
+// calls Admit. A poll reconciling in that window must not take the new
+// device, neither listed nor pending yet, for one removed elsewhere.
+func TestReconcileSparesDevicesNotYetAdmitted(t *testing.T) {
+	a := device(1, "a")
+	d, s := newDevices(t)
+	closed := false
+	s.Add("u1", hexID(a), func() { closed = true })
+	d.Reconcile([]*User{limitedUser(2)})
+	if closed {
+		t.Fatal("a session still being admitted was closed")
+	}
+	if got := d.Admit(limitedUser(2), a); got != AdmitFull {
+		t.Fatalf("Admit = %v, want full", got)
+	}
+}
+
+// A device removed here and connected again is pending. A poll answered
+// before the panel applied the removal still lists it; that must not settle
+// it, or the sweep would take it for removed and close it.
+func TestReconcileKeepsReconnectedRemovedDevicePending(t *testing.T) {
+	a := device(1, "a")
+	d, s := newDevices(t)
+	d.Remove("u1", hexID(a))
+	if got := d.Admit(limitedUser(2, a), a); got != AdmitFull {
+		t.Fatalf("Admit = %v, want full", got)
+	}
+	closed := false
+	s.Add("u1", hexID(a), func() { closed = true })
+	d.Reconcile([]*User{limitedUser(2, a)}) // stale: the removal is not applied yet
+	if closed {
+		t.Fatal("the reconnected device's session was closed")
+	}
+	if _, ok := d.pending[ref(a)]; !ok {
+		t.Fatal("the reconnected device is no longer pending")
 	}
 }
 

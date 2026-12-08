@@ -243,8 +243,10 @@ func (d *Devices) Remove(userID, id string) {
 // it; all is every stored user. Pending devices the panel now lists are
 // settled, removals it applied are done, and users it deleted are
 // forgotten. A device that holds a live session but is neither listed nor
-// pending was removed elsewhere: its sessions end. So do the sessions
-// without a device of a user who has a limit now, which admission refuses.
+// pending was removed elsewhere: its sessions end. A device not admitted yet
+// (its session registered, Admit still to come) is left to Admit. The
+// sessions without a device of a user who has a limit end too, as admission
+// refuses them now.
 func (d *Devices) Reconcile(all []*User) {
 	live := d.sessions.LiveDevices()
 	byID := make(map[string]*User, len(all))
@@ -264,7 +266,10 @@ func (d *Devices) Reconcile(all []*User) {
 		}
 	}
 	for ref := range d.pending {
-		if byID[ref.UserID] == nil || listed(ref) {
+		// A device removed here and connected again stays pending while a
+		// stale answer still lists it from before the removal.
+		_, removed := d.removed[ref]
+		if byID[ref.UserID] == nil || (listed(ref) && !removed) {
 			delete(d.pending, ref)
 		}
 	}
@@ -276,7 +281,7 @@ func (d *Devices) Reconcile(all []*User) {
 	}
 	var dropped []panelsync.DeviceRef
 	for _, ref := range live {
-		if byID[ref.UserID] == nil {
+		if _, admitted := d.names[ref]; !admitted || byID[ref.UserID] == nil {
 			continue
 		}
 		_, pending := d.pending[ref]
@@ -289,6 +294,7 @@ func (d *Devices) Reconcile(all []*User) {
 	for _, ref := range dropped {
 		d.sessions.CloseDevice(ref.UserID, ref.ID)
 	}
+	// Every applied poll checks again; once closed there is nothing to close.
 	for _, u := range all {
 		if u.DeviceLimit > 0 {
 			d.sessions.CloseDeviceless(u.ID)

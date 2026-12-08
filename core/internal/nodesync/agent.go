@@ -93,8 +93,10 @@ func (a *Agent) PollOnce(ctx context.Context) (next time.Duration, err error) {
 		return 0, err
 	}
 	req := panelsync.PollRequest{
-		Revision:        rev,
-		Info:            a.Info(),
+		Revision: rev,
+		Info:     a.Info(),
+		// Either order holds back a user's new devices behind their
+		// removals: Seen checks the outbox, and Removed marks them in flight.
 		Devices:         a.Devices.Seen(),
 		RemovedDevices:  a.Devices.Removed(),
 		DirectoryDigest: a.Directory.Digest(),
