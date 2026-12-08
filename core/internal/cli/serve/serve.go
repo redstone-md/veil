@@ -121,7 +121,7 @@ func run(ctx context.Context, cfgPath, joinToken string) error {
 	}
 	var br *bridge
 	if len(cfg.Upstreams) > 0 {
-		if br, err = buildBridge(cfg); err != nil {
+		if br, err = buildBridge(cfg, staticKP.Public); err != nil {
 			return err
 		}
 		srv.upstream = br.group
