@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useId } from 'preact/hooks';
 
+import { DayPicker } from '../components/day-picker';
 import {
   COUNT_PATTERN,
   dayOf,
@@ -144,16 +145,11 @@ export function ExpiryField({
         >
           On
         </Radio>
-        <input
-          class="input date"
-          type="date"
-          aria-label="Expiry date"
+        <DayPicker
+          label="Expiry date"
+          day={value.day}
           required={value.expires}
-          value={value.day}
-          onInput={(event) => {
-            const day = event.currentTarget.value;
-            onChange({ expires: day !== '' || value.expires, day });
-          }}
+          onPick={(day) => onChange({ expires: day !== '' || value.expires, day })}
         />
       </div>
     </fieldset>

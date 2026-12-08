@@ -26,6 +26,7 @@ import type {
 } from '../api/types';
 import { Dialogs } from '../dialogs/dialogs';
 import { useUi } from '../state/ui';
+import { choose, selectOf } from '../test/ui-sdk';
 import { Nodes } from './nodes';
 
 // 6 Dec 2026, 14:02 UTC: the moment of the approved mockups.
@@ -216,8 +217,8 @@ describe('Nodes page', () => {
     expect(ams.getByText('Online')).toBeTruthy();
     expect(ams.getByText('polled 3 s ago')).toBeTruthy();
     expect(ams.getByText('812 GB')).toBeTruthy();
-    expect(await ams.findByText('default', { selector: '.picker-face' })).toBeTruthy();
-    expect(within(rowOf('hel-1')).getByText('edge', { selector: '.picker-face' })).toBeTruthy();
+    expect(await ams.findByText('default', { selector: 'ui-select-value' })).toBeTruthy();
+    expect(within(rowOf('hel-1')).getByText('edge', { selector: 'ui-select-value' })).toBeTruthy();
     expect(ams.getByText('1.42', { selector: '.sr-only' })).toBeTruthy();
     expect(rowOf('ams-1').querySelector('.tports')?.textContent).toBe(
       'reality 443wss 8443quic 443',
@@ -342,8 +343,9 @@ describe('Add node', () => {
     const native = document.querySelector('dialog');
     fireEvent.input(within(form).getByLabelText('Name'), { target: { value: ' waw-2 ' } });
     await waitFor(() =>
-      expect(within(form).getByLabelText<HTMLSelectElement>('Group').value).toBe('g-default'),
+      expect(selectOf(within(form).getByLabelText('Group')).value).toBe('g-default'),
     );
+    expect(within(form).getByRole('combobox', { name: 'Group' }).textContent).toBe('default');
     fireEvent.click(within(form).getByRole('button', { name: 'Create join command' }));
 
     const copy = await within(form).findByRole('button', { name: 'Copy command' });
@@ -396,14 +398,15 @@ describe('Add node', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Add node' }));
       const form = await screen.findByRole('dialog', { name: 'Add node' });
       fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'waw-2' } });
-      const group = within(form).getByLabelText<HTMLSelectElement>('Group');
-      await within(form).findByRole('option', { name: 'edge' });
-      expect(group.value).toBe('');
-      expect(group.checkValidity()).toBe(false);
+      const group = within(form).getByLabelText('Group');
+      await within(form).findByRole('option', { name: 'edge', hidden: true });
+      expect(selectOf(group).value).toBeNull();
+      expect(group.textContent).toBe('–');
+      expect(selectOf(group).checkValidity()).toBe(false);
       fireEvent.submit(form.querySelector('form') ?? form);
       expect(writes(seen)).toEqual([]);
 
-      fireEvent.change(group, { target: { value: 'g-edge' } });
+      await choose(group, 'edge');
       fireEvent.submit(form.querySelector('form') ?? form);
       await within(form).findByRole('button', { name: 'Copy command' });
       expect(writes(seen).map((s) => s.body)).toEqual([{ name: 'waw-2', group_id: 'g-edge' }]);
@@ -411,6 +414,32 @@ describe('Add node', () => {
       // A held fetch would keep the afterEach waiting.
       release();
     }
+  });
+
+  it('picks the group with the keyboard', async () => {
+    const seen = serve();
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add node' }));
+    const form = await screen.findByRole('dialog', { name: 'Add node' });
+    fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'waw-2' } });
+    const group = within(form).getByLabelText('Group');
+    await waitFor(() => expect(selectOf(group).value).toBe('g-default'));
+
+    // Arrow down opens the list on the picked group; the next one is edge.
+    group.focus();
+    fireEvent.keyDown(group, { key: 'ArrowDown' });
+    const current = await screen.findByRole('option', { name: 'default' });
+    await waitFor(() => expect(document.activeElement).toBe(current));
+    fireEvent.keyDown(current, { key: 'ArrowDown' });
+    const edge = screen.getByRole('option', { name: 'edge' });
+    expect(document.activeElement).toBe(edge);
+    fireEvent.keyDown(edge, { key: 'Enter' });
+    await waitFor(() => expect(group.textContent).toBe('edge'));
+    expect(document.activeElement).toBe(group);
+
+    fireEvent.submit(form.querySelector('form') ?? form);
+    await within(form).findByRole('button', { name: 'Copy command' });
+    expect(writes(seen).map((s) => s.body)).toEqual([{ name: 'waw-2', group_id: 'g-edge' }]);
   });
 
   it('issues a new join command for a waiting node and shows it in step 2', async () => {
@@ -441,11 +470,9 @@ describe('Move node', () => {
   it('moves a node to another group from its row', async () => {
     const seen = serve();
     mount();
-    const group = await within(await screen.findByRole('table')).findByLabelText<HTMLSelectElement>(
-      'Group of ams-1',
-    );
-    await waitFor(() => expect(group.value).toBe('g-default'));
-    fireEvent.change(group, { target: { value: 'g-edge' } });
+    const group = await within(await screen.findByRole('table')).findByLabelText('Group of ams-1');
+    await waitFor(() => expect(selectOf(group).value).toBe('g-default'));
+    await choose(group, 'edge');
 
     await waitFor(() =>
       expect(writes(seen)).toEqual([
@@ -456,7 +483,8 @@ describe('Move node', () => {
         },
       ]),
     );
-    expect(group.value).toBe('g-edge');
+    expect(selectOf(group).value).toBe('g-edge');
+    expect(group.textContent).toBe('edge');
   });
 
   it('shows why a move was refused under the picker and keeps the group', async () => {
@@ -467,15 +495,14 @@ describe('Move node', () => {
       ),
     );
     mount();
-    const group = await within(await screen.findByRole('table')).findByLabelText<HTMLSelectElement>(
-      'Group of ams-1',
-    );
-    await waitFor(() => expect(group.value).toBe('g-default'));
-    fireEvent.change(group, { target: { value: 'g-edge' } });
+    const group = await within(await screen.findByRole('table')).findByLabelText('Group of ams-1');
+    await waitFor(() => expect(selectOf(group).value).toBe('g-default'));
+    await choose(group, 'edge');
 
     const cell = within(rowOf('ams-1').querySelector<HTMLElement>('.grp') ?? document.body);
     expect(await cell.findByText('That group no longer exists.')).toBeTruthy();
-    expect(group.value).toBe('g-default');
+    await waitFor(() => expect(selectOf(group).value).toBe('g-default'));
+    expect(group.textContent).toBe('default');
   });
 
   it("shows a waiting node's group, which it cannot be moved out of yet", async () => {

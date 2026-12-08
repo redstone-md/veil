@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { Defaults, Group } from '../api/types';
 import { Dialogs } from '../dialogs/dialogs';
 import { useUi } from '../state/ui';
+import { choose, selectOf } from '../test/ui-sdk';
 import { Groups } from './groups';
 
 const GROUPS: Group[] = [
@@ -179,12 +180,12 @@ describe('Groups page', () => {
 
     fireEvent.click(region.getByRole('button', { name: 'Edit defaults' }));
     const form = await screen.findByRole('dialog', { name: 'Edit defaults' });
-    const group = within(form).getByLabelText<HTMLSelectElement>('Group for new users');
-    expect(group.value).toBe('g-default');
+    const group = within(form).getByLabelText('Group for new users');
+    await waitFor(() => expect(selectOf(group).value).toBe('g-default'));
     expect(within(form).getByLabelText<HTMLInputElement>('Number of devices').value).toBe('3');
     expect(within(form).queryByLabelText(/^Default/)).toBeNull();
 
-    fireEvent.change(group, { target: { value: 'g-family' } });
+    await choose(group, 'family');
     fireEvent.click(within(form).getByLabelText('Unlimited'));
     fireEvent.submit(form.querySelector('form') ?? form);
 

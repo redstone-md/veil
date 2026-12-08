@@ -260,15 +260,72 @@ describe('Add user', () => {
     expect(document.activeElement).toBe(opener);
   });
 
-  it('sends the end of the chosen day, in UTC, as the expiry', async () => {
+  it('sends the end of the day picked in the calendar, in UTC, as the expiry', async () => {
     const seen = serve();
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
     const form = await dialog('Add user');
     fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
-    fireEvent.input(within(form).getByLabelText('Expiry date'), {
-      target: { value: '2026-12-12' },
+    fireEvent.click(within(form).getByRole('button', { name: 'Choose date' }));
+    fireEvent.click(await screen.findByRole('gridcell', { name: 'Saturday, December 12, 2026' }));
+    // Picking a day picks "On".
+    await waitFor(() =>
+      expect(within(form).getByLabelText<HTMLInputElement>('On').checked).toBe(true),
+    );
+    expect(within(form).getByLabelText<HTMLInputElement>('Expiry date').value).toBe('12/12/2026');
+    fireEvent.submit(form.querySelector('form') ?? form);
+
+    await dialog('Link for sasha-pixel');
+    expect(writes(seen)[0]?.body).toEqual({
+      name: 'sasha-pixel',
+      expires_at: Date.UTC(2026, 11, 12, 23, 59, 59) / 1000,
     });
+  });
+
+  it('picks the expiry with the keyboard', async () => {
+    const seen = serve();
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
+    const form = await dialog('Add user');
+    fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
+    // Alt+Down opens the calendar on today (6 December, or the 7th east of
+    // UTC+10, in the local zone the calendar reads); Down moves a week on.
+    const day = within(form).getByLabelText('Expiry date');
+    fireEvent.keyDown(day, { key: 'ArrowDown', altKey: true });
+    const today = await screen.findByRole('gridcell', { current: 'date' });
+    await waitFor(() => expect(document.activeElement).toBe(today));
+    const [y = 0, m = 0, d = 0] = (today.getAttribute('data-value') ?? '').split('-').map(Number);
+    fireEvent.keyDown(today, { key: 'ArrowDown' });
+    const next = document.activeElement;
+    if (!(next instanceof HTMLElement)) throw new Error('no day in focus');
+    expect(next.getAttribute('data-value')).toBe(
+      new Date(Date.UTC(y, m - 1, d + 7)).toISOString().slice(0, 10),
+    );
+    fireEvent.keyDown(next, { key: 'Enter' });
+    await waitFor(() =>
+      expect(within(form).getByLabelText<HTMLInputElement>('On').checked).toBe(true),
+    );
+    fireEvent.submit(form.querySelector('form') ?? form);
+
+    await dialog('Link for sasha-pixel');
+    expect(writes(seen)[0]?.body).toEqual({
+      name: 'sasha-pixel',
+      expires_at: Date.UTC(y, m - 1, d + 7, 23, 59, 59) / 1000,
+    });
+  });
+
+  it('takes a typed expiry once Enter commits it', async () => {
+    const seen = serve();
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
+    const form = await dialog('Add user');
+    fireEvent.input(within(form).getByLabelText('Name'), { target: { value: 'sasha-pixel' } });
+    const day = within(form).getByLabelText('Expiry date');
+    fireEvent.input(day, { target: { value: '12/12/2026' } });
+    fireEvent.keyDown(day, { key: 'Enter' });
+    await waitFor(() =>
+      expect(within(form).getByLabelText<HTMLInputElement>('On').checked).toBe(true),
+    );
     fireEvent.submit(form.querySelector('form') ?? form);
 
     await dialog('Link for sasha-pixel');

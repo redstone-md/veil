@@ -1,14 +1,19 @@
-/* Picker: a native select under a face (system.md, Input). The select is
-   laid over the face, transparent, so it takes the clicks and the keyboard. */
+/* Picker (system.md, Picker): UI SDK's ui-select. Its trigger button is the
+   input box; the list floats (controls.css, .floating). */
 
 .picker {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  display: block;
 }
 
 .picker-face {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  text-align: left;
+  cursor: pointer;
+}
+
+.picker-face ui-select-value {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -16,7 +21,7 @@
   white-space: nowrap;
 }
 
-.picker svg {
+.picker-face svg {
   flex: none;
   width: 16px;
   height: 16px;
@@ -27,42 +32,102 @@
   stroke-width: 1.4;
 }
 
-.picker select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  opacity: 0;
-  font: inherit;
-  cursor: pointer;
-}
-
-.picker select:disabled {
-  cursor: default;
-}
-
-.picker:focus-within {
-  outline: 2px solid var(--accent);
+.picker-face:focus-visible {
   outline-offset: 1px;
+}
+
+/* Required and still empty when the form was sent. */
+.picker-face[data-invalid] {
+  border-color: var(--bad);
+}
+
+/* While a move is on its way: the new group shows, and nothing opens. */
+.picker-face:disabled {
+  cursor: default;
 }
 
 /* In a table cell: the value as text, the chevron and a hover fill show it can change.
    The negative margin lines its text up with the column's other cells. */
-.picker.quiet {
+.picker-face.quiet {
+  width: calc(100% + var(--space-2));
   height: 32px;
   margin-left: calc(var(--space-2) * -1);
   padding: 0 var(--space-1) 0 var(--space-2);
+  border: 0;
   border-radius: var(--radius-control);
+  background: none;
+  color: var(--text);
+  font: inherit;
   transition: background-color 80ms ease-out;
 }
 
-.picker.quiet:hover {
+.picker-face.quiet:hover:enabled,
+.picker-face.quiet[data-open] {
   background: var(--hover);
 }
 
-.picker.quiet svg {
+.picker-face.quiet svg {
   stroke: var(--text-3);
 }
 
-.picker.quiet:hover svg {
+.picker-face.quiet:hover:enabled svg,
+.picker-face.quiet[data-open] svg {
   stroke: var(--text-2);
+}
+
+/* The list: at least as wide as its trigger, scrolling past 320. */
+.picker-list {
+  min-width: var(--anchor-width);
+  max-width: min(320px, var(--available-width));
+  max-height: min(320px, var(--available-height));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--line-strong) transparent;
+  scrollbar-width: thin;
+}
+
+/* Rows 32 high, a long name wrapping onto more; inner radius 4 inside the
+   list's 8 with its 4 padding. */
+.picker-list [data-slot='select-item'] {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: 6px var(--space-2);
+  border-radius: calc(var(--radius-control) - var(--space-1));
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  outline: none;
+}
+
+.picker-list [data-slot='select-item'][data-highlighted] {
+  background: var(--hover);
+}
+
+/* Moved there by arrow keys: the focus ring, as on every control. */
+.picker-list[data-modality='keyboard'] [data-slot='select-item'][data-highlighted] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.picker-list [data-slot='select-item-indicator'] {
+  display: flex;
+  margin-left: auto;
+  padding-left: var(--space-4);
+}
+
+.picker-list [data-slot='select-item-indicator'] svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--text);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.4;
+}
+
+@media (max-width: 760px) {
+  .picker-list [data-slot='select-item'] {
+    min-height: 44px;
+  }
 }

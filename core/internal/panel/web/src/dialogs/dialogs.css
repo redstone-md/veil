@@ -197,10 +197,6 @@
   font-style: normal;
 }
 
-.dialog .input.date {
-  width: 140px;
-}
-
 /* Segmented control: Active or Disabled. */
 .dialog .seg {
   display: inline-flex;

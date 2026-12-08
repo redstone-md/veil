@@ -187,6 +187,35 @@
   outline-offset: 1px;
 }
 
+/* Floating surface: a UI SDK popup (the picker's list, the calendar), shown
+   with [popover] in the top layer. It opens from its trigger, fading and
+   growing from --scale-medium; it closes quicker, to --scale-tiny. */
+.floating {
+  margin: 0;
+  padding: var(--space-1);
+  /* Transparent, so forced colours, which drop the shadow, still draw an edge. */
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity var(--duration-fast) var(--ease-smooth-out),
+    transform var(--duration-fast) var(--ease-smooth-out);
+}
+
+.floating[data-starting-style] {
+  opacity: 0;
+  transform: scale(var(--scale-medium));
+}
+
+.floating[data-ending-style] {
+  opacity: 0;
+  transform: scale(var(--scale-tiny));
+  transition-duration: var(--duration-quick);
+}
+
 @media (max-width: 760px) {
   .btn {
     height: 44px;
