@@ -93,10 +93,9 @@ function RuDirectRow() {
 // The active server's transports to choose from, when it has more than
 // one: Auto races them all, a choice keeps only that one.
 function TransportRow() {
-  const config = useStore((s) => s.editor);
   const choice = useStore((s) => s.settings.transport);
-  const profile = useStore(activeProfile) ?? {};
-  const transports = transportsOf(config, profile);
+  const profile = useStore(activeProfile);
+  const transports = profile ? transportsOf(profile) : [];
   if (transports.length < 2) return null;
   const options = [{ value: "", label: "Auto" }, ...transports.map((t) => ({ value: t, label: transportLabel(t) }))];
   return (
@@ -105,7 +104,7 @@ function TransportRow() {
       <SegmentedButtons
         style={styles.segments}
         options={options}
-        value={chosenTransport(choice, config, profile)}
+        value={chosenTransport(choice, profile)}
         onValueChange={(v) => patchSettings({ transport: v })}
       />
     </>
@@ -128,7 +127,7 @@ function PinnedNodeRow() {
   return (
     <>
       <Subheader>Advanced</Subheader>
-      <MenuRow leading="pin" title="Pinned server" options={options} value={nodeChoice(profile, profile.config).node}
+      <MenuRow leading="pin" title="Pinned server" options={options} value={nodeChoice(profile).node}
                onValueChange={pinNode} disabled={live} />
     </>
   );

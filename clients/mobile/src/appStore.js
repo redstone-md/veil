@@ -13,7 +13,7 @@ import { QueryClient, useQuery } from "@tanstack/react-query";
 import * as nativeStore from "./store";
 import * as veil from "./veil";
 import { PRESET_BASELINE, presetAdditions } from "./excludedApps";
-import { profileUpdated } from "./devices";
+import { profileUpdate } from "./devices";
 import { nodeChoice, nodesOf } from "./shareLink";
 import { EVENT_TYPES, canListDevices, idleTunnel, isLive, reduceTunnel } from "./tunnelStatus";
 
@@ -37,9 +37,6 @@ export const useStore = create((set, get) => ({
   // local profile state (mirrors AsyncStorage; loaded once on boot)
   profiles: [],
   activeId: null,
-  editor: "",
-
-  setEditor:    (v) => set({ editor: v }),
 
   // settings (mirrors AsyncStorage)
   settings: nativeStore.DEFAULT_SETTINGS,
@@ -77,14 +74,12 @@ export function takeEvent(event) {
 // profile the update is dropped: one subscription's key must never
 // land on another profile. The platform's saved start gets it too.
 async function applyProfileUpdate(link) {
-  const { tunnel, profiles, activeId, editor, settings } = useStore.getState();
-  if (!isLive(tunnel) || !tunnel.profileId) return;
-  const next = profileUpdated(profiles, tunnel.profileId, link);
-  if (next === profiles) return;
-  const updated = next.find((p) => p.id === tunnel.profileId);
-  useStore.setState({ profiles: next, editor: activeId === updated.id ? updated.config : editor });
-  await nativeStore.saveProfiles(next);
-  await veil.updateStart(updated.config, settings, updated);
+  const { tunnel, profiles, settings } = useStore.getState();
+  const profile = isLive(tunnel) && profiles.find((p) => p.id === tunnel.profileId);
+  const patch = profile && profileUpdate(profile, link);
+  if (!patch) return;
+  await patchProfile(profile.id, patch);
+  await veil.updateStart({ ...profile, ...patch }, settings);
 }
 
 // ── QueryClient ─────────────────────────────────────────────────
@@ -202,12 +197,7 @@ async function loadPersistedState() {
     nativeStore.loadActiveId(),
     nativeStore.loadSettings(),
   ]);
-  useStore.setState({
-    profiles,
-    activeId,
-    settings,
-    editor: profiles.find((p) => p.id === activeId)?.config || "",
-  });
+  useStore.setState({ profiles, activeId, settings });
   if (Platform.OS === "android") await syncExcludedApps(settings);
 }
 
@@ -220,7 +210,7 @@ async function restoreTunnel() {
       readMetrics(), nativeStore.loadSessionProfileId(), nativeStore.loadProfiles(),
     ]);
     const profile = profiles.find((p) => p.id === profileId);
-    const group = profile ? nodeChoice(profile, profile.config).group : "";
+    const group = profile ? nodeChoice(profile).group : "";
     useStore.getState().dispatchTunnel({ kind: "restore", metrics, profileId, group });
   } catch (e) {
     console.info("Veil: no running tunnel to pick up:", e);
@@ -246,7 +236,7 @@ async function syncExcludedApps({ excludedApps, seenPresetApps }) {
 
 export async function commitProfile(profile) {
   const next = [...useStore.getState().profiles, profile];
-  useStore.setState({ profiles: next, activeId: profile.id, editor: profile.config });
+  useStore.setState({ profiles: next, activeId: profile.id });
   await nativeStore.saveProfiles(next);
   await nativeStore.saveActiveId(profile.id);
 }
@@ -255,22 +245,21 @@ export async function dropProfile(id) {
   const cur = useStore.getState();
   const next = cur.profiles.filter((p) => p.id !== id);
   const newActive = cur.activeId === id ? (next[0]?.id ?? null) : cur.activeId;
-  useStore.setState({
-    profiles: next,
-    activeId: newActive,
-    editor: next.find((p) => p.id === newActive)?.config || "",
-  });
+  useStore.setState({ profiles: next, activeId: newActive });
   await nativeStore.saveProfiles(next);
   await nativeStore.saveActiveId(newActive);
 }
 
 export async function selectProfileId(id) {
-  const cur = useStore.getState();
-  useStore.setState({
-    activeId: id,
-    editor: cur.profiles.find((p) => p.id === id)?.config || "",
-  });
+  useStore.setState({ activeId: id });
   await nativeStore.saveActiveId(id);
+}
+
+// Patches profile id and saves the profiles.
+async function patchProfile(id, patch) {
+  const next = useStore.getState().profiles.map((p) => (p.id === id ? { ...p, ...patch } : p));
+  useStore.setState({ profiles: next });
+  await nativeStore.saveProfiles(next);
 }
 
 /**
@@ -281,11 +270,10 @@ export async function selectProfileId(id) {
 export async function connect() {
   const st = useStore.getState();
   const profile = activeProfile(st);
-  const config = st.editor.trim();
-  if (!profile || !config) return;
-  st.dispatchTunnel({ kind: "start", profileId: profile.id, group: nodeChoice(profile, config).group });
+  if (!profile) return;
+  st.dispatchTunnel({ kind: "start", profileId: profile.id, group: nodeChoice(profile).group });
   try {
-    await veil.start(config, st.settings, profile);
+    await veil.start(profile, st.settings);
   } catch (e) {
     st.dispatchTunnel({ kind: "fail", message: veil.errorText(e) });
     return;
@@ -297,26 +285,18 @@ export async function connect() {
 /** The profile Connect uses, or undefined: a store selector. */
 export const activeProfile = (s) => s.profiles.find((p) => p.id === s.activeId);
 
-// Patches the active profile's choices.
-async function patchActiveProfile(patch) {
-  const { profiles, activeId } = useStore.getState();
-  const next = profiles.map((p) => (p.id === activeId ? { ...p, ...patch } : p));
-  useStore.setState({ profiles: next });
-  await nativeStore.saveProfiles(next);
-}
-
 /** The active profile's server group ("" Auto); a pinned node outside it is unpinned. */
 export function chooseGroup(group) {
   const p = activeProfile(useStore.getState());
   const pinned = nodesOf(p.config).find((n) => n.id === p.pinnedNode);
-  return patchActiveProfile({ group, pinnedNode: pinned && pinned.group !== group ? "" : p.pinnedNode || "" });
+  return patchProfile(p.id, { group, pinnedNode: pinned && pinned.group !== group ? "" : p.pinnedNode || "" });
 }
 
 /** The active profile's pinned node ("" none); pinning a node chooses its group. */
 export function pinNode(id) {
   const p = activeProfile(useStore.getState());
   const node = nodesOf(p.config).find((n) => n.id === id);
-  return patchActiveProfile({ pinnedNode: node ? id : "", group: node ? node.group : p.group || "" });
+  return patchProfile(p.id, { pinnedNode: node ? id : "", group: node ? node.group : p.group || "" });
 }
 
 export async function patchSettings(patch) {

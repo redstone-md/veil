@@ -100,15 +100,15 @@ const twoTransports = linkFor({
 });
 
 test("a profile offers each of its transports once, in link order", () => {
-  assert.deepEqual(transportsOf(twoTransports), ["reality", "quic"]);
-  assert.deepEqual(transportsOf(link), ["reality"]);
-  assert.deepEqual(transportsOf("no link here"), []);
+  assert.deepEqual(transportsOf({ config: twoTransports }), ["reality", "quic"]);
+  assert.deepEqual(transportsOf({ config: link }), ["reality"]);
+  assert.deepEqual(transportsOf({ config: "no link here" }), []);
 });
 
 test("the transport core gets is the user's choice only when the profile offers it", () => {
-  assert.equal(chosenTransport("quic", twoTransports), "quic");
-  assert.equal(chosenTransport("quic", link), "");
-  assert.equal(chosenTransport("", twoTransports), "");
+  assert.equal(chosenTransport("quic", { config: twoTransports }), "quic");
+  assert.equal(chosenTransport("quic", { config: link }), "");
+  assert.equal(chosenTransport("", { config: twoTransports }), "");
 });
 
 // A link the panel issues for a subscription: its nodes, each with its
@@ -155,18 +155,20 @@ test("a link's groups come each once, in link order", () => {
   assert.deepEqual(nodesOf(multiLink).map((n) => n.id), ["de-1", "nl-1", "de-2"]);
 });
 
+const multiProfile = (choices) => ({ config: multiLink, ...choices });
+
 test("core gets a group and pinned node only while the link has them, the pin with its own group", () => {
-  assert.deepEqual(nodeChoice({ group: "Netherlands" }, multiLink), { group: "Netherlands", node: "" });
-  assert.deepEqual(nodeChoice({ group: "France" }, multiLink), { group: "", node: "" });
-  assert.deepEqual(nodeChoice({ group: "Netherlands", pinnedNode: "de-2" }, multiLink), { group: "Germany", node: "de-2" });
-  assert.deepEqual(nodeChoice({ pinnedNode: "gone" }, multiLink), { group: "", node: "" });
-  assert.deepEqual(nodeChoice({}, link), { group: "", node: "" });
+  assert.deepEqual(nodeChoice(multiProfile({ group: "Netherlands" })), { group: "Netherlands", node: "" });
+  assert.deepEqual(nodeChoice(multiProfile({ group: "France" })), { group: "", node: "" });
+  assert.deepEqual(nodeChoice(multiProfile({ group: "Netherlands", pinnedNode: "de-2" })), { group: "Germany", node: "de-2" });
+  assert.deepEqual(nodeChoice(multiProfile({ pinnedNode: "gone" })), { group: "", node: "" });
+  assert.deepEqual(nodeChoice({ config: link }), { group: "", node: "" });
 });
 
-test("the transports offered are those of the nodes the choices leave", () => {
-  assert.deepEqual(transportsOf(multiLink), ["reality", "quic"]);
-  assert.deepEqual(transportsOf(multiLink, { group: "Netherlands" }), ["quic"]);
-  assert.deepEqual(transportsOf(multiLink, { pinnedNode: "de-2" }), ["reality"]);
-  assert.equal(chosenTransport("reality", multiLink, { group: "Netherlands" }), "");
-  assert.equal(chosenTransport("quic", multiLink, { group: "Germany" }), "quic");
+test("the transports offered are those of the nodes the profile's choices leave", () => {
+  assert.deepEqual(transportsOf(multiProfile()), ["reality", "quic"]);
+  assert.deepEqual(transportsOf(multiProfile({ group: "Netherlands" })), ["quic"]);
+  assert.deepEqual(transportsOf(multiProfile({ pinnedNode: "de-2" })), ["reality"]);
+  assert.equal(chosenTransport("reality", multiProfile({ group: "Netherlands" })), "");
+  assert.equal(chosenTransport("quic", multiProfile({ group: "Germany" })), "quic");
 });

@@ -2,25 +2,20 @@
 // profile updates, as on desktop (clients/desktop/src/devices.js).
 // Pure, so it runs under `npm test` without React Native.
 
-import { groupsOf, nodesOf, parseShareLink } from "./shareLink.js";
+import { nodeChoice, parseShareLink } from "./shareLink.js";
 
 /**
- * profiles with profile id's config replaced by link, the panel's new
- * one (core's ProfileUpdate). Its name stays, and so do its group and
- * pinned node while the link still has them; otherwise they go back to
- * Auto. A link that does not parse, or a profile deleted since, leaves
- * profiles as they are. The link carries the user's key: it goes into
- * the profile and nowhere else.
+ * What link, the panel's new one (core's ProfileUpdate), changes in a
+ * profile: its config, and its group and pinned node, kept while the
+ * link still has them and otherwise back to Auto. null for a link that
+ * does not parse. The link carries the user's key: it goes into the
+ * profile and nowhere else.
  */
-export function profileUpdated(profiles, id, link) {
-  const parsed = parseShareLink(link).link;
-  if (!parsed || !profiles.some((p) => p.id === id)) return profiles;
-  return profiles.map((p) => {
-    if (p.id !== id) return p;
-    const group = groupsOf(parsed).includes(p.group) ? p.group : "";
-    const pinnedNode = nodesOf(parsed).some((n) => n.id && n.id === p.pinnedNode) ? p.pinnedNode : "";
-    return { ...p, config: parsed, group, pinnedNode };
-  });
+export function profileUpdate(profile, link) {
+  const config = parseShareLink(link).link;
+  if (!config) return null;
+  const { group, node } = nodeChoice({ ...profile, config });
+  return { config, group, pinnedNode: node };
 }
 
 /** This device first, then the most recently seen. */

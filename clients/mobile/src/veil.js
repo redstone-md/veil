@@ -33,46 +33,41 @@ export { EVENT_TYPES } from "./tunnelStatus";
 export const errorText = (e) => (e instanceof Error ? e.message : String(e));
 
 /**
- * Start a Veil session with the supplied veil:// link, JSON or YAML
- * config text, the user's settings and the profile's choices
- * ({ group, pinnedNode }). With ruDirect (on unless false), the core
- * sends Russian sites (preset:ru, by domain and network) around the
- * tunnel. mimicry and decoy, as settings store them, reach core as
- * traffic options (veil_set_traffic_options), over the profile's own;
- * so do the transport, group and pinned node while this profile has
- * them. On Android, the apps named in excludedApps (package names)
- * bypass the VPN entirely; iOS ignores the list. The native side names
- * this device to core itself (veil_set_device), so the platform's ID
- * never passes through JS.
+ * Start a Veil session with a profile ({ config, group, pinnedNode };
+ * config its veil:// link) and the user's settings. With ruDirect (on
+ * unless false), the core sends Russian sites (preset:ru, by domain and
+ * network) around the tunnel. mimicry and decoy, as settings store them,
+ * reach core as traffic options (veil_set_traffic_options), over the
+ * profile's own; so do the transport, group and pinned node while the
+ * profile has them. On Android, the apps named in excludedApps (package
+ * names) bypass the VPN entirely; iOS ignores the list. The native side
+ * names this device to core itself (veil_set_device), so the platform's
+ * ID never passes through JS.
  * Returns a Promise that resolves once the native side has accepted the
  * request; runtime state surfaces through onEvent().
  */
-export async function start(configText, settings = {}, choices = {}) {
+export async function start(profile, settings = {}) {
   if (!VeilBridge) throw new Error("Veil native bridge not available");
   const { ruDirect = true, excludedApps = [] } = settings;
-  return VeilBridge.start(configText, { ruDirect, excludedApps, trafficOptions: trafficOptions(configText, settings, choices) });
+  return VeilBridge.start(profile.config, { ruDirect, excludedApps, trafficOptions: trafficOptions(profile, settings) });
 }
 
 /**
- * Puts the panel's new link for the running session's profile into what
- * the platform starts the tunnel with on its own (Android's Always-on,
- * iOS starts from Settings), with the traffic options it now leaves, so
- * those starts dial the current nodes. The running session already has it.
+ * Puts the running session's profile, as the panel just updated it, into
+ * what the platform starts the tunnel with on its own (Android's
+ * Always-on, iOS starts from Settings), with the traffic options it now
+ * leaves, so those starts dial the current nodes. The running session
+ * already has it.
  */
-export async function updateStart(configText, settings = {}, choices = {}) {
+export async function updateStart(profile, settings = {}) {
   if (!VeilBridge) return;
-  await VeilBridge.updateStart(configText, trafficOptions(configText, settings, choices));
+  await VeilBridge.updateStart(profile.config, trafficOptions(profile, settings));
 }
 
-// veil_set_traffic_options JSON for a profile's config, the settings and
-// the profile's choices: the transport, group and pinned node only while
-// the config has them.
-function trafficOptions(configText, { mimicry = "", decoy = false, transport = "" }, choices) {
-  return JSON.stringify({
-    mimicry, decoy,
-    transport: chosenTransport(transport, configText, choices),
-    ...nodeChoice(choices, configText),
-  });
+// veil_set_traffic_options JSON for a profile and the settings: the
+// transport, group and pinned node only while the profile has them.
+function trafficOptions(profile, { mimicry = "", decoy = false, transport = "" }) {
+  return JSON.stringify({ mimicry, decoy, transport: chosenTransport(transport, profile), ...nodeChoice(profile) });
 }
 
 /**

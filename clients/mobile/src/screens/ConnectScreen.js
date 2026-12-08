@@ -102,7 +102,7 @@ function GroupRow({ profile }) {
       leading="group"
       title="Server group"
       options={[{ value: "", label: "Auto" }, ...groups.map((g) => ({ value: g, label: g }))]}
-      value={nodeChoice(profile, profile.config).group}
+      value={nodeChoice(profile).group}
       onValueChange={chooseGroup}
       disabled={live}
     />

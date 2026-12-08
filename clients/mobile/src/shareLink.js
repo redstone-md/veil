@@ -68,12 +68,12 @@ export function nodesOf(config) {
 export const groupsOf = (config) => [...new Set(nodesOf(config).map((n) => n.group).filter(Boolean))];
 
 /**
- * The group and pinned node to ask core for, from a profile's choices
- * ({ group, pinnedNode }): each only while the link still has it, else
- * "" (Auto). A pinned node goes with its own group, so core never gets
- * a node outside the chosen group.
+ * The group and pinned node to ask core for, from a profile ({ config,
+ * group, pinnedNode }): each only while its link still has it, else ""
+ * (Auto). A pinned node goes with its own group, so core never gets a
+ * node outside the chosen group.
  */
-export function nodeChoice({ group = "", pinnedNode = "" }, config) {
+export function nodeChoice({ config, group = "", pinnedNode = "" }) {
   const nodes = nodesOf(config);
   const pinned = pinnedNode && nodes.find((n) => n.id === pinnedNode);
   if (pinned) return { group: pinned.group, node: pinned.id };
@@ -81,24 +81,22 @@ export function nodeChoice({ group = "", pinnedNode = "" }, config) {
 }
 
 /**
- * The transports a profile's link offers, each once, in link order
- * (core's names); with the profile's choices ({ group, pinnedNode }),
- * only those of the nodes they leave.
+ * The transports a profile offers, each once, in link order (core's
+ * names): those of the nodes its group and pinned node leave.
  */
-export function transportsOf(config, choices = {}) {
-  const { group, node } = nodeChoice(choices, config);
-  const nodes = nodesOf(config).filter((n) => (node ? n.id === node : !group || n.group === group));
+export function transportsOf(profile) {
+  const { group, node } = nodeChoice(profile);
+  const nodes = nodesOf(profile.config).filter((n) => (node ? n.id === node : !group || n.group === group));
   return [...new Set(nodes.flatMap((n) => n.servers.map((s) => s.type)))];
 }
 
 /**
- * The transport to ask core for: the user's choice when the nodes the
- * profile's choices leave offer it, else "" (core races every
- * endpoint). Core refuses a transport those nodes lack, so a choice
- * made for another server or group never reaches it.
+ * The transport to ask core for: the user's choice when the profile
+ * offers it, else "" (core races every endpoint). Core refuses a
+ * transport the nodes it may dial lack, so a choice made for another
+ * server or group never reaches it.
  */
-export const chosenTransport = (choice, config, choices = {}) =>
-  (choice && transportsOf(config, choices).includes(choice) ? choice : "");
+export const chosenTransport = (choice, profile) => (choice && transportsOf(profile).includes(choice) ? choice : "");
 
 // A link's nodes as it carries them: its Nodes, or for an older link
 // one node of its top-level Servers and key.
