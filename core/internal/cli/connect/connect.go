@@ -89,7 +89,13 @@ func run(ctx context.Context, cfgPath, link string, statsEvery time.Duration) er
 		}
 		// At the CLI level events surface as info-level slog
 		// records; the structured fields make them grep-friendly.
-		logger.Info("event", "type", e.Type, "msg", e.Message,
+		// A profile update's message is a link holding the user's
+		// key, which logs never carry.
+		msg := e.Message
+		if e.Type == client.EventProfileUpdate {
+			msg = ""
+		}
+		logger.Info("event", "type", e.Type, "msg", msg,
 			"transport", e.Transport, "remote", e.Remote)
 	}))
 	if statsEvery > 0 {
