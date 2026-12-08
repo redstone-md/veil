@@ -5,20 +5,31 @@
   const callbacks = new Map();
   let nextId = 1;
   const listeners = {}; // event -> [callbackId]
+  // A panel link: base64url JSON ClientConfig (core/internal/sharelink).
+  const link = (nodes) => "veil://" + btoa(JSON.stringify({ Nodes: nodes, StaticKeyInlineB64: "AAAA" }))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const node = (ID, Name, Groups, host) => ({
+    ID, Name, Group: Groups[0], Groups, ServerStaticKeyB64: "AAAA",
+    Servers: [{ Type: "reality", Addr: `${host}:443` }, { Type: "quic", Addr: `${host}:18443` }],
+  });
   const store = {
     profiles: [
-      { id: "1", name: "Frankfurt · exit", config: 'servers:\n  - type: reality\n    addr: "de1.example.net:443"\n    sni: "www.microsoft.com"\n  - type: quic\n    addr: "de1.example.net:443"\nserver_static_key_b64: "AAAA"\n' },
-      { id: "2", name: "Moscow bridge → Amsterdam", config: 'servers:\n  - type: reality\n    addr: "msk-bridge.example.ru:443"\n    sni: "cdn.example.ru"\nserver_static_key_b64: "AAAA"\n' },
-      { id: "3", name: "Helsinki · CDN", config: 'servers:\n  - type: wss\n    addr: "fi.example.org:443"\n    path: "/ws"\nserver_static_key_b64: "AAAA"\n' },
+      { id: "1", name: "Home VPN", group: "", pinnedNode: "", config: link([
+        node("n1", "Frankfurt", ["Germany", "Premium"], "203.0.113.24"),
+        node("n2", "Nuremberg", ["Germany"], "203.0.113.31"),
+        node("n3", "Amsterdam", ["Netherlands", "Premium"], "198.51.100.7"),
+        node("n4", "Helsinki", ["Finland"], "198.51.100.40"),
+      ]) },
+      { id: "2", name: "Work", group: "", pinnedNode: "", config: link([node("w1", "Warsaw", ["Poland"], "192.0.2.15")]) },
     ],
     active_profile: "1",
-    settings: { mode: "tun", mimicry: "browse", transport: "auto" },
+    settings: { version: 2, autostart: false, mimicry: "browse", decoy: false, transport: "", mode: "tun", bypassCidrs: "", ruDirect: true },
   };
   const responses = {
     "plugin:store|load": () => 1,
     "plugin:store|get": ({ key }) => [store[key] ?? null, key in store],
     "plugin:store|set": ({ key, value }) => { store[key] = value; return null; },
-    "plugin:app|version": () => "0.2.0",
+    "plugin:app|version": () => "0.7.0",
     "plugin:event|listen": ({ event, handler }) => {
       (listeners[event] ||= []).push(handler);
       return nextId++;
