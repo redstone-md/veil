@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -301,28 +302,47 @@ func TestHelloWithoutTheChosenGroupIsAuto(t *testing.T) {
 	})
 }
 
-// A profile whose key is in a file takes the new nodes but sends no link,
-// which could not carry the key.
-func TestHelloKeylessProfileSendsNoLink(t *testing.T) {
+// A profile whose key is in a file is static: it keeps its own nodes, as
+// its host does, and sends no link, which could not carry the key. The
+// load and the no-nodes report still follow the node.
+func TestHelloKeylessProfileKeepsItsNodes(t *testing.T) {
 	crypto.AESGCMThroughput()
 	synctest.Test(t, func(t *testing.T) {
 		node := &fakeNode{state: control.StateFull}
 		r := newLoopRig(t, "", &fixedProbe{}, testNode("a", "g"))
 		r.c.cfg.StaticKeyInlineB64, r.c.cfg.StaticKeyPath = "", "client.key"
+		own := r.c.cfg.Nodes
 		node.directory = []config.ClientNode{r.node("a", "g"), r.node("b", "h")}
 		r.answers = node
 		events := r.recordEvents()
 		r.run()
 		r.waitSession()
 		synctest.Wait()
-		if got := drained(events, EventProfileUpdate); len(got) != 0 {
-			t.Errorf("sent %d profile updates without the user's key", len(got))
+		if got := drained(events, EventProfileUpdate, EventNoNodes); len(got) != 0 {
+			t.Errorf("events %+v, want none", got)
 		}
-		if !reflect.DeepEqual(r.c.cfg.Nodes, node.directory) {
-			t.Errorf("the config keeps %+v, want the new nodes", r.c.cfg.Nodes)
+		if !reflect.DeepEqual(r.c.cfg.Nodes, own) {
+			t.Errorf("the config holds %+v, want its own nodes", r.c.cfg.Nodes)
 		}
-		if ids := nodeIDs(r.picker.list()); !reflect.DeepEqual(ids, []string{"a", "b"}) {
-			t.Errorf("the picker holds %v, want [a b]", ids)
+		if ids := nodeIDs(r.picker.list()); !reflect.DeepEqual(ids, []string{"a"}) {
+			t.Errorf("the picker holds %v, want [a]", ids)
+		}
+		if got := r.picker.logAttrs(own[0]); !slices.Contains(got, any("load")) {
+			t.Errorf("the picker has no load for a: %v", got)
+		}
+
+		node.setDirectory([]config.ClientNode{})
+		nextHello()
+		if got := drained(events, EventNoNodes); len(got) != 1 || got[0].Message != "1" {
+			t.Errorf("no-nodes events after an empty hello %+v, want message 1", got)
+		}
+		node.setDirectory([]config.ClientNode{r.node("b", "h")})
+		nextHello()
+		if got := drained(events, EventNoNodes); len(got) != 1 || got[0].Message != "0" {
+			t.Errorf("no-nodes events after a hello with nodes %+v, want message 0", got)
+		}
+		if ids := nodeIDs(r.picker.list()); !reflect.DeepEqual(ids, []string{"a"}) {
+			t.Errorf("the picker holds %v, want [a]", ids)
 		}
 		r.stop()
 	})

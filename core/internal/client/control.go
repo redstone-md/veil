@@ -141,7 +141,8 @@ func (c *Client) helloLoop(ctx context.Context, sess *session.Session, picker *N
 }
 
 // hello sends the digest of the client's node list and gives the answer's
-// directory and load to picker, which the next move between nodes uses. A
+// directory (takeNodes) and load to picker, which the next move between
+// nodes uses. A
 // node that cannot answer (one from before control streams) changes
 // nothing.
 func (c *Client) hello(ctx context.Context, sess *session.Session, picker *NodePicker) {
@@ -157,13 +158,12 @@ func (c *Client) hello(ctx context.Context, sess *session.Session, picker *NodeP
 		c.logger.Warn("device limit reached: this session can only manage devices")
 		c.emit(Event{Type: EventDeviceLimit})
 	}
-	switch {
-	case h.NodesDigest != sent:
+	if h.NodesDigest != sent {
 		c.takeNodes(picker, h.Nodes)
-	case c.noNodesNow.Load():
-		// The node lists the nodes the client has again, e.g. the
+	} else {
+		// The node lists the nodes the client has, maybe again: the
 		// user is back in their groups.
-		c.noNodes(len(c.choice.of(c.nodeList())) == 0)
+		c.checkNodes()
 	}
 	picker.SetLoad(h.Load)
 }
@@ -172,38 +172,41 @@ func (c *Client) hello(ctx context.Context, sess *session.Session, picker *NodeP
 // still has the current node, and the config's in place of its servers,
 // which goes to the host as a new link. An empty list changes nothing but
 // says so: the client keeps its nodes to reconnect through, and the host
-// keeps its link.
+// keeps its link. A profile whose key is in a file keeps its own nodes
+// too: no link can carry the key, so its host could not learn new ones.
 func (c *Client) takeNodes(picker *NodePicker, nodes []config.ClientNode) {
-	if len(nodes) == 0 {
+	switch {
+	case len(nodes) == 0:
 		c.logger.Warn("the subscription has no nodes")
 		c.noNodes(true)
 		return
-	}
-	picker.SetNodes(nodes)
-	c.noteChoice(nodes)
-	c.noNodes(len(c.choice.of(nodes)) == 0)
-	link, err := c.storeNodes(nodes)
-	switch {
-	case err != nil:
-		c.logger.Warn("node directory: encode link", "err", err)
-	case link == "":
-		c.logger.Info("node directory updated; the profile's key is in a file, so no link carries it", "nodes", len(nodes))
+	case c.cfg.StaticKeyInlineB64 == "":
+		c.logger.Info("the subscription's nodes changed; the profile's key is in a file, so it keeps its own", "nodes", len(nodes))
 	default:
-		c.logger.Info("node directory updated", "nodes", len(nodes))
-		c.emit(Event{Type: EventProfileUpdate, Message: link})
+		picker.SetNodes(nodes)
+		c.noteChoice(nodes)
+		if link, err := c.storeNodes(nodes); err != nil {
+			c.logger.Warn("node directory: encode link", "err", err)
+		} else {
+			c.logger.Info("node directory updated", "nodes", len(nodes))
+			c.emit(Event{Type: EventProfileUpdate, Message: link})
+		}
 	}
+	c.checkNodes()
+}
+
+// checkNodes reports whether the client's nodes hold one to connect to
+// (noNodes).
+func (c *Client) checkNodes() {
+	c.noNodes(len(c.choice.of(c.nodeList())) == 0)
 }
 
 // storeNodes puts nodes in the config in place of its servers and
-// returns the profile's link with them, "" when the user's key is not
-// inline and so no link can carry it.
+// returns the profile's link with them.
 func (c *Client) storeNodes(nodes []config.ClientNode) (string, error) {
 	c.cfgMu.Lock()
 	defer c.cfgMu.Unlock()
 	c.cfg.Nodes, c.cfg.Servers, c.cfg.ServerStaticKeyB64 = nodes, nil, ""
-	if c.cfg.StaticKeyInlineB64 == "" {
-		return "", nil
-	}
 	return sharelink.Encode(c.cfg)
 }
 

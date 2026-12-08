@@ -247,8 +247,8 @@ func (c *Client) AddTraffic(tx, rx int64) {
 
 // New constructs a Client. cfg MUST already have been validated. While
 // the client runs, a node directory from the panel replaces cfg's nodes
-// and servers (EventProfileUpdate). listener is optional; pass nil for
-// "no events".
+// and servers (EventProfileUpdate) when cfg holds the user's key inline.
+// listener is optional; pass nil for "no events".
 func New(cfg *config.ClientConfig, logger *slog.Logger, listener Listener) *Client {
 	if logger == nil {
 		logger = slog.Default()
