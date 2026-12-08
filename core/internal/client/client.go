@@ -53,9 +53,10 @@ const (
 	// is the profile's veil:// link with it, user key included, for the
 	// host to store in place of the old one.
 	EventProfileUpdate EventType = 8
-	// EventNoNodes: the subscription, or the chosen group or node, has
-	// no node to connect to; the client waits for the directory to
-	// change.
+	// EventNoNodes: whether the subscription, or the chosen group or
+	// node, has a node to connect to. Message "1": none, and the client
+	// waits for the directory to change; "0": it has one again. Hosts
+	// read an empty Message as "1", as sent before "0" existed.
 	EventNoNodes EventType = 9
 )
 
@@ -311,15 +312,17 @@ func (c *Client) SetNodes(nodes []config.ClientNode) {
 func (c *Client) OnNoNodes(fn func(none bool)) { c.onNoNodes = fn }
 
 // noNodes reports a change in whether the client has a node to connect
-// to: EventNoNodes when it has none left, and the OnNoNodes hook either
-// way. Repeats of the same state are dropped.
+// to: EventNoNodes ("1" when it has none left, "0" when it has one
+// again) and the OnNoNodes hook. Repeats of the same state are dropped.
 func (c *Client) noNodes(none bool) {
 	if c.noNodesNow.Swap(none) == none {
 		return
 	}
+	message := "0"
 	if none {
-		c.emit(Event{Type: EventNoNodes})
+		message = "1"
 	}
+	c.emit(Event{Type: EventNoNodes, Message: message})
 	if c.onNoNodes != nil {
 		c.onNoNodes(none)
 	}

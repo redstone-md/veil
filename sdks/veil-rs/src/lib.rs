@@ -147,8 +147,9 @@ pub enum EventType {
     /// The panel sent a new node list; `message` is the profile's new
     /// `veil://` link, to store in place of the old one.
     ProfileUpdate = 8,
-    /// No node to connect to for the subscription or the chosen group;
-    /// keep the stored link.
+    /// Whether the subscription or the chosen group has a node to
+    /// connect to: `message` `"1"` none (keep the stored link), `"0"`
+    /// one again. An empty `message` means `"1"`.
     NoNodes = 9,
 }
 

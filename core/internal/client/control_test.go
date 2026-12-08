@@ -229,8 +229,8 @@ func TestEmptyNodeListEmitsNoNodes(t *testing.T) {
 	crypto.AESGCMThroughput()
 	synctest.Test(t, func(t *testing.T) {
 		r, events := helloRig(t, &fakeNode{state: control.StateFull, directory: []config.ClientNode{}})
-		if got := drained(events, EventNoNodes, EventProfileUpdate); len(got) != 1 || got[0].Type != EventNoNodes {
-			t.Fatalf("events %+v, want one no-nodes event", got)
+		if got := drained(events, EventNoNodes, EventProfileUpdate); len(got) != 1 || got[0].Type != EventNoNodes || got[0].Message != "1" {
+			t.Fatalf("events %+v, want one no-nodes event with message 1", got)
 		}
 		if ids := nodeIDs(r.picker.list()); !reflect.DeepEqual(ids, []string{"a"}) {
 			t.Errorf("the picker holds %v, want its node a kept", ids)
@@ -256,6 +256,7 @@ func TestMatchingHelloClearsNoNodes(t *testing.T) {
 		r.answers = node
 		heard := make(chan bool, 4)
 		r.c.OnNoNodes(func(none bool) { heard <- none })
+		events := r.recordEvents()
 		r.run()
 		r.waitSession()
 		synctest.Wait()
@@ -271,6 +272,11 @@ func TestMatchingHelloClearsNoNodes(t *testing.T) {
 			}
 		default:
 			t.Error("a matching hello left the no-nodes state")
+		}
+		// The host hears both: "1" when the nodes went, "0" when they came back.
+		got := drained(events, EventNoNodes)
+		if len(got) != 2 || got[0].Message != "1" || got[1].Message != "0" {
+			t.Errorf("no-nodes events %+v, want messages 1 then 0", got)
 		}
 		r.stop()
 	})
