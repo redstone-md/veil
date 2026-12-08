@@ -245,7 +245,10 @@ func (c *Client) endSession(sess *session.Session, conn transport.Conn, label st
 }
 
 // sessionDied says how the client goes on after sess, which lived for
-// lived, died with err. A limited session counts against no node.
+// lived, died with err. A session that dies before it proves stable counts
+// against its node, so the next attempt goes to another: the path stopped
+// carrying it, or the node hung up, as one that no longer knows the user
+// does right after the handshake. A limited session counts against no node.
 func (c *Client) sessionDied(nd *nodeDialer, backend transport.Backend, sess *session.Session, err error, lived time.Duration) attemptEnd {
 	if c.removed.Load() {
 		c.logger.Info("this device was removed, stopping")
@@ -255,12 +258,13 @@ func (c *Client) sessionDied(nd *nodeDialer, backend transport.Backend, sess *se
 	if cause := sess.CloseCause(); cause != nil {
 		err = cause
 	}
-	if !end.stable && !c.limited.Load() && Froze(err) {
-		// The path stopped carrying this transport soon after
-		// it connected; the next race tries the others first, and
-		// the next attempt another node.
-		nd.fb.HoldBack(backend)
+	if !end.stable && !c.limited.Load() {
 		end.nodeDown = true
+		if Froze(err) {
+			// The path stopped carrying this transport soon after it
+			// connected; the next race tries the others first.
+			nd.fb.HoldBack(backend)
+		}
 	}
 	if hint := diagnoseDeath(err, sess.BytesReceived(), lived); hint != "" {
 		c.logger.Warn(hint)

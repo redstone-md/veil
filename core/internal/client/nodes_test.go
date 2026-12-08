@@ -361,7 +361,8 @@ func answerControl(sess *session.Session, h control.Handler) {
 
 // loopRig runs reconnectLoop inside a synctest bubble over in-memory
 // nodes: dialing node "down" fails, node "silent" connects to a server
-// that never answers, and every other node serves sessions.
+// that never answers, nodes "reject" and "reject2" to servers that hang up
+// after the handshake, and every other node serves sessions.
 type loopRig struct {
 	t       *testing.T
 	c       *Client
@@ -411,8 +412,21 @@ func (r *loopRig) dial(addr string) (transport.Conn, error) {
 		return nil, errors.New("connection refused")
 	case "silent:443":
 		return silentPeer(r.t), nil
+	case "reject:443", "reject2:443":
+		return r.rejectingPeer(), nil
 	}
 	return r.servingPeer(), nil
+}
+
+// rejectingPeer is a transport to a server that completes the handshake
+// and hangs up, as a node that does not know the user.
+func (r *loopRig) rejectingPeer() net.Conn {
+	conn, peer := net.Pipe()
+	go func() {
+		defer peer.Close()
+		_, _ = session.HandshakeAsResponder(peer, *r.server, session.DenyPolicy{})
+	}()
+	return conn
 }
 
 // run starts the client's reconnect loop with the rig's static key.
@@ -501,6 +515,39 @@ func TestReconnectMovesToNextNodeWhenItsTransportsFail(t *testing.T) {
 		}
 		r.stop()
 		r.assertDialed("down:443", "live:443")
+	})
+}
+
+// A node that hangs up right after the handshake (one that no longer knows
+// the user) counts as down, so the client moves to the next node.
+func TestReconnectMovesOffANodeThatRejects(t *testing.T) {
+	crypto.AESGCMThroughput()
+	synctest.Test(t, func(t *testing.T) {
+		probe := &fixedProbe{ms: map[string]int{"reject": 10, "live": 100}}
+		r := newLoopRig(t, "", probe, testNode("reject", "g"), testNode("live", "g"))
+		r.run()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		r.stop()
+		r.assertDialed("reject:443", "live:443")
+	})
+}
+
+// Nodes that all reject still meet the backoff, not a tight loop.
+func TestReconnectBacksOffWhenEveryNodeRejects(t *testing.T) {
+	crypto.AESGCMThroughput()
+	synctest.Test(t, func(t *testing.T) {
+		probe := &fixedProbe{ms: map[string]int{"reject": 10, "reject2": 20}}
+		r := newLoopRig(t, "", probe, testNode("reject", "g"), testNode("reject2", "g"))
+		r.run()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		r.stop()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if n := len(r.dialed); n > 16 || !slices.Contains(r.dialed, "reject2:443") {
+			t.Errorf("dialed %v in a minute, want both nodes and at most 16 dials", r.dialed)
+		}
 	})
 }
 

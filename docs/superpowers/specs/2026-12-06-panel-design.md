@@ -277,8 +277,9 @@ interview; the "my call" items are the builder's.
   list.
 - The client stays on its node while it works. When the node cannot be
   reached on any transport, its handshake times out, or its sessions
-  freeze soon after connecting, the client moves to the next node in
-  the group (step 3). The transport choice applies within a node.
+  freeze or are closed soon after connecting (as by a node that no
+  longer knows the user), the client moves to the next node in the
+  group (step 3). The transport choice applies within a node.
 - Auto does the same across all the user's groups, preferring the
   lowest latency.
 - Pinning one node is in advanced settings, for diagnosis.
