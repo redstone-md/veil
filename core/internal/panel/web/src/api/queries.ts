@@ -150,20 +150,21 @@ export function useUserLink(id: string) {
 
 /**
  * A mutation that refreshes the given queries once it succeeds. `done` runs
- * on success at the mutation level, unlike mutate()'s own callbacks, which
- * are dropped while the caller is not yet subscribed (Preact subscribes after
- * paint, so a click right after a row renders would lose them).
+ * on success, before the refresh, at the mutation level, unlike mutate()'s
+ * own callbacks, which are dropped while the caller is not yet subscribed
+ * (Preact subscribes after paint, so a click right after a row renders would
+ * lose them).
  */
 function useWrite<TVars, TData>(
   write: (vars: TVars) => Promise<TData>,
   invalidates: readonly QueryKey[],
-  done?: (data: TData) => void,
+  done?: (data: TData, vars: TVars) => void,
 ) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: write,
-    onSuccess: (data) => {
-      done?.(data);
+    onSuccess: (data, vars) => {
+      done?.(data, vars);
       return Promise.all(invalidates.map((queryKey) => client.invalidateQueries({ queryKey })));
     },
   });
@@ -273,19 +274,18 @@ export function useSetDefaults() {
  */
 export function useRemoveDevice(userId: string) {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: (deviceId: string) =>
+  return useWrite(
+    (deviceId: string) =>
       api<void>(
         `/api/users/${encodeURIComponent(userId)}/devices/${encodeURIComponent(deviceId)}`,
         { method: 'DELETE' },
       ),
-    onSuccess: (_, deviceId) => {
+    [USERS],
+    (_, deviceId) =>
       client.setQueryData<Device[]>(devicesKey(userId), (list) =>
         list?.filter((d) => d.id !== deviceId),
-      );
-      return client.invalidateQueries({ queryKey: USERS });
-    },
-  });
+      ),
+  );
 }
 
 export function useLogin() {
