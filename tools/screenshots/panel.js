@@ -95,7 +95,7 @@ const types = { ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg
   };
   await shoot("dark", "/users", "panel-users-dark.png");
   await shoot("light", "/users", "panel-users-light.png");
-  await shoot("dark", "/nodes", "panel-nodes-dark.png", 430);
-  await shoot("dark", "/groups", "panel-groups-dark.png", 560);
+  await shoot("dark", "/nodes", "panel-nodes-dark.png", 470);
+  await shoot("dark", "/groups", "panel-groups-dark.png", 470);
   await browser.close();
 })();
