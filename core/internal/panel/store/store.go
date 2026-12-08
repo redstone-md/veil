@@ -60,7 +60,7 @@ type User struct {
 	Status              users.Status
 	Revision            int64
 	DeviceLimit         *int     // nil = panel default, 0 = unlimited
-	Groups              []string // group IDs; written by CreateUser and SetUserGroups
+	Groups              []string // group IDs; written by CreateUser and UpdateUser
 }
 
 // Node is one joined node.
@@ -205,11 +205,11 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 }
 
 // UpdateUser applies fn to the stored user and writes the result back at a
-// new revision. ID, CreatedAt and Revision cannot be changed by fn, nor
-// Groups, which SetUserGroups sets. The
+// new revision. ID, CreatedAt and Revision cannot be changed by fn. The
 // status written is settled at now (see SettleStatus), so fn states the
 // operator's intent, active or revoked, and a quota or expiry change takes
-// effect at once. If fn returns an error nothing is written.
+// effect at once. Groups fn sets replace the user's, an unknown one being
+// ErrNotFound. If fn returns an error nothing is written.
 func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn func(*User) error) (User, error) {
 	var out User
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -217,6 +217,10 @@ func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn fun
 		if err != nil {
 			return err
 		}
+		if u.Groups, err = userGroups(ctx, tx, id); err != nil {
+			return err
+		}
+		groups := slices.Clone(u.Groups)
 		if err := fn(&u); err != nil {
 			return err
 		}
@@ -236,8 +240,16 @@ UPDATE users SET name = ?, pubkey_b64 = ?, privkey_sealed = ?, expires_at = ?, q
 		if err := classifyUserErr(err, u); err != nil {
 			return err
 		}
-		if u.Groups, err = userGroups(ctx, tx, id); err != nil {
-			return err
+		if !slices.Equal(u.Groups, groups) {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM user_groups WHERE user_id = ?`, id); err != nil {
+				return fmt.Errorf("panel store: clear user groups: %w", err)
+			}
+			if err := insertUserGroups(ctx, tx, id, u.Groups); err != nil {
+				return err
+			}
+			if u.Groups, err = userGroups(ctx, tx, id); err != nil {
+				return err
+			}
 		}
 		out = u
 		return nil

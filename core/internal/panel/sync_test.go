@@ -300,7 +300,10 @@ func TestUserLeavingGroupIsDeletedOnTheNode(t *testing.T) {
 	u1 := f.addMember(t, "u1", defaultGroup(t, f.p.Store))
 	first := f.pollOK(t, panelsync.PollRequest{})
 
-	if err := f.p.Store.SetUserGroups(context.Background(), u1.ID, []string{g2}); err != nil {
+	if _, err := f.p.Store.UpdateUser(context.Background(), u1.ID, time.Now(), func(u *store.User) error {
+		u.Groups = []string{g2}
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	resp := f.pollOK(t, panelsync.PollRequest{Revision: first.Revision})

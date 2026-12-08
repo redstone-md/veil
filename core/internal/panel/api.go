@@ -291,18 +291,12 @@ func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 	if !p.checkGroupsAndLimit(w, r.Context(), req.Groups, req.DeviceLimit) {
 		return
 	}
-	id := r.PathValue("id")
-	// Groups are set first and on their own: UpdateUser's callback cannot
-	// change them. Both inputs are checked above, so the edit that follows
-	// does not refuse.
-	if req.Groups != nil {
-		if !p.storeOK(w, "set user groups", p.Store.SetUserGroups(r.Context(), id, req.Groups)) {
-			return
-		}
-	}
-	u, err := p.Store.UpdateUser(r.Context(), id, p.now(), func(u *store.User) error {
+	u, err := p.Store.UpdateUser(r.Context(), r.PathValue("id"), p.now(), func(u *store.User) error {
 		if req.Status != nil {
 			u.Status = *req.Status
+		}
+		if req.Groups != nil {
+			u.Groups = req.Groups
 		}
 		switch {
 		case req.ClearQuota:

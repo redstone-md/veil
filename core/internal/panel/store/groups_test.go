@@ -115,7 +115,7 @@ func TestDeleteGroupReleasesMembersAndWaitingNodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := mustUser(t, s, "alice", nil)
-	if err := s.SetUserGroups(ctx, u.ID, []string{def, g.ID}); err != nil {
+	if err := setGroups(s, u.ID, def, g.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.CreateJoinToken(ctx, "fi-1", g.ID, time.Hour, now); err != nil {
@@ -164,9 +164,20 @@ func TestNewUserGetsDefaultGroup(t *testing.T) {
 	}
 }
 
+// setGroups replaces a user's groups through UpdateUser.
+func setGroups(s *Store, id string, groups ...string) error {
+	_, err := s.UpdateUser(context.Background(), id, time.Now(), func(u *User) error {
+		u.Groups = groups
+		return nil
+	})
+	return err
+}
+
 // Changing a user's groups changes what nodes must hold, so it takes a new
-// revision.
-func TestSetUserGroupsBumpsRevision(t *testing.T) {
+// revision, in the same write as the user's other changes. An edit that
+// leaves Groups alone keeps them, and one naming an unknown group writes
+// nothing.
+func TestUpdateUserSetsGroups(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
 	u := mustUser(t, s, "alice", nil)
@@ -174,18 +185,29 @@ func TestSetUserGroupsBumpsRevision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetUserGroups(ctx, u.ID, []string{g.ID}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.GetUser(ctx, u.ID)
+	got, err := s.UpdateUser(ctx, u.ID, time.Now(), func(u *User) error {
+		u.Groups, u.Name = []string{g.ID}, "alice-fi"
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(got.Groups, []string{g.ID}) || got.Revision <= u.Revision {
-		t.Errorf("after SetUserGroups: groups %v rev %d, want [%s] above %d", got.Groups, got.Revision, g.ID, u.Revision)
+	if !slices.Equal(got.Groups, []string{g.ID}) || got.Name != "alice-fi" || got.Revision <= u.Revision {
+		t.Errorf("after the update: groups %v name %q rev %d, want [%s] alice-fi above %d",
+			got.Groups, got.Name, got.Revision, g.ID, u.Revision)
 	}
-	if err := s.SetUserGroups(ctx, u.ID, []string{"grp-missing"}); !errors.Is(err, ErrNotFound) {
+	kept, err := s.UpdateUser(ctx, u.ID, time.Now(), func(u *User) error { u.Name = "alice"; return nil })
+	if err != nil || !slices.Equal(kept.Groups, []string{g.ID}) {
+		t.Fatalf("an edit leaving groups alone: groups %v, %v; want [%s]", kept.Groups, err, g.ID)
+	}
+	if _, err := s.UpdateUser(ctx, u.ID, time.Now(), func(u *User) error {
+		u.Groups, u.Name = []string{"grp-missing"}, "nobody"
+		return nil
+	}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown group: %v, want ErrNotFound", err)
+	}
+	if after, err := s.GetUser(ctx, u.ID); err != nil || after.Name != "alice" || !slices.Equal(after.Groups, []string{g.ID}) {
+		t.Errorf("a refused update wrote %+v, %v", after, err)
 	}
 }
 
@@ -274,7 +296,7 @@ func TestChangesFiltersByGroup(t *testing.T) {
 	}
 	in := mustUser(t, s, "in", nil)
 	out := mustUser(t, s, "out", nil)
-	if err := s.SetUserGroups(ctx, out.ID, []string{fi.ID}); err != nil {
+	if err := setGroups(s, out.ID, fi.ID); err != nil {
 		t.Fatal(err)
 	}
 	changed, deleted, _, err := s.Changes(ctx, 0, defaultGroup(t, s))

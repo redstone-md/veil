@@ -115,20 +115,6 @@ func (s *Store) ListGroups(ctx context.Context) ([]Group, error) {
 	return out, rows.Err()
 }
 
-// SetUserGroups replaces a user's groups at a new revision, so nodes of the
-// groups left drop the user. An unknown user or group is ErrNotFound.
-func (s *Store) SetUserGroups(ctx context.Context, userID string, groupIDs []string) error {
-	return s.inTx(ctx, func(tx *sql.Tx) error {
-		if err := bumpUserRevision(ctx, tx, userID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM user_groups WHERE user_id = ?`, userID); err != nil {
-			return fmt.Errorf("panel store: clear user groups: %w", err)
-		}
-		return insertUserGroups(ctx, tx, userID, groupIDs)
-	})
-}
-
 // UserGroups returns the IDs of a user's groups, in ListGroups order.
 func (s *Store) UserGroups(ctx context.Context, userID string) ([]string, error) {
 	return userGroups(ctx, s.db, userID)
