@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { chosenTransport, serverHosts, serverSummary, transportsOf } from "./profiles.js";
+import { chosenTransport, groupsOf, nodeChoice, nodesOf, serverHosts, serverSummary, transportsOf } from "./profiles.js";
 
 const link = (config) => "veil://" + Buffer.from(JSON.stringify(config)).toString("base64url");
 
@@ -56,4 +56,52 @@ test("the transport core gets is the user's choice only when the server offers i
   assert.equal(chosenTransport("reality", twoTransports), "reality");
   assert.equal(chosenTransport("wss", twoTransports), "");
   assert.equal(chosenTransport("", twoTransports), "");
+});
+
+const twoNodes = link({
+  Nodes: [
+    { ID: "n1", Name: "de-1", Group: "Germany", ServerStaticKeyB64: "a2V5", Servers: [{ Type: "quic", Addr: "95.216.14.70:443" }] },
+    { ID: "n2", Name: "nl-1", Group: "Netherlands", ServerStaticKeyB64: "a2V5Mg==", Servers: [{ Type: "reality", Addr: "[2a01:4f9::1]:443" }] },
+    { ID: "n3", Name: "de-2", Group: "Germany", ServerStaticKeyB64: "a2V5Mw==", Servers: [{ Type: "quic", Addr: "de2.example.net:443" }] },
+  ],
+});
+
+test("TUN routes every node's hosts around the tunnel, not just the first node's", () => {
+  assert.deepEqual(serverHosts(twoNodes), ["95.216.14.70", "2a01:4f9::1", "de2.example.net"]);
+  assert.deepEqual(transportsOf(twoNodes), ["quic", "reality"]);
+  assert.deepEqual(serverSummary(twoNodes), { address: "95.216.14.70:443", transports: ["QUIC", "Reality"] });
+});
+
+test("a YAML config's nodes are all routed around the tunnel", () => {
+  const yaml = "nodes:\n  - id: n1\n    group: Germany\n    servers:\n      - type: quic\n        addr: a.example:443\n" +
+    "  - id: n2\n    group: France\n    servers:\n      - type: wss\n        addr: b.example:443\n";
+  assert.deepEqual(serverHosts(yaml), ["a.example", "b.example"]);
+});
+
+test("a link's groups are each node's group once, in link order", () => {
+  assert.deepEqual(groupsOf(twoNodes), [{ id: "Germany", name: "Germany" }, { id: "Netherlands", name: "Netherlands" }]);
+});
+
+test("a one-server link, a YAML config and garbage have no groups", () => {
+  assert.deepEqual(groupsOf(twoTransports), []);
+  assert.deepEqual(groupsOf("servers:\n  - type: quic\n    addr: a:1\n"), []);
+  assert.deepEqual(groupsOf("veil://%%%"), []);
+});
+
+test("a link's nodes are listed with their ID, name and group", () => {
+  assert.deepEqual(nodesOf(twoNodes).map(({ id, name, group }) => ({ id, name, group })), [
+    { id: "n1", name: "de-1", group: "Germany" },
+    { id: "n2", name: "nl-1", group: "Netherlands" },
+    { id: "n3", name: "de-2", group: "Germany" },
+  ]);
+});
+
+test("core gets the profile's group and pinned node only when the link has them", () => {
+  assert.deepEqual(nodeChoice({ group: "Germany" }, twoNodes), { group: "Germany", node: "" });
+  assert.deepEqual(nodeChoice({ group: "France" }, twoNodes), { group: "", node: "" });
+  assert.deepEqual(nodeChoice({ pinnedNode: "gone" }, twoNodes), { group: "", node: "" });
+  assert.deepEqual(nodeChoice({}, twoNodes), { group: "", node: "" });
+  // A pinned node goes with its own group, so core never sees a node
+  // outside the chosen group.
+  assert.deepEqual(nodeChoice({ group: "Germany", pinnedNode: "n2" }, twoNodes), { group: "Netherlands", node: "n2" });
 });

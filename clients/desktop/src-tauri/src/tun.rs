@@ -237,7 +237,7 @@ pub fn tun_start(app: &AppHandle, args: TunStartArgs) -> Result<(TunStatus, TunS
     //    user-supplied "always direct" CIDRs.
     let mut bypass: Vec<String> = Vec::new();
     for ip in &args.server_ips {
-        let cidr = if ip.contains('/') { ip.clone() } else { format!("{ip}/32") };
+        let cidr = host_cidr(ip);
         if !bypass.contains(&cidr) {
             bypass.push(cidr);
         }
@@ -316,6 +316,34 @@ pub fn tun_start(app: &AppHandle, args: TunStartArgs) -> Result<(TunStatus, TunS
         cb_ctx,
     };
     Ok((status, session))
+}
+
+/// A server IP as the route it needs: itself, or the CIDR it already is.
+fn host_cidr(ip: &str) -> String {
+    if ip.contains('/') {
+        ip.into()
+    } else {
+        format!("{ip}/32")
+    }
+}
+
+/// Route the hosts of nodes a profile update added mid-session around
+/// the tunnel, as tun_start did for the first ones; tun_stop removes
+/// them with the rest. Hosts already routed are skipped.
+pub fn add_bypass(session: &mut TunSession, hosts: &[String]) {
+    let Some(gw) = session.original_gateway.clone() else {
+        return;
+    };
+    for host in hosts {
+        let cidr = host_cidr(host);
+        if session.bypass_routes.contains(&cidr) {
+            continue;
+        }
+        match add_bypass_route(&cidr, &gw) {
+            Ok(()) => session.bypass_routes.push(cidr),
+            Err(e) => eprintln!("tun: failed to add bypass route {cidr}: {e}"),
+        }
+    }
 }
 
 /// Tear down a previously-started TUN session. Removes every bypass

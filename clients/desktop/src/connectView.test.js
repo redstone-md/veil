@@ -49,3 +49,24 @@ test("a failure keeps core's whole message and offers Try again and the log", ()
   assert.equal(v.action.icon, "refresh");
   assert.equal(view("idle").exportLog, false);
 });
+
+test("the device limit keeps the session and offers Disconnect", () => {
+  const v = view("device_limit");
+  assert.equal(v.title, "Device limit reached");
+  assert.equal(v.detail, "Remove a device to connect this one.");
+  assert.equal(v.devices, true);
+  assert.equal(v.live, false);
+  assert.equal(v.progress, false);
+  assert.equal(v.action.label, "Disconnect");
+  assert.equal(view("connected").devices, false);
+});
+
+test("with no servers to connect to, it says so and waits", () => {
+  const v = view("connecting", { noNodes: true });
+  assert.equal(v.title, "No servers");
+  assert.equal(v.detail, "This subscription has none right now. Veil connects when one is back.");
+  assert.equal(v.progress, false);
+  assert.equal(v.action.label, "Cancel");
+  assert.equal(view("connecting", { noNodes: true, group: "Germany" }).detail,
+    "Germany has none right now. Veil connects when one is back.");
+});

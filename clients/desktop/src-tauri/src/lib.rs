@@ -24,8 +24,9 @@ use tauri::{
 };
 use tauri_plugin_autostart::{ManagerExt as AutostartManagerExt, MacosLauncher};
 use tauri_plugin_notification::NotificationExt;
-use veil::{DirectRules, Event, EventHandler, TrafficOptions, Veil};
+use veil::{DeviceInfo, DirectRules, Event, EventHandler, TrafficOptions, Veil};
 
+mod device;
 mod session_log;
 #[cfg(windows)]
 mod tun;
@@ -96,10 +97,11 @@ impl From<Event> for UiEvent {
 }
 
 /// Build a Veil from the profile text plus the user's own direct
-/// rules (the "Russian sites bypass the VPN" toggle) and traffic
-/// shaping and cover traffic. SOCKS5 and TUN mode both start here, so
-/// the user's settings reach the core and the session log is opened
-/// either way. A rejected config reports libveil's own reason.
+/// rules (the "Russian sites bypass the VPN" toggle), traffic shaping,
+/// cover traffic, group and node, and this computer as the device its
+/// sessions announce. SOCKS5 and TUN mode both start here, so the
+/// user's settings reach the core and the session log is opened either
+/// way. A rejected config reports libveil's own reason.
 fn create_veil(
     app: &AppHandle,
     config_text: &str,
@@ -113,6 +115,8 @@ fn create_veil(
     }
     v.set_traffic_options(traffic_options)
         .map_err(|e| format!("traffic options: {e}"))?;
+    v.set_device(&device::this_device(app))
+        .map_err(|e| format!("device: {e}"))?;
     Ok(v)
 }
 
@@ -200,10 +204,11 @@ fn spawn_metrics_poller(app: AppHandle) {
         let mut idle_ticks: u32 = 0;
         loop {
             tokio::time::sleep(Duration::from_millis(250)).await;
-            let snapshot = read_metrics(&app);
-            let m = match snapshot {
-                Some(m) => m,
-                None => return, // no active session — caller must respawn on next start
+            let m = match poll_metrics(&app) {
+                Poll::Live(m) => m,
+                // A device-list call holds the session; skip this tick.
+                Poll::Busy => continue,
+                Poll::Gone => return, // no active session — caller must respawn on next start
             };
             if (m.bytes_tx, m.bytes_rx) != last {
                 last = (m.bytes_tx, m.bytes_rx);
@@ -239,23 +244,80 @@ fn spawn_metrics_poller(app: AppHandle) {
     });
 }
 
-fn read_metrics(app: &AppHandle) -> Option<veil::Metrics> {
-    {
-        let vs = app.state::<VeilState>();
-        let g = vs.inner.lock().expect("VeilState mutex poisoned");
-        if let Some(v) = g.as_ref() {
-            return v.metrics().ok();
+/// The metrics poller's view of the live session.
+enum Poll {
+    Live(veil::Metrics),
+    /// Another call (the device list, up to 15 s) holds the session.
+    Busy,
+    /// No session, or it no longer answers.
+    Gone,
+}
+
+fn poll_metrics(app: &AppHandle) -> Poll {
+    use std::sync::TryLockError::{Poisoned, WouldBlock};
+    let metrics = |v: &Veil| v.metrics().map_or(Poll::Gone, Poll::Live);
+    match app.state::<VeilState>().inner.try_lock() {
+        Ok(g) => {
+            if let Some(v) = g.as_ref() {
+                return metrics(v);
+            }
         }
+        Err(WouldBlock) => return Poll::Busy,
+        Err(Poisoned(_)) => panic!("VeilState mutex poisoned"),
     }
     #[cfg(windows)]
-    {
-        let ts = app.state::<tun::TunState>();
-        let g = ts.inner.lock().expect("TunState mutex poisoned");
-        if let Some(s) = g.as_ref() {
-            return s.veil.metrics().ok();
+    match app.state::<tun::TunState>().inner.try_lock() {
+        Ok(g) => {
+            if let Some(s) = g.as_ref() {
+                return metrics(&s.veil);
+            }
         }
+        Err(WouldBlock) => return Poll::Busy,
+        Err(Poisoned(_)) => panic!("TunState mutex poisoned"),
     }
-    None
+    Poll::Gone
+}
+
+/// Runs f on the live session's Veil, SOCKS5 or TUN, on the blocking
+/// pool: libveil's control calls wait on the node. "not connected"
+/// without a session.
+async fn on_live_veil<T: Send + 'static>(
+    app: AppHandle,
+    f: impl FnOnce(&Veil) -> Result<T, veil::Error> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        {
+            let vs = app.state::<VeilState>();
+            let g = vs.inner.lock().expect("VeilState mutex poisoned");
+            if let Some(v) = g.as_ref() {
+                return f(v).map_err(|e| e.to_string());
+            }
+        }
+        #[cfg(windows)]
+        {
+            let ts = app.state::<tun::TunState>();
+            let g = ts.inner.lock().expect("TunState mutex poisoned");
+            if let Some(s) = g.as_ref() {
+                return f(&s.veil).map_err(|e| e.to_string());
+            }
+        }
+        Err("not connected".into())
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
+}
+
+/// The user's devices, as the connected node lists them.
+#[tauri::command]
+async fn veil_devices(app: AppHandle) -> Result<Vec<DeviceInfo>, String> {
+    on_live_veil(app, |v| v.devices()).await
+}
+
+/// Free the slot of device `id`. On this device it signs out: core ends
+/// the session (Stopped, "session ended").
+#[tauri::command]
+async fn veil_remove_device(app: AppHandle, id: String) -> Result<(), String> {
+    on_live_veil(app, move |v| v.remove_device(&id)).await
 }
 
 #[tauri::command]
@@ -654,6 +716,28 @@ async fn tun_stop(_state: State<'_, VeilState>) -> Result<(), String> {
     Ok(())
 }
 
+/// Route the hosts of nodes a profile update added around the running
+/// TUN session's tunnel.
+#[cfg(windows)]
+#[tauri::command]
+async fn tun_add_bypass(app: AppHandle, hosts: Vec<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ts = app.state::<tun::TunState>();
+        let mut g = ts.inner.lock().expect("TunState mutex poisoned");
+        if let Some(session) = g.as_mut() {
+            tun::add_bypass(session, &hosts);
+        }
+    })
+    .await
+    .map_err(|e| format!("tun_add_bypass join: {e}"))
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+async fn tun_add_bypass(_hosts: Vec<String>) -> Result<(), String> {
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -687,6 +771,9 @@ pub fn run() {
             apply_update,
             tun_start,
             tun_stop,
+            tun_add_bypass,
+            veil_devices,
+            veil_remove_device,
             elevation_status,
             request_elevation,
             session_log::export_log,

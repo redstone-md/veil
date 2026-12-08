@@ -1,3 +1,5 @@
+@import "@ui-sdk/core/layer.css";
+
 /* Veil desktop on Material 3, neutral palette. The connect column is
    the only coloured surface: it turns green while connected. The theme
    follows the system; the font is the system's. */
@@ -169,6 +171,24 @@ button:disabled { cursor: default; }
 .seg button + button { border-left: 1px solid var(--outline); }
 .seg button.on { background: var(--secondary-container); color: var(--on-secondary-container); }
 
+/* A list item that opens a list of options (dom.js selectRow). The
+   popup is the menu's surface, placed by ui-sdk in the top layer. */
+.select-row, .select-row > [data-slot="select-trigger"] { display: block; }
+.select-row[disabled] .item { cursor: default; }
+.select-row[disabled] .item:hover { background: none; }
+.select-row[disabled] .item > .i:last-child { visibility: hidden; }
+.select-menu {
+  margin: 0; padding: 8px 0; border: 1px solid transparent; border-radius: 8px; min-width: 200px;
+  max-width: min(360px, var(--available-width)); max-height: min(400px, var(--available-height));
+  overflow-y: auto; overscroll-behavior: contain;
+  background: var(--surface-high); color: var(--on-surface); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+.select-menu [data-slot="select-item"] {
+  display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 16px; cursor: pointer; outline: none;
+}
+.select-menu [data-slot="select-item"][data-highlighted] { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
+.select-menu [data-slot="select-item-indicator"] { display: flex; margin-left: auto; color: var(--on-surface-variant); }
+
 /* ── Fields ─────────────────────────────────────────────────── */
 
 .field-row { display: flex; gap: 8px; margin: 4px 16px 0; }
@@ -186,6 +206,21 @@ button:disabled { cursor: default; }
 .empty p { margin-top: 6px; color: var(--on-surface-variant); max-width: 440px; }
 .empty .field-row { margin: 18px 0 0; max-width: 520px; }
 .empty .text-btn { margin: 10px 0 0 -12px; }
+
+/* ── Devices ────────────────────────────────────────────────── */
+
+.device-list .progress { margin: 12px 16px; }
+.device-error { padding: 4px 0 4px; }
+.device-error .field-error { padding-top: 0; }
+.device-error .text-btn { margin-left: 4px; }
+/* In the connect column the list sits under the state, edge to edge
+   with the server row. */
+.state .device-list { margin-top: 16px; border-top: 1px solid var(--outline-variant); }
+.state .device-list .item { padding-left: 0; padding-right: 0; border-radius: 0; }
+.state .device-list .item > .i:first-child { margin-left: 0; }
+.state .device-list .progress { margin: 16px 0; }
+.state .device-error .field-error { padding-left: 0; }
+.state .device-error .text-btn { margin: 4px 0 0 -12px; }
 
 /* ── Log ────────────────────────────────────────────────────── */
 

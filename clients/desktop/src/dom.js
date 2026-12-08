@@ -1,7 +1,9 @@
 // DOM building blocks for the Material 3 parts the views share: an
-// element builder, icons, list items, the switch, the segmented button
-// and text buttons. Styles live in style.css under the same names.
+// element builder, icons, list items, the switch, the segmented button,
+// the select row and text buttons. Styles live in style.css under the
+// same names.
 
+import "@ui-sdk/web/select";
 import { ICONS } from "./icons.js";
 
 /** An element with props (class, on<event>, attributes) and children. */
@@ -83,13 +85,46 @@ export function segmented(options, value, onChange, label) {
     }, o.value === value ? icon("check", 18) : null, o.label)));
 }
 
+/**
+ * A list item that opens a list of options to choose one (ui-sdk's
+ * Select): label is the row's name, and the chosen option's label shows
+ * under it. options are { value, label }; onChange gets the value the
+ * user chose. disabled keeps the choice as it is.
+ */
+export function selectRow({ lead, label, options, value, onChange, disabled = false }) {
+  const select = el("ui-select", { class: "select-row" },
+    el("ui-select-trigger", null, el("button", { class: "item clickable", type: "button" },
+      icon(lead),
+      el("span", { class: "text" },
+        el("span", { class: "headline" }, label),
+        el("span", { class: "support" }, el("ui-select-value"))),
+      icon("arrow_drop_down"))),
+    el("ui-select-content", { class: "select-menu", align: "end", "aria-label": label },
+      options.map((o) => el("ui-select-item", { value: o.value },
+        o.label,
+        el("ui-select-item-indicator", null, icon("check", 18))))));
+  // A disabled select refuses a new value, so it is disabled after.
+  customElements.whenDefined("ui-select").then(() => {
+    select.items = options;
+    select.value = value;
+    select.disabled = disabled;
+  });
+  select.addEventListener("valuechange", (ev) => {
+    if (ev.detail.value !== null && ev.detail.value !== value) onChange(ev.detail.value);
+  });
+  return select;
+}
+
 /** A text button with a leading icon. */
 export const textButton = (name, label, onClick) =>
   el("button", { class: "text-btn", onclick: onClick }, name ? icon(name, 18) : null, label);
 
-/** A small outlined or tonal button, for actions at the end of a row. */
-export const smallButton = (label, onClick, { tonal = false } = {}) =>
-  el("button", { class: "small-btn" + (tonal ? " tonal" : ""), onclick: onClick }, label);
+/**
+ * A small outlined or tonal button, for actions at the end of a row;
+ * label names it for screen readers when the text alone repeats.
+ */
+export const smallButton = (text, onClick, { tonal = false, label = null, disabled = false } = {}) =>
+  el("button", { class: "small-btn" + (tonal ? " tonal" : ""), "aria-label": label, disabled, onclick: onClick }, text);
 
 /**
  * A text field with an Add button; Enter adds too. onAdd gets the
