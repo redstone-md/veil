@@ -28,6 +28,8 @@ function RedirectHome() {
 function Routes() {
   const signedIn = useUi((s) => s.signedIn);
   const { path } = useLocation();
+  // / and /users are the same page, so moving between them keeps it mounted.
+  const page = path === '/' ? '/users' : path;
   if (!signedIn) {
     return <Login />;
   }
@@ -35,8 +37,8 @@ function Routes() {
     <>
       <TopBar />
       <main class="page">
-        {/* Keyed by path, so a new tab's page mounts afresh and fades in (top-bar.css). */}
-        <div class="route" key={path}>
+        {/* Keyed by page, so a new tab's page mounts afresh and fades in (top-bar.css). */}
+        <div class="route" key={page}>
           <Router>
             <Route path="/" component={Users} />
             <Route path="/users" component={Users} />
