@@ -303,7 +303,8 @@ interview; the "my call" items are the builder's.
 - The user removes a device from the app, the operator from the user's
   page in the panel. Removing frees the slot and closes that device's
   sessions on every node within one poll; it is not a ban, the device
-  can take a free slot again.
+  can take a free slot again. A device held at the limit asks every
+  30 s and reconnects once a slot is free, whoever freed it.
 - The limit is per user across all nodes. Two new devices on two nodes
   within the same poll interval can exceed it by one; the panel keeps
   the earlier and drops the later on the next sync, which closes its
