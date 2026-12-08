@@ -45,7 +45,8 @@ func nodeEntry(n store.Node, groupName string) (config.ClientNode, bool) {
 }
 
 // directory lists, for every group, the nodes of that group clients can
-// connect through, in ID order. Groups without such nodes are left out.
+// connect through, in ID order; a node in several groups is in each list.
+// Groups without such nodes are left out.
 func (p *Panel) directory(ctx context.Context) (panelsync.Directory, error) {
 	groups, err := p.Store.ListGroups(ctx)
 	if err != nil {
@@ -61,8 +62,10 @@ func (p *Panel) directory(ctx context.Context) (panelsync.Directory, error) {
 	}
 	dir := panelsync.Directory{}
 	for _, n := range nodes {
-		if entry, ok := nodeEntry(n, names[n.GroupID]); ok {
-			dir[n.GroupID] = append(dir[n.GroupID], entry)
+		for _, id := range n.GroupIDs {
+			if entry, ok := nodeEntry(n, names[id]); ok {
+				dir[id] = append(dir[id], entry)
+			}
 		}
 	}
 	for _, entries := range dir {

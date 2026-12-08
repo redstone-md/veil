@@ -371,15 +371,15 @@ type nodeView struct {
 	Info       *panelsync.NodeInfo `json:"info,omitempty"`
 	RateBps    float64             `json:"rate_bps"`
 	UsedMonth  int64               `json:"used_month"`
-	GroupID    string              `json:"group_id"`
+	GroupIDs   []string            `json:"group_ids"`
 }
 
 type waitingNodeView struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	State     string `json:"state"`
-	ExpiresAt int64  `json:"expires_at"`
-	GroupID   string `json:"group_id"`
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	State     string   `json:"state"`
+	ExpiresAt int64    `json:"expires_at"`
+	GroupIDs  []string `json:"group_ids"` // the group it joins
 }
 
 // online reports whether the node polled recently. A poll in the future,
@@ -413,7 +413,7 @@ func (p *Panel) toNodeView(n store.Node) nodeView {
 	}
 	return nodeView{
 		ID: n.ID, Name: n.Name, State: state, CreatedAt: n.CreatedAt.Unix(), LastPoll: unixPtr(n.LastPoll),
-		RemoteAddr: n.RemoteAddr, Info: n.Info, RateBps: n.RateBps, UsedMonth: n.UsedMonth, GroupID: n.GroupID,
+		RemoteAddr: n.RemoteAddr, Info: n.Info, RateBps: n.RateBps, UsedMonth: n.UsedMonth, GroupIDs: n.GroupIDs,
 	}
 }
 
@@ -428,7 +428,7 @@ func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
 		out = append(out, p.toNodeView(n))
 	}
 	for _, jt := range pending {
-		out = append(out, waitingNodeView{ID: jt.ID, Name: jt.Name, State: stateWaiting, ExpiresAt: jt.ExpiresAt.Unix(), GroupID: jt.GroupID})
+		out = append(out, waitingNodeView{ID: jt.ID, Name: jt.Name, State: stateWaiting, ExpiresAt: jt.ExpiresAt.Unix(), GroupIDs: []string{jt.GroupID}})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

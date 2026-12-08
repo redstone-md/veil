@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/redstone-md/veil/core/internal/panel/store"
@@ -19,7 +18,7 @@ const (
 
 // syncHandler serves the node-facing API: POST /sync/v1/join exchanges a join
 // token for node credentials, POST /sync/v1/poll takes a node's usage and
-// devices and answers with the changes to its group's users since its
+// devices and answers with the changes to its groups' users since its
 // revision, the node directory and the load of every node.
 //
 // To anyone holding neither a join token nor a node credential it answers an
@@ -151,7 +150,7 @@ func (p *Panel) handlePoll(w http.ResponseWriter, r *http.Request) {
 }
 
 // answerPoll applies a node's device reports and collects what it needs: the
-// changes to its group's users, the directory when the node's copy is stale,
+// changes to its groups' users, the directory when the node's copy is stale,
 // and the load of every node. Devices are recorded before removals, and both
 // before the changes, so the users they touch are in this answer.
 func (p *Panel) answerPoll(ctx context.Context, node store.Node, req panelsync.PollRequest) (panelsync.PollResponse, error) {
@@ -194,9 +193,9 @@ func (p *Panel) answerPoll(ctx context.Context, node store.Node, req panelsync.P
 	return resp, nil
 }
 
-// changesFor collects the changes to the node's group's users since the
+// changesFor collects the changes to the node's groups' users since the
 // node's revision. A first sync asks from revision 0, which is already
-// everything. A node that changed groups is owed a full snapshot until it
+// everything. A node whose groups changed is owed a full snapshot until it
 // polls from the revision one was answered at: a poll from an earlier
 // revision means the answer was lost, and gets the snapshot again.
 func (p *Panel) changesFor(ctx context.Context, node store.Node, since int64) (changed []store.User, deleted []string, rev int64, full bool, err error) {
@@ -210,17 +209,17 @@ func (p *Panel) changesFor(ctx context.Context, node store.Node, since int64) (c
 	if owed {
 		since = 0
 	}
-	changed, deleted, rev, err = p.Store.Changes(ctx, since, node.GroupID)
+	changed, deleted, rev, err = p.Store.Changes(ctx, since, node.ID)
 	if err == nil && since > rev {
 		// A node ahead of a restored panel: send everything.
 		since = 0
-		changed, deleted, rev, err = p.Store.Changes(ctx, 0, node.GroupID)
+		changed, deleted, rev, err = p.Store.Changes(ctx, 0, node.ID)
 	}
 	if err != nil {
 		return nil, nil, 0, false, err
 	}
 	if owed {
-		if err := p.Store.FullSyncAnswered(ctx, node.ID, node.GroupID, rev); err != nil {
+		if err := p.Store.FullSyncAnswered(ctx, node.ID, rev); err != nil {
 			return nil, nil, 0, false, err
 		}
 	}
@@ -229,7 +228,7 @@ func (p *Panel) changesFor(ctx context.Context, node store.Node, since int64) (c
 
 // applyDevices records the devices a node saw and removes those it dropped,
 // returning the ones refused for lack of a free slot. A node speaks only for
-// its own group's users: entries for other users, or without a device ID,
+// its own groups' users: entries for other users, or without a device ID,
 // are ignored. Removing a device the panel does not know is not an error.
 func (p *Panel) applyDevices(ctx context.Context, node store.Node, req panelsync.PollRequest) ([]panelsync.DeviceRef, error) {
 	if len(req.Devices) == 0 && len(req.RemovedDevices) == 0 {
@@ -246,7 +245,7 @@ func (p *Panel) applyDevices(ctx context.Context, node store.Node, req panelsync
 			if err != nil {
 				return false, err
 			}
-			in = slices.Contains(groups, node.GroupID)
+			in = store.SharesGroup(groups, node.GroupIDs)
 			member[userID] = in
 		}
 		return in, nil

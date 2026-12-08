@@ -7,13 +7,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// Group is a set of nodes, such as "Germany". A node is in exactly one group;
-// a user is in any number and is served by the nodes of each.
+// Group is a set of nodes, such as "Germany". A node and a user are each in
+// one or more groups; a node serves the users of every group it is in.
 type Group struct {
 	ID, Name  string
 	CreatedAt int64 // unix seconds
@@ -69,7 +70,7 @@ func (s *Store) DeleteGroup(ctx context.Context, id string) error {
 			return ErrDefaultGroup
 		}
 		var nodes int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM nodes WHERE group_id = ?`, id).Scan(&nodes); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM node_groups WHERE group_id = ?`, id).Scan(&nodes); err != nil {
 			return fmt.Errorf("panel store: count group nodes: %w", err)
 		}
 		if nodes > 0 {
@@ -125,34 +126,41 @@ func userGroups(ctx context.Context, q execer, userID string) ([]string, error) 
 	return m[userID], err
 }
 
-// SetNodeGroup moves a node to another group and makes it owe a full sync,
-// since the users it should hold change wholesale. The move takes a new
-// revision, so the snapshot's revision is above any the node held before and
-// a node that lost the snapshot cannot pass for one that confirmed it. An
-// unknown node or group is ErrNotFound.
-func (s *Store) SetNodeGroup(ctx context.Context, nodeID, groupID string) error {
+// SetNodeGroups puts a node in exactly the groups groupIDs and makes it owe
+// a full sync, since the users it should hold change wholesale. The change
+// takes a new revision, so the snapshot's revision is above any the node
+// held before and a node that lost the snapshot cannot pass for one that
+// confirmed it. No group is ErrNoGroups; an unknown node or group is
+// ErrNotFound.
+func (s *Store) SetNodeGroups(ctx context.Context, nodeID string, groupIDs []string) error {
+	if len(groupIDs) == 0 {
+		return ErrNoGroups
+	}
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		if err := requireGroup(ctx, tx, groupID); err != nil {
+		rev, err := nextRevision(ctx, tx)
+		if err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE nodes SET group_id = ?, full_sync_rev = 0 WHERE id = ?`, groupID, nodeID)
+		res, err := tx.ExecContext(ctx, `UPDATE nodes SET groups_rev = ?, full_sync_rev = 0 WHERE id = ?`, rev, nodeID)
 		if err != nil {
-			return fmt.Errorf("panel store: set node group: %w", err)
+			return fmt.Errorf("panel store: set node groups: %w", err)
 		}
 		if err := notFoundIfZero(res); err != nil {
 			return err
 		}
-		_, err = nextRevision(ctx, tx)
-		return err
+		if _, err := tx.ExecContext(ctx, `DELETE FROM node_groups WHERE node_id = ?`, nodeID); err != nil {
+			return fmt.Errorf("panel store: clear node groups: %w", err)
+		}
+		return insertNodeGroups(ctx, tx, nodeID, groupIDs)
 	})
 }
 
-// FullSyncAnswered records that a full snapshot of group groupID was
-// answered at revision rev. It does nothing when the node has since moved
-// to another group or owes no snapshot.
-func (s *Store) FullSyncAnswered(ctx context.Context, nodeID, groupID string, rev int64) error {
+// FullSyncAnswered records that a full snapshot (Changes from 0) was
+// answered at revision rev. It does nothing when the node owes no snapshot
+// or its groups changed after the snapshot was read.
+func (s *Store) FullSyncAnswered(ctx context.Context, nodeID string, rev int64) error {
 	_, err := s.db.ExecContext(ctx, `
-UPDATE nodes SET full_sync_rev = ? WHERE id = ? AND group_id = ? AND full_sync_rev IS NOT NULL`, rev, nodeID, groupID)
+UPDATE nodes SET full_sync_rev = ? WHERE id = ? AND groups_rev <= ? AND full_sync_rev IS NOT NULL`, rev, nodeID, rev)
 	if err != nil {
 		return fmt.Errorf("panel store: record full sync: %w", err)
 	}
@@ -264,6 +272,43 @@ func insertUserGroups(ctx context.Context, tx *sql.Tx, userID string, groupIDs [
 		}
 	}
 	return nil
+}
+
+// insertNodeGroups adds the node to each group; a repeated ID is added once.
+func insertNodeGroups(ctx context.Context, tx *sql.Tx, nodeID string, groupIDs []string) error {
+	for _, id := range groupIDs {
+		if err := requireGroup(ctx, tx, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO node_groups(node_id, group_id) VALUES (?, ?)`, nodeID, id); err != nil {
+			return fmt.Errorf("panel store: add node group: %w", err)
+		}
+	}
+	return nil
+}
+
+// nodeGroups returns the IDs of a node's groups.
+func nodeGroups(ctx context.Context, q execer, nodeID string) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT group_id FROM node_groups WHERE node_id = ?`, nodeID)
+	if err != nil {
+		return nil, fmt.Errorf("panel store: query node groups: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("panel store: scan node group: %w", err)
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// SharesGroup reports whether the two lists of group IDs have one in common.
+func SharesGroup(a, b []string) bool {
+	return slices.ContainsFunc(a, func(id string) bool { return slices.Contains(b, id) })
 }
 
 // groupsByUser maps user IDs to their group IDs, in ListGroups order. filter

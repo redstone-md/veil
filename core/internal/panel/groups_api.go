@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 
 	"github.com/redstone-md/veil/core/internal/panel/store"
 )
@@ -74,7 +73,9 @@ func (p *Panel) handleListGroups(w http.ResponseWriter, r *http.Request) {
 	}
 	nodeCount, userCount := map[string]int{}, map[string]int{}
 	for _, n := range nodes {
-		nodeCount[n.GroupID]++
+		for _, id := range n.GroupIDs {
+			nodeCount[id]++
+		}
 	}
 	for _, u := range members {
 		for _, id := range u.Groups {
@@ -217,38 +218,27 @@ func (p *Panel) handleRemoveDevice(w http.ResponseWriter, r *http.Request) {
 
 // --- node groups ---
 
-// handlePatchNode moves a node to another group.
+// handlePatchNode sets the groups a node is in.
 func (p *Panel) handlePatchNode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		GroupID string `json:"group_id"`
+		GroupIDs []string `json:"group_ids"`
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if req.GroupID == "" {
+	if len(req.GroupIDs) == 0 {
 		writeError(w, http.StatusBadRequest, errGroupRequired)
 		return
 	}
+	if !p.checkGroupsAndLimit(w, r.Context(), req.GroupIDs, nil) {
+		return
+	}
 	id := r.PathValue("id")
-	nodes, err := p.Store.ListNodes(r.Context())
-	if err != nil {
-		p.fail(w, "list nodes", err)
+	if !p.storeOK(w, "set node groups", p.Store.SetNodeGroups(r.Context(), id, req.GroupIDs)) {
 		return
 	}
-	i := slices.IndexFunc(nodes, func(n store.Node) bool { return n.ID == id })
-	if i < 0 {
-		w.WriteHeader(http.StatusNotFound)
-		return
+	n, err := p.Store.GetNode(r.Context(), id)
+	if p.storeOK(w, "get node", err) {
+		writeJSON(w, http.StatusOK, p.toNodeView(n))
 	}
-	err = p.Store.SetNodeGroup(r.Context(), id, req.GroupID)
-	if errors.Is(err, store.ErrNotFound) { // the node was found above, so the group is unknown
-		writeError(w, http.StatusBadRequest, errUnknownGroup)
-		return
-	}
-	if err != nil {
-		p.fail(w, "set node group", err)
-		return
-	}
-	nodes[i].GroupID = req.GroupID
-	writeJSON(w, http.StatusOK, p.toNodeView(nodes[i]))
 }

@@ -64,10 +64,10 @@ INSERT INTO nodes (id, name, created_at, secret_hash) VALUES ('n1', 'de-1', 1, x
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(nodes) != 1 || nodes[0].GroupID != def || !nodes[0].FullSync {
-		t.Errorf("nodes = %+v, want n1 in %s owing a full sync", nodes, def)
+	if len(nodes) != 1 || !slices.Equal(nodes[0].GroupIDs, []string{def}) || !nodes[0].FullSync {
+		t.Fatalf("nodes = %+v, want n1 in %s owing a full sync", nodes, def)
 	}
-	changed, _, rev, err := s.Changes(ctx, 2, def)
+	changed, _, rev, err := s.Changes(ctx, 2, nodes[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,8 +99,8 @@ func TestDeleteGroupWithNodesIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n.GroupID != g.ID {
-		t.Fatalf("joined node group = %q, want %q", n.GroupID, g.ID)
+	if !slices.Equal(n.GroupIDs, []string{g.ID}) {
+		t.Fatalf("joined node groups = %v, want [%s]", n.GroupIDs, g.ID)
 	}
 
 	if err := s.DeleteGroup(ctx, g.ID); !errors.Is(err, ErrGroupNotEmpty) {
@@ -222,7 +222,7 @@ func TestUpdateUserSetsGroups(t *testing.T) {
 	}
 }
 
-func TestSetNodeGroupRequestsFullSync(t *testing.T) {
+func TestSetNodeGroupsRequestsFullSync(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
 	n := mustJoin(t, s)
@@ -230,15 +230,55 @@ func TestSetNodeGroupRequestsFullSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetNodeGroup(ctx, n.ID, g.ID); err != nil {
+	if err := s.SetNodeGroups(ctx, n.ID, []string{g.ID, defaultGroup(t, s)}); err != nil {
 		t.Fatal(err)
 	}
-	nodes, err := s.ListNodes(ctx)
+	want := slices.Sorted(slices.Values([]string{defaultGroup(t, s), g.ID}))
+	if got := nodeAt(t, s); !slices.Equal(slices.Sorted(slices.Values(got.GroupIDs)), want) || !got.FullSync {
+		t.Errorf("node = %+v, want in both groups with FullSync", got)
+	}
+	if err := s.SetNodeGroups(ctx, n.ID, nil); !errors.Is(err, ErrNoGroups) {
+		t.Errorf("no groups: %v, want ErrNoGroups", err)
+	}
+	if err := s.SetNodeGroups(ctx, n.ID, []string{"grp-nope"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown group: %v, want ErrNotFound", err)
+	}
+	if got := nodeAt(t, s); len(got.GroupIDs) != 2 {
+		t.Errorf("a refused change left groups %v", got.GroupIDs)
+	}
+}
+
+// A node in two groups gets the users of both; a user in neither is dropped.
+func TestChangesServesEveryGroupOfTheNode(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	n := mustJoin(t, s)
+	fi, err := s.CreateGroup(ctx, "Finland", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if nodes[0].GroupID != g.ID || !nodes[0].FullSync {
-		t.Errorf("moved node = %+v, want group %s with FullSync", nodes[0], g.ID)
+	se, err := s.CreateGroup(ctx, "Sweden", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := mustUser(t, s, "def", nil)
+	fin := mustUser(t, s, "fin", nil)
+	swe := mustUser(t, s, "swe", nil)
+	if err := setGroups(s, fin.ID, fi.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := setGroups(s, swe.ID, se.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetNodeGroups(ctx, n.ID, []string{defaultGroup(t, s), fi.ID}); err != nil {
+		t.Fatal(err)
+	}
+	changed, _, _, err := s.Changes(ctx, 0, n.ID)
+	if err != nil || !slices.Equal(ids(changed), []string{def.ID, fin.ID}) {
+		t.Fatalf("Changes = %v, %v; want %s and %s", ids(changed), err, def.ID, fin.ID)
+	}
+	if err := s.DeleteGroup(ctx, fi.ID); !errors.Is(err, ErrGroupNotEmpty) {
+		t.Errorf("delete a group a node is in: %v, want ErrGroupNotEmpty", err)
 	}
 }
 
@@ -252,9 +292,9 @@ func nodeAt(t *testing.T, s *Store) Node {
 	return nodes[0]
 }
 
-// A snapshot is owed until the node confirms one answered for the group it
-// is in now: an answer for its old group, or a confirmation of an answer a
-// newer move superseded, changes nothing.
+// A snapshot is owed until the node confirms one answered after its last
+// change of groups: an answer from before the change, or a confirmation of
+// an answer a newer change superseded, changes nothing.
 func TestFullSyncOwedUntilConfirmed(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
@@ -263,34 +303,46 @@ func TestFullSyncOwedUntilConfirmed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetNodeGroup(ctx, n.ID, fi.ID); err != nil {
+	_, _, before, err := s.Changes(ctx, 0, n.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.FullSyncAnswered(ctx, n.ID, defaultGroup(t, s), 5); err != nil {
+	if err := s.SetNodeGroups(ctx, n.ID, []string{fi.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FullSyncAnswered(ctx, n.ID, before); err != nil {
 		t.Fatal(err)
 	}
 	if got := nodeAt(t, s); !got.FullSync || got.FullSyncRev != 0 {
-		t.Fatalf("after an answer for the old group: %+v, want owed and unanswered", got)
+		t.Fatalf("after an answer read before the change: %+v, want owed and unanswered", got)
 	}
-	if err := s.FullSyncAnswered(ctx, n.ID, fi.ID, 5); err != nil {
+	_, _, answered, err := s.Changes(ctx, 0, n.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := nodeAt(t, s); !got.FullSync || got.FullSyncRev != 5 {
-		t.Fatalf("after answering: %+v, want owed, answered at 5", got)
-	}
-	if err := s.SetNodeGroup(ctx, n.ID, defaultGroup(t, s)); err != nil {
+	if err := s.FullSyncAnswered(ctx, n.ID, answered); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ClearFullSync(ctx, n.ID, 5); err != nil {
+	if got := nodeAt(t, s); !got.FullSync || got.FullSyncRev != answered {
+		t.Fatalf("after answering: %+v, want owed, answered at %d", got, answered)
+	}
+	if err := s.SetNodeGroups(ctx, n.ID, []string{defaultGroup(t, s)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearFullSync(ctx, n.ID, answered); err != nil {
 		t.Fatal(err)
 	}
 	if got := nodeAt(t, s); !got.FullSync || got.FullSyncRev != 0 {
 		t.Fatalf("after confirming a superseded answer: %+v, want owed and unanswered", got)
 	}
-	if err := s.FullSyncAnswered(ctx, n.ID, defaultGroup(t, s), 9); err != nil {
+	_, _, last, err := s.Changes(ctx, 0, n.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ClearFullSync(ctx, n.ID, 9); err != nil {
+	if err := s.FullSyncAnswered(ctx, n.ID, last); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearFullSync(ctx, n.ID, last); err != nil {
 		t.Fatal(err)
 	}
 	if got := nodeAt(t, s); got.FullSync {
@@ -305,16 +357,17 @@ func TestChangesFiltersByGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	n := mustJoin(t, s)
 	in := mustUser(t, s, "in", nil)
 	out := mustUser(t, s, "out", nil)
 	if err := setGroups(s, out.ID, fi.ID); err != nil {
 		t.Fatal(err)
 	}
-	changed, deleted, _, err := s.Changes(ctx, 0, defaultGroup(t, s))
+	changed, deleted, _, err := s.Changes(ctx, 0, n.ID)
 	if err != nil || !slices.Equal(ids(changed), []string{in.ID}) || len(deleted) != 0 {
 		t.Fatalf("full Changes = %v, %v, %v; want only %s", ids(changed), deleted, err, in.ID)
 	}
-	changed, deleted, _, err = s.Changes(ctx, in.Revision, defaultGroup(t, s))
+	changed, deleted, _, err = s.Changes(ctx, in.Revision, n.ID)
 	if err != nil || len(changed) != 0 || !slices.Equal(deleted, []string{out.ID}) {
 		t.Fatalf("incremental Changes = %v, %v, %v; want %s deleted", ids(changed), deleted, err, out.ID)
 	}

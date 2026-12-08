@@ -319,7 +319,7 @@ func TestNodeMovedGroupGetsFullSnapshot(t *testing.T) {
 	u2 := f.addMember(t, "u2", g2)
 	first := f.pollOK(t, panelsync.PollRequest{})
 
-	if err := f.p.Store.SetNodeGroup(context.Background(), f.nodeID, g2); err != nil {
+	if err := f.p.Store.SetNodeGroups(context.Background(), f.nodeID, []string{g2}); err != nil {
 		t.Fatal(err)
 	}
 	moved := f.pollOK(t, panelsync.PollRequest{Revision: first.Revision})
@@ -332,6 +332,23 @@ func TestNodeMovedGroupGetsFullSnapshot(t *testing.T) {
 	}
 }
 
+func TestNodeInTwoGroupsServesBoth(t *testing.T) {
+	f := newSyncFixture(t)
+	g2 := f.addGroup(t, "G2")
+	u1 := f.addMember(t, "u1", defaultGroup(t, f.p.Store))
+	u2 := f.addMember(t, "u2", g2)
+	first := f.pollOK(t, panelsync.PollRequest{})
+
+	if err := f.p.Store.SetNodeGroups(context.Background(), f.nodeID, []string{defaultGroup(t, f.p.Store), g2}); err != nil {
+		t.Fatal(err)
+	}
+	both := f.pollOK(t, panelsync.PollRequest{Revision: first.Revision})
+	want := slices.Sorted(slices.Values([]string{u1.ID, u2.ID}))
+	if !both.Full || !slices.Equal(slices.Sorted(slices.Values(userIDs(both))), want) {
+		t.Fatalf("after joining G2: users %v full %v, want a full snapshot of u1 and u2", userIDs(both), both.Full)
+	}
+}
+
 // The full-sync requirement holds until the node confirms the snapshot by
 // polling from its revision: a node whose answer was lost asks again from
 // its pre-move revision and must get the snapshot again.
@@ -341,7 +358,7 @@ func TestLostFullSnapshotIsSentAgain(t *testing.T) {
 	f.addMember(t, "u1", defaultGroup(t, f.p.Store))
 	u2 := f.addMember(t, "u2", g2)
 	first := f.pollOK(t, panelsync.PollRequest{})
-	if err := f.p.Store.SetNodeGroup(context.Background(), f.nodeID, g2); err != nil {
+	if err := f.p.Store.SetNodeGroups(context.Background(), f.nodeID, []string{g2}); err != nil {
 		t.Fatal(err)
 	}
 

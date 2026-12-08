@@ -179,9 +179,9 @@ WantedBy=multi-user.target
 systemctl enable --now veil-panel
 ```
 
-Nodes are organised in groups. A node sits in one group, a user may be
-in several, and a user's `veil://` link carries every node of their
-groups, so the app can choose among them and fail over. Everything
+Nodes are organised in groups. A node and a user may each be in
+several, a node serves the users of all of its groups, and a user's
+`veil://` link carries every node of their groups, so the app can choose among them and fail over. Everything
 starts in "Default". Apps remember a chosen group by its name, so
 renaming a group moves the apps that chose it to Auto. Each user also
 has a device limit (3 by default, changeable per user and in the Groups

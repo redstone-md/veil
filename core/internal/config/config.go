@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 
 	"gopkg.in/yaml.v3"
 
@@ -314,13 +315,22 @@ func (s *ClientServer) InsecureSkipVerify() bool {
 
 // ClientNode is one node of a client's directory: the panel lists the
 // nodes of every group, and a client may connect through those of its
-// user's groups. ID is the node's panel ID and Group its group's name.
+// user's groups. ID is the node's panel ID and Groups the names of the
+// user's groups it is in. Group is the first of them, for apps older than
+// v0.7.0, which read one group per node.
 type ClientNode struct {
 	ID                 string         `yaml:"id"`
 	Name               string         `yaml:"name"`
 	Group              string         `yaml:"group"`
+	Groups             []string       `yaml:"groups,omitempty" json:",omitempty"`
 	ServerStaticKeyB64 string         `yaml:"server_static_key_b64"`
 	Servers            []ClientServer `yaml:"servers"`
+}
+
+// InGroup reports whether n is in the group called name. A node from a
+// link made before v0.7.0 names its one group in Group only.
+func (n ClientNode) InGroup(name string) bool {
+	return slices.Contains(n.Groups, name) || n.Group == name
 }
 
 // ClientConfig describes a client connecting to one or more servers.
