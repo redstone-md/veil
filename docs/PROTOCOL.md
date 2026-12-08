@@ -536,6 +536,15 @@ Any other `op` is answered `{"error":"unknown op"}`.
 - On a `limited` session the server closes every stream that is not a
   control stream at once, without dialing or forwarding anything.
 - A server without a control handler closes control streams.
+- `nodes` is the nodes of the user's groups, group by group, and its
+  digest is that of the list. An empty list is left out like an
+  unchanged one, so a new digest without `nodes` means no nodes. A
+  server that holds no node directory (no panel, or none received yet)
+  answers with the requester's own digest, so the client keeps its
+  list.
+- `devices` lists the user's devices the panel accepted, then those
+  still waiting for it. Removing the device the session belongs to
+  ends the session; the answer may not arrive before it closes.
 
 ### 6.8 Record coalescing
 

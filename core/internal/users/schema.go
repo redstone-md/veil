@@ -62,4 +62,14 @@ INSERT OR IGNORE INTO meta(key, value) VALUES ('revision', 0), ('next_seq', 1);
 INSERT OR IGNORE INTO meta(key, value)
 SELECT 'replica', CASE WHEN value > 0 THEN 1 ELSE 0 END FROM meta WHERE key = 'revision';
 `,
+	// v4 — each replicated user's groups, effective device limit (0 =
+	// unlimited) and accepted device IDs; the lists are JSON arrays. The
+	// panel sends a user again only when the user changes, so the revision
+	// goes back to 0 and the next poll fetches every user with these fields.
+	`
+ALTER TABLE users ADD COLUMN group_ids    TEXT    NOT NULL DEFAULT '[]';
+ALTER TABLE users ADD COLUMN device_limit INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN device_ids   TEXT    NOT NULL DEFAULT '[]';
+UPDATE meta SET value = 0 WHERE key = 'revision';
+`,
 }

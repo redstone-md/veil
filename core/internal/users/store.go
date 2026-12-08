@@ -47,6 +47,16 @@ type User struct {
 	Status                Status
 	Notes                 string
 	Tags                  []string
+	Access
+}
+
+// Access is what the panel decides about a user's reach: the groups whose
+// nodes they may use and the devices they may connect from. A store that is
+// no panel's replica leaves it empty, which means no device limit.
+type Access struct {
+	Groups      []string // group IDs, in the panel's order
+	DeviceLimit int      // 0 = unlimited
+	Devices     []string // accepted device IDs, lowercase hex
 }
 
 // Store is the user database handle.
@@ -267,6 +277,7 @@ type ReplicaUser struct {
 	QuotaBytesPerMonth  *int64
 	UsedBytes           int64 // panel's global total for the current month
 	ExpiresAt           *time.Time
+	Access
 }
 
 // UsageBatch is usage counted here and not yet acknowledged by the panel.
@@ -396,15 +407,20 @@ func (s *Store) ApplyReplica(ctx context.Context, full bool, recs []ReplicaUser,
 			expires = r.ExpiresAt.Unix()
 		}
 		if _, err := tx.ExecContext(ctx, `
-INSERT INTO users (id, name, pubkey_b64, created_at, quota_period_start, status, quota_bytes_per_month, expires_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO users (id, name, pubkey_b64, created_at, quota_period_start, status, quota_bytes_per_month, expires_at,
+                   group_ids, device_limit, device_ids)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
     name = excluded.name,
     pubkey_b64 = excluded.pubkey_b64,
     status = excluded.status,
     quota_bytes_per_month = excluded.quota_bytes_per_month,
-    expires_at = excluded.expires_at`,
+    expires_at = excluded.expires_at,
+    group_ids = excluded.group_ids,
+    device_limit = excluded.device_limit,
+    device_ids = excluded.device_ids`,
 			r.ID, r.Name, r.PubkeyB64, now, now, string(r.Status), nullableInt64(r.QuotaBytesPerMonth), expires,
+			jsonList(r.Groups), r.DeviceLimit, jsonList(r.Devices),
 		); err != nil {
 			return nil, classifyInsertErr(err, r.Name, r.PubkeyB64)
 		}
@@ -604,7 +620,8 @@ func (s *Store) CountActive(ctx context.Context) (int, error) {
 const selectUserSQL = `SELECT
     id, name, pubkey_b64, created_at, expires_at,
     quota_bytes_per_month, used_bytes_current_month, quota_period_start,
-    last_seen, status, notes, tags
+    last_seen, status, notes, tags,
+    group_ids, device_limit, device_ids
 FROM users`
 
 type rowScanner interface {
@@ -630,11 +647,14 @@ func scanUserRow(r rowScanner) (*User, error) {
 		notes       sql.NullString
 		tagsRaw     sql.NullString
 		created     int64
+		groupsRaw   string
+		devicesRaw  string
 	)
 	if err := r.Scan(
 		&u.ID, &u.Name, &u.PubkeyB64, &created, &expires,
 		&quota, &u.UsedBytesCurrentMonth, &periodStart,
 		&lastSeen, &status, &notes, &tagsRaw,
+		&groupsRaw, &u.DeviceLimit, &devicesRaw,
 	); err != nil {
 		return nil, err
 	}
@@ -657,7 +677,22 @@ func scanUserRow(r rowScanner) (*User, error) {
 	if tagsRaw.Valid && tagsRaw.String != "" {
 		_ = json.Unmarshal([]byte(tagsRaw.String), &u.Tags)
 	}
+	if err := json.Unmarshal([]byte(groupsRaw), &u.Groups); err != nil {
+		return nil, fmt.Errorf("users: groups of %s: %w", u.ID, err)
+	}
+	if err := json.Unmarshal([]byte(devicesRaw), &u.Devices); err != nil {
+		return nil, fmt.Errorf("users: devices of %s: %w", u.ID, err)
+	}
 	return &u, nil
+}
+
+// jsonList encodes a list column; nil is stored as an empty array.
+func jsonList(v []string) string {
+	if len(v) == 0 {
+		return "[]"
+	}
+	b, _ := json.Marshal(v) // a string slice always encodes
+	return string(b)
 }
 
 func classifyInsertErr(err error, name, pubkey string) error {

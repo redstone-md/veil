@@ -344,3 +344,30 @@ func TestSwitchReplicaDropsTheOldPanelsUsers(t *testing.T) {
 		t.Fatalf("revision %d, %v, replica %v; want 0 and a replica", rev, err, s.Replica())
 	}
 }
+
+// The replica keeps each user's groups, device limit and accepted devices.
+// Those change without touching live sessions: the panel resends a user each
+// time it accepts one of their devices, and that must not cut the others.
+func TestApplyReplicaKeepsAccessWithoutChangingUsers(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	u := ReplicaUser{ID: "u1", Name: "alice", PubkeyB64: "k1", Status: StatusActive}
+	if _, err := s.ApplyReplica(ctx, true, []ReplicaUser{u}, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	u.Access = Access{Groups: []string{"g2", "g1"}, DeviceLimit: 2, Devices: []string{"aa", "bb"}}
+	changed, err := s.ApplyReplica(ctx, false, []ReplicaUser{u}, nil, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changed) != 0 {
+		t.Fatalf("changed = %v, want none", changed)
+	}
+	got, err := s.GetUser(ctx, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Access, u.Access) {
+		t.Fatalf("access = %+v, want %+v", got.Access, u.Access)
+	}
+}

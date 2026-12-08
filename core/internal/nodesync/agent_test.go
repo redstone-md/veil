@@ -13,7 +13,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/panelsync"
+	"github.com/redstone-md/veil/core/internal/session"
 	"github.com/redstone-md/veil/core/internal/users"
 )
 
@@ -85,11 +87,14 @@ func newAgent(t *testing.T, p *fakePanel) *Agent {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
+	sessions := users.NewSessions()
 	return &Agent{
-		Store:    store,
-		Sessions: users.NewSessions(),
-		Cred:     p.cred(),
-		Info:     func() panelsync.NodeInfo { return panelsync.NodeInfo{Version: "test"} },
+		Store:     store,
+		Sessions:  sessions,
+		Devices:   users.NewDevices(sessions),
+		Directory: &Directory{},
+		Cred:      p.cred(),
+		Info:      func() panelsync.NodeInfo { return panelsync.NodeInfo{Version: "test"} },
 	}
 }
 
@@ -188,7 +193,7 @@ func TestPollClosesSessionsOfRevokedUser(t *testing.T) {
 	}
 	sessCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	defer a.Sessions.Add("u1", cancel)()
+	defer a.Sessions.Add("u1", "", cancel)()
 	p.reply = func(panelsync.PollRequest) panelsync.PollResponse {
 		return panelsync.PollResponse{Revision: 2, Users: []panelsync.UserRecord{rec("u1", "revoked")}}
 	}
@@ -219,7 +224,7 @@ func TestPollUsageResetClosesOpenSession(t *testing.T) {
 	}
 	sessCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	defer a.Sessions.Add("u1", cancel)()
+	defer a.Sessions.Add("u1", "", cancel)()
 
 	user.Used = 0
 	p.reply = func(panelsync.PollRequest) panelsync.PollResponse {
@@ -439,5 +444,172 @@ func TestJoinDoesNotFollowRedirects(t *testing.T) {
 	}
 	if followed {
 		t.Fatal("the join request followed the redirect")
+	}
+}
+
+// limitedReplica stores u1 with a device limit of 2 and the given devices.
+func limitedReplica(t *testing.T, a *Agent, devices ...string) *users.User {
+	t.Helper()
+	ctx := context.Background()
+	r := users.ReplicaUser{ID: "u1", Name: "u1", PubkeyB64: "key-u1", Status: users.StatusActive}
+	r.DeviceLimit, r.Devices = 2, devices
+	if _, err := a.Store.ApplyReplica(ctx, true, []users.ReplicaUser{r}, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	u, err := a.Store.GetUser(ctx, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+func limitedRec(devices ...string) panelsync.UserRecord {
+	r := rec("u1", "active")
+	r.DeviceLimit, r.Devices = 2, devices
+	return r
+}
+
+// liveSession registers a session of u1 on device id and returns its context.
+func liveSession(t *testing.T, a *Agent, id string) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	t.Cleanup(a.Sessions.Add("u1", id, cancel))
+	return ctx
+}
+
+func testDevice(b byte, name string) *session.Device {
+	d := &session.Device{Name: name}
+	d.ID[0] = b
+	return d
+}
+
+// A new device is reported in the poll; the panel finds no free slot for it
+// and rejects it, and the device's sessions on this node end.
+func TestRejectedDeviceSessionsClose(t *testing.T) {
+	ctx := context.Background()
+	p := newFakePanel(t)
+	a := newAgent(t, p)
+	u := limitedReplica(t, a)
+	dev := testDevice(1, "phone")
+	id := users.DeviceHex(dev)
+	if got := a.Devices.Admit(u, dev); got != users.AdmitFull {
+		t.Fatalf("Admit = %v, want full", got)
+	}
+	sess := liveSession(t, a, id)
+	p.reply = func(req panelsync.PollRequest) panelsync.PollResponse {
+		return panelsync.PollResponse{Revision: 1, RejectedDevices: []panelsync.DeviceRef{{UserID: "u1", ID: id}}}
+	}
+	if _, err := a.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.poll(0).Devices; len(got) != 1 || got[0].ID != id || got[0].Name != "phone" || got[0].UserID != "u1" {
+		t.Fatalf("poll reported devices %+v, want the phone", got)
+	}
+	if sess.Err() == nil {
+		t.Fatal("rejected device's session still live")
+	}
+}
+
+// A device removed in the panel, or on another node, drops out of the user's
+// record: its sessions here end and the user's other devices stay.
+func TestDeviceDroppedFromReplicaClosesSessions(t *testing.T) {
+	ctx := context.Background()
+	p := newFakePanel(t)
+	a := newAgent(t, p)
+	devA, devB := testDevice(0xaa, "phone"), testDevice(0xbb, "laptop")
+	idA, idB := users.DeviceHex(devA), users.DeviceHex(devB)
+	u := limitedReplica(t, a, idA, idB)
+	for _, dev := range []*session.Device{devA, devB} {
+		if got := a.Devices.Admit(u, dev); got != users.AdmitFull {
+			t.Fatalf("Admit = %v, want full", got)
+		}
+	}
+	gone, kept := liveSession(t, a, idA), liveSession(t, a, idB)
+	p.reply = func(panelsync.PollRequest) panelsync.PollResponse {
+		return panelsync.PollResponse{Revision: 2, Users: []panelsync.UserRecord{limitedRec(idB)}}
+	}
+	if _, err := a.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if gone.Err() == nil {
+		t.Fatal("dropped device's session still live")
+	}
+	if kept.Err() != nil {
+		t.Fatal("the user's other device lost its session")
+	}
+}
+
+// A removal made here reaches the panel even when the poll that first
+// carried it failed.
+func TestPollResendsRemovalsAfterFailure(t *testing.T) {
+	ctx := context.Background()
+	p := newFakePanel(t)
+	a := newAgent(t, p)
+	limitedReplica(t, a, "aa")
+	a.Devices.Remove("u1", "aa")
+	p.reply = func(panelsync.PollRequest) panelsync.PollResponse {
+		return panelsync.PollResponse{Revision: 2, Users: []panelsync.UserRecord{limitedRec()}}
+	}
+	p.setStatus(http.StatusServiceUnavailable)
+	if _, err := a.PollOnce(ctx); err == nil {
+		t.Fatal("503 poll succeeded")
+	}
+	p.setStatus(0)
+	if _, err := a.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := panelsync.DeviceRef{UserID: "u1", ID: "aa"}
+	for i := range 2 {
+		if got := p.poll(i).RemovedDevices; len(got) != 1 || got[0] != want {
+			t.Fatalf("poll %d removed %v, want %v", i, got, want)
+		}
+	}
+	if _, err := a.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.poll(2).RemovedDevices; len(got) != 0 {
+		t.Fatalf("removal sent again after it landed: %v", got)
+	}
+}
+
+// The node keeps the directory and load the panel sends and echoes the
+// directory's digest, so the panel resends it only when it changed. A new
+// digest without a directory is an empty one: the encoding drops empty maps.
+func TestPollKeepsDirectory(t *testing.T) {
+	ctx := context.Background()
+	p := newFakePanel(t)
+	a := newAgent(t, p)
+	n1 := config.ClientNode{ID: "n1", Name: "Frankfurt"}
+	replies := []panelsync.PollResponse{
+		{Revision: 1, Directory: map[string][]config.ClientNode{"g1": {n1}}, DirectoryDigest: "d1", Load: map[string]int{"n1": 3}},
+		{Revision: 1, DirectoryDigest: "d1", Load: map[string]int{"n1": 4}},
+		{Revision: 1, DirectoryDigest: "d2"},
+	}
+	if _, ok := a.Directory.Nodes([]string{"g1"}); ok {
+		t.Fatal("directory known before the first poll")
+	}
+	for i, reply := range replies {
+		p.reply = func(panelsync.PollRequest) panelsync.PollResponse { return reply }
+		if _, err := a.PollOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		nodes, ok := a.Directory.Nodes([]string{"g1"})
+		switch i {
+		case 0, 1:
+			if !ok || len(nodes) != 1 || nodes[0].ID != "n1" {
+				t.Fatalf("poll %d: nodes %v, %v; want n1", i, nodes, ok)
+			}
+			if got := a.Directory.Load()["n1"]; got != 3+i {
+				t.Fatalf("poll %d: load %d, want %d", i, got, 3+i)
+			}
+		case 2:
+			if !ok || len(nodes) != 0 {
+				t.Fatalf("poll %d: nodes %v, %v; want an empty directory", i, nodes, ok)
+			}
+		}
+	}
+	if got := []string{p.poll(0).DirectoryDigest, p.poll(1).DirectoryDigest, p.poll(2).DirectoryDigest}; got[0] != "" || got[1] != "d1" || got[2] != "d1" {
+		t.Fatalf("polls echoed digests %q, want \"\", d1, d1", got)
 	}
 }

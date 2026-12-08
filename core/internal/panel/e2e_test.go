@@ -117,6 +117,7 @@ func TestPanelAndNodeEndToEnd(t *testing.T) {
 	sessions := users.NewSessions()
 	agent := &nodesync.Agent{
 		Store: nodeStore, Sessions: sessions, Cred: cred,
+		Devices: users.NewDevices(sessions), Directory: &nodesync.Directory{},
 		Info: func() panelsync.NodeInfo {
 			return panelsync.NodeInfo{
 				Version: "test", PublicHost: "nl1.example",
@@ -197,7 +198,7 @@ func TestPanelAndNodeEndToEnd(t *testing.T) {
 	// Revoking cuts the live session and the next authentication.
 	sessionCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	sessions.Add(alice.ID, cancel)
+	sessions.Add(alice.ID, "", cancel)
 	call("PATCH", "/api/users/"+alice.ID, map[string]string{"status": "revoked"}, nil)
 	mustPoll()
 	if _, err := backend.Verify(ctx, alice.PubkeyB64); !errors.Is(err, auth.ErrUnauthorized) {

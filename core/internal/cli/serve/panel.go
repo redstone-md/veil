@@ -112,10 +112,12 @@ func startPanelAgent(ctx context.Context, cfg *config.ServerConfig, srv *server,
 	}
 	started := time.Now()
 	agent := &nodesync.Agent{
-		Store:    srv.store,
-		Sessions: srv.sessions,
-		Cred:     cred,
-		Logger:   slog.Default(),
+		Store:     srv.store,
+		Sessions:  srv.sessions,
+		Devices:   srv.devices,
+		Directory: srv.directory,
+		Cred:      cred,
+		Logger:    slog.Default(),
 		Info: func() panelsync.NodeInfo {
 			return nodeInfo(cfg, staticPub, srv.sessions, started)
 		},

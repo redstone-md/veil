@@ -29,6 +29,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/crypto"
 	"github.com/redstone-md/veil/core/internal/forward"
 	"github.com/redstone-md/veil/core/internal/frame"
+	"github.com/redstone-md/veil/core/internal/nodesync"
 	"github.com/redstone-md/veil/core/internal/route"
 	"github.com/redstone-md/veil/core/internal/session"
 	"github.com/redstone-md/veil/core/internal/transport"
@@ -102,11 +103,14 @@ func run(ctx context.Context, cfgPath, joinToken string) error {
 		return err
 	}
 
+	sessions := users.NewSessions()
 	srv := &server{
 		staticKP:      *staticKP,
 		authn:         authn,
 		store:         store,
-		sessions:      users.NewSessions(),
+		sessions:      sessions,
+		devices:       users.NewDevices(sessions),
+		directory:     &nodesync.Directory{},
 		acceptTunnels: cfg.TunnelsAccepted(),
 		allowPrivate:  cfg.AllowPrivateTargets,
 		deny:          deny,
@@ -324,6 +328,8 @@ type server struct {
 	authn         auth.Authenticator
 	store         *users.Store
 	sessions      *users.Sessions      // live sessions per user, for revocation
+	devices       *users.Devices       // device limit state beyond the replica
+	directory     *nodesync.Directory  // the panel's node directory, for hello
 	upstream      forward.StreamOpener // bridge relay mode; nil = dial targets here
 	direct        *route.Rules
 	acceptTunnels bool
@@ -374,12 +380,15 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 
 	connCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	acc, remove, err := s.admit(ctx, res, peerB64, cancel, logger)
+	adm, err := s.admit(ctx, res, peerB64, established.Device, cancel, logger)
 	if err != nil {
 		logger.Warn("session refused", "err", err)
 		return
 	}
-	defer remove()
+	defer adm.remove()
+	if adm.limited {
+		logger.Info("device limit reached; session limited to control streams", "device", users.DeviceHex(established.Device))
+	}
 
 	secure := session.NewSecureChannel(conn, established)
 	sess := session.New(secure, session.Options{Role: session.RoleServer, Logger: logger})
@@ -387,25 +396,8 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 	runErr := make(chan error, 1)
 	go func() { runErr <- sess.Run() }()
 
-	fopts := forward.Options{
-		Logger:              logger,
-		Accountant:          accountantOrNil(acc),
-		AllowPrivateTargets: s.allowPrivate,
-		Deny:                s.deny,
-	}
-	if s.upstream != nil {
-		fopts.Upstream = s.upstream
-		if !s.direct.Empty() {
-			fopts.Direct = func(a frame.Address) bool { _, ok := s.direct.Match(a); return ok }
-		}
-	}
-	if s.acceptTunnels {
-		// A bridge forwarded a whole client session: authenticate and
-		// serve it exactly like a direct connection.
-		fopts.Tunnel = func(ctx context.Context, st *session.Stream) {
-			s.handleConn(ctx, &tunnelStreamConn{Stream: st, via: conn.RemoteAddr()})
-		}
-	}
+	fopts := s.forwardOptions(logger, conn.RemoteAddr(), adm)
+	fopts.Control = s.control(res.UserID, established.Device, adm.limited)
 	fwd := forward.NewServer(sess, fopts)
 	fwdErr := make(chan error, 1)
 	go func() { fwdErr <- fwd.Run(connCtx) }()
@@ -424,43 +416,87 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 	case <-connCtx.Done(): // cancelled by ctx or by Sessions.Close
 	}
 	_ = sess.Close()
-	if acc != nil {
+	if adm.acc != nil {
 		flushCtx, fcancel := context.WithTimeout(context.Background(), 5*time.Second)
-		acc.FlushFinal(flushCtx)
+		adm.acc.FlushFinal(flushCtx)
 		fcancel()
 	}
 }
 
-// admit registers a session that authn has verified, so revoking the user
-// can cut it, then reads the user again. A poll can revoke, delete or re-key
-// the user between the auth check and the registration, too late to close a
-// session it cannot see yet; checking after registering means a change
-// applied before the check refuses the session here, and one applied after
-// it closes the registered session. It returns the session's accountant (nil
-// without a user store) and the func that unregisters it.
-func (s *server) admit(ctx context.Context, res *auth.Result, peerB64 string, cancel context.CancelFunc, logger *slog.Logger) (*users.Accountant, func(), error) {
-	if res.UserID == "" {
-		return nil, func() {}, nil
+// forwardOptions configures the forwarding of an admitted session that
+// arrived from via.
+func (s *server) forwardOptions(logger *slog.Logger, via net.Addr, adm admission) forward.Options {
+	fopts := forward.Options{
+		Logger:              logger,
+		Accountant:          accountantOrNil(adm.acc),
+		AllowPrivateTargets: s.allowPrivate,
+		Deny:                s.deny,
+		Limited:             adm.limited,
 	}
-	remove := s.sessions.Add(res.UserID, cancel)
+	if s.upstream != nil {
+		fopts.Upstream = s.upstream
+		if !s.direct.Empty() {
+			fopts.Direct = func(a frame.Address) bool { _, ok := s.direct.Match(a); return ok }
+		}
+	}
+	if s.acceptTunnels {
+		// A bridge forwarded a whole client session: authenticate and
+		// serve it exactly like a direct connection.
+		fopts.Tunnel = func(ctx context.Context, st *session.Stream) {
+			s.handleConn(ctx, &tunnelStreamConn{Stream: st, via: via})
+		}
+	}
+	return fopts
+}
+
+// admission is how admit let a session in.
+type admission struct {
+	acc     *users.Accountant // nil without a user store
+	limited bool              // control streams only: the device limit is reached
+	remove  func()            // unregisters the session
+}
+
+// admit registers a session that authn has verified, so revoking the user
+// or removing the device can cut it, then reads the user again. A poll can
+// revoke, delete or re-key the user between the auth check and the
+// registration, too late to close a session it cannot see yet; checking
+// after registering means a change applied before the check refuses the
+// session here, and one applied after it closes the registered session. The
+// device limit is checked last, so a refused session leaves no device
+// waiting for the panel. A limited session holds no device slot and is
+// registered without its device.
+func (s *server) admit(ctx context.Context, res *auth.Result, peerB64 string, dev *session.Device, cancel context.CancelFunc, logger *slog.Logger) (admission, error) {
+	if res.UserID == "" {
+		return admission{remove: func() {}}, nil
+	}
+	remove := s.sessions.Add(res.UserID, users.DeviceHex(dev), cancel)
 	if s.store == nil {
-		return nil, remove, nil
+		return admission{remove: remove}, nil
 	}
 	u, err := s.store.GetUser(ctx, res.UserID)
 	switch {
 	case err != nil:
 		remove()
-		return nil, nil, fmt.Errorf("look up user: %w", err)
+		return admission{}, fmt.Errorf("look up user: %w", err)
 	case u.Status != users.StatusActive || u.PubkeyB64 != peerB64:
 		remove()
-		return nil, nil, errors.New("user changed during the handshake")
+		return admission{}, errors.New("user changed during the handshake")
 	}
 	acc := users.NewAccountant(s.store, u, logger)
 	if acc.QuotaExceeded() {
 		remove()
-		return nil, nil, errors.New("user already over quota")
+		return admission{}, errors.New("user already over quota")
 	}
-	return acc, remove, nil
+	switch s.devices.Admit(u, dev) {
+	case users.AdmitRefused:
+		remove()
+		return admission{}, errors.New("the user has a device limit and the client sent no device ID")
+	case users.AdmitLimited:
+		slotless := s.sessions.Add(res.UserID, "", cancel)
+		remove()
+		return admission{acc: acc, limited: true, remove: slotless}, nil
+	}
+	return admission{acc: acc, remove: remove}, nil
 }
 
 // handshakeTimeout bounds the Noise XK handshake per connection.
