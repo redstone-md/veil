@@ -1,5 +1,5 @@
-// The quota and expiry fields of the user dialogs, between what the operator
-// types and what the API stores (bytes and unix seconds).
+// The quota, device limit and expiry fields of the user dialogs, between what
+// the operator types and what the API stores (bytes, a count, unix seconds).
 
 const GB = 1e9;
 /**

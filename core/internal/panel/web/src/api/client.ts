@@ -1,6 +1,6 @@
 import { useUi } from '../state/ui';
 
-/** The panel's words for the error codes the API answers with (groups_api.go). */
+/** The panel's words for the error codes the API answers with; other errors come as text. */
 const REASONS = new Map([
   [
     'group_not_empty',
