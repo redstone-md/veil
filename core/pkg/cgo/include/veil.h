@@ -80,8 +80,7 @@ typedef enum {
     VEIL_EVENT_PROFILE_UPDATE   = 8,
     /* Whether the subscription, or the chosen group or node, has a node
      * to connect to. "message" "1": none, and the client waits for that
-     * to change (keep the stored link); "0": it has one again. An empty
-     * "message" (libveil before "0" existed) means "1". */
+     * to change (keep the stored link); "0": it has one again. */
     VEIL_EVENT_NO_NODES         = 9
 } VeilEventType;
 

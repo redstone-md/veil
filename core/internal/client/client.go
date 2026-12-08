@@ -55,8 +55,7 @@ const (
 	EventProfileUpdate EventType = 8
 	// EventNoNodes: whether the subscription, or the chosen group or
 	// node, has a node to connect to. Message "1": none, and the client
-	// waits for the directory to change; "0": it has one again. Hosts
-	// read an empty Message as "1", as sent before "0" existed.
+	// waits for the directory to change; "0": it has one again.
 	EventNoNodes EventType = 9
 )
 

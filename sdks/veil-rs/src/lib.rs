@@ -149,7 +149,7 @@ pub enum EventType {
     ProfileUpdate = 8,
     /// Whether the subscription or the chosen group has a node to
     /// connect to: `message` `"1"` none (keep the stored link), `"0"`
-    /// one again. An empty `message` means `"1"`.
+    /// one again.
     NoNodes = 9,
 }
 
