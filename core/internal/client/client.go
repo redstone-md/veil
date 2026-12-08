@@ -81,9 +81,11 @@ type Client struct {
 	router     atomic.Pointer[outbound.Router] // set by Run
 
 	// group and pinned choose the nodes Run picks from (SetNodeChoice);
-	// picker is Run's live picker, for SetLoad and SetNodes.
+	// picker is Run's live picker, for SetLoad and SetNodes, nil
+	// between runs. onNoNodes is OnNoNodes's hook.
 	group, pinned string
 	picker        atomic.Pointer[NodePicker]
+	onNoNodes     func(none bool)
 
 	// handshakeTimeout bounds the session handshake over a connected
 	// transport (defaultHandshakeTimeout unless a test sets it).
@@ -248,7 +250,8 @@ func (c *Client) SetNodeChoice(group, node string) { c.group, c.pinned = group, 
 
 // SetLoad passes each node's live session count (node ID -> sessions)
 // to the running client's picker; it weighs on the next move between
-// nodes. Safe to call during Run; a no-op before it.
+// nodes. Safe to call during Run; between runs it is a no-op, as the
+// next Run starts from the config.
 func (c *Client) SetLoad(load map[string]int) {
 	if p := c.picker.Load(); p != nil {
 		p.SetLoad(load)
@@ -257,10 +260,23 @@ func (c *Client) SetLoad(load map[string]int) {
 
 // SetNodes replaces the running client's node directory. The current
 // node is kept while the directory still has it; otherwise the next
-// reconnect picks again. Safe to call during Run; a no-op before it.
+// reconnect picks again. Safe to call during Run; between runs it is a
+// no-op, as the next Run starts from the config.
 func (c *Client) SetNodes(nodes []config.ClientNode) {
 	if p := c.picker.Load(); p != nil {
 		p.SetNodes(nodes)
+	}
+}
+
+// OnNoNodes sets fn to hear when the running client is left without a
+// node to connect to (true), after the directory lost every node of its
+// choice, and when it has one again (false). The client keeps waiting
+// meanwhile. Call before Run.
+func (c *Client) OnNoNodes(fn func(none bool)) { c.onNoNodes = fn }
+
+func (c *Client) noNodes(none bool) {
+	if c.onNoNodes != nil {
+		c.onNoNodes(none)
 	}
 }
 
@@ -300,6 +316,7 @@ func (c *Client) Run(ctx context.Context) error {
 		return err
 	}
 	c.picker.Store(picker)
+	defer c.picker.Store(nil)
 
 	directRules, err := c.cfg.Routing.Rules()
 	if err != nil {

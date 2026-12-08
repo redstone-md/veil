@@ -53,20 +53,22 @@ type ProbeFunc func(ctx context.Context, node config.ClientNode) (time.Duration,
 // the lowest probed latency are acceptable and the least loaded of
 // those wins, a tie going to chance; the others follow by latency, and
 // nodes whose probe failed come last. A node is kept until Fail: load
-// changes never move a working client. Its methods are safe for
-// concurrent use.
+// changes never move a working client. A node the client cannot use (its
+// key or transports do not build) is left out until the directory
+// changes. Its methods are safe for concurrent use.
 type NodePicker struct {
 	group, pinned string
 	probe         ProbeFunc
 
-	mu      sync.Mutex
-	rng     *rand.Rand
-	nodes   []config.ClientNode
-	load    map[string]int           // node ID -> live sessions
-	latency map[string]time.Duration // the last probe round's answers
-	probed  bool
-	failed  map[string]bool
-	current string // ID of the node Next last returned
+	mu       sync.Mutex
+	rng      *rand.Rand
+	nodes    []config.ClientNode
+	load     map[string]int           // node ID -> live sessions
+	latency  map[string]time.Duration // the last probe round's answers
+	probed   bool
+	failed   map[string]bool
+	unusable map[string]bool // nodes left out until SetNodes
+	current  string          // ID of the node Next last returned
 }
 
 // NewNodePicker returns a picker over nodes for group ("" = Auto) or
@@ -82,8 +84,9 @@ func NewNodePicker(nodes []config.ClientNode, group, pinned string, probe ProbeF
 	}
 	return &NodePicker{
 		group: group, pinned: pinned, probe: probe, rng: rng,
-		nodes:  withIDs(nodes),
-		failed: map[string]bool{},
+		nodes:    withIDs(nodes),
+		failed:   map[string]bool{},
+		unusable: map[string]bool{},
 	}
 }
 
@@ -157,11 +160,28 @@ func (p *NodePicker) SetLoad(load map[string]int) {
 
 // SetNodes replaces the node directory. The current node is kept,
 // updated, while the directory still has it; otherwise Next picks again.
-// Nodes it adds are not probed until the next probe round.
+// Nodes it adds are not probed until the next probe round, and nodes
+// left out as unusable get another chance.
 func (p *NodePicker) SetNodes(nodes []config.ClientNode) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.nodes = withIDs(nodes)
+	clear(p.unusable)
+}
+
+// leaveOut keeps Next from choosing node until the directory changes.
+func (p *NodePicker) leaveOut(node string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.unusable[node] = true
+}
+
+// forgetFailures puts every failed node back in the running, once a
+// session has proven its node works.
+func (p *NodePicker) forgetFailures() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	clear(p.failed)
 }
 
 // hasUntried reports whether a candidate has not failed yet, so a move
@@ -177,6 +197,13 @@ func (p *NodePicker) list() []config.ClientNode {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return slices.Clone(p.nodes)
+}
+
+// chosen returns the nodes Next may choose from.
+func (p *NodePicker) chosen() []config.ClientNode {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.candidates()
 }
 
 // logAttrs describes node for a log line: its name, ID, and the probed
@@ -202,8 +229,15 @@ func (p *NodePicker) find(id string) (config.ClientNode, bool) {
 	return p.nodes[i], true
 }
 
-// candidates returns the nodes Next may choose from. Callers hold mu.
+// candidates returns the nodes Next may choose from: the chosen ones
+// less those left out. Callers hold mu.
 func (p *NodePicker) candidates() []config.ClientNode {
+	return slices.DeleteFunc(p.choice(), func(n config.ClientNode) bool { return p.unusable[n.ID] })
+}
+
+// choice returns the pinned node, the group's nodes or every node.
+// Callers hold mu.
+func (p *NodePicker) choice() []config.ClientNode {
 	if p.pinned != "" {
 		if n, ok := p.find(p.pinned); ok {
 			return []config.ClientNode{n}
@@ -340,24 +374,56 @@ func newNodeDialers(
 	return &nodeDialers{picker: picker, build: build, logger: logger, built: map[string]*nodeDialer{}}
 }
 
-// prepare builds every node's dialer up front, so a bad key or transport
-// fails the client before it starts.
+// prepare builds the dialers of the nodes the client may choose from up
+// front. A node that does not build is left out; the client fails before
+// it starts only when none does, with the first node's error.
 func (s *nodeDialers) prepare() error {
-	for _, n := range s.picker.list() {
+	var first error
+	built := false
+	for _, n := range s.picker.chosen() {
 		if _, err := s.dialer(n); err != nil {
-			return err
+			first = cmp.Or(first, err)
+			s.leaveOut(n, err)
+			continue
 		}
+		built = true
+	}
+	if !built {
+		return first
 	}
 	return nil
 }
 
-// next returns the dialer of the node to connect to.
+// next returns the dialer of the node to connect to, passing over the
+// nodes that do not build.
 func (s *nodeDialers) next(ctx context.Context) (*nodeDialer, error) {
-	node, err := s.picker.Next(ctx)
-	if err != nil {
-		return nil, err
+	s.prune()
+	for {
+		node, err := s.picker.Next(ctx)
+		if err != nil {
+			return nil, err
+		}
+		d, err := s.dialer(node)
+		if err == nil {
+			return d, nil
+		}
+		s.leaveOut(node, err)
 	}
-	return s.dialer(node)
+}
+
+// leaveOut logs why node cannot be used and keeps the picker off it.
+func (s *nodeDialers) leaveOut(node config.ClientNode, err error) {
+	s.logger.Warn("node left out", "node", node.Name, "id", node.ID, "err", err)
+	s.picker.leaveOut(node.ID)
+}
+
+// prune drops the dialers of nodes the directory no longer has.
+func (s *nodeDialers) prune() {
+	ids := make(map[string]bool)
+	for _, n := range s.picker.list() {
+		ids[n.ID] = true
+	}
+	maps.DeleteFunc(s.built, func(id string, _ *nodeDialer) bool { return !ids[id] })
 }
 
 // dialer returns node's dialer, built anew when the node is new or its
@@ -390,13 +456,24 @@ func (s *nodeDialers) buildNode(node config.ClientNode) (*nodeDialer, error) {
 }
 
 // connected logs the node a session came up on when it is not the one
-// the previous session ran on.
+// the previous session ran on, unless it is the one unnamed node of an
+// old single-server config.
 func (s *nodeDialers) connected(ctx context.Context, d *nodeDialer) {
 	if d.node.ID == s.lastSession {
 		return
 	}
 	s.lastSession = d.node.ID
+	if d.node.Name == "" && len(s.picker.list()) == 1 {
+		return
+	}
 	s.logger.InfoContext(ctx, "connected to node", s.picker.logAttrs(d.node)...)
+}
+
+// stable records that a session on d's node proved healthy: its
+// transports go back in their places and failed nodes back in the running.
+func (s *nodeDialers) stable(d *nodeDialer) {
+	d.fb.Release()
+	s.picker.forgetFailures()
 }
 
 // fail marks d's node as down and reports whether another node is left

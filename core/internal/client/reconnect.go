@@ -29,9 +29,10 @@ const (
 // reconnectLoop is the heart of session resilience. It picks a node,
 // dials, runs, and restarts the encrypted session as long as ctx is
 // alive, staying on a node while it works and moving to the next once
-// it looks down. The SOCKS5 listener stays bound across iterations so
-// user-facing applications never lose their proxy port; only the
-// encrypted transport behind it churns.
+// it looks down. Once a node has been picked, a directory left with no
+// node to use is waited out, not fatal. The SOCKS5 listener stays bound
+// across iterations so user-facing applications never lose their proxy
+// port; only the encrypted transport behind it churns.
 func (c *Client) reconnectLoop(
 	ctx context.Context,
 	nodes *nodeDialers,
@@ -41,7 +42,8 @@ func (c *Client) reconnectLoop(
 ) error {
 	backoff := minBackoff
 	var wait time.Duration
-	for attempt := 1; ; attempt++ {
+	picked, starved := false, false
+	for try := 1; ; try++ {
 		if wait > 0 && !sleepBackoff(ctx, wait) {
 			return nil
 		}
@@ -53,15 +55,30 @@ func (c *Client) reconnectLoop(
 			if ctx.Err() != nil {
 				return nil
 			}
-			return c.fail("nodes", err)
+			if !picked || !errors.Is(err, ErrNoNodes) {
+				return c.fail("nodes", err)
+			}
+			if !starved {
+				starved = true
+				c.logger.Warn("no node to connect to, waiting for the directory to change")
+				c.noNodes(true)
+			}
+			wait, backoff = backoff, nextBackoff(backoff, maxBackoff)
+			continue
 		}
-		end := c.attempt(ctx, nodes, nd, staticKP, socksProxy, socksErr, attempt)
+		picked = true
+		if starved {
+			starved = false
+			c.noNodes(false)
+		}
+		end := c.attempt(ctx, nodes, nd, staticKP, socksProxy, socksErr, try)
 		if end.done {
 			return end.err
 		}
 		if end.stable {
 			// A fresh outage: start the backoff ladder over.
 			backoff = minBackoff
+			nodes.stable(nd)
 		}
 		if end.nodeDown && nodes.fail(nd) {
 			wait = minBackoff
@@ -88,7 +105,7 @@ func (c *Client) attempt(
 	staticKP *crypto.Keypair,
 	socksProxy *proxy.SOCKS5Server,
 	socksErr <-chan error,
-	attempt int,
+	try int,
 ) attemptEnd {
 	conn, backend, err := nd.fb.Dial(ctx)
 	if err != nil {
@@ -96,7 +113,7 @@ func (c *Client) attempt(
 			return attemptEnd{done: true}
 		}
 		c.logger.Warn("reconnect: transport dial failed",
-			"node", nd.node.Name, "err", err, "attempt", attempt)
+			"node", nd.node.Name, "err", err, "attempt", try)
 		c.emitError(fmt.Errorf("transport dial: %w", err))
 		return attemptEnd{nodeDown: true}
 	}
@@ -106,7 +123,7 @@ func (c *Client) attempt(
 		Remote: conn.RemoteAddr().String(),
 	})
 	c.logger.Info("transport connected",
-		"transport", label, "remote", conn.RemoteAddr().String(), "attempt", attempt)
+		"transport", label, "remote", conn.RemoteAddr().String(), "attempt", try)
 
 	established, err := Handshake(ctx, conn, staticKP, nd.serverPub, c.handshakeTimeout, nil)
 	timedOut := errors.Is(err, ErrHandshakeTimeout)
@@ -176,11 +193,6 @@ func (c *Client) runSession(
 		c.emit(Event{Type: EventDisconnected, Transport: label})
 		lived := time.Since(sessStart)
 		end := attemptEnd{stable: lived >= stableSession}
-		if end.stable {
-			// The session was healthy for a while: every transport
-			// goes back in its place.
-			nd.fb.Release()
-		}
 		if cause := sess.CloseCause(); cause != nil {
 			err = cause
 		}

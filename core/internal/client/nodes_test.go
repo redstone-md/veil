@@ -13,6 +13,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -157,8 +158,9 @@ func TestPickerStaysUntilFailed(t *testing.T) {
 	renamed := testNode("a", "g")
 	renamed.Name = "a-renamed"
 	p.SetNodes([]config.ClientNode{renamed, testNode("b", "g")})
-	if n, _ := p.Next(t.Context()); n.ID != "a" || n.Name != "a-renamed" {
-		t.Errorf("after SetLoad/SetNodes: Next = %s (%s), want the updated a", n.ID, n.Name)
+	n, err := p.Next(t.Context())
+	if err != nil || n.ID != "a" || n.Name != "a-renamed" {
+		t.Errorf("after SetLoad/SetNodes: Next = %s (%s), %v; want the updated a", n.ID, n.Name, err)
 	}
 	p.SetNodes([]config.ClientNode{testNode("b", "g")})
 	if got := mustNext(t, p); got != "b" {
@@ -222,10 +224,90 @@ func TestProbeTimesTCPAndQUICEndpoints(t *testing.T) {
 	}
 }
 
-// pipeDialer hands out in-memory connections: dial(addr) builds each.
-type pipeDialer func(addr string) transport.Conn
+// keyed gives every node the key of a fresh server keypair, which it
+// returns.
+func keyed(t *testing.T, nodes ...config.ClientNode) ([]config.ClientNode, *crypto.Keypair) {
+	t.Helper()
+	server, err := crypto.GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range nodes {
+		nodes[i].ServerStaticKeyB64 = crypto.EncodePublicKey(server.Public)
+	}
+	return nodes, server
+}
 
-func (d pipeDialer) Dial(_ context.Context, addr string) (transport.Conn, error) { return d(addr), nil }
+func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+// realDialers builds node dialers with the client's own BuildFallback.
+func realDialers(picker *NodePicker) *nodeDialers {
+	logger := discardLogger()
+	return newNodeDialers(picker, func(servers []config.ClientServer, pub []byte) (*transport.FallbackDialer, error) {
+		return BuildFallback(servers, pub, logger)
+	}, logger)
+}
+
+// broken is a node whose transport the client does not know.
+func broken(id, group string) config.ClientNode {
+	n := testNode(id, group)
+	n.Servers[0].Type = "bogus"
+	return n
+}
+
+// A node that does not build is passed over, at start and after the
+// directory changes; it stops the client only when nothing else builds.
+func TestBrokenNodesArePassedOver(t *testing.T) {
+	nodes, _ := keyed(t, testNode("good", "g"), broken("bad", "g"), broken("elsewhere", "other"))
+	probe := &fixedProbe{ms: map[string]int{"good": 100, "bad": 10, "late": 10}}
+	picker := NewNodePicker(nodes, "g", "", probe.probe, seeded(1))
+	dialers := realDialers(picker)
+	if err := dialers.prepare(); err != nil {
+		t.Fatalf("prepare: %v, want the bad nodes left out", err)
+	}
+	next := func() string {
+		t.Helper()
+		d, err := dialers.next(t.Context())
+		if err != nil {
+			t.Fatalf("next: %v", err)
+		}
+		return d.node.ID
+	}
+	if got := next(); got != "good" {
+		t.Fatalf("next = %s, want good", got)
+	}
+	late, _ := keyed(t, broken("late", "g"))
+	picker.SetNodes(append(nodes, late...))
+	picker.Fail("good")
+	if got := next(); got != "good" {
+		t.Errorf("after a broken node joined: next = %s, want good", got)
+	}
+
+	onlyBad := realDialers(NewNodePicker(nodes, "", "bad", probe.probe, nil))
+	if err := onlyBad.prepare(); err == nil {
+		t.Error("prepare with only a broken node chosen: want its error")
+	}
+}
+
+// An old one-server config fails to start with the errors it always had.
+func TestPrepareKeepsTheOneServerErrors(t *testing.T) {
+	good, _ := keyed(t, testNode("x", ""))
+	cases := map[string]config.ClientConfig{
+		"server static key: ": {ServerStaticKeyB64: "not base64!", Servers: good[0].Servers},
+		"transports: ":        {ServerStaticKeyB64: good[0].ServerStaticKeyB64, Servers: broken("x", "").Servers},
+	}
+	for prefix, cfg := range cases {
+		err := realDialers(NewNodePicker(cfg.NodeList(), "", "", nil, nil)).prepare()
+		if err == nil || !strings.HasPrefix(err.Error(), prefix) {
+			t.Errorf("prepare = %v, want an error starting %q", err, prefix)
+		}
+	}
+}
+
+// pipeDialer hands out in-memory connections: dial(addr) builds each.
+type pipeDialer func(addr string) (transport.Conn, error)
+
+func (d pipeDialer) Dial(_ context.Context, addr string) (transport.Conn, error) { return d(addr) }
 
 // servingPeer is a transport to a server that answers the handshake and
 // runs a session until the client hangs up.
@@ -243,67 +325,157 @@ func servingPeer(t *testing.T, server *crypto.Keypair) net.Conn {
 	return conn
 }
 
+// loopRig runs reconnectLoop inside a synctest bubble over in-memory
+// nodes: dialing node "down" fails, node "silent" connects to a server
+// that never answers, and every other node serves sessions.
+type loopRig struct {
+	t      *testing.T
+	c      *Client
+	picker *NodePicker
+	server *crypto.Keypair
+	start  time.Time
+	cancel context.CancelFunc
+	done   chan error
+
+	mu     sync.Mutex
+	dialed []string
+}
+
+func newLoopRig(t *testing.T, group string, probe *fixedProbe, nodes ...config.ClientNode) *loopRig {
+	t.Helper()
+	nodes, server := keyed(t, nodes...)
+	c := New(&config.ClientConfig{}, discardLogger(), nil)
+	c.router.Store(outbound.New(nil, nil))
+	return &loopRig{t: t, c: c, server: server, picker: NewNodePicker(nodes, group, "", probe.probe, seeded(1))}
+}
+
+// node returns a node of group served by the rig's server.
+func (r *loopRig) node(id, group string) config.ClientNode {
+	n := testNode(id, group)
+	n.ServerStaticKeyB64 = crypto.EncodePublicKey(r.server.Public)
+	return n
+}
+
+func (r *loopRig) dial(addr string) (transport.Conn, error) {
+	r.mu.Lock()
+	r.dialed = append(r.dialed, addr)
+	r.mu.Unlock()
+	switch addr {
+	case "down:443":
+		return nil, errors.New("connection refused")
+	case "silent:443":
+		return silentPeer(r.t), nil
+	}
+	return servingPeer(r.t, r.server), nil
+}
+
+func (r *loopRig) run() {
+	logger := discardLogger()
+	build := func(servers []config.ClientServer, _ []byte) (*transport.FallbackDialer, error) {
+		fb := transport.NewFallback(logger)
+		fb.Add("fake", servers[0].Addr, pipeDialer(r.dial))
+		return fb, nil
+	}
+	ctx, cancel := context.WithCancel(r.t.Context())
+	r.cancel, r.done, r.start = cancel, make(chan error, 1), time.Now()
+	go func() {
+		r.done <- r.c.reconnectLoop(ctx, newNodeDialers(r.picker, build, logger), mustKeypair(r.t),
+			proxy.NewSOCKS5(nil, logger), make(chan error))
+	}()
+}
+
+func mustKeypair(t *testing.T) *crypto.Keypair {
+	t.Helper()
+	kp, err := crypto.GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return kp
+}
+
+// waitSession returns the next live session, failing the test when none
+// comes up within a minute.
+func (r *loopRig) waitSession() *session.Session {
+	r.t.Helper()
+	ctx, cancel := context.WithTimeout(r.t.Context(), time.Minute)
+	defer cancel()
+	s, err := r.c.WaitSession(ctx)
+	if err != nil {
+		r.stop()
+		r.t.Fatalf("no session: %v", err)
+	}
+	return s
+}
+
+func (r *loopRig) stop() {
+	r.cancel()
+	if err := <-r.done; err != nil {
+		r.t.Errorf("reconnectLoop: %v", err)
+	}
+}
+
+func (r *loopRig) assertDialed(want ...string) {
+	r.t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !slices.Equal(r.dialed, want) {
+		r.t.Errorf("dialed %v, want %v", r.dialed, want)
+	}
+}
+
 func TestReconnectMovesToNextNodeAfterHandshakeTimeout(t *testing.T) {
 	crypto.AESGCMThroughput() // times itself on the real clock, which never moves in a bubble
 	synctest.Test(t, func(t *testing.T) {
-		clientKP, err := crypto.GenerateKeypair()
-		if err != nil {
-			t.Fatal(err)
-		}
-		server, err := crypto.GenerateKeypair()
-		if err != nil {
-			t.Fatal(err)
-		}
-		silent, live := testNode("silent", "g"), testNode("live", "g")
-		silent.ServerStaticKeyB64 = crypto.EncodePublicKey(server.Public)
-		live.ServerStaticKeyB64 = crypto.EncodePublicKey(server.Public)
 		probe := &fixedProbe{ms: map[string]int{"silent": 10, "live": 100}}
-		picker := NewNodePicker([]config.ClientNode{silent, live}, "", "", probe.probe, seeded(1))
-
-		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-		var mu sync.Mutex
-		var dialed []string
-		build := func(servers []config.ClientServer, _ []byte) (*transport.FallbackDialer, error) {
-			fb := transport.NewFallback(logger)
-			fb.Add("fake", servers[0].Addr, pipeDialer(func(addr string) transport.Conn {
-				mu.Lock()
-				dialed = append(dialed, addr)
-				mu.Unlock()
-				if addr == "silent:443" {
-					return silentPeer(t)
-				}
-				return servingPeer(t, server)
-			}))
-			return fb, nil
-		}
-
-		c := New(&config.ClientConfig{}, logger, nil)
-		c.router.Store(outbound.New(nil, nil))
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error, 1)
-		start := time.Now()
-		go func() {
-			done <- c.reconnectLoop(ctx, newNodeDialers(picker, build, logger), clientKP,
-				proxy.NewSOCKS5(nil, logger), make(chan error))
-		}()
-		waitCtx, stopWaiting := context.WithTimeout(ctx, time.Minute)
-		defer stopWaiting()
-		if _, err := c.WaitSession(waitCtx); err != nil {
-			cancel()
-			<-done
-			t.Fatalf("no session: %v", err)
-		}
-		if elapsed, want := time.Since(start), defaultHandshakeTimeout+minBackoff; elapsed != want {
+		r := newLoopRig(t, "", probe, testNode("silent", "g"), testNode("live", "g"))
+		r.run()
+		r.waitSession()
+		if elapsed, want := time.Since(r.start), defaultHandshakeTimeout+minBackoff; elapsed != want {
 			t.Errorf("session up after %v, want %v (handshake timeout, then a short pause)", elapsed, want)
 		}
-		cancel()
-		if err := <-done; err != nil {
-			t.Errorf("reconnectLoop: %v", err)
+		r.stop()
+		r.assertDialed("silent:443", "live:443")
+	})
+}
+
+func TestReconnectMovesToNextNodeWhenItsTransportsFail(t *testing.T) {
+	crypto.AESGCMThroughput()
+	synctest.Test(t, func(t *testing.T) {
+		probe := &fixedProbe{ms: map[string]int{"down": 10, "live": 100}}
+		r := newLoopRig(t, "", probe, testNode("down", "g"), testNode("live", "g"))
+		r.run()
+		r.waitSession()
+		if elapsed := time.Since(r.start); elapsed != minBackoff {
+			t.Errorf("session up after %v, want %v", elapsed, minBackoff)
 		}
-		mu.Lock()
-		defer mu.Unlock()
-		if want := []string{"silent:443", "live:443"}; !slices.Equal(dialed, want) {
-			t.Errorf("dialed %v, want %v", dialed, want)
+		r.stop()
+		r.assertDialed("down:443", "live:443")
+	})
+}
+
+// A running client whose group loses every node waits, says so, and
+// connects again once the directory gives one back.
+func TestReconnectWaitsOutAnEmptiedGroup(t *testing.T) {
+	crypto.AESGCMThroughput()
+	synctest.Test(t, func(t *testing.T) {
+		r := newLoopRig(t, "g", &fixedProbe{}, testNode("live", "g"))
+		noNodes := make(chan bool, 4)
+		r.c.OnNoNodes(func(none bool) { noNodes <- none })
+		r.run()
+		first := r.waitSession()
+
+		r.picker.SetNodes([]config.ClientNode{r.node("live", "other")})
+		_ = first.Close()
+		if none := <-noNodes; !none {
+			t.Fatal("OnNoNodes(false), want true once the group is empty")
 		}
+		r.picker.SetNodes([]config.ClientNode{r.node("live", "g")})
+		if none := <-noNodes; none {
+			t.Fatal("OnNoNodes(true), want false once the group has a node")
+		}
+		if again := r.waitSession(); again == first {
+			t.Error("no new session after the node came back")
+		}
+		r.stop()
 	})
 }
