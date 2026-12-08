@@ -26,6 +26,7 @@ use tauri_plugin_autostart::{ManagerExt as AutostartManagerExt, MacosLauncher};
 use tauri_plugin_notification::NotificationExt;
 use veil::{DeviceInfo, DirectRules, Event, EventHandler, TrafficOptions, Veil};
 
+mod bypass;
 mod device;
 mod session_log;
 #[cfg(windows)]

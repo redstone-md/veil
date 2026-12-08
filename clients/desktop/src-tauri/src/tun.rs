@@ -153,10 +153,10 @@ pub struct TunStartArgs {
     /// LAN, gaming services, etc.
     #[serde(default)]
     pub bypass_cidrs: Vec<String>,
-    /// Server IPs (or hostnames the host already resolved). We
-    /// auto-bypass these so libveil's own outbound dial doesn't
-    /// loop through its own TUN. Pass at least the IPs of every
-    /// transport in the active config.
+    /// Server hosts, IPs or names. Each gets a route to its own
+    /// addresses only (bypass::host_routes), so libveil's own
+    /// outbound dial doesn't loop through its own TUN. Pass the
+    /// host of every endpoint of every node in the active config.
     #[serde(default)]
     pub server_ips: Vec<String>,
     /// The user's own direct rules, handed to the core like in SOCKS5
@@ -236,10 +236,11 @@ pub fn tun_start(app: &AppHandle, args: TunStartArgs) -> Result<(TunStatus, TunS
     //    them libveil's outbound dial loops through its own TUN) plus
     //    user-supplied "always direct" CIDRs.
     let mut bypass: Vec<String> = Vec::new();
-    for ip in &args.server_ips {
-        let cidr = host_cidr(ip);
-        if !bypass.contains(&cidr) {
-            bypass.push(cidr);
+    for host in &args.server_ips {
+        for cidr in crate::bypass::host_routes(host) {
+            if !bypass.contains(&cidr) {
+                bypass.push(cidr);
+            }
         }
     }
     for c in &args.bypass_cidrs {
@@ -318,24 +319,15 @@ pub fn tun_start(app: &AppHandle, args: TunStartArgs) -> Result<(TunStatus, TunS
     Ok((status, session))
 }
 
-/// A server IP as the route it needs: itself, or the CIDR it already is.
-fn host_cidr(ip: &str) -> String {
-    if ip.contains('/') {
-        ip.into()
-    } else {
-        format!("{ip}/32")
-    }
-}
-
 /// Route the hosts of nodes a profile update added mid-session around
 /// the tunnel, as tun_start did for the first ones; tun_stop removes
-/// them with the rest. Hosts already routed are skipped.
+/// them with the rest. Each host gets only its own addresses
+/// (bypass::host_routes); those already routed are skipped.
 pub fn add_bypass(session: &mut TunSession, hosts: &[String]) {
     let Some(gw) = session.original_gateway.clone() else {
         return;
     };
-    for host in hosts {
-        let cidr = host_cidr(host);
+    for cidr in hosts.iter().flat_map(|h| crate::bypass::host_routes(h)) {
         if session.bypass_routes.contains(&cidr) {
             continue;
         }
