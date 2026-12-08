@@ -36,7 +36,7 @@ func handshakeBoth(t *testing.T, cli, srv hsFn) (c, s *Established) {
 func TestDenyPolicyReachesInitiator(t *testing.T) {
 	srvKP, _ := crypto.GenerateKeypair()
 	cliKP, _ := crypto.GenerateKeypair()
-	newCli := func(c *tconn) (*Established, error) { return HandshakeAsInitiator(c, *cliKP, srvKP.Public) }
+	newCli := func(c *tconn) (*Established, error) { return HandshakeAsInitiator(c, *cliKP, srvKP.Public, nil) }
 	oldCli := func(c *tconn) (*Established, error) { return legacyInitiator(c, *cliKP, srvKP.Public) }
 	withPolicy := func(p DenyPolicy) hsFn {
 		return func(c *tconn) (*Established, error) {
@@ -111,7 +111,7 @@ func initiatorPolicy(t *testing.T, payload []byte) DenyPolicy {
 	srvKP, _ := crypto.GenerateKeypair()
 	cliKP, _ := crypto.GenerateKeypair()
 	c, _ := handshakeBoth(t,
-		func(c *tconn) (*Established, error) { return HandshakeAsInitiator(c, *cliKP, srvKP.Public) },
+		func(c *tconn) (*Established, error) { return HandshakeAsInitiator(c, *cliKP, srvKP.Public, nil) },
 		func(c *tconn) (*Established, error) { return payloadResponder(c, *srvKP, payload) })
 	return c.DenyPolicy
 }

@@ -254,7 +254,7 @@ func mustPair(b *testing.B) (cli, srv *session.Session, cleanup func()) {
 	}
 	cliCh, srvCh := make(chan result, 1), make(chan result, 1)
 	go func() {
-		est, err := session.HandshakeAsInitiator(pipeConn{cliConn}, *clientKP, serverKP.Public)
+		est, err := session.HandshakeAsInitiator(pipeConn{cliConn}, *clientKP, serverKP.Public, nil)
 		cliCh <- result{est, err}
 	}()
 	go func() {

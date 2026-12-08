@@ -37,7 +37,7 @@ func TestSecureChannelRoundTrip(t *testing.T) {
 	srvCh := make(chan result, 1)
 
 	go func() {
-		est, err := session.HandshakeAsInitiator(pipeConn{cliPipe}, *clientKP, serverKP.Public)
+		est, err := session.HandshakeAsInitiator(pipeConn{cliPipe}, *clientKP, serverKP.Public, nil)
 		if err != nil {
 			cliCh <- result{err: err}
 			return

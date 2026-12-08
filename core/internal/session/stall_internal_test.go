@@ -82,7 +82,7 @@ func TestStallDetectedQuickly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	est, err := HandshakeAsInitiator(&tconn{c}, *cliKP, srvKP.Public)
+	est, err := HandshakeAsInitiator(&tconn{c}, *cliKP, srvKP.Public, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

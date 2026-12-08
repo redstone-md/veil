@@ -160,7 +160,22 @@ flags bit 1 (CAP_DENY_POLICY), msg 2 only
   deny-policy section := length:u16 (big-endian) || body[length]
   body := join(domain entries, "\n") || "\n\n" ||
           join(network entries, "\n")              (UTF-8)
+
+flags bit 2 (CAP_DEVICE), msg 3 only
+  a device section follows the flags, before the padding:
+
+  device section := id[16] || name_length:u8 || name[name_length]
+  name is UTF-8, at most 64 octets
 ```
+
+**Device.** An initiator that identifies its device sets CAP_DEVICE in
+message 3 so the server can count and name the devices behind one user
+key. The ID is the first 16 octets of
+`SHA-256("veil-device-v1" || platform ID || user public key)`, so it
+differs per user. The initiator cuts the name to 64 octets on a
+character boundary. A responder reads at most 64 octets of name and
+treats a section that overruns the payload as absent; it never aborts
+the handshake over it.
 
 **Deny policy.** A responder that refuses some targets (`deny_domains`,
 `deny_cidrs`) lists them in message 2 so the initiator dials them itself

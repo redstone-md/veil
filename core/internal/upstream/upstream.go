@@ -217,7 +217,7 @@ func (p *Pool) connect(ctx context.Context) (*session.Session, transport.Backend
 	if err != nil {
 		return nil, backend, err
 	}
-	est, err := client.Handshake(ctx, conn, &p.key, p.serverPub, upstreamHandshakeTimeout)
+	est, err := client.Handshake(ctx, conn, &p.key, p.serverPub, upstreamHandshakeTimeout, nil)
 	if errors.Is(err, client.ErrHandshakeTimeout) {
 		p.dialer.HoldBack(backend)
 	}

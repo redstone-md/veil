@@ -371,7 +371,7 @@ func (c *Client) reconnectLoop(
 		c.logger.Info("transport connected",
 			"transport", label, "remote", conn.RemoteAddr().String(), "attempt", attempt)
 
-		established, err := Handshake(ctx, conn, staticKP, serverPub, c.handshakeTimeout)
+		established, err := Handshake(ctx, conn, staticKP, serverPub, c.handshakeTimeout, nil)
 		if errors.Is(err, ErrHandshakeTimeout) {
 			// The transport let the connection through and then carried
 			// nothing: try the others first next time.
