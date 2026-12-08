@@ -61,7 +61,7 @@ func TestAdmit(t *testing.T) {
 		pending bool
 	}{
 		{name: "unlimited without device", user: limitedUser(0), want: AdmitFull},
-		{name: "unlimited new device", user: limitedUser(0, a), dev: b, want: AdmitFull},
+		{name: "unlimited new device", user: limitedUser(0, a), dev: b, want: AdmitFull, pending: true},
 		{name: "limit without device", user: limitedUser(2), want: AdmitRefused},
 		{name: "known device at the limit", user: limitedUser(1, a), dev: a, want: AdmitFull},
 		{name: "pending device at the limit", user: limitedUser(1), setup: func(d *Devices) { d.Admit(limitedUser(1), b) }, dev: b, want: AdmitFull, pending: true},
@@ -88,10 +88,12 @@ func TestAdmit(t *testing.T) {
 	}
 }
 
-// Every device holding a live session is reported in each poll, and a new
-// device is reported until the panel decides on it, even after it left. A
-// limited session holds no slot and is not reported.
-func TestSeenReportsLiveAndPendingDevices(t *testing.T) {
+// A device is reported in the poll after it connects, and a new one in
+// every poll until the panel decides on it, even after it left. A session
+// that stays connected is not reported again: the panel would put a device
+// it removed meanwhile back into the freed slot. A limited session holds no
+// slot and is not reported.
+func TestSeenReportsNewAndPendingDevices(t *testing.T) {
 	a, b, c := device(1, "phone"), device(2, "laptop"), device(3, "tablet")
 	d, s := newDevices(t)
 	d.Admit(limitedUser(2, a), a)
@@ -100,16 +102,15 @@ func TestSeenReportsLiveAndPendingDevices(t *testing.T) {
 	if got := d.Admit(limitedUser(2, a), c); got != AdmitLimited {
 		t.Fatalf("Admit(c) = %v, want limited", got)
 	}
-	s.Add("u1", "", func() {})
+	s.AddLimited("u1", func() {})
 
-	want := []string{hexID(a), hexID(b)}
-	for poll := range 2 {
+	for poll, want := range [][]string{{hexID(a), hexID(b)}, {hexID(b)}} {
 		got := d.Seen()
 		if ids := seenIDs(got); !slices.Equal(ids, want) {
 			t.Fatalf("poll %d reported %v, want %v", poll, ids, want)
 		}
-		i := slices.IndexFunc(got, func(s panelsync.DeviceSeen) bool { return s.ID == hexID(a) })
-		if got[i].Name != "phone" || got[i].UserID != "u1" || got[i].SeenAt != 1000 {
+		i := slices.IndexFunc(got, func(s panelsync.DeviceSeen) bool { return s.ID == want[0] })
+		if got[i].UserID != "u1" || got[i].SeenAt != 1000 || got[i].Name == "" {
 			t.Fatalf("poll %d reported %+v", poll, got[i])
 		}
 	}
@@ -155,7 +156,7 @@ func TestSeenHoldsNewDevicesBackUntilRemovalsLand(t *testing.T) {
 func TestUnsentReportsAreResent(t *testing.T) {
 	a, b := device(1, "phone"), device(2, "laptop")
 	d, _ := newDevices(t)
-	d.Admit(limitedUser(0), b)
+	d.Admit(limitedUser(1, b), b)
 	d.Remove("u1", hexID(a))
 	seen, removed := d.Seen(), d.Removed()
 	d.Unsent(seen, removed)
@@ -201,8 +202,8 @@ func TestRemoveClosesSessionsAndQueuesTheRemoval(t *testing.T) {
 }
 
 // A device the panel stopped listing (removed in the panel or on another
-// node) loses its sessions here, unless it is waiting for a verdict. Limited
-// sessions and the devices of unlimited users are left alone.
+// node) loses its sessions here, unless it is waiting for a verdict. That
+// holds for unlimited users too; limited sessions are left alone.
 func TestReconcileClosesDroppedDevices(t *testing.T) {
 	a, b := device(1, "a"), device(2, "b")
 	d, s := newDevices(t)
@@ -216,17 +217,47 @@ func TestReconcileClosesDroppedDevices(t *testing.T) {
 	open("u1", hexID(a))
 	d.Admit(limitedUser(2, a), b) // pending
 	open("u1", hexID(b))
-	open("u1", "") // limited
-	open("u2", hexID(a))
-
+	live["u1/limited"] = true
+	s.AddLimited("u1", func() { live["u1/limited"] = false })
 	unlimited := &User{ID: "u2", Status: StatusActive}
+	unlimited.Devices = []string{hexID(a)}
+	d.Admit(unlimited, b) // pending
+	open("u2", hexID(a))
+	open("u2", hexID(b))
+
+	unlimited.Devices = nil
 	d.Reconcile([]*User{limitedUser(2), unlimited})
 
-	want := map[string]bool{"u1/" + hexID(a): false, "u1/" + hexID(b): true, "u1/": true, "u2/" + hexID(a): true}
+	want := map[string]bool{
+		"u1/" + hexID(a): false, "u1/" + hexID(b): true, "u1/limited": true,
+		"u2/" + hexID(a): false, "u2/" + hexID(b): true,
+	}
 	for key, alive := range want {
 		if live[key] != alive {
 			t.Errorf("%s live = %v, want %v", key, live[key], alive)
 		}
+	}
+}
+
+// A user who gets a device limit (from unlimited) can no longer keep a
+// session from a client that sent no device: admission would refuse it now.
+// Limited sessions stay, so the user can still free a slot.
+func TestReconcileClosesDevicelessSessionsOnceALimitIsSet(t *testing.T) {
+	d, s := newDevices(t)
+	var deviceless, limited bool
+	s.Add("u1", "", func() { deviceless = true })
+	s.AddLimited("u1", func() { limited = true })
+
+	d.Reconcile([]*User{limitedUser(0)})
+	if deviceless {
+		t.Fatal("unlimited user's session without a device closed")
+	}
+	d.Reconcile([]*User{limitedUser(2)})
+	if !deviceless {
+		t.Fatal("session without a device survived the new limit")
+	}
+	if limited {
+		t.Fatal("limited session closed")
 	}
 }
 

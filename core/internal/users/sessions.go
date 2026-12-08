@@ -17,10 +17,11 @@ type Sessions struct {
 }
 
 // liveSession is one registered session: the device whose slot it holds
-// ("" when it holds none) and how to end it.
+// ("" when it holds none), whether it is limited, and how to end it.
 type liveSession struct {
-	device string
-	cancel context.CancelFunc
+	device  string
+	limited bool
+	cancel  context.CancelFunc
 }
 
 func NewSessions() *Sessions {
@@ -28,10 +29,19 @@ func NewSessions() *Sessions {
 }
 
 // Add records a live session of userID; the returned func removes it.
-// deviceID is the device whose slot the session holds, "" when it holds
-// none (a limited session, or a client that sent no device), so CloseDevice
-// and LiveDevices leave it out.
+// deviceID is the device whose slot the session holds, "" for a client that
+// sent no device.
 func (s *Sessions) Add(userID, deviceID string, cancel context.CancelFunc) (remove func()) {
+	return s.add(userID, liveSession{device: deviceID, cancel: cancel})
+}
+
+// AddLimited records a limited session of userID: it holds no device slot,
+// so only Close ends it.
+func (s *Sessions) AddLimited(userID string, cancel context.CancelFunc) (remove func()) {
+	return s.add(userID, liveSession{limited: true, cancel: cancel})
+}
+
+func (s *Sessions) add(userID string, l liveSession) (remove func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.next++
@@ -39,7 +49,7 @@ func (s *Sessions) Add(userID, deviceID string, cancel context.CancelFunc) (remo
 	if s.byID[userID] == nil {
 		s.byID[userID] = make(map[uint64]liveSession)
 	}
-	s.byID[userID][id] = liveSession{device: deviceID, cancel: cancel}
+	s.byID[userID][id] = l
 	return func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -68,10 +78,20 @@ func (s *Sessions) CloseDevice(userID, deviceID string) int {
 	if deviceID == "" {
 		return 0
 	}
+	return s.closeWhere(userID, func(l liveSession) bool { return l.device == deviceID })
+}
+
+// CloseDeviceless cancels the user's sessions from clients that sent no
+// device, limited ones aside, and returns how many.
+func (s *Sessions) CloseDeviceless(userID string) int {
+	return s.closeWhere(userID, func(l liveSession) bool { return l.device == "" && !l.limited })
+}
+
+func (s *Sessions) closeWhere(userID string, match func(liveSession) bool) int {
 	s.mu.Lock()
 	var cancels []context.CancelFunc
 	for id, l := range s.byID[userID] {
-		if l.device == deviceID {
+		if match(l) {
 			cancels = append(cancels, l.cancel)
 			delete(s.byID[userID], id)
 		}

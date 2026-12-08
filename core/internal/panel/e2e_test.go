@@ -22,6 +22,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/nodesync"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 	"github.com/redstone-md/veil/core/internal/panelsync"
+	"github.com/redstone-md/veil/core/internal/session"
 	"github.com/redstone-md/veil/core/internal/users"
 )
 
@@ -193,6 +194,37 @@ func TestPanelAndNodeEndToEnd(t *testing.T) {
 	mustPoll()
 	if got := panelUsed(alice.ID); got != gb+tenMB {
 		t.Fatalf("panel used after outage = %d, want %d", got, gb+tenMB)
+	}
+
+	// A device removed in the panel while connected here loses its session
+	// within one poll and stays removed: the node must not report it again.
+	var dev session.Device
+	dev.ID[0], dev.Name = 1, "phone"
+	devID := users.DeviceHex(&dev)
+	nodeAlice, err := nodeStore.GetUser(ctx, alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := agent.Devices.Admit(nodeAlice, &dev); got != users.AdmitFull {
+		t.Fatalf("admit = %v, want full", got)
+	}
+	deviceCtx, cancelDevice := context.WithCancel(ctx)
+	defer cancelDevice()
+	defer sessions.Add(alice.ID, devID, cancelDevice)()
+	mustPoll()
+	if devs, err := ps.ListDevices(ctx, alice.ID); err != nil || len(devs) != 1 || devs[0].Name != "phone" {
+		t.Fatalf("panel devices = %+v, %v; want the phone", devs, err)
+	}
+	if err := ps.RemoveDevice(ctx, alice.ID, devID); err != nil {
+		t.Fatal(err)
+	}
+	mustPoll()
+	if deviceCtx.Err() == nil {
+		t.Fatal("the removed device's session survived the poll")
+	}
+	mustPoll()
+	if devs, err := ps.ListDevices(ctx, alice.ID); err != nil || len(devs) != 0 {
+		t.Fatalf("panel devices after removal = %+v, %v; want none", devs, err)
 	}
 
 	// Revoking cuts the live session and the next authentication.

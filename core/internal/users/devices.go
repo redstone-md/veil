@@ -97,30 +97,29 @@ func NewDevices(sessions *Sessions) *Devices {
 	}
 }
 
-// Admit decides how a session of u from dev starts. A user without a limit
-// is always admitted, and a limit with no device is refused. A known or
-// pending device is admitted; a new one is too, as pending, while the
-// accepted and pending devices leave a slot free; otherwise it is limited.
+// Admit decides how a session of u from dev starts. Without a device, a
+// user without a limit is admitted and one with a limit is refused. A known
+// or pending device is admitted; a new one is too, as pending, while the
+// accepted and pending devices leave a slot free (always, without a limit);
+// otherwise it is limited.
 func (d *Devices) Admit(u *User, dev *session.Device) Admission {
-	if u.DeviceLimit > 0 && dev == nil {
-		return AdmitRefused
-	}
 	if dev == nil {
+		if u.DeviceLimit > 0 {
+			return AdmitRefused
+		}
 		return AdmitFull
 	}
 	ref := panelsync.DeviceRef{UserID: u.ID, ID: DeviceHex(dev)}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if u.DeviceLimit > 0 {
-		accepted := d.accepted(u)
-		_, pending := d.pending[ref]
-		switch {
-		case pending || slices.Contains(accepted, ref.ID):
-		case len(accepted)+d.pendingOf(u.ID) < u.DeviceLimit:
-			d.pending[ref] = struct{}{}
-		default:
-			return AdmitLimited
-		}
+	accepted := d.accepted(u)
+	_, pending := d.pending[ref]
+	switch {
+	case pending || slices.Contains(accepted, ref.ID):
+	case u.DeviceLimit == 0 || len(accepted)+d.pendingOf(u.ID) < u.DeviceLimit:
+		d.pending[ref] = struct{}{}
+	default:
+		return AdmitLimited
 	}
 	d.names[ref] = seenDevice{name: dev.Name, at: d.now().Unix()}
 	d.fresh[ref] = struct{}{}
@@ -145,38 +144,29 @@ func (d *Devices) pendingOf(userID string) int {
 	return n
 }
 
-// Seen returns the devices to report in the next poll: each device with a
-// live session (seen now), each admitted since the last call, and each
-// still pending. A user's new devices wait until that user's removals have
-// reached the panel, which records new devices before it applies removals
-// and would refuse one whose slot a removal in the same poll frees.
+// Seen returns the devices to report in the next poll: each admitted since
+// the last call, and each still pending, with its admission time. A device
+// that stays connected is not reported again: the panel gives an unknown
+// device a free slot, so reporting it after a removal elsewhere would add it
+// back. A user's new devices wait until that user's removals have reached
+// the panel, which records new devices before it applies removals and would
+// refuse one whose slot a removal in the same poll frees.
 func (d *Devices) Seen() []panelsync.DeviceSeen {
-	live := d.sessions.LiveDevices()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	out := make(map[panelsync.DeviceRef]panelsync.DeviceSeen)
-	add := func(ref panelsync.DeviceRef, at int64) {
-		seen, ok := d.names[ref]
-		if !ok {
-			return // registered but not admitted (yet)
-		}
+	add := func(ref panelsync.DeviceRef) {
 		if _, pending := d.pending[ref]; pending && d.removing(ref.UserID) {
 			return
 		}
-		if at == 0 {
-			at = seen.at
-		}
-		out[ref] = panelsync.DeviceSeen{UserID: ref.UserID, ID: ref.ID, Name: seen.name, SeenAt: at}
+		seen := d.names[ref]
+		out[ref] = panelsync.DeviceSeen{UserID: ref.UserID, ID: ref.ID, Name: seen.name, SeenAt: seen.at}
 	}
 	for ref := range d.fresh {
-		add(ref, 0)
+		add(ref)
 	}
 	for ref := range d.pending {
-		add(ref, 0)
-	}
-	now := d.now().Unix()
-	for _, ref := range live {
-		add(ref, now)
+		add(ref)
 	}
 	clear(d.fresh)
 	return slices.Collect(maps.Values(out))
@@ -252,8 +242,9 @@ func (d *Devices) Remove(userID, id string) {
 // Reconcile brings the state in line with the replica after a poll applied
 // it; all is every stored user. Pending devices the panel now lists are
 // settled, removals it applied are done, and users it deleted are
-// forgotten. A device of a user with a limit that holds a live session but
-// is neither listed nor pending was removed elsewhere: its sessions end.
+// forgotten. A device that holds a live session but is neither listed nor
+// pending was removed elsewhere: its sessions end. So do the sessions
+// without a device of a user who has a limit now, which admission refuses.
 func (d *Devices) Reconcile(all []*User) {
 	live := d.sessions.LiveDevices()
 	byID := make(map[string]*User, len(all))
@@ -285,8 +276,7 @@ func (d *Devices) Reconcile(all []*User) {
 	}
 	var dropped []panelsync.DeviceRef
 	for _, ref := range live {
-		u := byID[ref.UserID]
-		if u == nil || u.DeviceLimit == 0 {
+		if byID[ref.UserID] == nil {
 			continue
 		}
 		_, pending := d.pending[ref]
@@ -298,6 +288,11 @@ func (d *Devices) Reconcile(all []*User) {
 	d.mu.Unlock()
 	for _, ref := range dropped {
 		d.sessions.CloseDevice(ref.UserID, ref.ID)
+	}
+	for _, u := range all {
+		if u.DeviceLimit > 0 {
+			d.sessions.CloseDeviceless(u.ID)
+		}
 	}
 }
 

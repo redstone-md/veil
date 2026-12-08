@@ -526,11 +526,15 @@ func TestDeviceDroppedFromReplicaClosesSessions(t *testing.T) {
 		}
 	}
 	gone, kept := liveSession(t, a, idA), liveSession(t, a, idB)
+	a.Devices.Seen() // an earlier poll reported both
 	p.reply = func(panelsync.PollRequest) panelsync.PollResponse {
 		return panelsync.PollResponse{Revision: 2, Users: []panelsync.UserRecord{limitedRec(idB)}}
 	}
 	if _, err := a.PollOnce(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if got := p.poll(0).Devices; len(got) != 0 {
+		t.Fatalf("connected devices reported again: %+v; the panel would re-add a removed one", got)
 	}
 	if gone.Err() == nil {
 		t.Fatal("dropped device's session still live")
@@ -611,5 +615,35 @@ func TestPollKeepsDirectory(t *testing.T) {
 	}
 	if got := []string{p.poll(0).DirectoryDigest, p.poll(1).DirectoryDigest, p.poll(2).DirectoryDigest}; got[0] != "" || got[1] != "d1" || got[2] != "d1" {
 		t.Fatalf("polls echoed digests %q, want \"\", d1, d1", got)
+	}
+}
+
+// A user who gets a device limit loses the sessions of clients that sent no
+// device: admission refuses those now.
+func TestNewDeviceLimitClosesSessionsWithoutDevice(t *testing.T) {
+	ctx := context.Background()
+	p := newFakePanel(t)
+	a := newAgent(t, p)
+	if _, err := a.Store.ApplyReplica(ctx, true, []users.ReplicaUser{{ID: "u1", Name: "u1", PubkeyB64: "key-u1", Status: users.StatusActive}}, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	sess := liveSession(t, a, "")
+	p.reply = func(panelsync.PollRequest) panelsync.PollResponse {
+		return panelsync.PollResponse{Revision: 2, Users: []panelsync.UserRecord{rec("u1", "active")}}
+	}
+	if _, err := a.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sess.Err() != nil {
+		t.Fatal("unlimited user's session without a device closed")
+	}
+	p.reply = func(panelsync.PollRequest) panelsync.PollResponse {
+		return panelsync.PollResponse{Revision: 3, Users: []panelsync.UserRecord{limitedRec()}}
+	}
+	if _, err := a.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sess.Err() == nil {
+		t.Fatal("session without a device survived the new limit")
 	}
 }

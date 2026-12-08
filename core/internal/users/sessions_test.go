@@ -66,6 +66,28 @@ func TestSessionsCloseDeviceCancelsOnlyThatDevice(t *testing.T) {
 	}
 }
 
+// A limited session holds no slot: closing devices, or the sessions without
+// a device, leaves it alone, and only closing its user ends it.
+func TestSessionsLimitedOnlyClosesWithItsUser(t *testing.T) {
+	s := NewSessions()
+	ctxLimited, cancelLimited := context.WithCancel(context.Background())
+	ctxNone, cancelNone := context.WithCancel(context.Background())
+	defer cancelLimited()
+	defer cancelNone()
+	s.AddLimited("a", cancelLimited)
+	s.Add("a", "", cancelNone)
+
+	if n := s.CloseDeviceless("a"); n != 1 || ctxNone.Err() == nil {
+		t.Fatalf("CloseDeviceless = %d; want the session without a device closed", n)
+	}
+	if s.CloseDevice("a", "") != 0 || len(s.LiveDevices()) != 0 || ctxLimited.Err() != nil {
+		t.Fatal("limited session touched by device closes or listed as a device")
+	}
+	if s.Count() != 1 || s.Close("a") != 1 || ctxLimited.Err() == nil {
+		t.Fatal("closing the user must end the limited session")
+	}
+}
+
 func TestSessionsRemove(t *testing.T) {
 	s := NewSessions()
 	_, cancel := context.WithCancel(context.Background())

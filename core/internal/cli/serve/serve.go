@@ -464,7 +464,7 @@ type admission struct {
 // session here, and one applied after it closes the registered session. The
 // device limit is checked last, so a refused session leaves no device
 // waiting for the panel. A limited session holds no device slot and is
-// registered without its device.
+// registered as limited instead.
 func (s *server) admit(ctx context.Context, res *auth.Result, peerB64 string, dev *session.Device, cancel context.CancelFunc, logger *slog.Logger) (admission, error) {
 	if res.UserID == "" {
 		return admission{remove: func() {}}, nil
@@ -492,9 +492,9 @@ func (s *server) admit(ctx context.Context, res *auth.Result, peerB64 string, de
 		remove()
 		return admission{}, errors.New("the user has a device limit and the client sent no device ID")
 	case users.AdmitLimited:
-		slotless := s.sessions.Add(res.UserID, "", cancel)
+		limited := s.sessions.AddLimited(res.UserID, cancel)
 		remove()
-		return admission{acc: acc, limited: true, remove: slotless}, nil
+		return admission{acc: acc, limited: true, remove: limited}, nil
 	}
 	return admission{acc: acc, remove: remove}, nil
 }
