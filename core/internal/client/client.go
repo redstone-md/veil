@@ -44,6 +44,19 @@ const (
 	// EventStopped: the session is down for good. Client never emits
 	// it; its host (libveil) does once Run returns on its own.
 	EventStopped EventType = 6
+	// EventDeviceLimit: the user's device limit is reached, so the node
+	// gave this device a session that only lists and removes devices.
+	// Sent once per such session; a later EventConnected without it
+	// means the device was admitted.
+	EventDeviceLimit EventType = 7
+	// EventProfileUpdate: the panel sent a new node directory. Message
+	// is the profile's veil:// link with it, user key included, for the
+	// host to store in place of the old one.
+	EventProfileUpdate EventType = 8
+	// EventNoNodes: the subscription, or the chosen group or node, has
+	// no node to connect to; the client waits for the directory to
+	// change.
+	EventNoNodes EventType = 9
 )
 
 // Event is the structured payload delivered to a Listener. It is
@@ -51,7 +64,8 @@ const (
 // a single string.
 type Event struct {
 	Type EventType `json:"type"`
-	// Message: an error's text, without the addresses it names.
+	// Message: an error's text, without the addresses it names; for
+	// EventProfileUpdate, the new link.
 	Message   string `json:"message,omitempty"`
 	Transport string `json:"transport,omitempty"`
 	Remote    string `json:"remote,omitempty"`
@@ -80,12 +94,26 @@ type Client struct {
 	recvBudget uint32                          // session.Options.RecvBudget
 	router     atomic.Pointer[outbound.Router] // set by Run
 
-	// group and pinned choose the nodes Run picks from (SetNodeChoice);
-	// picker is Run's live picker, for SetLoad and SetNodes, nil
-	// between runs. onNoNodes is OnNoNodes's hook.
-	group, pinned string
-	picker        atomic.Pointer[NodePicker]
-	onNoNodes     func(none bool)
+	// choice is the nodes Run picks from (SetNodeChoice); picker is
+	// Run's live picker, for SetLoad and SetNodes, nil between runs.
+	// onNoNodes is OnNoNodes's hook, and noNodesNow what it last heard.
+	choice     NodeChoice
+	picker     atomic.Pointer[NodePicker]
+	onNoNodes  func(none bool)
+	noNodesNow atomic.Bool
+
+	// cfgMu guards the config's node fields, which a hello's directory
+	// replaces during Run.
+	cfgMu sync.Mutex
+
+	// The device announced in each handshake (SetDevice), its ID derived
+	// once Run knows the user's key; nil announces none.
+	devicePlatform, deviceName string
+	device                     atomic.Pointer[session.Device]
+	// limited: the live session only manages devices (control.go).
+	// readmit asks the reconnect loop to replace it at once.
+	limited atomic.Bool
+	readmit chan struct{}
 
 	// handshakeTimeout bounds the session handshake over a connected
 	// transport (defaultHandshakeTimeout unless a test sets it).
@@ -215,13 +243,19 @@ func (c *Client) AddTraffic(tx, rx int64) {
 	}
 }
 
-// New constructs a Client. cfg MUST already have been validated.
-// listener is optional; pass nil for "no events".
+// New constructs a Client. cfg MUST already have been validated. While
+// the client runs, a node directory from the panel replaces cfg's nodes
+// and servers (EventProfileUpdate). listener is optional; pass nil for
+// "no events".
 func New(cfg *config.ClientConfig, logger *slog.Logger, listener Listener) *Client {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Client{cfg: cfg, logger: logger, listener: listener, handshakeTimeout: defaultHandshakeTimeout}
+	return &Client{
+		cfg: cfg, logger: logger, listener: listener,
+		handshakeTimeout: defaultHandshakeTimeout,
+		readmit:          make(chan struct{}, 1),
+	}
 }
 
 // SetDirectDialer replaces how flows routed around the tunnel are
@@ -243,10 +277,9 @@ func (c *Client) DisableSOCKS5() { c.noSOCKS5 = true }
 // Call before Run.
 func (c *Client) LimitReceive(budget uint32) { c.recvBudget = budget }
 
-// SetNodeChoice limits Run to the nodes of group ("" = Auto, every
-// node), or to the node whose ID is node, which overrides group. Call
+// SetNodeChoice limits Run to the nodes and transport of choice. Call
 // before Run.
-func (c *Client) SetNodeChoice(group, node string) { c.group, c.pinned = group, node }
+func (c *Client) SetNodeChoice(choice NodeChoice) { c.choice = choice }
 
 // SetLoad passes each node's live session count (node ID -> sessions)
 // to the running client's picker; it weighs on the next move between
@@ -258,9 +291,9 @@ func (c *Client) SetLoad(load map[string]int) {
 	}
 }
 
-// SetNodes replaces the running client's node directory. The current
-// node is kept while the directory still has it; otherwise the next
-// reconnect picks again. Safe to call during Run; between runs it is a
+// SetNodes replaces the running client's node directory, which its node
+// choice then applies to. The current node is kept while the directory
+// still has it; otherwise the next reconnect picks again. Safe to call during Run; between runs it is a
 // no-op, as the next Run starts from the config.
 func (c *Client) SetNodes(nodes []config.ClientNode) {
 	if p := c.picker.Load(); p != nil {
@@ -274,7 +307,16 @@ func (c *Client) SetNodes(nodes []config.ClientNode) {
 // meanwhile. Call before Run.
 func (c *Client) OnNoNodes(fn func(none bool)) { c.onNoNodes = fn }
 
+// noNodes reports a change in whether the client has a node to connect
+// to: EventNoNodes when it has none left, and the OnNoNodes hook either
+// way. Repeats of the same state are dropped.
 func (c *Client) noNodes(none bool) {
+	if c.noNodesNow.Swap(none) == none {
+		return
+	}
+	if none {
+		c.emit(Event{Type: EventNoNodes})
+	}
 	if c.onNoNodes != nil {
 		c.onNoNodes(none)
 	}
@@ -307,7 +349,7 @@ func (c *Client) Run(ctx context.Context) error {
 		"public_key_b64", crypto.EncodePublicKey(staticKP.Public),
 	)
 
-	picker := NewNodePicker(c.cfg.NodeList(), c.group, c.pinned, nil, nil)
+	picker := NewNodePicker(c.nodeList(), c.choice, nil, nil)
 	nodes := newNodeDialers(picker, func(servers []config.ClientServer, pub []byte) (*transport.FallbackDialer, error) {
 		return BuildFallback(servers, pub, c.logger)
 	}, c.logger)

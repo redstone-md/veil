@@ -48,8 +48,9 @@ const (
 type ProbeFunc func(ctx context.Context, node config.ClientNode) (time.Duration, error)
 
 // NodePicker chooses the node the client connects to and the next one
-// when it fails. The candidates are the pinned node, else the chosen
-// group's nodes, else (Auto) every node. Among them the nodes close to
+// when it fails. The candidates are the nodes of its NodeChoice: the
+// pinned node, else the chosen group's nodes, else (Auto) every node, each
+// over the chosen transport. Among them the nodes close to
 // the lowest probed latency are acceptable and the least loaded of
 // those wins, a tie going to chance; the others follow by latency, and
 // nodes whose probe failed come last. A node is kept until Fail: load
@@ -57,8 +58,8 @@ type ProbeFunc func(ctx context.Context, node config.ClientNode) (time.Duration,
 // key or transports do not build) is left out until the directory
 // changes. Its methods are safe for concurrent use.
 type NodePicker struct {
-	group, pinned string
-	probe         ProbeFunc
+	choice NodeChoice
+	probe  ProbeFunc
 
 	mu       sync.Mutex
 	rng      *rand.Rand
@@ -71,11 +72,10 @@ type NodePicker struct {
 	current  string          // ID of the node Next last returned
 }
 
-// NewNodePicker returns a picker over nodes for group ("" = Auto) or
-// the pinned node ID, which overrides group. A nil probe is probeTCP; a
-// nil rng is seeded at random. Nodes without an ID get one from their
-// position ("#1", ...) so each stays distinct.
-func NewNodePicker(nodes []config.ClientNode, group, pinned string, probe ProbeFunc, rng *rand.Rand) *NodePicker {
+// NewNodePicker returns a picker over the nodes of choice. A nil probe is
+// probeTCP; a nil rng is seeded at random. Nodes without an ID get one
+// from their position ("#1", ...) so each stays distinct.
+func NewNodePicker(nodes []config.ClientNode, choice NodeChoice, probe ProbeFunc, rng *rand.Rand) *NodePicker {
 	if probe == nil {
 		probe = probeTCP
 	}
@@ -83,7 +83,7 @@ func NewNodePicker(nodes []config.ClientNode, group, pinned string, probe ProbeF
 		rng = rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))
 	}
 	return &NodePicker{
-		group: group, pinned: pinned, probe: probe, rng: rng,
+		choice: choice, probe: probe, rng: rng,
 		nodes:    withIDs(nodes),
 		failed:   map[string]bool{},
 		unusable: map[string]bool{},
@@ -221,33 +221,10 @@ func (p *NodePicker) logAttrs(node config.ClientNode) []any {
 	return attrs
 }
 
-func (p *NodePicker) find(id string) (config.ClientNode, bool) {
-	i := slices.IndexFunc(p.nodes, func(n config.ClientNode) bool { return n.ID == id })
-	if i < 0 {
-		return config.ClientNode{}, false
-	}
-	return p.nodes[i], true
-}
-
 // candidates returns the nodes Next may choose from: the chosen ones
 // less those left out. Callers hold mu.
 func (p *NodePicker) candidates() []config.ClientNode {
-	return slices.DeleteFunc(p.choice(), func(n config.ClientNode) bool { return p.unusable[n.ID] })
-}
-
-// choice returns the pinned node, the group's nodes or every node.
-// Callers hold mu.
-func (p *NodePicker) choice() []config.ClientNode {
-	if p.pinned != "" {
-		if n, ok := p.find(p.pinned); ok {
-			return []config.ClientNode{n}
-		}
-		return nil
-	}
-	if p.group == "" {
-		return slices.Clone(p.nodes)
-	}
-	return slices.DeleteFunc(slices.Clone(p.nodes), func(n config.ClientNode) bool { return n.Group != p.group })
+	return slices.DeleteFunc(p.choice.of(p.nodes), func(n config.ClientNode) bool { return p.unusable[n.ID] })
 }
 
 // untried returns the nodes of cands that have not failed. Callers hold mu.

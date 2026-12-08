@@ -133,6 +133,10 @@ func writeAnswer(w io.Writer, v any) error {
 	return err
 }
 
+// ErrNoAnswer: the stream ended, or the request's ctx did, before an
+// answer arrived. An answer that is itself an error is not one.
+var ErrNoAnswer = errors.New("control: no answer")
+
 // Client issues control requests, one stream per request.
 type Client struct {
 	// Open opens a fresh control stream.
@@ -160,13 +164,18 @@ func (c *Client) RemoveDevice(ctx context.Context, id string) error {
 }
 
 // call sends req and decodes the answer into out; an {"error":...}
-// answer becomes a Go error.
+// answer becomes a Go error. When ctx ends, a stream that can take a read
+// deadline stops waiting for the answer.
 func (c *Client) call(ctx context.Context, req request, out any) error {
 	st, err := c.Open(ctx)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	if d, ok := st.(interface{ SetReadDeadline(time.Time) error }); ok {
+		stop := context.AfterFunc(ctx, func() { _ = d.SetReadDeadline(time.Now()) })
+		defer stop()
+	}
 
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -177,7 +186,7 @@ func (c *Client) call(ctx context.Context, req request, out any) error {
 	}
 	line, err := bufio.NewReader(st).ReadBytes('\n')
 	if err != nil && len(line) == 0 {
-		return fmt.Errorf("control: read answer: %w", err)
+		return fmt.Errorf("%w: %w", ErrNoAnswer, err)
 	}
 	var failure errorAnswer
 	if json.Unmarshal(line, &failure) == nil && failure.Error != "" {

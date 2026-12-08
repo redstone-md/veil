@@ -242,7 +242,7 @@ class VeilVpnService : VpnService() {
         var failure = "libveil session did not start"
         try {
             sessionFd = tunPfd.dup()
-            sessionHandle = nativeStart(configText, sessionFd.fd, ruDirect, trafficOptions)
+            sessionHandle = nativeStart(configText, sessionFd.fd, ruDirect, trafficOptions, "")
             if (sessionHandle == 0L) failure = nativeLastError().ifBlank { failure }
         } catch (e: Throwable) {
             Log.e(TAG, "nativeStart failed", e)
@@ -367,12 +367,13 @@ class VeilVpnService : VpnService() {
      * Returns a non-zero opaque handle on success, 0 on failure. The
      * implementation in core/pkg/cgo/jni_android.go calls veil_create
      * (plus veil_add_direct_rules with preset:ru when ruDirect is set),
-     * veil_set_traffic_options with trafficOptions, and
+     * veil_set_traffic_options with trafficOptions, veil_set_device with
+     * deviceJson unless it is empty, and
      * veil_mobile_start_with_tun on tunFd. It calls this service's
      * protect(fd) from Go for every direct socket and onNativeEvent for
      * every event; nativeLastError says why it returned 0.
      */
-    private external fun nativeStart(configText: String, tunFd: Int, ruDirect: Boolean, trafficOptions: String): Long
+    private external fun nativeStart(configText: String, tunFd: Int, ruDirect: Boolean, trafficOptions: String, deviceJson: String): Long
 
     private external fun nativeStop(handle: Long)
 

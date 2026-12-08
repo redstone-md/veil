@@ -16,8 +16,8 @@
 //
 // Memory rules:
 //   - Strings returned by veil_get_metrics, veil_version_string,
-//     veil_log_snapshot and veil_last_error MUST be released by the
-//     caller via veil_free_string.
+//     veil_log_snapshot, veil_last_error and veil_list_devices MUST be
+//     released by the caller via veil_free_string.
 //   - The opaque VeilHandle is an integer; it is safe to copy.
 //   - Event-callback pointers must remain valid for the lifetime of
 //     the started handle.
@@ -47,7 +47,10 @@ typedef enum {
     VEIL_EVENT_ERROR = 3,
     VEIL_EVENT_TRAFFIC = 4,
     VEIL_EVENT_TRANSPORT_SWITCH = 5,
-    VEIL_EVENT_STOPPED = 6
+    VEIL_EVENT_STOPPED = 6,
+    VEIL_EVENT_DEVICE_LIMIT = 7,
+    VEIL_EVENT_PROFILE_UPDATE = 8,
+    VEIL_EVENT_NO_NODES = 9
 } VeilEventType;
 
 typedef void (*VeilEventCallback)(int type, const char* json_payload, void* user_data);
@@ -83,11 +86,15 @@ import (
 
 // instance is the runtime side of one VeilHandle.
 type instance struct {
+	// cfg is the profile. A running client writes a node directory
+	// from the panel into it (client.EventProfileUpdate), so the next
+	// veil_start connects with that.
 	cfg    *config.ClientConfig
 	logger *slog.Logger
-	// servers is the profile's own list; a transport choice in
-	// veil_set_traffic_options narrows cfg.Servers from it.
-	servers []config.ClientServer
+	// choice is the node and transport choice of
+	// veil_set_traffic_options; device is veil_set_device's.
+	choice client.NodeChoice
+	device *deviceJSON
 
 	// The host's event callback. cbMu is held for reading across each
 	// call into it, so dropCallback waits out a call in progress.
@@ -213,7 +220,7 @@ func create(payload string) (uint64, error) {
 	}
 	journal.Redact(cfg.StaticKeyInlineB64)
 	logger.Info("libveil: config loaded", "version", buildinfo.Version, "servers", len(cfg.Servers))
-	return newHandle(&instance{cfg: cfg, logger: logger, servers: cfg.Servers}), nil
+	return newHandle(&instance{cfg: cfg, logger: logger}), nil
 }
 
 // veil_set_log_path — also append the journal to the file at path,
@@ -248,7 +255,7 @@ func veil_log_snapshot() *C.char {
 	return C.CString(journal.Snapshot())
 }
 
-// veil_last_error — why the last failing create, direct-rules, start or
+// veil_last_error — why the last failing create, direct-rules, device, start or
 // log-path call failed; "" if none since the last veil_create. Caller
 // MUST free with veil_free_string.
 //
@@ -279,10 +286,11 @@ func veil_add_direct_rules(handle C.uint64_t, rulesJSON *C.char) C.int {
 	return C.VEIL_OK
 }
 
-// veil_set_traffic_options — set the user's traffic shaping and cover
-// traffic on a handle that has not started yet, over the profile's
-// own. options_json is {"mimicry":"browse","decoy":true}; a key left
-// out is off.
+// veil_set_traffic_options — set the user's traffic shaping, cover
+// traffic, transport and node choice on a handle that has not started
+// yet, over the profile's own. options_json is
+// {"mimicry":"browse","decoy":true,"transport":"reality","group":"Germany","node":"<id>"};
+// a key left out is off.
 //
 //export veil_set_traffic_options
 func veil_set_traffic_options(handle C.uint64_t, optionsJSON *C.char) C.int {
@@ -295,9 +303,11 @@ func veil_set_traffic_options(handle C.uint64_t, optionsJSON *C.char) C.int {
 	if inst.running.Load() {
 		return fail(C.VEIL_ERR_ALREADY_RUNNING, "traffic options", errRunning)
 	}
-	if err := setTrafficOptions(inst.cfg, inst.servers, C.GoString(optionsJSON)); err != nil {
+	choice, err := setTrafficOptions(inst.cfg, C.GoString(optionsJSON))
+	if err != nil {
 		return fail(C.VEIL_ERR_INVALID_CONFIG, "traffic options", err)
 	}
+	inst.choice = choice
 	return C.VEIL_OK
 }
 
@@ -323,6 +333,10 @@ func veil_start(handle C.uint64_t, cb C.VeilEventCallback, user unsafe.Pointer) 
 	inst.cli = client.New(inst.cfg, inst.logger,
 		client.ListenerFunc(inst.onEvent))
 	inst.cli.SetDirectDialer(inst.directDial)
+	inst.cli.SetNodeChoice(inst.choice)
+	if d := inst.device; d != nil {
+		inst.cli.SetDevice(d.ID, d.Name)
+	}
 	if inst.inProcess {
 		inst.cli.DisableSOCKS5()
 		inst.cli.LimitReceive(inProcessRecvBudget)

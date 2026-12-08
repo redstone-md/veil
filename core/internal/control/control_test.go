@@ -1,6 +1,7 @@
 package control
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -148,5 +149,46 @@ func TestServeTimesOutSilentPeer(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Serve held by a peer that never sends a newline")
+	}
+}
+
+// A peer that never answers holds a request only until its ctx ends, and
+// the error says no answer came.
+func TestCallEndsWithContext(t *testing.T) {
+	a, b := net.Pipe()
+	defer b.Close()
+	go func() { _, _ = io.Copy(io.Discard, b) }()
+	c := &Client{Open: func(context.Context) (io.ReadWriteCloser, error) { return a, nil }}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := c.Devices(ctx); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrNoAnswer) {
+			t.Fatalf("err = %v, want ErrNoAnswer", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the request outlived its ctx")
+	}
+}
+
+// A stream closed before the answer is ErrNoAnswer; an answer that is an
+// error is not.
+func TestClosedStreamIsNoAnswer(t *testing.T) {
+	closing := &Client{Open: func(context.Context) (io.ReadWriteCloser, error) {
+		a, b := net.Pipe()
+		go func() {
+			_, _ = bufio.NewReader(b).ReadBytes('\n')
+			_ = b.Close()
+		}()
+		return a, nil
+	}}
+	if err := closing.RemoveDevice(context.Background(), "x"); !errors.Is(err, ErrNoAnswer) {
+		t.Fatalf("closed stream: %v, want ErrNoAnswer", err)
+	}
+	refused := client(&fakeHandler{err: errors.New("unknown device")})
+	if err := refused.RemoveDevice(context.Background(), "x"); err == nil || errors.Is(err, ErrNoAnswer) {
+		t.Fatalf("error answer: %v, want an error that is not ErrNoAnswer", err)
 	}
 }

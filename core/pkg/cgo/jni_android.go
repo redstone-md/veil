@@ -9,7 +9,7 @@
 //
 // Java declares these native methods on org.veil.mobile.VeilVpnService:
 //
-//	private external fun nativeStart(configText: String, tunFd: Int, ruDirect: Boolean, trafficOptions: String): Long
+//	private external fun nativeStart(configText: String, tunFd: Int, ruDirect: Boolean, trafficOptions: String, deviceJson: String): Long
 //	private external fun nativeStop(handle: Long)
 //	private external fun nativeMetrics(handle: Long): String
 //
@@ -73,7 +73,8 @@ const ruDirectRules = `{"direct_domains":["preset:ru"],"direct_cidrs":["preset:r
 
 // Java_org_veil_mobile_VeilVpnService_nativeStart starts a session on
 // the TUN fd. ruDirect adds preset:ru to the direct rules;
-// trafficOptions is the veil_set_traffic_options payload. Direct
+// trafficOptions is the veil_set_traffic_options payload and
+// deviceJson the veil_set_device one ("" announces no device). Direct
 // flows dial sockets the calling service protects (VpnService.protect)
 // before they connect, so they never loop back into the TUN. Returns 0
 // on failure; nativeLastError then says why.
@@ -86,6 +87,7 @@ func Java_org_veil_mobile_VeilVpnService_nativeStart(
 	tunFd C.jint,
 	ruDirect C.jboolean,
 	trafficOptions C.jstring,
+	deviceJSON C.jstring,
 ) C.jlong {
 	cfgPtr := C.veil_jni_get_utf(env, configText)
 	if cfgPtr == nil {
@@ -118,6 +120,17 @@ func Java_org_veil_mobile_VeilVpnService_nativeStart(
 	if rc != 0 {
 		veil_destroy(handle)
 		return 0
+	}
+	if devPtr := C.veil_jni_get_utf(env, deviceJSON); devPtr != nil {
+		rc = 0
+		if *devPtr != 0 {
+			rc = veil_set_device(handle, devPtr)
+		}
+		C.veil_jni_release_utf(env, deviceJSON, devPtr)
+		if rc != 0 {
+			veil_destroy(handle)
+			return 0
+		}
 	}
 	inst := lookup(uint64(handle))
 	if inst == nil {

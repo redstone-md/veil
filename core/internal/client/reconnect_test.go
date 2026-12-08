@@ -9,6 +9,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/redstone-md/veil/core/internal/config"
 )
 
 func TestNextBackoffDoubles(t *testing.T) {
@@ -30,27 +32,29 @@ func TestNextBackoffDoubles(t *testing.T) {
 	}
 }
 
-func TestSleepBackoffRespectsContext(t *testing.T) {
+func TestPauseRespectsContext(t *testing.T) {
+	c := New(&config.ClientConfig{}, nil, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	t0 := time.Now()
 	go func() {
 		time.Sleep(20 * time.Millisecond)
 		cancel()
 	}()
-	if ok := sleepBackoff(ctx, 5*time.Second); ok {
-		t.Fatal("expected sleepBackoff to return false on ctx cancel")
+	if ok := c.pause(ctx, 5*time.Second); ok {
+		t.Fatal("expected pause to return false on ctx cancel")
 	}
 	if elapsed := time.Since(t0); elapsed > 200*time.Millisecond {
-		t.Errorf("sleepBackoff didn't honour cancel quickly: took %s", elapsed)
+		t.Errorf("pause didn't honour cancel quickly: took %s", elapsed)
 	}
 }
 
-func TestSleepBackoffCompletes(t *testing.T) {
+func TestPauseCompletes(t *testing.T) {
+	c := New(&config.ClientConfig{}, nil, nil)
 	t0 := time.Now()
-	if ok := sleepBackoff(context.Background(), 50*time.Millisecond); !ok {
-		t.Fatal("expected sleepBackoff to return true on full sleep")
+	if ok := c.pause(context.Background(), 50*time.Millisecond); !ok {
+		t.Fatal("expected pause to return true on full sleep")
 	}
 	if elapsed := time.Since(t0); elapsed < 40*time.Millisecond {
-		t.Errorf("sleepBackoff returned too early: %s", elapsed)
+		t.Errorf("pause returned too early: %s", elapsed)
 	}
 }

@@ -10,8 +10,9 @@
  *
  * Memory ownership rules:
  *   - Strings returned by veil_get_metrics(), veil_version_string(),
- *     veil_log_snapshot() and veil_last_error() are heap-allocated by
- *     Veil; the caller MUST free them via veil_free_string.
+ *     veil_log_snapshot(), veil_last_error() and veil_list_devices() are
+ *     heap-allocated by Veil; the caller MUST free them via
+ *     veil_free_string.
  *   - Configuration strings handed to veil_create() are copied
  *     internally; the caller may free them immediately after the
  *     call returns.
@@ -66,7 +67,20 @@ typedef enum {
      * not reconnect; "message" and veil_last_error say why. A mobile
      * session (veil_mobile_start_with_tun) also ends
      * this way when it gets no handshake within 45 s. */
-    VEIL_EVENT_STOPPED          = 6
+    VEIL_EVENT_STOPPED          = 6,
+    /* The user's device limit is reached: the node keeps this session
+     * only to list and remove devices (veil_list_devices,
+     * veil_remove_device). Sent once per such session, after its
+     * CONNECTED; a CONNECTED without it means the device is admitted. */
+    VEIL_EVENT_DEVICE_LIMIT     = 7,
+    /* The panel sent a new list of nodes. "message" is the profile's
+     * veil:// link carrying it, user key included: store it in place of
+     * the old link. The handle connects with it from then on. */
+    VEIL_EVENT_PROFILE_UPDATE   = 8,
+    /* The subscription, or the chosen group or node, has no node to
+     * connect to; the client waits for that to change. Keep the stored
+     * link. */
+    VEIL_EVENT_NO_NODES         = 9
 } VeilEventType;
 
 /*
@@ -102,19 +116,36 @@ typedef void (*VeilEventCallback)(
  *               VEIL_ERR_BAD_HANDLE.
  *
  * veil_set_traffic_options — set the user's traffic shaping, cover
- *               traffic and transport on a handle before veil_start,
- *               over the profile's own. options_json is
- *               {"mimicry":"browse","decoy":true,"transport":"reality"}:
+ *               traffic, transport and nodes on a handle before
+ *               veil_start, over the profile's own. options_json is
+ *               {"mimicry":"browse","decoy":true,"transport":"reality",
+ *               "group":"Germany","node":"<node id>"}:
  *               mimicry is a profile ("", "browse", "video",
  *               "messaging", "search"; the apps' setting value "msg"
  *               is "messaging"), decoy turns cover traffic on,
- *               transport keeps only the profile's endpoints of that
- *               type ("reality", "quic", ...); a key left out is off,
+ *               transport keeps only the endpoints of that type
+ *               ("reality", "quic", ...) and, in a multi-node profile,
+ *               only the nodes that have one; group connects through
+ *               the nodes of that group ("" = Auto, every node) and node
+ *               pins one node by ID, over group. A key left out is off,
  *               and no transport races every endpoint. Each call
  *               starts from the profile, not the last call. Returns
  *               VEIL_OK, VEIL_ERR_INVALID_CONFIG for a payload that
- *               doesn't parse, an unknown profile or a transport the
- *               profile has no endpoint for,
+ *               doesn't parse, an unknown profile, a group or node the
+ *               profile lacks, or a transport no chosen node has an
+ *               endpoint for, VEIL_ERR_ALREADY_RUNNING once started, or
+ *               VEIL_ERR_BAD_HANDLE.
+ *
+ * veil_set_device — name the device this handle's handshakes announce,
+ *               before veil_start. device_json is
+ *               {"id":"<platform id>","name":"Pixel 8 · Android 15 · Veil 0.6.0"}:
+ *               id is the platform's stable identifier for the device
+ *               (never sent: the node gets a hash of it and the user's
+ *               key), name what the user's device list shows (cut to
+ *               64 bytes). Without it no device is announced, and a
+ *               node that limits the user's devices refuses the session.
+ *               Returns VEIL_OK, VEIL_ERR_INVALID_CONFIG for a payload
+ *               that doesn't parse or has an empty id,
  *               VEIL_ERR_ALREADY_RUNNING once started, or
  *               VEIL_ERR_BAD_HANDLE.
  *
@@ -137,6 +168,7 @@ typedef void (*VeilEventCallback)(
 VeilHandle veil_create(const char* config_text);
 int        veil_add_direct_rules(VeilHandle handle, const char* rules_json);
 int        veil_set_traffic_options(VeilHandle handle, const char* options_json);
+int        veil_set_device(VeilHandle handle, const char* device_json);
 int        veil_start(VeilHandle handle, VeilEventCallback cb, void* user_data);
 int        veil_stop(VeilHandle handle);
 void       veil_destroy(VeilHandle handle);
@@ -163,6 +195,29 @@ char*       veil_get_metrics(VeilHandle handle);
 char*       veil_version_string(void);
 
 /*
+ * Devices of the user, asked of the connected node; a session the device
+ * limit holds (VEIL_EVENT_DEVICE_LIMIT) answers these too. Each call
+ * waits up to 15 s for the node.
+ *
+ * veil_list_devices — JSON array of { id, name, last_seen (unix
+ *                     seconds), current (this device) }, [] for none;
+ *                     NULL when there is no session or the node did not
+ *                     answer, with veil_last_error saying why. Free with
+ *                     veil_free_string.
+ *
+ * veil_remove_device — free the slot of the device id (as listed).
+ *                     Removing this device ends its session. A session
+ *                     held by the device limit reconnects at once, so it
+ *                     can be admitted to the slot. Returns VEIL_OK,
+ *                     VEIL_ERR_NOT_RUNNING with no session,
+ *                     VEIL_ERR_INTERNAL when the node refuses (an
+ *                     unknown id) or does not answer, or
+ *                     VEIL_ERR_BAD_HANDLE.
+ */
+char*       veil_list_devices(VeilHandle handle);
+int         veil_remove_device(VeilHandle handle, const char* id);
+
+/*
  * Diagnostics. One session log per process, kept on the device. It
  * never holds private keys, veil:// links or the destinations of user
  * traffic. The file keeps earlier runs; once it reaches 1 MiB, when
@@ -175,7 +230,7 @@ int         veil_set_log_path(const char* path);
 void        veil_log_message(const char* message);
 /* The in-memory log (newest 256 KiB), oldest line first. Free with veil_free_string. */
 char*       veil_log_snapshot(void);
-/* Why the last failing create, direct-rules, traffic-options, start or log-path call failed, naming no address; "" if none since the last veil_create. Free with veil_free_string. */
+/* Why the last failing create, direct-rules, traffic-options, device, start or log-path call failed, naming no address; "" if none since the last veil_create. Free with veil_free_string. */
 char*       veil_last_error(void);
 
 /*

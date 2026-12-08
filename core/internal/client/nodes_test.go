@@ -12,15 +12,19 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/config"
+	"github.com/redstone-md/veil/core/internal/control"
 	"github.com/redstone-md/veil/core/internal/crypto"
+	"github.com/redstone-md/veil/core/internal/frame"
 	"github.com/redstone-md/veil/core/internal/outbound"
 	"github.com/redstone-md/veil/core/internal/proxy"
 	"github.com/redstone-md/veil/core/internal/session"
@@ -69,7 +73,7 @@ func mustNext(t *testing.T, p *NodePicker) string {
 func TestPickerPrefersLeastLoadedWithinLatency(t *testing.T) {
 	nodes := []config.ClientNode{testNode("a", "g"), testNode("b", "g"), testNode("c", "g")}
 	probe := &fixedProbe{ms: map[string]int{"a": 20, "b": 25, "c": 90}}
-	p := NewNodePicker(nodes, "", "", probe.probe, seeded(1))
+	p := NewNodePicker(nodes, NodeChoice{}, probe.probe, seeded(1))
 	p.SetLoad(map[string]int{"a": 50, "b": 10, "c": 0})
 	if got := mustNext(t, p); got != "b" {
 		t.Errorf("Next = %s, want b (within 1.5x of the best, least loaded)", got)
@@ -81,7 +85,7 @@ func TestPickerSpreadsTies(t *testing.T) {
 	probe := &fixedProbe{ms: map[string]int{"a": 30, "b": 30}}
 	chosen := map[string]bool{}
 	for seed := range uint64(64) {
-		chosen[mustNext(t, NewNodePicker(nodes, "", "", probe.probe, seeded(seed)))] = true
+		chosen[mustNext(t, NewNodePicker(nodes, NodeChoice{}, probe.probe, seeded(seed)))] = true
 	}
 	if !chosen["a"] || !chosen["b"] {
 		t.Errorf("chosen = %v, want both nodes across seeds", chosen)
@@ -91,7 +95,7 @@ func TestPickerSpreadsTies(t *testing.T) {
 func TestPickerFailsOverInOrder(t *testing.T) {
 	nodes := []config.ClientNode{testNode("a", "g"), testNode("b", "g"), testNode("c", "g"), testNode("d", "g")}
 	probe := &fixedProbe{ms: map[string]int{"a": 20, "b": 200, "c": 70}} // d's probe fails
-	p := NewNodePicker(nodes, "", "", probe.probe, seeded(1))
+	p := NewNodePicker(nodes, NodeChoice{}, probe.probe, seeded(1))
 	var got []string
 	for range 5 {
 		id := mustNext(t, p)
@@ -109,7 +113,7 @@ func TestPickerFailsOverInOrder(t *testing.T) {
 func TestPickerPinnedNode(t *testing.T) {
 	nodes := []config.ClientNode{testNode("a", "g"), testNode("b", "g")}
 	probe := &fixedProbe{ms: map[string]int{"a": 20, "b": 300}}
-	p := NewNodePicker(nodes, "g", "b", probe.probe, seeded(1))
+	p := NewNodePicker(nodes, NodeChoice{Group: "g", Node: "b"}, probe.probe, seeded(1))
 	for range 3 {
 		id := mustNext(t, p)
 		if id != "b" {
@@ -120,7 +124,7 @@ func TestPickerPinnedNode(t *testing.T) {
 	if probe.calls != 0 {
 		t.Errorf("probes = %d, want none for a pinned node", probe.calls)
 	}
-	if _, err := NewNodePicker(nodes, "", "gone", probe.probe, nil).Next(t.Context()); !errors.Is(err, ErrNoNodes) {
+	if _, err := NewNodePicker(nodes, NodeChoice{Node: "gone"}, probe.probe, nil).Next(t.Context()); !errors.Is(err, ErrNoNodes) {
 		t.Errorf("missing pinned node: err = %v, want ErrNoNodes", err)
 	}
 }
@@ -130,16 +134,16 @@ func TestAutoPrefersLatencyAcrossGroups(t *testing.T) {
 	probe := &fixedProbe{ms: map[string]int{"de": 120, "nl": 20}}
 	load := map[string]int{"de": 0, "nl": 90}
 
-	auto := NewNodePicker(nodes, "", "", probe.probe, seeded(1))
+	auto := NewNodePicker(nodes, NodeChoice{}, probe.probe, seeded(1))
 	auto.SetLoad(load)
 	if got := mustNext(t, auto); got != "nl" {
 		t.Errorf("Auto: Next = %s, want nl (latency first, whatever the load)", got)
 	}
-	group := NewNodePicker(nodes, "Germany", "", probe.probe, seeded(1))
+	group := NewNodePicker(nodes, NodeChoice{Group: "Germany"}, probe.probe, seeded(1))
 	if got := mustNext(t, group); got != "de" {
 		t.Errorf("group Germany: Next = %s, want de", got)
 	}
-	if _, err := NewNodePicker(nodes, "France", "", probe.probe, nil).Next(t.Context()); !errors.Is(err, ErrNoNodes) {
+	if _, err := NewNodePicker(nodes, NodeChoice{Group: "France"}, probe.probe, nil).Next(t.Context()); !errors.Is(err, ErrNoNodes) {
 		t.Errorf("empty group: err = %v, want ErrNoNodes", err)
 	}
 }
@@ -149,7 +153,7 @@ func TestAutoPrefersLatencyAcrossGroups(t *testing.T) {
 func TestPickerStaysUntilFailed(t *testing.T) {
 	nodes := []config.ClientNode{testNode("a", "g"), testNode("b", "g")}
 	probe := &fixedProbe{ms: map[string]int{"a": 20, "b": 20}}
-	p := NewNodePicker(nodes, "", "", probe.probe, seeded(1))
+	p := NewNodePicker(nodes, NodeChoice{}, probe.probe, seeded(1))
 	p.SetLoad(map[string]int{"a": 0, "b": 5})
 	if got := mustNext(t, p); got != "a" {
 		t.Fatalf("Next = %s, want a", got)
@@ -172,7 +176,7 @@ func TestPickerStaysUntilFailed(t *testing.T) {
 func TestPickerSingleNodeSkipsProbe(t *testing.T) {
 	probe := &fixedProbe{}
 	cfg := config.ClientConfig{ServerStaticKeyB64: "a2V5", Servers: testNode("x", "").Servers}
-	p := NewNodePicker(cfg.NodeList(), "", "", probe.probe, nil)
+	p := NewNodePicker(cfg.NodeList(), NodeChoice{}, probe.probe, nil)
 	n, err := p.Next(t.Context())
 	if err != nil || n.Servers[0].Addr != "x:443" {
 		t.Fatalf("Next = %+v, %v; want the config's one node", n, err)
@@ -260,7 +264,7 @@ func broken(id, group string) config.ClientNode {
 func TestBrokenNodesArePassedOver(t *testing.T) {
 	nodes, _ := keyed(t, testNode("good", "g"), broken("bad", "g"), broken("elsewhere", "other"))
 	probe := &fixedProbe{ms: map[string]int{"good": 100, "bad": 10, "late": 10}}
-	picker := NewNodePicker(nodes, "g", "", probe.probe, seeded(1))
+	picker := NewNodePicker(nodes, NodeChoice{Group: "g"}, probe.probe, seeded(1))
 	dialers := realDialers(picker)
 	if err := dialers.prepare(); err != nil {
 		t.Fatalf("prepare: %v, want the bad nodes left out", err)
@@ -283,7 +287,7 @@ func TestBrokenNodesArePassedOver(t *testing.T) {
 		t.Errorf("after a broken node joined: next = %s, want good", got)
 	}
 
-	onlyBad := realDialers(NewNodePicker(nodes, "", "bad", probe.probe, nil))
+	onlyBad := realDialers(NewNodePicker(nodes, NodeChoice{Node: "bad"}, probe.probe, nil))
 	if err := onlyBad.prepare(); err == nil {
 		t.Error("prepare with only a broken node chosen: want its error")
 	}
@@ -297,7 +301,7 @@ func TestPrepareKeepsTheOneServerErrors(t *testing.T) {
 		"transports: ":        {ServerStaticKeyB64: good[0].ServerStaticKeyB64, Servers: broken("x", "").Servers},
 	}
 	for prefix, cfg := range cases {
-		err := realDialers(NewNodePicker(cfg.NodeList(), "", "", nil, nil)).prepare()
+		err := realDialers(NewNodePicker(cfg.NodeList(), NodeChoice{}, nil, nil)).prepare()
 		if err == nil || !strings.HasPrefix(err.Error(), prefix) {
 			t.Errorf("prepare = %v, want an error starting %q", err, prefix)
 		}
@@ -310,44 +314,80 @@ type pipeDialer func(addr string) (transport.Conn, error)
 func (d pipeDialer) Dial(_ context.Context, addr string) (transport.Conn, error) { return d(addr) }
 
 // servingPeer is a transport to a server that answers the handshake and
-// runs a session until the client hangs up.
-func servingPeer(t *testing.T, server *crypto.Keypair) net.Conn {
-	t.Helper()
+// runs a session until the client hangs up. The server answers control
+// streams through r.answers; with none it answers no stream at all, as a
+// node from before control streams. It records the device each handshake
+// announces and keeps its latest session in r.serverSess.
+func (r *loopRig) servingPeer() net.Conn {
 	conn, peer := net.Pipe()
 	go func() {
 		defer peer.Close()
-		est, err := session.HandshakeAsResponder(peer, *server, session.DenyPolicy{})
+		est, err := session.HandshakeAsResponder(peer, *r.server, session.DenyPolicy{})
 		if err != nil {
 			return
 		}
-		_ = session.New(session.NewSecureChannel(peer, est), session.Options{Role: session.RoleServer}).Run()
+		r.mu.Lock()
+		r.devices = append(r.devices, est.Device)
+		r.mu.Unlock()
+		sess := session.New(session.NewSecureChannel(peer, est), session.Options{Role: session.RoleServer})
+		r.serverSess.Store(sess)
+		if r.answers != nil {
+			go answerControl(sess, r.answers)
+		}
+		_ = sess.Run()
 	}()
 	return conn
+}
+
+// answerControl serves sess's control streams through h and closes any
+// other stream, as a node does for a limited session.
+func answerControl(sess *session.Session, h control.Handler) {
+	for {
+		st, err := sess.AcceptStream(context.Background())
+		if err != nil {
+			return
+		}
+		if st.Type() != frame.StreamTypeControl {
+			_ = st.Close()
+			continue
+		}
+		go func() { _ = control.Serve(context.Background(), st, h) }()
+	}
 }
 
 // loopRig runs reconnectLoop inside a synctest bubble over in-memory
 // nodes: dialing node "down" fails, node "silent" connects to a server
 // that never answers, and every other node serves sessions.
 type loopRig struct {
-	t      *testing.T
-	c      *Client
-	picker *NodePicker
-	server *crypto.Keypair
-	start  time.Time
-	cancel context.CancelFunc
-	done   chan error
+	t       *testing.T
+	c       *Client
+	picker  *NodePicker
+	server  *crypto.Keypair
+	answers control.Handler // the server's control handler; nil answers none
+	start   time.Time
+	cancel  context.CancelFunc
+	done    chan error
 
-	mu     sync.Mutex
-	dialed []string
+	serverSess atomic.Pointer[session.Session]
+
+	mu      sync.Mutex
+	dialed  []string
+	devices []*session.Device
 }
 
+// newLoopRig returns a rig over nodes for group, with a client whose
+// config lists them.
 func newLoopRig(t *testing.T, group string, probe *fixedProbe, nodes ...config.ClientNode) *loopRig {
 	t.Helper()
 	nodes, server := keyed(t, nodes...)
-	c := New(&config.ClientConfig{}, discardLogger(), nil)
+	cfg := &config.ClientConfig{Nodes: nodes, StaticKeyInlineB64: testUserKey}
+	c := New(cfg, discardLogger(), nil)
 	c.router.Store(outbound.New(nil, nil))
-	return &loopRig{t: t, c: c, server: server, picker: NewNodePicker(nodes, group, "", probe.probe, seeded(1))}
+	return &loopRig{t: t, c: c, server: server, picker: NewNodePicker(cfg.NodeList(), NodeChoice{Group: group}, probe.probe, seeded(1))}
 }
+
+// testUserKey is the user's inline key in a rig client's config.
+const testUserKey = "Y2xpZW50"
 
 // node returns a node of group served by the rig's server.
 func (r *loopRig) node(id, group string) config.ClientNode {
@@ -366,10 +406,15 @@ func (r *loopRig) dial(addr string) (transport.Conn, error) {
 	case "silent:443":
 		return silentPeer(r.t), nil
 	}
-	return servingPeer(r.t, r.server), nil
+	return r.servingPeer(), nil
 }
 
+// run starts the client's reconnect loop with the rig's static key.
 func (r *loopRig) run() {
+	r.runAs(mustKeypair(r.t))
+}
+
+func (r *loopRig) runAs(static *crypto.Keypair) {
 	logger := discardLogger()
 	build := func(servers []config.ClientServer, _ []byte) (*transport.FallbackDialer, error) {
 		fb := transport.NewFallback(logger)
@@ -378,8 +423,9 @@ func (r *loopRig) run() {
 	}
 	ctx, cancel := context.WithCancel(r.t.Context())
 	r.cancel, r.done, r.start = cancel, make(chan error, 1), time.Now()
+	r.c.picker.Store(r.picker)
 	go func() {
-		r.done <- r.c.reconnectLoop(ctx, newNodeDialers(r.picker, build, logger), mustKeypair(r.t),
+		r.done <- r.c.reconnectLoop(ctx, newNodeDialers(r.picker, build, logger), static,
 			proxy.NewSOCKS5(nil, logger), make(chan error))
 	}()
 }
@@ -478,4 +524,23 @@ func TestReconnectWaitsOutAnEmptiedGroup(t *testing.T) {
 		}
 		r.stop()
 	})
+}
+
+// A chosen transport keeps only that transport's endpoints of each node
+// and leaves out the nodes without one.
+func TestPickerKeepsTheChosenTransport(t *testing.T) {
+	both := testNode("both", "g")
+	both.Servers = append(both.Servers, config.ClientServer{Type: config.TransportReality, Addr: "both:8443"})
+	nodes := []config.ClientNode{testNode("quic", "g"), both}
+	p := NewNodePicker(nodes, NodeChoice{Transport: config.TransportReality}, (&fixedProbe{}).probe, seeded(1))
+	n, err := p.Next(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.ID != "both" || len(n.Servers) != 1 || n.Servers[0].Type != config.TransportReality {
+		t.Errorf("picked %+v, want node both with its reality endpoint only", n)
+	}
+	if !reflect.DeepEqual(p.list(), nodes) {
+		t.Error("the picker's directory lost endpoints")
+	}
 }

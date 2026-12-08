@@ -40,11 +40,12 @@ func (c *Client) reconnectLoop(
 	socksProxy *proxy.SOCKS5Server,
 	socksErr <-chan error,
 ) error {
+	c.device.Store(c.deviceFor(staticKP.Public))
 	backoff := minBackoff
 	var wait time.Duration
 	picked, starved := false, false
 	for try := 1; ; try++ {
-		if wait > 0 && !sleepBackoff(ctx, wait) {
+		if wait > 0 && !c.pause(ctx, wait) {
 			return nil
 		}
 		if ctx.Err() != nil {
@@ -80,6 +81,10 @@ func (c *Client) reconnectLoop(
 			backoff = minBackoff
 			nodes.stable(nd)
 		}
+		if end.again {
+			wait = 0
+			continue
+		}
 		if end.nodeDown && nodes.fail(nd) {
 			wait = minBackoff
 			continue
@@ -94,6 +99,7 @@ type attemptEnd struct {
 	err      error
 	nodeDown bool // the node looks unreachable: move to another
 	stable   bool // a session lived long enough to reset the backoff
+	again    bool // reconnect at once (readmit)
 }
 
 // attempt dials nd's node, runs the session handshake over the winning
@@ -125,7 +131,7 @@ func (c *Client) attempt(
 	c.logger.Info("transport connected",
 		"transport", label, "remote", conn.RemoteAddr().String(), "attempt", try)
 
-	established, err := Handshake(ctx, conn, staticKP, nd.serverPub, c.handshakeTimeout, nil)
+	established, err := Handshake(ctx, conn, staticKP, nd.serverPub, c.handshakeTimeout, c.device.Load())
 	timedOut := errors.Is(err, ErrHandshakeTimeout)
 	if timedOut {
 		// The transport let the connection through and then carried
@@ -147,7 +153,8 @@ func (c *Client) attempt(
 }
 
 // runSession runs the session established over conn until it dies,
-// the SOCKS5 listener fails or ctx ends.
+// the SOCKS5 listener fails or ctx ends, asking the node for its state
+// and directory meanwhile (helloLoop).
 func (c *Client) runSession(
 	ctx context.Context,
 	nd *nodeDialer,
@@ -176,6 +183,8 @@ func (c *Client) runSession(
 	// Hot-swap into the SOCKS5 listener so new accepts use the
 	// fresh session immediately.
 	socksProxy.SetSession(sess)
+	c.limited.Store(false)
+	c.readmitted() // a request meant for the session before
 	c.setSession(sess, conn, label)
 	c.logger.Info("transport cipher", "cipher", sess.Cipher().String(),
 		"aes_gcm_mb_s", crypto.AESGCMThroughput())
@@ -183,39 +192,17 @@ func (c *Client) runSession(
 
 	runErr := make(chan error, 1)
 	go func() { runErr <- sess.Run() }()
+	stopHello := c.startHello(ctx, sess)
+	defer stopHello()
 
 	select {
 	case err := <-runErr:
-		c.setSession(nil, nil, "")
-		c.reconnects.Add(1)
-		_ = sess.Close()
-		_ = conn.Close()
-		c.emit(Event{Type: EventDisconnected, Transport: label})
-		lived := time.Since(sessStart)
-		end := attemptEnd{stable: lived >= stableSession}
-		if cause := sess.CloseCause(); cause != nil {
-			err = cause
-		}
-		if !end.stable && Froze(err) {
-			// The path stopped carrying this transport soon after
-			// it connected; the next race tries the others first, and
-			// the next attempt another node.
-			nd.fb.HoldBack(backend)
-			end.nodeDown = true
-		}
-		if hint := diagnoseDeath(err, sess.BytesReceived(), lived); hint != "" {
-			c.logger.Warn(hint)
-			c.emit(Event{Type: EventError, Transport: label, Message: hint})
-		}
-		if err != nil {
-			c.logger.Warn("session died, reconnecting", "err", err)
-		} else {
-			// Clean close by the peer. Right after the handshake
-			// this usually means the server rejected our key.
-			c.logger.Warn("session closed by server, reconnecting",
-				"lived", lived.Round(time.Millisecond))
-		}
-		return end
+		c.endSession(sess, conn, label)
+		return c.sessionDied(nd, backend, sess, err, time.Since(sessStart))
+	case <-c.readmit:
+		c.endSession(sess, conn, label)
+		c.logger.Info("a device slot is free, reconnecting")
+		return attemptEnd{again: true}
 	case err := <-socksErr:
 		c.setSession(nil, nil, "")
 		_ = sess.Close()
@@ -231,6 +218,45 @@ func (c *Client) runSession(
 		c.emit(Event{Type: EventDisconnected, Transport: label})
 		return attemptEnd{done: true}
 	}
+}
+
+// endSession takes down sess, carried by conn over the transport named
+// label, before the client reconnects.
+func (c *Client) endSession(sess *session.Session, conn transport.Conn, label string) {
+	c.setSession(nil, nil, "")
+	c.reconnects.Add(1)
+	_ = sess.Close()
+	_ = conn.Close()
+	c.emit(Event{Type: EventDisconnected, Transport: label})
+}
+
+// sessionDied says how the client goes on after sess, which lived for
+// lived, died with err. A limited session counts against no node.
+func (c *Client) sessionDied(nd *nodeDialer, backend transport.Backend, sess *session.Session, err error, lived time.Duration) attemptEnd {
+	end := attemptEnd{stable: lived >= stableSession, again: c.readmitted()}
+	if cause := sess.CloseCause(); cause != nil {
+		err = cause
+	}
+	if !end.stable && !c.limited.Load() && Froze(err) {
+		// The path stopped carrying this transport soon after
+		// it connected; the next race tries the others first, and
+		// the next attempt another node.
+		nd.fb.HoldBack(backend)
+		end.nodeDown = true
+	}
+	if hint := diagnoseDeath(err, sess.BytesReceived(), lived); hint != "" {
+		c.logger.Warn(hint)
+		c.emit(Event{Type: EventError, Transport: backend.Label, Message: hint})
+	}
+	if err != nil {
+		c.logger.Warn("session died, reconnecting", "err", err)
+	} else {
+		// Clean close by the peer. Right after the handshake
+		// this usually means the server rejected our key.
+		c.logger.Warn("session closed by server, reconnecting",
+			"lived", lived.Round(time.Millisecond))
+	}
+	return end
 }
 
 // newSession wraps conn, established, in a client session shaped by the
@@ -291,15 +317,17 @@ func nextBackoff(cur, max time.Duration) time.Duration {
 	return next
 }
 
-// sleepBackoff sleeps for d or returns false if ctx is cancelled
-// first. Caller treats false as "give up the loop entirely".
-func sleepBackoff(ctx context.Context, d time.Duration) bool {
+// pause waits d before the next attempt, less when a freed device slot
+// asks for one at once (readmit). It returns false if ctx ends first,
+// which ends the loop.
+func (c *Client) pause(ctx context.Context, d time.Duration) bool {
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
 	case <-t.C:
-		return true
+	case <-c.readmit:
 	case <-ctx.Done():
 		return false
 	}
+	return true
 }
