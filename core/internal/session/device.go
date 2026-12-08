@@ -7,6 +7,7 @@ package session
 
 import (
 	"crypto/sha256"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -17,14 +18,18 @@ const maxDeviceName = 64
 // Device identifies the client device in handshake message 3, so a server
 // can count and name the devices behind one user key.
 type Device struct {
-	ID   [16]byte
+	ID   [deviceIDLen]byte
 	Name string
 }
+
+// deviceIDLen is the length of a device ID; the section's name length byte
+// follows it.
+const deviceIDLen = 16
 
 // DeviceID derives a device ID from a platform-provided identifier and the
 // user's public key. Mixing in the key makes the ID differ per user, so two
 // users sharing a device are not linkable by it.
-func DeviceID(platformID string, userPub []byte) [16]byte {
+func DeviceID(platformID string, userPub []byte) [deviceIDLen]byte {
 	h := sha256.New()
 	h.Write([]byte("veil-device-v1"))
 	h.Write([]byte(platformID))
@@ -38,10 +43,11 @@ func DeviceID(platformID string, userPub []byte) [16]byte {
 func appendDevice(b []byte, d Device) []byte {
 	name := d.Name
 	if len(name) > maxDeviceName {
-		name = name[:maxDeviceName]
-		for len(name) > 0 && !utf8.ValidString(name) {
-			name = name[:len(name)-1]
+		cut := maxDeviceName
+		for cut > 0 && !utf8.RuneStart(name[cut]) {
+			cut--
 		}
+		name = name[:cut]
 	}
 	b = append(b, d.ID[:]...)
 	b = append(b, byte(len(name)))
@@ -51,14 +57,16 @@ func appendDevice(b []byte, d Device) []byte {
 // parseDevice reads a device section from the start of b. A section that
 // overruns b yields nil: the payload is advisory, so it is no error.
 func parseDevice(b []byte) *Device {
-	if len(b) < 17 {
+	if len(b) <= deviceIDLen {
 		return nil
 	}
-	n := min(int(b[16]), maxDeviceName)
-	if len(b) < 17+n {
+	n := min(int(b[deviceIDLen]), maxDeviceName)
+	start := deviceIDLen + 1
+	if len(b) < start+n {
 		return nil
 	}
-	d := &Device{Name: string(b[17 : 17+n])}
-	copy(d.ID[:], b[:16])
+	// The name reaches the panel UI and logs: drop invalid UTF-8.
+	d := &Device{Name: strings.ToValidUTF8(string(b[start:start+n]), "")}
+	copy(d.ID[:], b[:deviceIDLen])
 	return d
 }

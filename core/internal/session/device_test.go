@@ -64,3 +64,77 @@ func TestDeviceIDDependsOnUser(t *testing.T) {
 		t.Fatal("ID is not stable")
 	}
 }
+
+// rawMsg3Initiator is an initiator whose msg3 payload is chosen by the test.
+func rawMsg3Initiator(c *tconn, kp crypto.Keypair, remote, payload []byte) (*Established, error) {
+	hs, err := crypto.NewHandshake(crypto.HandshakeConfig{Role: crypto.RoleInitiator, LocalStatic: kp, RemoteStatic: remote})
+	if err != nil {
+		return nil, err
+	}
+	steps := func() (msg []byte, err error) {
+		if msg, _, _, err = hs.WriteMessage(nil, nil); err != nil {
+			return nil, err
+		}
+		if err = writeFramed(c, msg); err != nil {
+			return nil, err
+		}
+		if msg, err = readFramed(c); err != nil {
+			return nil, err
+		}
+		_, _, _, err = hs.ReadMessage(nil, msg)
+		return nil, err
+	}
+	if _, err := steps(); err != nil {
+		return nil, err
+	}
+	msg, send, recv, err := hs.WriteMessage(nil, payload)
+	if err != nil {
+		return nil, err
+	}
+	if err := writeFramed(c, msg); err != nil {
+		return nil, err
+	}
+	return &Established{Send: send, Recv: recv}, nil
+}
+
+func TestMalformedDeviceSectionIsIgnored(t *testing.T) {
+	srvKP, _ := crypto.GenerateKeypair()
+	cliKP, _ := crypto.GenerateKeypair()
+	for name, section := range map[string][]byte{
+		"empty":    nil,
+		"short-id": make([]byte, 5),
+		"overrun":  append(make([]byte, deviceIDLen), 40, 'a', 'b'),
+	} {
+		t.Run(name, func(t *testing.T) {
+			payload := append([]byte{capsVersion, capDevice}, section...)
+			_, s := handshakeBoth(t,
+				func(c *tconn) (*Established, error) { return rawMsg3Initiator(c, *cliKP, srvKP.Public, payload) },
+				func(c *tconn) (*Established, error) { return HandshakeAsResponder(c, *srvKP, DenyPolicy{}) },
+			)
+			if s.Device != nil {
+				t.Fatalf("device %+v from a malformed section", s.Device)
+			}
+		})
+	}
+}
+
+func TestInvalidUTF8NameIsSanitized(t *testing.T) {
+	section := append(make([]byte, deviceIDLen), 4, 'a', 0xff, 'b', 0xfe)
+	d := parseDevice(section)
+	if d == nil || d.Name != "ab" {
+		t.Fatalf("got %+v, want name %q", d, "ab")
+	}
+}
+
+func TestDeviceInitiatorAgainstLegacyResponder(t *testing.T) {
+	srvKP, _ := crypto.GenerateKeypair()
+	cliKP, _ := crypto.GenerateKeypair()
+	dev := &Device{Name: "Pixel 9"}
+	c, _ := handshakeBoth(t,
+		func(c *tconn) (*Established, error) { return HandshakeAsInitiator(c, *cliKP, srvKP.Public, dev) },
+		func(c *tconn) (*Established, error) { return legacyResponder(c, *srvKP) },
+	)
+	if c.Send == nil {
+		t.Fatal("no session")
+	}
+}

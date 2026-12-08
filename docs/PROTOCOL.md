@@ -228,8 +228,9 @@ Without it the messages have fixed lengths and are the first
 application records after the outer TLS handshake, which makes them an
 easy signature. Message 1's payload is padding only. Messages 2 and 3
 always start with the caps header when padded, so padding can never
-be parsed as flags, and a deny-policy section is read only when its
-flag is set, so padding can never be parsed as one either. Earlier releases ignore all handshake payloads,
+be parsed as flags, and the deny-policy section (message 2) and the device
+section (message 3) are read only when their flag is set, so padding
+can never be parsed as either. Earlier releases ignore all handshake payloads,
 and the 4096-octet handshake-message limit is unchanged.
 
 With ChaCha20-Poly1305 the nonce is `0x00000000 || uint64_le(counter)`
