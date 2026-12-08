@@ -134,6 +134,10 @@ func TestHelloLimitedEmitsDeviceLimit(t *testing.T) {
 		if got := drained(events, EventDeviceLimit); len(got) != 1 {
 			t.Fatalf("%d device limit events after the first hello, want 1", len(got))
 		}
+		// A host that missed the event (its UI restarted) reads it from the metrics.
+		if !r.c.Snapshot().DeviceLimit {
+			t.Error("metrics do not say the session is held at the device limit")
+		}
 		nextHello()
 		if got := drained(events, EventDeviceLimit, EventDisconnected); len(got) != 0 {
 			t.Errorf("a later hello on the same limited session sent %+v", got)

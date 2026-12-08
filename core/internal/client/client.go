@@ -463,6 +463,9 @@ type Metrics struct {
 	// knows (preset:ru), so its targets go direct whatever the local
 	// routing rules say.
 	DirectRequired bool `json:"direct_required,omitempty"`
+	// DeviceLimit: the user's device limit holds this session to
+	// managing devices (EventDeviceLimit), so it carries no traffic.
+	DeviceLimit bool `json:"device_limit,omitempty"`
 }
 
 // Snapshot returns the current metrics.
@@ -480,6 +483,7 @@ func (c *Client) Snapshot() Metrics {
 		m.Cipher = s.Cipher().String()
 		m.Streams = s.NumStreams()
 		m.DirectRequired = c.router.Load().HasRequired()
+		m.DeviceLimit = c.limited.Load()
 		m.RTTMillis = float64(s.RTT().Microseconds()) / 1000
 		if t := c.transport.Load(); t != nil {
 			m.Transport = *t
