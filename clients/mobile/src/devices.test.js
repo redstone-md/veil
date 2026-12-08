@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { lastSeen, profileUpdate, sortDevices } from "./devices.js";
+import { nodeChoice } from "./shareLink.js";
 
 const link = (config) => `veil://${Buffer.from(JSON.stringify(config)).toString("base64url")}`;
 const node = (ID, Group) => ({ ID, Name: ID, Group, ServerStaticKeyB64: "a2V5", Servers: [{ Type: "quic", Addr: `${ID}.example:443` }] });
@@ -12,14 +13,18 @@ const newLink = link({ Nodes: [node("n1", "Germany"), node("n2", "Netherlands")]
 
 const work = { id: "a", name: "Work", config: oldLink, group: "Germany", pinnedNode: "n1" };
 
-test("a profile update brings the new link and keeps the group and pinned node it still has", () => {
-  assert.deepEqual(profileUpdate(work, newLink), { config: newLink, group: "Germany", pinnedNode: "n1" });
+test("a profile update brings the new link and leaves the stored group and pinned node", () => {
+  assert.deepEqual(profileUpdate(newLink), { config: newLink });
+  // A link without them keeps them stored, read as Auto until they come back.
   const shrunk = link({ Nodes: [node("n2", "Netherlands")], ...key });
-  assert.deepEqual(profileUpdate(work, shrunk), { config: shrunk, group: "", pinnedNode: "" });
+  const patch = profileUpdate(shrunk);
+  assert.deepEqual(patch, { config: shrunk });
+  assert.deepEqual(nodeChoice({ ...work, ...patch }), { group: "", node: "" });
+  assert.deepEqual(nodeChoice({ ...work, ...patch, config: newLink }), { group: "Germany", node: "n1" });
 });
 
 test("a profile update with a broken link changes nothing", () => {
-  assert.equal(profileUpdate(work, "veil://broken"), null);
+  assert.equal(profileUpdate("veil://broken"), null);
 });
 
 test("this device leads the list, then the most recently seen", () => {

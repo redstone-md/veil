@@ -69,14 +69,14 @@ export function takeEvent(event) {
   useStore.getState().dispatchTunnel({ kind: "event", event });
 }
 
-// The panel's new link for the session's profile, which keeps its
-// name and the choices the link still has. Without a known session
-// profile the update is dropped: one subscription's key must never
-// land on another profile. The platform's saved start gets it too.
+// The panel's new link for the session's profile, which keeps its name
+// and its stored choices. Without a known session profile the update is
+// dropped: one subscription's key must never land on another profile.
+// The platform's saved start gets it too.
 async function applyProfileUpdate(link) {
   const { tunnel, profiles, settings } = useStore.getState();
   const profile = isLive(tunnel) && profiles.find((p) => p.id === tunnel.profileId);
-  const patch = profile && profileUpdate(profile, link);
+  const patch = profile && profileUpdate(link);
   if (!patch) return;
   await patchProfile(profile.id, patch);
   await veil.updateStart({ ...profile, ...patch }, settings);
