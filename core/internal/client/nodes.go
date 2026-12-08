@@ -6,6 +6,7 @@
 package client
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/tls"
@@ -342,6 +343,13 @@ type nodeDialer struct {
 	node      config.ClientNode
 	serverPub []byte
 	fb        *transport.FallbackDialer
+}
+
+// serves reports whether n, a node of a directory, is the server d
+// connects to: one with d's key.
+func (d *nodeDialer) serves(n config.ClientNode) bool {
+	pub, err := crypto.DecodePublicKey(n.ServerStaticKeyB64)
+	return err == nil && bytes.Equal(pub, d.serverPub)
 }
 
 func newNodeDialers(

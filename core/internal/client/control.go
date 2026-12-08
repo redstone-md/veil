@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -109,15 +110,15 @@ func controlOver(sess *session.Session) *control.Client {
 	}}
 }
 
-// startHello runs helloLoop over sess for picker; stop ends it and waits
-// for it, so no hello outlives its session. stop may be called more than
-// once.
-func (c *Client) startHello(ctx context.Context, sess *session.Session, picker *NodePicker) (stop func()) {
+// startHello runs helloLoop over sess, a session with nd's server, for
+// picker; stop ends it and waits for it, so no hello outlives its session.
+// stop may be called more than once.
+func (c *Client) startHello(ctx context.Context, sess *session.Session, nd *nodeDialer, picker *NodePicker) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		c.helloLoop(ctx, sess, picker)
+		c.helloLoop(ctx, sess, nd, picker)
 	}()
 	return sync.OnceFunc(func() {
 		cancel()
@@ -127,11 +128,11 @@ func (c *Client) startHello(ctx context.Context, sess *session.Session, picker *
 
 // helloLoop says hello over sess now and every helloInterval until ctx
 // ends.
-func (c *Client) helloLoop(ctx context.Context, sess *session.Session, picker *NodePicker) {
+func (c *Client) helloLoop(ctx context.Context, sess *session.Session, nd *nodeDialer, picker *NodePicker) {
 	tick := time.NewTicker(helloInterval)
 	defer tick.Stop()
 	for {
-		c.hello(ctx, sess, picker)
+		c.hello(ctx, sess, nd, picker)
 		select {
 		case <-tick.C:
 		case <-ctx.Done():
@@ -140,12 +141,11 @@ func (c *Client) helloLoop(ctx context.Context, sess *session.Session, picker *N
 	}
 }
 
-// hello sends the digest of the client's node list and gives the answer's
-// directory (takeNodes) and load to picker, which the next move between
-// nodes uses. A
-// node that cannot answer (one from before control streams) changes
-// nothing.
-func (c *Client) hello(ctx context.Context, sess *session.Session, picker *NodePicker) {
+// hello sends the digest of the client's node list over sess, a session
+// with nd's server, and gives the answer's directory (takeNodes) and load
+// to picker, which the next move between nodes uses. A node that cannot
+// answer (one from before control streams) changes nothing.
+func (c *Client) hello(ctx context.Context, sess *session.Session, nd *nodeDialer, picker *NodePicker) {
 	ctx, cancel := context.WithTimeout(ctx, helloTimeout)
 	defer cancel()
 	sent := c.nodesDigest()
@@ -159,7 +159,7 @@ func (c *Client) hello(ctx context.Context, sess *session.Session, picker *NodeP
 		c.emit(Event{Type: EventDeviceLimit})
 	}
 	if h.NodesDigest != sent {
-		c.takeNodes(picker, h.Nodes)
+		c.takeNodes(picker, nd, h.Nodes)
 	} else {
 		// The node lists the nodes the client has, maybe again: the
 		// user is back in their groups.
@@ -168,13 +168,16 @@ func (c *Client) hello(ctx context.Context, sess *session.Session, picker *NodeP
 	picker.SetLoad(h.Load)
 }
 
-// takeNodes makes nodes the client's directory: picker's, kept while it
-// still has the current node, and the config's in place of its servers,
-// which goes to the host as a new link. An empty list changes nothing but
-// says so: the client keeps its nodes to reconnect through, and the host
-// keeps its link. A profile whose key is in a file keeps its own nodes
-// too: no link can carry the key, so its host could not learn new ones.
-func (c *Client) takeNodes(picker *NodePicker, nodes []config.ClientNode) {
+// takeNodes makes nodes, sent by nd's server, the client's directory:
+// picker's, kept while it still has the current node, and the config's in
+// place of its servers, which goes to the host as a new link. An empty list
+// changes nothing but says so: the client keeps its nodes to reconnect
+// through, and the host keeps its link. A profile whose key is in a file
+// keeps its own nodes too: no link can carry the key, so its host could not
+// learn new ones. So does a session through a bridge, whose nodes, which
+// leave out the bridge's server, the client would dial around it; an exit
+// behind an older relay bridge answers as the bridge's account.
+func (c *Client) takeNodes(picker *NodePicker, nd *nodeDialer, nodes []config.ClientNode) {
 	switch {
 	case len(nodes) == 0:
 		c.logger.Warn("the subscription has no nodes")
@@ -182,6 +185,8 @@ func (c *Client) takeNodes(picker *NodePicker, nodes []config.ClientNode) {
 		return
 	case c.cfg.StaticKeyInlineB64 == "":
 		c.logger.Debug("the subscription's nodes differ; the profile's key is in a file, so it keeps its own", "nodes", len(nodes))
+	case !slices.ContainsFunc(nodes, nd.serves):
+		c.logger.Debug("the subscription's nodes leave out the server connected to, a bridge; the profile keeps its own", "nodes", len(nodes))
 	default:
 		picker.SetNodes(nodes)
 		c.noteChoice(nodes)

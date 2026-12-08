@@ -197,7 +197,7 @@ func (c *Client) runSession(
 
 	runErr := make(chan error, 1)
 	go func() { runErr <- sess.Run() }()
-	stopHello := c.startHello(ctx, sess, picker)
+	stopHello := c.startHello(ctx, sess, nd, picker)
 	defer stopHello()
 
 	// Each branch stops the hellos first, so no event of this session

@@ -19,10 +19,14 @@ type sessionControl struct {
 	userID    string // "" for a key from authorized_keys
 	device    string // the session's device ID, "" if the client sent none
 	limited   bool
+	// tunneled: a bridge forwarded the session, so the client reaches this
+	// node at the bridge's address, which the directory does not list.
+	tunneled bool
 }
 
-// control returns the control handler of a session of userID from dev.
-func (s *server) control(userID string, dev *session.Device, limited bool) *sessionControl {
+// control returns the control handler of a session of userID from dev;
+// tunneled says a bridge forwarded it.
+func (s *server) control(userID string, dev *session.Device, limited, tunneled bool) *sessionControl {
 	return &sessionControl{
 		store:     s.store,
 		devices:   s.devices,
@@ -30,6 +34,7 @@ func (s *server) control(userID string, dev *session.Device, limited bool) *sess
 		userID:    userID,
 		device:    dev.HexID(),
 		limited:   limited,
+		tunneled:  tunneled,
 	}
 }
 
@@ -45,11 +50,16 @@ func (c *sessionControl) user(ctx context.Context) (*users.User, error) {
 // Hello answers with the session's state and the nodes of the user's groups,
 // listed only when digest is stale. A node holding no directory (no panel,
 // or none received yet) answers with digest itself, so the client keeps the
-// nodes it has.
+// nodes it has; so does a tunneled session, whose client would otherwise
+// trade its bridge for the nodes' own addresses.
 func (c *sessionControl) Hello(ctx context.Context, digest string) (control.Hello, error) {
 	h := control.Hello{State: control.StateFull, NodesDigest: digest, Load: c.directory.Load()}
 	if c.limited {
 		h.State = control.StateLimited
+	}
+	if c.tunneled {
+		h.Load = nil
+		return h, nil
 	}
 	u, err := c.user(ctx)
 	if err != nil || u == nil {

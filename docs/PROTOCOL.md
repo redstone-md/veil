@@ -543,7 +543,13 @@ Any other `op` is answered `{"error":"unknown op"}`.
   unchanged one, so a new digest without `nodes` means no nodes. A
   server that holds no node directory (no panel, or none received yet)
   answers with the requester's own digest, so the client keeps its
-  list.
+  list. So does a server for a session a bridge tunnelled to it
+  (§6.6), with no `load`: the client reaches it at the bridge's
+  address, which the directory does not list.
+- A client takes `nodes` only when they list the server its session
+  ends at (by static key). A list without it came through a bridge,
+  such as an older relay bridge that forwards control streams to its
+  exit, and the client keeps its own.
 - `devices` lists the user's devices the panel accepted, then those
   still waiting for it. Removing the device the session belongs to
   ends the session; the answer may not arrive before it closes.

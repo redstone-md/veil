@@ -348,6 +348,36 @@ func TestHelloKeylessProfileKeepsItsNodes(t *testing.T) {
 	})
 }
 
+// A directory that does not list the server the session ends at came
+// through a bridge: from an exit behind a relay bridge, which answers as the
+// bridge's account. The client keeps the nodes it reaches the bridge by and
+// sends no link, as for a profile whose key is in a file.
+func TestHelloThroughABridgeKeepsItsNodes(t *testing.T) {
+	crypto.AESGCMThroughput()
+	synctest.Test(t, func(t *testing.T) {
+		node := &fakeNode{state: control.StateFull}
+		r := newLoopRig(t, "", &fixedProbe{}, testNode("bridge", ""))
+		own := r.c.cfg.Nodes
+		exit, _ := keyed(t, testNode("exit", "g")) // the exit's own key, not the bridge's
+		node.directory = exit
+		r.answers = node
+		events := r.recordEvents()
+		r.run()
+		r.waitSession()
+		synctest.Wait()
+		if got := drained(events, EventProfileUpdate, EventNoNodes); len(got) != 0 {
+			t.Errorf("events %+v, want none", got)
+		}
+		if !reflect.DeepEqual(r.c.cfg.Nodes, own) {
+			t.Errorf("the config holds %+v, want its own nodes", r.c.cfg.Nodes)
+		}
+		if ids := nodeIDs(r.picker.list()); !reflect.DeepEqual(ids, []string{"bridge"}) {
+			t.Errorf("the picker holds %v, want [bridge]", ids)
+		}
+		r.stop()
+	})
+}
+
 // A node that answers no control stream leaves the session as it is.
 func TestHelloFromAnOldNodeChangesNothing(t *testing.T) {
 	crypto.AESGCMThroughput()

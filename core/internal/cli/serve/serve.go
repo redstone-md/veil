@@ -397,7 +397,8 @@ func (s *server) handleConn(ctx context.Context, conn transport.Conn) {
 	go func() { runErr <- sess.Run() }()
 
 	fopts := s.forwardOptions(logger, conn.RemoteAddr(), adm)
-	fopts.Control = s.control(res.UserID, established.Device, adm.limited)
+	_, tunneled := conn.(*tunnelStreamConn)
+	fopts.Control = s.control(res.UserID, established.Device, adm.limited, tunneled)
 	fwd := forward.NewServer(sess, fopts)
 	fwdErr := make(chan error, 1)
 	go func() { fwdErr <- fwd.Run(connCtx) }()

@@ -69,7 +69,7 @@ func openSession(t *testing.T, s *server, u *users.User, dev *session.Device) (c
 		t.Fatal(err)
 	}
 	t.Cleanup(adm.remove)
-	return ctx, s.control(u.ID, dev, adm.limited)
+	return ctx, s.control(u.ID, dev, adm.limited, false)
 }
 
 // A poll can revoke, delete or re-key a user between the handshake's auth
@@ -289,5 +289,22 @@ func TestHelloWithoutDirectoryKeepsClientNodes(t *testing.T) {
 	}
 	if hello.Nodes != nil || hello.NodesDigest != "abc" || hello.State != control.StateFull {
 		t.Fatalf("hello = %+v, want the client's digest back", hello)
+	}
+}
+
+// A session a bridge tunnelled here reaches the client through the
+// bridge's address, which the directory does not list: the hello never
+// hands it the directory, whose nodes the client would dial directly,
+// and keeps the client's own list.
+func TestHelloThroughABridgeKeepsClientNodes(t *testing.T) {
+	s, u := newReplicaServer(t, users.Access{Groups: []string{"g1"}})
+	s.directory.Update(map[string][]config.ClientNode{"g1": {{ID: "n1"}}}, "d1", map[string]int{"n1": 2})
+	h := s.control(u.ID, nil, false, true) // a tunnelled session
+	hello, err := h.Hello(context.Background(), "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hello.Nodes != nil || hello.NodesDigest != "abc" || len(hello.Load) != 0 || hello.State != control.StateFull {
+		t.Fatalf("hello = %+v, want the client's digest back and nothing else", hello)
 	}
 }
