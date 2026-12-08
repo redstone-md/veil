@@ -18,7 +18,6 @@ import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { NO_DEVICES, state, set, subscribeAll, throughput, liveStats } from "./store.js";
 import { migrateSettings } from "./traffic.js";
 import { chosenTransport, nodeChoice, nodesOf, serverHosts, serverSummary, transportLabel } from "./profiles.js";
-import { sessionEventPatch } from "./devices.js";
 import { DeviceActions } from "./deviceActions.js";
 import { parseNetworks } from "./networks.js";
 import { el, iconButton } from "./dom.js";
@@ -225,10 +224,26 @@ function editProfile(p) {
     onSubmit: async (v) => {
       const config = v.config.trim();
       if (!config) throw new Error("The config is empty.");
-      set((s) => ({ profiles: s.profiles.map((x) => (x.id === p.id ? { ...x, name: v.name.trim() || x.name, config } : x)) }));
-      await persistProfiles();
+      await patchProfile(p.id, { name: v.name.trim() || p.name, config });
     },
   });
+}
+
+// Changes saved server id's fields and saves the servers. A group or
+// pinned node its new config lacks stays saved; nodeChoice reads it as Auto.
+async function patchProfile(id, patch) {
+  set((s) => ({ profiles: s.profiles.map((p) => (p.id === id ? { ...p, ...patch } : p)) }));
+  await persistProfiles();
+}
+
+// Sets the active server's group and pinned node ({ group, pinnedNode },
+// "" for Auto), saved as nodeChoice reads them: a pinned node brings its
+// own group.
+function chooseNodes(choices) {
+  if (sessionLive()) { toast("Disconnect before changing servers."); return; }
+  const p = activeProfile();
+  const { group, node } = nodeChoice({ ...p, ...choices }, p.config);
+  patchProfile(p.id, { group, pinnedNode: node });
 }
 
 function deleteProfile(p) {
@@ -252,28 +267,6 @@ function deleteProfile(p) {
   });
 }
 
-// The active server's group and pinned node, kept on its profile. A
-// pinned node outside the chosen group is unpinned; pinning a node
-// chooses its group.
-async function patchActiveProfile(patch) {
-  set((s) => ({ profiles: s.profiles.map((p) => (p.id === s.activeId ? { ...p, ...patch } : p)) }));
-  await persistProfiles();
-}
-
-function chooseGroup(group) {
-  if (sessionLive()) { toast("Disconnect before switching groups."); return; }
-  const p = activeProfile();
-  const pinned = nodesOf(p.config).find((n) => n.id === p.pinnedNode);
-  patchActiveProfile({ group, pinnedNode: pinned && pinned.group !== group ? "" : p.pinnedNode || "" });
-}
-
-function pinNode(id) {
-  if (sessionLive()) { toast("Disconnect before changing the pinned server."); return; }
-  const p = activeProfile();
-  const node = nodesOf(p.config).find((n) => n.id === id);
-  patchActiveProfile({ pinnedNode: node ? id : "", group: node ? node.group : p.group || "" });
-}
-
 // ─── settings ─────────────────────────────────────────────────
 
 async function setAutostart(enabled) {
@@ -292,9 +285,10 @@ function setMode(mode) {
 
 // ─── connect / disconnect ─────────────────────────────────────
 
-// The tunnel being started or running: its profile, the mode it
-// started in (stopping must use the same one, whatever Settings says
-// now) and the start call, which a stop waits out. TUN bring-up runs to the end once
+// The tunnel being started or running: its profile and group, the mode
+// it started in (stopping must use the same one, whatever Settings says
+// now), the start call, which a stop waits out, and signingOut, set
+// while this device removes itself. TUN bring-up runs to the end once
 // begun, so stopping it early would find nothing to stop.
 let session = null;
 // Counts connect attempts; a stop bumps it, so an attempt still waiting
@@ -308,7 +302,7 @@ const sessionLive = () => ["connected", "connecting", "device_limit"].includes(s
 // What a session leaves behind in the store once it is over.
 const SESSION_ENDED = { startedAt: 0, directRequired: false, noNodes: null, devices: NO_DEVICES };
 
-const devices = new DeviceActions({ pushLog, persistProfiles });
+const devices = new DeviceActions({ pushLog, signOut });
 
 async function connect() {
   const profile = activeProfile();
@@ -316,7 +310,6 @@ async function connect() {
   const cfg = (profile.config || "").trim();
   if (!cfg) { toast("This server's config is empty."); return; }
   liveStats.message = "";
-  devices.reset();
   liveStats.bytesTx = 0; liveStats.bytesRx = 0;
   liveStats.tunProgress = null;
   liveStats.session = null;
@@ -362,7 +355,7 @@ async function connect() {
     : invoke("veil_start", { configText: cfg, directRules, trafficOptions: traffic });
   // A profile update during the session goes to this profile, whichever
   // is current by then; "No servers" names the group it asked for.
-  session = { mode, started, profileId: profile.id, group: traffic.group };
+  session = { mode, started, profileId: profile.id, group: traffic.group, signingOut: false };
   try {
     await started;
   } catch (e) {
@@ -406,7 +399,6 @@ function openElevationPrompt() {
 
 async function disconnect() {
   pushLog("disconnect requested");
-  devices.reset();
   try {
     await stopSession();
     liveStats.transport = "";
@@ -416,6 +408,32 @@ async function disconnect() {
   } catch (e) {
     toast("Disconnect failed: " + e);
     pushLog("disconnect failed: " + e);
+  }
+}
+
+// Removes this device, freeing its slot: core then ends the session,
+// which its Stopped takes as a sign-out, not a failure.
+async function signOut(id) {
+  const s = session;
+  if (!s) return;
+  s.signingOut = true;
+  try {
+    await invoke("veil_remove_device", { id });
+  } catch (e) {
+    s.signingOut = false;
+    throw new Error("Couldn't sign out: " + e);
+  }
+  pushLog("signed out this device");
+}
+
+// The panel's new link for the session's profile. It carries the user's
+// key, so it goes into the stored profile and nowhere else: no log, no
+// liveStats. TUN mode routes the new nodes' hosts around the tunnel.
+async function takeProfileUpdate(link, { profileId, mode }) {
+  pushLog(`servers updated (${nodesOf(link).length})`);
+  await patchProfile(profileId, { config: link }).catch((err) => pushLog("profiles persist failed: " + err));
+  if (mode === "tun") {
+    await invoke("tun_add_bypass", { hosts: serverHosts(link) }).catch((err) => pushLog("bypass routes: " + err));
   }
 }
 
@@ -532,72 +550,39 @@ function applyUpdate() {
 
 listen("veil-event", (msg) => {
   const e = msg.payload || {};
-  // Before anything reads e.message: 8's is the link with the user's key.
-  if (devices.takeEvent(e, session)) return;
   if (e.transport) liveStats.transport = e.transport;
-  if (typeof e.bytes_tx === "number") liveStats.bytesTx = e.bytes_tx;
-  if (typeof e.bytes_rx === "number") liveStats.bytesRx = e.bytes_rx;
-  if (e.message)   liveStats.message   = e.message;
+  // Each case reads e.message for itself: 8's is the link with the
+  // user's key, 9's a flag. Core keeps a session up on its own: a drop
+  // (2) or a failed attempt (3) is followed by another try, and only
+  // Stopped (6) is final. A late 6, 7, 8 or 9 from a session already
+  // stopped changes nothing.
   switch (e.type) {
-    // Core keeps a session up on its own: a drop (2) or a failed attempt
-    // (3) is followed by another try, and only Stopped (6) is final.
-    case 1: {
-      const patch = sessionEventPatch(state, e, { profileId: session?.profileId, now: Date.now() });
-      if (!patch) break;
+    case 1:
+      // One without a remote is the TUN host's own, sent once its
+      // adapter is up: it only ends "connecting", so it never undoes a
+      // device limit core reported first (core's own names the remote).
+      if (!e.remote && state.status !== "connecting") break;
       liveStats.message = "";
-      set(patch);
+      set({ status: "connected", startedAt: Date.now(), noNodes: null });
       pushLog(e.remote ? `connected via ${e.transport} → ${e.remote}` : "connected");
-      devices.connected();
+      devices.reloadShown();
       break;
-    }
     case 2:
+      if (e.message) liveStats.message = e.message;
       pushLog("session dropped, reconnecting");
-      if (devices.signingOut || (state.status !== "connected" && state.status !== "device_limit")) break;
+      if (session?.signingOut || (state.status !== "connected" && state.status !== "device_limit")) break;
       liveStats.tunProgress = { label: "Reconnecting" };
       set({ status: "connecting", startedAt: 0 });
       break;
     case 3:
       pushLog("error: " + (e.message || "?"));
-      if (e.message) patchStage(e.message);
+      if (!e.message) break;
+      liveStats.message = e.message;
+      patchStage(e.message);
       break;
-    case 6: {
-      // A stop the user asked for has already cleared the session.
-      if (!session) break;
-      pushLog("stopped: " + (e.message || "session ended"));
-      const wasConnecting = state.status === "connecting";
-      // The host has taken TUN's routes down; this releases the instance.
-      stopSession().catch((err) => pushLog("stop failed: " + err));
-      if (devices.signingOut) {
-        devices.reset();
-        liveStats.message = "";
-        set({ status: "stopped", ...SESSION_ENDED });
-      } else if (e.message || wasConnecting) fail(e.message || "The tunnel stopped before it connected.");
-      else set({ status: "stopped", ...SESSION_ENDED });
+    case 4:
+      takeTraffic(e);
       break;
-    }
-    case 4: {
-      const now = performance.now();
-      const dtMs = now - throughput.lastTs;
-      // The first event after connect only sets the baseline.
-      if (throughput.lastTs > 0 && dtMs >= 50) {
-        const dt = dtMs / 1000;
-        throughput.lastRateRx = Math.max(0, (liveStats.bytesRx - throughput.lastRx) / dt);
-        throughput.lastRateTx = Math.max(0, (liveStats.bytesTx - throughput.lastTx) / dt);
-      }
-      throughput.lastTs = now;
-      throughput.lastRx = liveStats.bytesRx;
-      throughput.lastTx = liveStats.bytesTx;
-      if (e.session) {
-        const prev = liveStats.session;
-        liveStats.session = e.session;
-        set({ directRequired: e.session.direct_required });
-        if (prev && e.session.reconnects > prev.reconnects) {
-          pushLog(`session re-established (reconnect #${e.session.reconnects})`);
-        }
-      }
-      patchLive();
-      break;
-    }
     case 5:
       // A new attempt: its handshake replaces the last attempt's error.
       liveStats.message = "";
@@ -605,8 +590,69 @@ listen("veil-event", (msg) => {
       patchStage(liveStats.tunProgress.label);
       pushLog(`transport switch: ${e.transport}`);
       break;
+    case 6:
+      if (session) takeStopped(e.message);
+      break;
+    case 7:
+      if (!session) break;
+      set({ status: "device_limit", startedAt: 0 });
+      pushLog("device limit reached");
+      devices.loadDevices();
+      break;
+    case 8:
+      if (session) takeProfileUpdate(e.message, session);
+      break;
+    case 9:
+      // "0": servers are back; "1", or "" from an older core: none for
+      // the group the session asked for ("" for Auto).
+      if (!session) break;
+      set({ noNodes: e.message === "0" ? null : { group: session.group } });
+      pushLog(e.message === "0" ? "servers are back" : "no servers to connect to");
+      break;
   }
 });
+
+// Core's Stopped for the live session: the host has taken TUN's routes
+// down, and this releases the instance. It ends a sign-out as a stop;
+// otherwise a reason, or a session that never connected, is a failure.
+function takeStopped(message) {
+  pushLog("stopped: " + (message || "session ended"));
+  const failed = !session.signingOut && (message || state.status === "connecting");
+  stopSession().catch((err) => pushLog("stop failed: " + err));
+  if (failed) {
+    fail(message || "The tunnel stopped before it connected.");
+    return;
+  }
+  liveStats.message = "";
+  set({ status: "stopped", ...SESSION_ENDED });
+}
+
+// A traffic event (every 250 ms): the session's byte counts become
+// rates, and the poller's session detail, if any, is kept.
+function takeTraffic(e) {
+  if (typeof e.bytes_tx === "number") liveStats.bytesTx = e.bytes_tx;
+  if (typeof e.bytes_rx === "number") liveStats.bytesRx = e.bytes_rx;
+  const now = performance.now();
+  const dtMs = now - throughput.lastTs;
+  // The first event after connect only sets the baseline.
+  if (throughput.lastTs > 0 && dtMs >= 50) {
+    const dt = dtMs / 1000;
+    throughput.lastRateRx = Math.max(0, (liveStats.bytesRx - throughput.lastRx) / dt);
+    throughput.lastRateTx = Math.max(0, (liveStats.bytesTx - throughput.lastTx) / dt);
+  }
+  throughput.lastTs = now;
+  throughput.lastRx = liveStats.bytesRx;
+  throughput.lastTx = liveStats.bytesTx;
+  if (e.session) {
+    const prev = liveStats.session;
+    liveStats.session = e.session;
+    set({ directRequired: e.session.direct_required });
+    if (prev && e.session.reconnects > prev.reconnects) {
+      pushLog(`session re-established (reconnect #${e.session.reconnects})`);
+    }
+  }
+  patchLive();
+}
 
 listen("tray-action", (msg) => {
   if (msg.payload === "connect") connect();
@@ -626,7 +672,7 @@ listen("tun-progress", (msg) => {
 const app = {
   activeProfile, selectProfile, addServer, pasteServer, openAddServer, editProfile, deleteProfile,
   connect, disconnect, exportLog, copyLog,
-  chooseGroup, pinNode, sessionLive,
+  chooseNodes, sessionLive,
   loadDevices: devices.loadDevices, removeDevice: devices.removeDevice, canListDevices: devices.canListDevices,
   patchSettings, setAutostart, setMode,
   checkUpdate, applyUpdate,

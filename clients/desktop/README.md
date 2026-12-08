@@ -77,7 +77,7 @@ clients/desktop/
 ├── index.html              SPA entry point
 ├── src/
 │   ├── main.js             boot, actions, core's events, window layout
-│   ├── deviceActions.js    devices, profile updates, no-servers wait
+│   ├── deviceActions.js    listing and removing the user's devices
 │   ├── views/              connect column and the Servers, Settings,
 │   │                       Networks, Devices and Log pages
 │   ├── dom.js, dialogs.js  Material 3 parts, dialogs, menus, snackbar

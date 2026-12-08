@@ -80,7 +80,7 @@ function groupRow(profile, app) {
     id: "group-select", lead: "public", label: "Server group",
     options: [{ value: "", label: "Auto" }, ...groups.map((g) => ({ value: g.id, label: g.name }))],
     value: nodeChoice(profile, profile.config).group,
-    onChange: app.chooseGroup,
+    onChange: (group) => app.chooseNodes({ group, pinnedNode: "" }),
     disabled: app.sessionLive(),
   });
 }

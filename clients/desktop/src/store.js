@@ -16,7 +16,7 @@ const initial = {
   // direct whatever settings.ruDirect says.
   directRequired: false,
   // { group } while core has no server to try for the session's group
-  // ("" for Auto) and waits for one (see ./devices.js); else null.
+  // ("" for Auto) and waits for one (core's event 9, main.js); else null.
   noNodes: null,
   // The user's devices as the connected node lists them: list is null
   // until loaded, error the reason the last load failed, removing the ID
