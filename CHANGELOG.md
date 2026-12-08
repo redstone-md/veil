@@ -52,10 +52,8 @@ reason, update bridges before the exits they connect to.
   `veil_remove_device` and `veil_last_error_code`, the events
   DeviceLimit (7), ProfileUpdate (8) and NoNodes (9), and group and node
   traffic options.
-- Routing: with the Russian preset, IP-check and geo-IP services go
-  direct, so they report the user's real address. Android's default
-  excluded apps now include tax, government and more bank apps, such as
-  "Мой налог".
+- Android's default excluded apps now include tax, government and more
+  bank apps, such as "Мой налог", so they see the user's real address.
 
 ### Changed
 

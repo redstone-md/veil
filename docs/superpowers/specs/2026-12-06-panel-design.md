@@ -226,14 +226,11 @@ interview; the "my call" items are the builder's.
   `ru-app-list.yaml` as the reference. Entries added to the preset
   later are added once to existing installs; an app the user unticked
   stays unticked.
-- IP-check and geo-IP services (what-is-my-IP pages, IP echo APIs,
-  VPN-detection services) join the `ru` preset: the client sends them
-  direct, the exit refuses them. Apps that look up "their" IP see the
-  Russian one, and the exit's address does not leak through them. The
-  list is generated at build time from v2fly domain-list-community
-  `category-ip-geo-detect` (MIT), minus a short list of general tools
-  (bgp.he.net, httpbin.org and the like), as `route/rugen` generates
-  the RU networks.
+- IP-check services are not routed direct (owner, 2026-12-08). Any web
+  page can query one from the browser and learn the user's real
+  address, so a domain rule would deanonymise users. Apps that judge
+  the user by address are excluded from the VPN per app on Android
+  instead.
 
 ### Groups
 
