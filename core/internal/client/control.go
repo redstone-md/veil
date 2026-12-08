@@ -23,8 +23,12 @@ import (
 
 // helloInterval is how often a session that stays up asks its node again
 // for its state, directory and load; the first hello follows each
-// handshake.
-const helloInterval = 30 * time.Minute
+// handshake. A session the device limit holds asks every
+// limitedHelloInterval, so it learns soon when a slot is free.
+const (
+	helloInterval        = 30 * time.Minute
+	limitedHelloInterval = 30 * time.Second
+)
 
 // helloTimeout bounds one hello. A node from before control streams may
 // leave it unanswered.
@@ -80,12 +84,18 @@ func (c *Client) RemoveDevice(ctx context.Context, id string) error {
 		c.removed.Store(true)
 	}
 	if own || c.limited.Load() {
-		select {
-		case c.wake <- struct{}{}:
-		default:
-		}
+		c.wakeLoop()
 	}
 	return nil
+}
+
+// wakeLoop has the reconnect loop replace the session at once: this device
+// was removed, or a device slot is free for a limited session.
+func (c *Client) wakeLoop() {
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
 }
 
 // woken reports, and clears, a pending wake of the reconnect loop.
@@ -126,16 +136,20 @@ func (c *Client) startHello(ctx context.Context, sess *session.Session, nd *node
 	})
 }
 
-// helloLoop says hello over sess now and every helloInterval until ctx
-// ends.
+// helloLoop says hello over sess now and then every helloInterval, or
+// limitedHelloInterval while the session is limited, until ctx ends.
 func (c *Client) helloLoop(ctx context.Context, sess *session.Session, nd *nodeDialer, picker *NodePicker) {
-	tick := time.NewTicker(helloInterval)
-	defer tick.Stop()
 	for {
 		c.hello(ctx, sess, nd, picker)
+		wait := helloInterval
+		if c.limited.Load() {
+			wait = limitedHelloInterval
+		}
+		t := time.NewTimer(wait)
 		select {
-		case <-tick.C:
+		case <-t.C:
 		case <-ctx.Done():
+			t.Stop()
 			return
 		}
 	}
@@ -154,9 +168,13 @@ func (c *Client) hello(ctx context.Context, sess *session.Session, nd *nodeDiale
 		c.logger.Debug("hello unanswered", "err", err)
 		return
 	}
-	if h.State == control.StateLimited && !c.limited.Swap(true) {
+	switch {
+	case h.State == control.StateLimited && !c.limited.Swap(true):
 		c.logger.Warn("device limit reached: this session can only manage devices")
 		c.emit(Event{Type: EventDeviceLimit})
+	case h.State == control.StateFull && c.limited.Load():
+		// A slot was freed elsewhere: a new session takes it.
+		c.wakeLoop()
 	}
 	if h.NodesDigest != sent {
 		c.takeNodes(picker, nd, h.Nodes)

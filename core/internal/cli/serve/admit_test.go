@@ -231,6 +231,25 @@ func TestHelloReportsLimitedState(t *testing.T) {
 	}
 }
 
+// A limited session's hello reads "full" once a slot is free, here one freed
+// from another session, so the client reconnects and is admitted.
+func TestHelloOfALimitedSessionSaysFullOnceASlotIsFree(t *testing.T) {
+	ctx := context.Background()
+	phone := testDevice(1, "phone")
+	s, u := newReplicaServer(t, users.Access{DeviceLimit: 1, Devices: []string{phone.HexID()}})
+	_, phoneCtl := openSession(t, s, u, phone)
+	_, limited := openSession(t, s, u, testDevice(2, "laptop"))
+	if hello, err := limited.Hello(ctx, ""); err != nil || hello.State != control.StateLimited {
+		t.Fatalf("hello = %+v, %v; want limited while the phone holds the slot", hello, err)
+	}
+	if err := phoneCtl.RemoveDevice(ctx, phone.HexID()); err != nil {
+		t.Fatal(err)
+	}
+	if hello, err := limited.Hello(ctx, ""); err != nil || hello.State != control.StateFull {
+		t.Fatalf("hello = %+v, %v; want full once the phone is removed", hello, err)
+	}
+}
+
 func TestHelloSendsNodesOnlyWhenDigestDiffers(t *testing.T) {
 	ctx := context.Background()
 	n1, n2, n3 := config.ClientNode{ID: "n1"}, config.ClientNode{ID: "n2"}, config.ClientNode{ID: "n3"}

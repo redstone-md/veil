@@ -54,6 +54,13 @@ func (n *fakeNode) Hello(_ context.Context, digest string) (control.Hello, error
 	return h, nil
 }
 
+// setState changes the session's state for the next hello.
+func (n *fakeNode) setState(state string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.state = state
+}
+
 // setDirectory changes the user's nodes for the next hello.
 func (n *fakeNode) setDirectory(nodes []config.ClientNode) {
 	n.mu.Lock()
@@ -457,6 +464,29 @@ func TestRemoveDeviceWhileLimitedReconnects(t *testing.T) {
 		}
 		if waited := time.Since(removed); waited != 0 {
 			t.Errorf("reconnected after %v, want at once", waited)
+		}
+		r.stop()
+		r.assertDialed("a:443", "a:443")
+	})
+}
+
+// A limited session asks again every limitedHelloInterval; once a slot is
+// free elsewhere (the node answers "full"), the client replaces the session
+// at once, so the next handshake is admitted.
+func TestLimitedSessionReconnectsOnceASlotIsFree(t *testing.T) {
+	crypto.AESGCMThroughput()
+	synctest.Test(t, func(t *testing.T) {
+		node := &fakeNode{state: control.StateLimited}
+		r, _ := helloRig(t, node)
+		first := r.c.Session()
+		node.setState(control.StateFull)
+		time.Sleep(limitedHelloInterval)
+		synctest.Wait()
+		if again := r.waitSession(); again == first {
+			t.Fatal("still on the limited session")
+		}
+		if waited := time.Since(r.start); waited != limitedHelloInterval {
+			t.Errorf("reconnected after %v, want %v", waited, limitedHelloInterval)
 		}
 		r.stop()
 		r.assertDialed("a:443", "a:443")

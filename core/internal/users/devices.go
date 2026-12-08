@@ -106,7 +106,7 @@ func (d *Devices) Admit(u *User, dev *session.Device) Admission {
 	_, pending := d.pending[ref]
 	switch {
 	case pending || slices.Contains(accepted, ref.ID):
-	case u.DeviceLimit == 0 || len(accepted)+d.pendingOf(u.ID) < u.DeviceLimit:
+	case d.hasRoom(u):
 		d.pending[ref] = struct{}{}
 	default:
 		return AdmitLimited
@@ -114,6 +114,19 @@ func (d *Devices) Admit(u *User, dev *session.Device) Admission {
 	d.names[ref] = seenDevice{name: dev.Name, at: d.now().Unix()}
 	d.fresh[ref] = struct{}{}
 	return AdmitFull
+}
+
+// HasRoom reports whether Admit would let a new device of u in now: u has
+// no limit, or its accepted and pending devices leave a slot free.
+func (d *Devices) HasRoom(u *User) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.hasRoom(u)
+}
+
+// hasRoom is HasRoom for callers that hold mu.
+func (d *Devices) hasRoom(u *User) bool {
+	return u.DeviceLimit == 0 || len(d.accepted(u))+d.pendingOf(u.ID) < u.DeviceLimit
 }
 
 // accepted is u's devices the panel accepted, less those removed here.

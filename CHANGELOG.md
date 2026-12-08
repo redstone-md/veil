@@ -37,9 +37,10 @@ announces no device, so a node with a limit refuses it.
 - Device limit: apps announce a device ID, a hash of the platform ID and
   the user's key, so the platform ID never leaves the device. A device
   over the limit gets a limited session with no traffic and can list and
-  remove devices; removing the current one signs it out. The tunnel keeps
-  capturing traffic meanwhile, so the internet is paused rather than
-  leaking.
+  remove devices; removing the current one signs it out, and a device
+  waiting at the limit gets in within 30 seconds of a slot freeing up
+  anywhere. The tunnel keeps capturing traffic meanwhile, so the
+  internet is paused rather than leaking.
 - Apps: a group picker (Auto or one group, with an optional pinned
   node). The client picks a node by latency and load, fails over to the
   next, and shows a "no servers" state when the list is empty. Settings
