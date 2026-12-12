@@ -1,14 +1,22 @@
 name: iOS TestFlight
 
-# Manual only: builds the Veil iOS app unsigned, signs it through Xcode cloud
-# signing with an App Store Connect API key (Admin role), checks the app and
-# its tunnel extension kept their entitlements, and uploads the build to
-# App Store Connect / TestFlight. Nothing is submitted for App Review here.
+# Builds the Veil iOS app unsigned, signs it through Xcode cloud signing with
+# an App Store Connect API key (Admin role), checks the app and its tunnel
+# extension kept their entitlements, and uploads the build to App Store
+# Connect / TestFlight. Nothing is submitted for App Review here.
+#
+# Runs for every `vX.Y.Z` tag, so TestFlight gets each release, and by hand
+# to test a branch. The version shown in TestFlight is the release tag (the
+# newest one reachable when run by hand); the build number is the run number.
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
 
+# One group per ref: a group keeps only one pending run, so a shared group
+# would let a newer tag replace a queued release before it reached TestFlight.
 concurrency:
-  group: ios-testflight
+  group: ios-testflight-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -26,6 +34,18 @@ jobs:
       ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tags, for the version
+
+      # v0.8.1 → 0.8.1. App Store Connect takes only digits and dots, so a
+      # pre-release (-rc.1) or build (+build.1) suffix is dropped.
+      - name: resolve version
+        id: version
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag=$GITHUB_REF_NAME; else tag=$(git describe --tags --abbrev=0 --match 'v*'); fi
+          name=${tag#v}
+          echo "marketing=${name%%[-+]*}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@v6
         with:
@@ -91,6 +111,8 @@ jobs:
       # certificate.
       - name: archive (unsigned)
         working-directory: clients/mobile/ios
+        env:
+          MARKETING_VERSION: ${{ steps.version.outputs.marketing }}
         run: |
           set -euo pipefail
           xcodebuild archive \
@@ -101,6 +123,7 @@ jobs:
             -archivePath "$RUNNER_TEMP/Veil.xcarchive" \
             DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" \
             CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION="$MARKETING_VERSION" \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
 
       - name: sign the archive ad hoc with its entitlements
