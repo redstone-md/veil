@@ -13,8 +13,10 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# One group per ref: a group keeps only one pending run, so a shared group
+# would let a newer tag replace a queued release before it reached TestFlight.
 concurrency:
-  group: ios-testflight
+  group: ios-testflight-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -36,14 +38,14 @@ jobs:
           fetch-depth: 0  # tags, for the version
 
       # v0.8.1 → 0.8.1. App Store Connect takes only digits and dots, so a
-      # pre-release suffix is dropped.
+      # pre-release (-rc.1) or build (+build.1) suffix is dropped.
       - name: resolve version
         id: version
         run: |
           set -euo pipefail
           if [ "$GITHUB_REF_TYPE" = tag ]; then tag=$GITHUB_REF_NAME; else tag=$(git describe --tags --abbrev=0 --match 'v*'); fi
           name=${tag#v}
-          echo "marketing=${name%%-*}" >> "$GITHUB_OUTPUT"
+          echo "marketing=${name%%[-+]*}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@v6
         with:
