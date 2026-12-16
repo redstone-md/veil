@@ -125,6 +125,12 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   `node.action_failed` notification.
 - Panel: the `nodes:manage` permission for profiles and commands, held
   by owners, admins and operators.
+- Console: Nodes → Profiles (fleet) lists, adds, edits and deletes
+  profiles with a typed editor. The node inspector picks a node's
+  profile and shows its state, an Actions menu (Restart, Update, Drain,
+  Undrain, View logs in a sheet with Refresh) and the command history;
+  selected nodes in the list take bulk commands. A single server keeps
+  Restart, Update and View logs.
 - Sync protocol version 2, additive over version 1: node capabilities
   and draining, profiles and commands. Old nodes and old panels keep
   working. See docs/design/panel/sync.md.

@@ -15,6 +15,8 @@ export const KEYS = {
   audit: ['audit'],
   usage: ['usage'],
   channels: ['notifications'],
+  profiles: ['node-profiles'],
+  commands: ['node-commands'],
 } as const satisfies Record<string, QueryKey>;
 
 /** Polling of the live figures on the overview. */

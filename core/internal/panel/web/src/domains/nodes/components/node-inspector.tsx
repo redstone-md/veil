@@ -16,6 +16,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table';
 
 import { useDeleteNode } from '../api';
+import { CommandHistory } from '../control/components/command-history';
+import { LogsSheet } from '../control/components/logs-sheet';
+import { NodeActions } from '../control/components/node-actions';
+import { NodeProfileCard } from '../control/components/node-profile-card';
 import { NodeGroupsDialog } from './node-groups-dialog';
 
 function Stat({ label, value, foot }: { label: string; value: string; foot?: string }) {
@@ -38,6 +42,8 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
   const remove = useDeleteNode();
   const can = useCan();
   const manage = fleet && can('nodes:write');
+  const control = can('nodes:manage');
+  const [logs, setLogs] = useState(false);
   const panel = useVersion().data?.version;
   const now = useClock((t) => Math.floor(t / 10) * 10);
   const online = node.state === 'online';
@@ -70,6 +76,11 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
             >
               {online ? 'Online' : 'Offline'}
             </Badge>
+            {info?.draining && (
+              <Badge variant="outline" className="text-chart-3">
+                Draining
+              </Badge>
+            )}
             {outdated && (
               <Badge variant="outline" className="text-chart-3">
                 Update available
@@ -81,6 +92,7 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
           </p>
         </div>
         <div className="ml-auto flex gap-2">
+          {control && <NodeActions node={node} fleet={fleet} onLogs={() => setLogs(true)} />}
           {manage && (
             <Button variant="outline" onClick={() => setEditing(true)}>
               Groups
@@ -163,6 +175,13 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
           </CardContent>
         </Card>
       </div>
+      {control && (
+        <div className="grid gap-4 xl:grid-cols-[1fr_1.5fr]">
+          {fleet && <NodeProfileCard node={node} manage={control} />}
+          <CommandHistory nodeId={node.id} />
+        </div>
+      )}
+      {control && <LogsSheet node={node} open={logs} onOpenChange={setLogs} />}
       {fleet && (
         <NodeGroupsDialog node={node} groups={groups} open={editing} onOpenChange={setEditing} />
       )}

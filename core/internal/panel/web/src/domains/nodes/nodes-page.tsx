@@ -60,7 +60,14 @@ export function NodesPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-      {showList && <NodeList nodes={nodes} selected={chosen?.id} onSelect={select} />}
+      {showList && (
+        <NodeList
+          nodes={nodes}
+          selected={chosen?.id}
+          onSelect={select}
+          bulk={fleet && can('nodes:manage')}
+        />
+      )}
       {chosen && isJoined(chosen) && (
         <NodeInspector node={chosen} groups={groups} fleet={fleet} onRemoved={cleared} />
       )}

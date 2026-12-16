@@ -1,9 +1,11 @@
 import { Search } from 'lucide-react';
 import { useState } from 'react';
 
-import type { Node } from '@/shared/api/types';
+import { BulkActions } from '@/domains/nodes/control/components/bulk-actions';
+import type { JoinedNode, Node } from '@/shared/api/types';
 import { formatRate } from '@/shared/lib/format';
 import { cn } from '@/shared/lib/utils';
+import { Checkbox } from '@/shared/ui/checkbox';
 import { Input } from '@/shared/ui/input';
 import { ToggleGroup, ToggleGroupItem } from '@/shared/ui/toggle-group';
 
@@ -15,17 +17,33 @@ const DOT: Record<Node['state'], string> = {
   waiting: 'bg-muted-foreground',
 };
 
-/** Every node, filterable by name and state; the chosen one is open beside it. */
+/**
+ * Every node, filterable by name and state; the chosen one is open beside it.
+ * With `bulk`, joined nodes get checkboxes to run a command on many at once.
+ */
 export function NodeList({
   nodes,
   selected,
   onSelect,
+  bulk = false,
 }: {
   nodes: Node[];
   selected?: string;
   onSelect: (id: string) => void;
+  bulk?: boolean;
 }) {
   const [query, setQuery] = useState('');
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const toggle = (id: string, on: boolean) =>
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  const pickedNodes = nodes.filter(
+    (n): n is JoinedNode => n.state !== 'waiting' && picked.has(n.id),
+  );
   const [filter, setFilter] = useState<Filter>('all');
   const count = (s: Filter) =>
     s === 'all' ? nodes.length : nodes.filter((n) => n.state === s).length;
@@ -61,9 +79,21 @@ export function NodeList({
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
+      {pickedNodes.length > 0 && (
+        <BulkActions nodes={pickedNodes} onClear={() => setPicked(new Set())} />
+      )}
       <ul className="grid gap-0.5" aria-label="Nodes">
         {shown.map((n) => (
-          <li key={n.id}>
+          <li key={n.id} className="flex items-center gap-1">
+            {bulk && (
+              <Checkbox
+                aria-label={`Select ${n.name}`}
+                disabled={n.state === 'waiting'}
+                checked={picked.has(n.id)}
+                onCheckedChange={(v) => toggle(n.id, v === true)}
+                className="ml-1"
+              />
+            )}
             <button
               type="button"
               aria-current={n.id === selected ? 'true' : undefined}
@@ -78,7 +108,9 @@ export function NodeList({
               <span className="min-w-0 flex-1 truncate font-mono">{n.name}</span>
               <span className="text-xs text-muted-foreground tabular-nums">
                 {n.state === 'online'
-                  ? formatRate(n.rate_bps)
+                  ? n.info?.draining
+                    ? 'draining'
+                    : formatRate(n.rate_bps)
                   : n.state === 'offline'
                     ? 'down'
                     : 'not joined'}

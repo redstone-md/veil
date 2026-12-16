@@ -87,6 +87,7 @@ export function buildNav(
               tone: down > 0 ? 'bad' : undefined,
               badge: down > 0 ? 'down' : undefined,
             },
+        ...(fleet ? [{ label: 'Profiles', to: '/node-profiles' }] : []),
       ],
     },
     {

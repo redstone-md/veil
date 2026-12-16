@@ -90,6 +90,20 @@ export type NodeInfo = {
   public_host?: string;
   static_pubkey_b64: string;
   transports: Transport[];
+  /** What the node does on command; absent on releases before node profiles. */
+  capabilities?: NodeCapability[];
+  /** Set while the node refuses new sessions. */
+  draining?: boolean;
+};
+
+export type NodeCapability = 'profile' | 'restart' | 'update' | 'logs' | 'drain';
+
+/** How the node's profile compares with what it runs. */
+export type ProfileState = {
+  state: 'none' | 'applied' | 'pending' | 'failed' | 'unsupported';
+  /** The revision the node reported. */
+  revision?: number;
+  error?: string;
 };
 
 /** A node that has joined: online when it polled within the last 30 s. */
@@ -106,6 +120,9 @@ export type JoinedNode = {
   used_month: number;
   /** The groups it serves the users of; never empty. */
   group_ids: string[];
+  /** The node profile assigned, "" for none. */
+  profile_id: string;
+  profile: ProfileState;
 };
 
 /** A join command no node has used yet. Its ID is the join token's ("join-…"). */
@@ -186,6 +203,7 @@ export type Permission =
   | 'groups:write'
   | 'nodes:read'
   | 'nodes:write'
+  | 'nodes:manage'
   | 'settings:read'
   | 'settings:write'
   | 'admins:manage'

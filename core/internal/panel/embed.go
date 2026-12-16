@@ -25,7 +25,8 @@ func WebAssets() fs.FS {
 // spaRoutes are the client-side routes that all serve index.html.
 var spaRoutes = map[string]bool{
 	"/": true, "/users": true, "/nodes": true, "/groups": true, "/settings": true,
-	"/admins": true, "/api-tokens": true, "/audit": true, "/roles": true, "/notifications": true, loginPage: true,
+	"/admins": true, "/api-tokens": true, "/audit": true, "/roles": true, "/notifications": true, "/node-profiles": true,
+	loginPage: true,
 }
 
 const (

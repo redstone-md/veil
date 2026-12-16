@@ -20,6 +20,7 @@ const ALL: Permission[] = [
   'groups:write',
   'nodes:read',
   'nodes:write',
+  'nodes:manage',
   'settings:read',
   'settings:write',
   'admins:manage',

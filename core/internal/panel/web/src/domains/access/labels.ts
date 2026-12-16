@@ -28,6 +28,7 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
   'groups:write': 'Groups: create, rename, delete',
   'nodes:read': 'Nodes: view',
   'nodes:write': 'Nodes: add, edit, remove',
+  'nodes:manage': 'Nodes: profiles, restart, update, drain, logs',
   'settings:read': 'Settings: view',
   'settings:write': 'Settings: change',
   'admins:manage': 'Admins: add, change, remove',

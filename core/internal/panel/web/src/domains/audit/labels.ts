@@ -55,6 +55,23 @@ export const ACTION_FAMILIES: { family: string; label: string; actions: Record<s
         'node.joined': 'Node joined',
         'node.update': 'Changed node groups',
         'node.delete': 'Removed node',
+        'node.set_profile': 'Assigned profile',
+        'node.command': 'Sent command',
+        'node.command_failed': 'Command failed on node',
+      },
+    },
+    {
+      family: 'nodes',
+      label: 'Several nodes',
+      actions: { 'nodes.command': 'Sent command to nodes' },
+    },
+    {
+      family: 'profile',
+      label: 'Node profiles',
+      actions: {
+        'profile.create': 'Added profile',
+        'profile.update': 'Edited profile',
+        'profile.delete': 'Deleted profile',
       },
     },
     {

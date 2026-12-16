@@ -13,6 +13,7 @@ export const EVENT_LABEL: Record<string, string> = {
   'node.offline': 'Node offline',
   'node.online': 'Node back online',
   'node.outdated': 'Node on an older release',
+  'node.action_failed': 'Node command failed',
   'admin.login_failed': 'Repeated failed sign-ins',
   test: 'Test',
 };

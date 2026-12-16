@@ -38,6 +38,9 @@ const TokensPage = lazy(() =>
 const AuditPage = lazy(() =>
   import('@/domains/audit/audit-page').then((m) => ({ default: m.AuditPage })),
 );
+const ProfilesPage = lazy(() =>
+  import('@/domains/nodes/profiles/profiles-page').then((m) => ({ default: m.ProfilesPage })),
+);
 const NotificationsPage = lazy(() =>
   import('@/domains/notifications/notifications-page').then((m) => ({
     default: m.NotificationsPage,
@@ -74,6 +77,14 @@ function Gate() {
           element={
             <FleetOnly>
               <GroupsPage />
+            </FleetOnly>
+          }
+        />
+        <Route
+          path="node-profiles"
+          element={
+            <FleetOnly>
+              <ProfilesPage />
             </FleetOnly>
           }
         />

@@ -19,6 +19,8 @@ const joined = (id: string): Node => ({
   rate_bps: 0,
   used_month: 0,
   group_ids: ['g1'],
+  profile_id: '',
+  profile: { state: 'none' },
 });
 const waiting: Node = {
   id: 'join-1',
