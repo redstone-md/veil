@@ -100,8 +100,8 @@ UPDATE nodes SET last_seq = ?, used_month = ?, rate_bps = ?,
 	return exceeded, nil
 }
 
-// applyUsage adds one batch to the users and node_usage tables and marks
-// users at or over quota as exceeded. It returns the bytes applied and those
+// applyUsage adds one batch to the users, node_usage and usage history
+// tables and marks users at or over quota as exceeded. It returns the bytes applied and those
 // users.
 func applyUsage(ctx context.Context, tx *sql.Tx, nodeID string, usage map[string]int64, now time.Time) (total int64, exceeded []string, err error) {
 	month := now.UTC().Format("2006-01")
@@ -134,6 +134,9 @@ ON CONFLICT(node_id, user_id, month) DO UPDATE SET bytes = MIN(bytes, ? - exclud
 			nodeID, userID, month, n, int64(math.MaxInt64)); err != nil {
 			return 0, nil, fmt.Errorf("panel store: add node usage: %w", err)
 		}
+		if err := addHourly(ctx, tx, scopeUser, userID, now, n); err != nil {
+			return 0, nil, err
+		}
 		total = satAdd(total, n)
 		if users.Status(status) == users.StatusActive && quota.Valid && used >= quota.Int64 {
 			rev, err := nextRevision(ctx, tx)
@@ -150,6 +153,9 @@ ON CONFLICT(node_id, user_id, month) DO UPDATE SET bytes = MIN(bytes, ? - exclud
 			}
 			exceeded = append(exceeded, userID)
 		}
+	}
+	if err := addNodeTotals(ctx, tx, nodeID, now, total); err != nil {
+		return 0, nil, err
 	}
 	return total, exceeded, nil
 }

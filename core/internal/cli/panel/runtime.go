@@ -19,6 +19,7 @@ type Config struct {
 	DB, Secret, Listen, UIListen string
 	PublicURL                    string
 	ACMEEmail, TLSCert, TLSKey   string
+	PublicMetrics                bool
 }
 
 // Flags declares the panel flags, each name led by prefix. Only an unprefixed
@@ -33,6 +34,7 @@ func Flags(prefix, listen string) []cli.Flag {
 		&cli.StringFlag{Name: prefix + "tls-cert", Usage: "TLS certificate file (with the TLS key)"},
 		&cli.StringFlag{Name: prefix + "tls-key", Usage: "TLS private key file (with the TLS certificate)"},
 		&cli.StringFlag{Name: prefix + "ui-listen", Usage: "Serve the API and web UI only on this plain-HTTP address, e.g. 127.0.0.1:8080"},
+		&cli.BoolFlag{Name: prefix + "public-metrics", Usage: "With --" + prefix + "ui-listen, also serve /metrics on the public address (a metrics:read token is still required)"},
 	}
 }
 
@@ -47,6 +49,8 @@ func ConfigFrom(cmd *cli.Command, prefix string) Config {
 		ACMEEmail: cmd.String(prefix + "acme-email"),
 		TLSCert:   cmd.String(prefix + "tls-cert"),
 		TLSKey:    cmd.String(prefix + "tls-key"),
+
+		PublicMetrics: cmd.Bool(prefix + "public-metrics"),
 	}
 }
 
@@ -101,7 +105,7 @@ func Open(ctx context.Context, c Config) (*Runtime, error) {
 	return &Runtime{
 		Panel: &panel.Panel{Store: s, Secret: secret, PublicURL: c.PublicURL, PinSHA256: pin},
 		Store: s,
-		opts:  panel.ServeOptions{Listen: c.Listen, UIListen: c.UIListen, TLS: tlsCfg},
+		opts:  panel.ServeOptions{Listen: c.Listen, UIListen: c.UIListen, TLS: tlsCfg, PublicMetrics: c.PublicMetrics},
 	}, nil
 }
 

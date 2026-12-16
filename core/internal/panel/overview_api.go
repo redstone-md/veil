@@ -51,10 +51,12 @@ func (p *Panel) fleetRate(nodes []store.Node) (online int, bps float64) {
 }
 
 // RunSampler records the fleet's throughput every sampleInterval, for the
-// overview's rate chart, until ctx is done.
+// overview's live chart, and stores the fleet's and each node's rate once a
+// minute for the usage history, until ctx is done.
 func (p *Panel) RunSampler(ctx context.Context) {
 	ticker := time.NewTicker(sampleInterval)
 	defer ticker.Stop()
+	var lastMinute int64
 	for {
 		select {
 		case <-ctx.Done():
@@ -67,10 +69,48 @@ func (p *Panel) RunSampler(ctx context.Context) {
 				}
 				continue
 			}
+			now := p.now()
 			_, bps := p.fleetRate(nodes)
-			p.rates.add(ratePoint{T: p.now().Unix(), Bps: bps})
+			p.rates.add(ratePoint{T: now.Unix(), Bps: bps})
+			if minute := now.Unix() / 60; minute != lastMinute {
+				lastMinute = minute
+				p.storeRates(ctx, now, nodes, bps)
+			}
 		}
 	}
+}
+
+// storeRates keeps one minute's throughput sample: the fleet's and each
+// node's, 0 for a node that is not answering.
+func (p *Panel) storeRates(ctx context.Context, now time.Time, nodes []store.Node, fleet float64) {
+	perNode := make(map[string]float64, len(nodes))
+	for _, n := range nodes {
+		if p.online(n) {
+			perNode[n.ID] = n.RateBps
+		} else {
+			perNode[n.ID] = 0
+		}
+	}
+	if err := p.Store.RecordRates(ctx, now, fleet, perNode); err != nil && ctx.Err() == nil {
+		p.logger().Error("store rate sample", "err", err)
+	}
+}
+
+// overviewView is the answer of GET /api/overview. UsersActive counts only
+// active users; on-hold users, who have not connected yet, are UsersOnHold.
+// BytesUsedMonth is every byte of the current UTC month across all nodes
+// and users, whatever each user's reset strategy.
+type overviewView struct {
+	UsersTotal     int         `json:"users_total"`
+	UsersActive    int         `json:"users_active"`
+	UsersOnHold    int         `json:"users_on_hold"`
+	UsersWithQuota int         `json:"users_with_quota"`
+	UsersAtQuota   int         `json:"users_at_quota"`
+	BytesUsedMonth int64       `json:"bytes_used_month"`
+	NodesTotal     int         `json:"nodes_total"`
+	NodesOnline    int         `json:"nodes_online"`
+	RateBps        float64     `json:"rate_bps"`
+	RateSeries     []ratePoint `json:"rate_series"`
 }
 
 func (p *Panel) handleOverview(w http.ResponseWriter, r *http.Request) {
@@ -86,20 +126,20 @@ func (p *Panel) handleOverview(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "list nodes", err)
 		return
 	}
-	ov := struct {
-		UsersTotal     int         `json:"users_total"`
-		UsersActive    int         `json:"users_active"`
-		UsersWithQuota int         `json:"users_with_quota"`
-		UsersAtQuota   int         `json:"users_at_quota"`
-		BytesUsedMonth int64       `json:"bytes_used_month"`
-		NodesTotal     int         `json:"nodes_total"`
-		NodesOnline    int         `json:"nodes_online"`
-		RateBps        float64     `json:"rate_bps"`
-		RateSeries     []ratePoint `json:"rate_series"`
-	}{UsersTotal: len(list), NodesTotal: len(nodes) + len(waiting), RateSeries: p.rates.snapshot()}
+	month, err := p.Store.MonthBytes(r.Context(), p.now().UTC().Format("2006-01"))
+	if err != nil {
+		p.fail(w, "month bytes", err)
+		return
+	}
+	ov := overviewView{
+		UsersTotal: len(list), NodesTotal: len(nodes) + len(waiting), BytesUsedMonth: month, RateSeries: p.rates.snapshot(),
+	}
 	for _, u := range list {
-		if u.Status == users.StatusActive {
+		switch u.Status {
+		case users.StatusActive:
 			ov.UsersActive++
+		case store.StatusOnHold:
+			ov.UsersOnHold++
 		}
 		if u.Quota != nil {
 			ov.UsersWithQuota++
@@ -107,7 +147,6 @@ func (p *Panel) handleOverview(w http.ResponseWriter, r *http.Request) {
 				ov.UsersAtQuota++
 			}
 		}
-		ov.BytesUsedMonth += u.Used
 	}
 	ov.NodesOnline, ov.RateBps = p.fleetRate(nodes)
 	writeJSON(w, http.StatusOK, ov)

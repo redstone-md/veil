@@ -251,6 +251,44 @@ older apps cannot read a link with several nodes.
 Sign in, add your users on the Users page, and continue with step 2d
 to join a node and start it with its join token.
 
+#### Prometheus metrics
+
+The panel serves Prometheus metrics at `/metrics` on the address that
+serves the console: `--listen` without `--ui-listen`, else the
+`--ui-listen` address only. `--public-metrics` adds `/metrics` to the
+public address as well when the console is on `--ui-listen`. Every
+scrape needs an API token holding `metrics:read`: create one under
+Organization → API tokens with only that permission.
+
+```yaml
+scrape_configs:
+  - job_name: veil-panel
+    scheme: https            # http for a --ui-listen address
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/veil-panel.token
+    static_configs:
+      - targets: ["panel.example.net:443"]
+```
+
+A panel with a self-signed certificate needs `tls_config: { ca_file: ...
+}` or `insecure_skip_verify: true` in the job. The series:
+
+| Metric | Type | Labels |
+|---|---|---|
+| `veil_panel_users` | gauge | `status` |
+| `veil_panel_nodes`, `veil_panel_nodes_online` | gauge | |
+| `veil_panel_node_rate_bytes_per_second` | gauge | `node_id`, `node` |
+| `veil_panel_node_month_bytes` | gauge | `node_id`, `node` |
+| `veil_panel_bytes_total` | counter, kept across restarts | |
+| `veil_panel_polls_total` | counter | |
+| `veil_panel_sync_errors_total` | counter | `code` (HTTP status of a failed join or poll, 404 included) |
+| `veil_panel_login_failures_total` | counter | |
+| `veil_panel_build_info` | gauge, always 1 | `version`, `commit`, `goversion` |
+
+The Go runtime (`go_*`) and process (`process_*`) series come with them.
+
 ### 2c. Start the server
 
 A node that joins a panel starts with its join token instead: run the

@@ -25,12 +25,14 @@ const (
 )
 
 // ServeOptions says where the panel listens. TLS secures Listen. UIListen,
-// when set, is a plain-HTTP address that alone serves the API and the app,
-// leaving Listen with the node sync API only.
+// when set, is a plain-HTTP address that alone serves the API, the app and
+// /metrics, leaving Listen with the node sync API only; PublicMetrics then
+// serves /metrics on Listen as well.
 type ServeOptions struct {
-	Listen   string
-	UIListen string
-	TLS      *tls.Config
+	Listen        string
+	UIListen      string
+	TLS           *tls.Config
+	PublicMetrics bool
 }
 
 func notFound(w http.ResponseWriter, _ *http.Request) {
@@ -75,24 +77,30 @@ func cleanPathsOnly(next http.Handler) http.Handler {
 }
 
 // handlers builds the public handler and, when split, the UI handler.
-// Unsplit, the public handler serves everything and ui is nil. Every unknown
+// Unsplit, the public handler serves everything and ui is nil. Split, the
+// public handler serves /metrics only with publicMetrics. Every unknown
 // path answers an empty 404 so the panel reveals nothing to scanners.
-func (p *Panel) handlers(web fs.FS, split bool) (public, ui http.Handler) {
-	sync := prefixRoute{syncPrefix, p.syncHandler()}
+func (p *Panel) handlers(web fs.FS, split, publicMetrics bool) (public, ui http.Handler) {
+	sync := prefixRoute{syncPrefix, p.countSync(p.syncHandler())}
 	api := prefixRoute{apiPrefix, p.apiHandler()}
+	metrics := prefixRoute{metricsPath, p.metricsHandler()}
 	spa := spaHandler(web, p.hasSession)
 	if split {
-		return cleanPathsOnly(routeByPrefix(http.HandlerFunc(notFound), sync)),
-			cleanPathsOnly(routeByPrefix(spa, api))
+		publicRoutes := []prefixRoute{sync}
+		if publicMetrics {
+			publicRoutes = append(publicRoutes, metrics)
+		}
+		return cleanPathsOnly(routeByPrefix(http.HandlerFunc(notFound), publicRoutes...)),
+			cleanPathsOnly(routeByPrefix(spa, api, metrics))
 	}
-	return cleanPathsOnly(routeByPrefix(spa, sync, api)), nil
+	return cleanPathsOnly(routeByPrefix(spa, sync, api, metrics)), nil
 }
 
 // Serve runs the panel until ctx is done: the listeners, the maintenance and
 // the rate sampler. It then drains in-flight requests for up to
 // shutdownTimeout.
 func (p *Panel) Serve(ctx context.Context, web fs.FS, o ServeOptions) error {
-	publicH, uiH := p.handlers(web, o.UIListen != "")
+	publicH, uiH := p.handlers(web, o.UIListen != "", o.PublicMetrics)
 
 	servers := []*http.Server{newHTTPServer(publicH)}
 	lns := make([]net.Listener, 0, 2)

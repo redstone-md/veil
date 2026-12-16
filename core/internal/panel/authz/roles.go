@@ -35,7 +35,7 @@ var grants = map[Role][]Permission{
 	RoleOwner: All,
 	RoleAdmin: {
 		OverviewRead, UsersLinks, UsersWrite, UsersDelete, GroupsWrite, NodesWrite,
-		SettingsWrite, AdminsManage, TokensManage, AuditRead,
+		SettingsWrite, AdminsManage, TokensManage, AuditRead, MetricsRead,
 	},
 	RoleOperator: {OverviewRead, UsersLinks, UsersWrite, UsersDelete, GroupsWrite, NodesWrite, SettingsRead},
 	RoleViewer:   readAll,

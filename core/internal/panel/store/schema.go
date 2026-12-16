@@ -197,4 +197,39 @@ CREATE INDEX idx_audit_actor ON audit_log(actor, id);
 CREATE INDEX idx_audit_target ON audit_log(target_id, id);
 INSERT INTO settings(key, value) VALUES ('audit_retention_days', '365');
 `,
+	// v9 — usage history. usage_hourly holds the bytes of each user
+	// (scope 'u') and node (scope 'n') per UTC hour, written by the poll
+	// that carries them; maintenance sums finished days into usage_daily
+	// and moves the meta watermark usage_rolled_day (the first day not yet
+	// summed, unix seconds). rate_samples keeps a throughput sample per
+	// minute for the fleet (node_id '') and each node. bytes_total is every
+	// byte the panel ever recorded, the Prometheus counter, seeded from the
+	// monthly per-node usage kept so far.
+	`
+CREATE TABLE usage_hourly (
+    scope TEXT    NOT NULL,                       -- 'u' user, 'n' node
+    id    TEXT    NOT NULL,
+    hour  INTEGER NOT NULL,                       -- start of the UTC hour
+    bytes INTEGER NOT NULL,
+    PRIMARY KEY (scope, id, hour)
+) WITHOUT ROWID;
+CREATE INDEX idx_usage_hourly_hour ON usage_hourly(hour);
+CREATE TABLE usage_daily (
+    scope TEXT    NOT NULL,
+    id    TEXT    NOT NULL,
+    day   INTEGER NOT NULL,                       -- start of the UTC day
+    bytes INTEGER NOT NULL,
+    PRIMARY KEY (scope, id, day)
+) WITHOUT ROWID;
+CREATE INDEX idx_usage_daily_day ON usage_daily(day);
+CREATE TABLE rate_samples (
+    node_id TEXT    NOT NULL,                     -- '' = the whole fleet
+    at      INTEGER NOT NULL,                     -- start of the minute
+    bps     REAL    NOT NULL,
+    PRIMARY KEY (node_id, at)
+) WITHOUT ROWID;
+INSERT INTO meta(key, value) VALUES ('usage_rolled_day', 0),
+    ('bytes_total', (SELECT COALESCE(SUM(bytes), 0) FROM node_usage));
+INSERT INTO settings(key, value) VALUES ('usage_hourly_retention_days', '30'), ('usage_daily_retention_days', '400');
+`,
 }

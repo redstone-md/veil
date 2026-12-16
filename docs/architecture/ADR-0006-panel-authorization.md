@@ -31,6 +31,7 @@ the API enforces it and the console reads it from `GET /api/roles`.
 | `admins:manage`, `tokens:manage` | ✓ | ✓ | | | |
 | `owners:manage` (grant owner, change or remove an owner) | ✓ | | | | |
 | `audit:read` (read and export the audit log) | ✓ | ✓ | | | |
+| `metrics:read` (scrape `/metrics`) | ✓ | ✓ | | | |
 
 Writing implies reading, and `users:write` implies `users:billing`.
 
@@ -86,6 +87,13 @@ sign-in and each 403. Routes map to action codes in a second table,
 stays with owners and admins: the log shows what every admin did. A
 token may hold it, so a log collector can export entries. Details are in
 [the audit log design](../design/panel/audit.md).
+
+`metrics:read` exists for a Prometheus scrape token: it reads aggregate
+counts and nothing about a single user. `/metrics` is outside `/api/`
+and checks it in its own handler. `GET /api/usage` has an empty rule and
+checks the read permission of the scope asked for in the handler:
+`overview:read` for the fleet, `nodes:read` for a node, `users:read` for
+a user.
 
 ### Workspaces
 

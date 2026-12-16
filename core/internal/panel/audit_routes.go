@@ -125,6 +125,8 @@ func (p *Panel) auditDefaults(r *http.Request, before store.Defaults) {
 	c.add("device_limit", before.DeviceLimit, after.DeviceLimit)
 	c.add("reset_strategy", before.ResetStrategy, after.ResetStrategy)
 	c.add("audit_retention_days", before.AuditRetentionDays, after.AuditRetentionDays)
+	c.add("usage_hourly_retention_days", before.UsageHourlyDays, after.UsageHourlyDays)
+	c.add("usage_daily_retention_days", before.UsageDailyDays, after.UsageDailyDays)
 	auditChanges(r, c)
 }
 

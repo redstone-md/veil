@@ -157,57 +157,6 @@ func (p *Panel) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// --- defaults ---
-
-type defaultsBody struct {
-	GroupID            string              `json:"group_id"`
-	DeviceLimit        int                 `json:"device_limit"`                   // 0 = unlimited
-	ResetStrategy      store.ResetStrategy `json:"reset_strategy,omitempty"`       // empty on PUT = unchanged
-	AuditRetentionDays int                 `json:"audit_retention_days,omitempty"` // 0 on PUT = unchanged
-}
-
-func (p *Panel) handleGetDefaults(w http.ResponseWriter, r *http.Request) {
-	d, err := p.Store.GetDefaults(r.Context())
-	if err != nil {
-		p.fail(w, "read defaults", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, defaultsBody{
-		GroupID: d.GroupID, DeviceLimit: d.DeviceLimit, ResetStrategy: d.ResetStrategy, AuditRetentionDays: d.AuditRetentionDays,
-	})
-}
-
-func (p *Panel) handlePutDefaults(w http.ResponseWriter, r *http.Request) {
-	var req defaultsBody
-	if !readJSON(w, r, &req) {
-		return
-	}
-	before, err := p.Store.GetDefaults(r.Context())
-	if err != nil {
-		p.fail(w, "read defaults", err)
-		return
-	}
-	err = p.Store.SetDefaults(r.Context(), store.Defaults{
-		GroupID: req.GroupID, DeviceLimit: req.DeviceLimit, ResetStrategy: req.ResetStrategy,
-		AuditRetentionDays: req.AuditRetentionDays,
-	})
-	if err == nil {
-		p.auditDefaults(r, before)
-	}
-	switch {
-	case metaErrCode(err) != "":
-		writeError(w, http.StatusBadRequest, metaErrCode(err))
-	case errors.Is(err, store.ErrBadRetention):
-		writeError(w, http.StatusBadRequest, errBadRetention)
-	case errors.Is(err, store.ErrNotFound):
-		writeError(w, http.StatusBadRequest, errUnknownGroup)
-	case err != nil:
-		p.fail(w, "set defaults", err)
-	default:
-		p.handleGetDefaults(w, r)
-	}
-}
-
 // --- devices ---
 
 func (p *Panel) handleListDevices(w http.ResponseWriter, r *http.Request) {

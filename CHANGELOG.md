@@ -68,6 +68,21 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   under Settings or in `PUT /api/defaults`.
 - Panel console: Organization → Audit log with actor, action and date
   filters, an entry sheet and Export; Recent activity in the user sheet.
+- Panel: usage history. Every poll adds its bytes to hourly buckets per
+  user and per node; finished UTC days are summed into daily buckets and
+  throughput is sampled per minute for 48 hours. Hourly history is kept
+  for `usage_hourly_retention_days` (default 30) and daily history for
+  `usage_daily_retention_days` (default 400), set under Settings or in
+  `PUT /api/defaults`. `GET /api/usage?scope=fleet|node|user&id=&range=`
+  answers a series and its total for 24 h, 7, 30, 90 or 365 days with
+  the scope's read permission; `GET /api/usage/top` lists the users with
+  the most traffic.
+- Panel: Prometheus metrics at `/metrics` on the console's address (and
+  on the public address with `--public-metrics`), for an API token with
+  the new `metrics:read` permission: users by status, nodes online and
+  total, per-node throughput and monthly bytes, all-time bytes, polls,
+  sync errors, failed sign-ins and build info. See docs/INSTALL.md for a
+  scrape configuration.
 - Panel console: Organization → Admins, API tokens and Roles. One-time
   passwords and new tokens are shown once with a copy button. The
   sidebar footer shows the signed-in admin and role and changes their
@@ -96,6 +111,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   role or has their password reset. Disabled admins cannot sign in.
 - Panel: a request outside the caller's role answers 403
   `{"error":"forbidden"}`.
+- Panel: Overview's monthly traffic counts every byte of the calendar
+  month across all users and nodes, whatever each user's reset strategy,
+  and `GET /api/overview` reports on-hold users as `users_on_hold`
+  instead of leaving them out of every count.
 
 ## [0.8.1] – 2026-12-09
 

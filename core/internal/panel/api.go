@@ -45,6 +45,8 @@ func (p *Panel) apiRoutes() []apiRoute {
 		{"POST /api/tokens", p.handleCreateToken},
 		{"DELETE /api/tokens/{id}", p.handleDeleteToken},
 		{"GET /api/overview", p.handleOverview},
+		{"GET /api/usage", p.handleUsage},
+		{"GET /api/usage/top", p.handleTopUsers},
 		{"GET /api/users", p.handleListUsers},
 		{"POST /api/users", p.handleCreateUser},
 		{"GET /api/users/export", p.handleExportUsers},

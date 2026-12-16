@@ -58,6 +58,7 @@ func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrBadCredentials):
 		auditTarget(r, "admin", req.Username, "")
 		auditEvent(r, actionLoginFailed)
+		p.stats.loginFailures.Add(1)
 		time.Sleep(failedLoginDelay)
 		w.WriteHeader(http.StatusUnauthorized)
 		return

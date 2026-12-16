@@ -34,6 +34,8 @@ var routeRules = map[string]routeRule{
 	"POST /api/tokens":                        {perm: authz.TokensManage, consoleOnly: true},
 	"DELETE /api/tokens/{id}":                 {perm: authz.TokensManage, consoleOnly: true},
 	"GET /api/overview":                       {perm: authz.OverviewRead},
+	"GET /api/usage":                          {}, // the scope's read permission, checked by the handler
+	"GET /api/usage/top":                      {perm: authz.UsersRead},
 	"GET /api/users":                          {perm: authz.UsersRead},
 	"POST /api/users":                         {perm: authz.UsersWrite},
 	"GET /api/users/export":                   {perm: authz.UsersRead},

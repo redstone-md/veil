@@ -27,6 +27,7 @@ type Panel struct {
 	verifies verifySlots
 	pace     failurePace
 	rates    rateRing
+	stats    panelStats
 }
 
 func (p *Panel) now() time.Time {
