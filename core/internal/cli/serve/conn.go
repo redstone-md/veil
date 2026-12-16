@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"sync/atomic"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/auth"
+	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/crypto"
 	"github.com/redstone-md/veil/core/internal/forward"
 	"github.com/redstone-md/veil/core/internal/frame"
@@ -34,6 +36,10 @@ type server struct {
 	allowPrivate  bool
 	deny          *route.Rules       // targets this server refuses to dial
 	denyPolicy    session.DenyPolicy // deny as configured, advertised to clients
+	// current is the configuration the listeners run, the YAML with the
+	// node profile applied; the panel learns the transports from it.
+	current  *atomic.Pointer[config.ServerConfig]
+	draining func() bool // refuse new connections
 }
 
 // serveConn dispatches an accepted connection: tunnel-routed ones go

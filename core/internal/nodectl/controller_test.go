@@ -1,0 +1,149 @@
+package nodectl_test
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/redstone-md/veil/core/internal/applog"
+	"github.com/redstone-md/veil/core/internal/config"
+	"github.com/redstone-md/veil/core/internal/nodectl"
+	"github.com/redstone-md/veil/core/internal/nodeprofile"
+	"github.com/redstone-md/veil/core/internal/panelsync"
+)
+
+func yaml() *config.ServerConfig {
+	return &config.ServerConfig{
+		Transports:    []config.ServerTransport{{Type: config.TransportQUIC, Listen: ":443"}},
+		StaticKeyPath: "/k", UserDBPath: "/db",
+	}
+}
+
+func profile(rev int64, listen string) *panelsync.Profile {
+	return &panelsync.Profile{ID: "prof-1", Revision: rev, Settings: nodeprofile.Settings{
+		Transports: []nodeprofile.Transport{{Type: "quic", Listen: listen}},
+	}}
+}
+
+func reloaded(c *nodectl.Controller) bool {
+	select {
+	case <-c.Reload():
+		return true
+	default:
+		return false
+	}
+}
+
+func TestProfileAppliesFailsBackAndSurvivesRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "node-state.json")
+	c, err := nodectl.Open(path, yaml())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, p := c.Config()
+	c.Bound(p, nil)
+	if p != nil || cfg.Transports[0].Listen != ":443" || *c.Status() != (panelsync.ProfileStatus{}) {
+		t.Fatal("a node without a profile does not run its YAML")
+	}
+
+	c.SetProfile(profile(1, ":8443"))
+	if !reloaded(c) {
+		t.Fatal("a new profile did not ask for the listeners to be rebuilt")
+	}
+	cfg, p = c.Config()
+	if cfg.Transports[0].Listen != ":8443" {
+		t.Fatalf("listen = %s, want the profile's", cfg.Transports[0].Listen)
+	}
+	c.Bound(p, errors.New("address already in use"))
+	if st := c.Status(); st.Revision != 1 || !strings.Contains(st.Error, "in use") {
+		t.Fatalf("status = %+v, want revision 1 failed", st)
+	}
+	if cfg, _ = c.Config(); cfg.Transports[0].Listen != ":443" {
+		t.Fatal("a profile that failed to bind is still used")
+	}
+	c.SetProfile(profile(1, ":8443"))
+	if reloaded(c) {
+		t.Fatal("the failed revision was tried again")
+	}
+
+	c.SetProfile(profile(2, ":9443"))
+	_, p = c.Config()
+	c.Bound(p, nil)
+	if st := c.Status(); st.Revision != 2 || st.Error != "" {
+		t.Fatalf("status = %+v, want revision 2 applied", st)
+	}
+
+	again, err := nodectl.Open(path, yaml())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _ = again.Config(); cfg.Transports[0].Listen != ":9443" {
+		t.Fatal("the profile did not survive a restart")
+	}
+}
+
+func TestInvalidProfileIsReportedWithoutReload(t *testing.T) {
+	c, err := nodectl.Open(filepath.Join(t.TempDir(), "s.json"), yaml())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetProfile(profile(1, "nonsense"))
+	if reloaded(c) || c.Status().Error == "" {
+		t.Fatalf("status = %+v; an invalid profile must fail without touching the listeners", c.Status())
+	}
+}
+
+func TestCommandResultsWaitForThePanelAcrossRestarts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.json")
+	c, _ := nodectl.Open(path, yaml())
+	restarted := false
+	c.Restart = func() { restarted = true }
+	c.Run(panelsync.Command{ID: "c1", Kind: panelsync.CommandDrain})
+	c.Run(panelsync.Command{ID: "c2", Kind: panelsync.CommandRestart})
+	c.Run(panelsync.Command{ID: "c3", Kind: panelsync.CommandUpdate})
+	if !restarted || !c.Draining() {
+		t.Fatal("restart or drain did not happen")
+	}
+
+	again, _ := nodectl.Open(path, yaml())
+	res := again.Results()
+	if len(res) != 3 || res[1].Status != panelsync.ResultOK || res[2].Status != panelsync.ResultUnsupported {
+		t.Fatalf("results after restart = %+v", res)
+	}
+	if !again.Draining() {
+		t.Fatal("draining was lost on restart")
+	}
+	again.Delivered(res[:2])
+	if left := again.Results(); len(left) != 1 || left[0].ID != "c3" {
+		t.Fatalf("results left = %+v, want c3", left)
+	}
+}
+
+func TestLogsAreRedactedAndCapped(t *testing.T) {
+	j := applog.New(nodectl.JournalBytes)
+	fmt.Fprintf(j, "INFO joined token=vjt1.abcdef peer=203.0.113.7:5555 user=alice\n")
+	for i := range 3000 {
+		fmt.Fprintf(j, "INFO line %d %s\n", i, strings.Repeat("x", 40))
+	}
+	out := nodectl.Tail(j, 0)
+	if n := strings.Count(out, "\n"); n != nodectl.DefaultLogLines {
+		t.Fatalf("lines = %d, want %d", n, nodectl.DefaultLogLines)
+	}
+	if !strings.HasSuffix(out, "line 2999 "+strings.Repeat("x", 40)+"\n") {
+		t.Fatal("the newest line is not last")
+	}
+	if out = nodectl.Tail(j, nodectl.MaxLogLines); len(out) > nodectl.MaxLogBytes {
+		t.Fatalf("answer is %d bytes, over the cap", len(out))
+	}
+
+	j = applog.New(4096)
+	fmt.Fprintf(j, "WARN auth rejected token=vjt1.abc.def peer=203.0.113.7:5555 target=\"example.com:443\"\n")
+	out = nodectl.Tail(j, 10)
+	for _, leak := range []string{"vjt1", "203.0.113.7", "example.com"} {
+		if strings.Contains(out, leak) {
+			t.Fatalf("log answer %q leaks %q", out, leak)
+		}
+	}
+}

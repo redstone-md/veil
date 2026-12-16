@@ -55,3 +55,4 @@ write an ADR.
 
 - [ADR-0001 — Initial technology choices](ADR-0001-initial-tech-choices.md)
 - [ADR-0006 — Panel authorization: roles, a route table and API tokens](ADR-0006-panel-authorization.md)
+- [ADR-0007 — Node profiles apply by rebinding listeners in the running node](ADR-0007-node-profiles.md)

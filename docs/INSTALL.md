@@ -558,6 +558,9 @@ Back up the entire `/var/lib/veil/` directory. It contains:
 - `users.db-wal`, `users.db-shm` — SQLite WAL companions; back up
   alongside the main file.
 - `panel.json` — on a joined node, its credential for the panel.
+- `node-state.json` — beside `panel.json`: the node profile the panel
+  assigned, whether the node drains, and command results the panel has
+  not read yet. The node rebuilds it from the panel if it is lost.
 
 On the panel host, back up `panel.db` together with `panel.key`: the
 key decrypts the users' private keys in the database, and without it
@@ -572,6 +575,40 @@ git pull
 go build -o /usr/local/bin/veil ./cmd/veil
 systemctl restart veil         # on a panel host: systemctl restart veil-panel
 ```
+
+### Managing nodes from the panel
+
+A joined node takes a profile and commands from its panel with its
+polls; nothing on the node listens for the panel. Everything here needs
+the `nodes:manage` permission (owners, admins and operators).
+
+- **Profiles** (Nodes → Profiles) set a node's transports, listen
+  ports, Reality target, WSS path and deny lists. A node with a profile
+  merges it over its YAML in memory; the YAML file is not changed. The
+  node closes its listeners and their sessions, binds the new ones and
+  reports the profile as applied. A profile whose listeners do not bind,
+  for example on a port another program holds, is reported as failed
+  with the error and the node goes back to its YAML listeners.
+  Removing the profile from a node brings its YAML transports back.
+- **Restart** re-executes the `veil` binary with the same arguments and
+  environment, keeping its PID, so it works under systemd, in Docker and
+  when started by hand. No unit change is needed; keep
+  `Restart=on-failure` so a crash still restarts the service.
+- **Update** installs the latest release over the running binary, after
+  checking it against the release's `checksums.txt`, then restarts. The
+  service user must be able to write the binary and its directory
+  (`/usr/local/bin` when the unit runs as root). Containers refuse it:
+  pull a new image instead.
+- **Logs** returns the newest lines of the node's log from memory (up to
+  2000 lines and 64 KiB). Join tokens, credentials, client addresses and
+  destinations are redacted.
+- **Drain** stops the node from accepting new connections while sessions
+  in progress carry on, and the panel stops handing the node out to
+  clients. **Undrain** resumes. Draining survives restarts.
+
+Nodes on an older release ignore profiles and commands; update them
+first. Restart and update are not offered on Windows. The details of
+the exchange are in [design/panel/sync.md](design/panel/sync.md).
 
 ### Troubleshooting
 

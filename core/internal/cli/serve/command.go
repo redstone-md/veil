@@ -2,6 +2,10 @@ package serve
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
 
 	"github.com/urfave/cli/v3"
 )
@@ -25,7 +29,18 @@ func Command() *cli.Command {
 			},
 		}, panelFlags()...),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			return run(ctx, cmd.String("config"), cmd.String("join"), embeddedConfig(cmd))
+			keepLogsInJournal()
+			// Found before an update can replace the binary under it.
+			exe, exeErr := os.Executable()
+			err := run(ctx, cmd.String("config"), cmd.String("join"), embeddedConfig(cmd))
+			if !errors.Is(err, errRestart) {
+				return err
+			}
+			if exeErr != nil {
+				return fmt.Errorf("restart: %w", exeErr)
+			}
+			slog.Info("restarting on the panel's command")
+			return reexec(exe)
 		},
 	}
 }

@@ -44,6 +44,11 @@ type NodeInfo struct {
 	PublicHost      string      `json:"public_host,omitempty"`
 	StaticPubkeyB64 string      `json:"static_pubkey_b64"`
 	Transports      []Transport `json:"transports"`
+	// Capabilities lists what the node can do on the panel's command
+	// (Cap*); protocol 2 and later.
+	Capabilities []string `json:"capabilities,omitempty"`
+	// Draining is set while the node refuses new sessions.
+	Draining bool `json:"draining,omitempty"`
 }
 
 // PollRequest is a node's periodic check-in.
@@ -59,6 +64,14 @@ type PollRequest struct {
 	// DirectoryDigest is the digest of the directory the node holds; the
 	// panel resends the directory only when its own digest differs.
 	DirectoryDigest string `json:"directory_digest,omitempty"`
+
+	// Protocol is the node's sync protocol version; 0 is version 1.
+	Protocol int `json:"protocol,omitempty"`
+	// Profile is the profile the node runs (protocol 2).
+	Profile *ProfileStatus `json:"profile,omitempty"`
+	// Results answer the commands the node ran since its last poll
+	// (protocol 2).
+	Results []CommandResult `json:"results,omitempty"`
 }
 
 // PollResponse carries the changes to the node's group's users since the
@@ -79,6 +92,15 @@ type PollResponse struct {
 	DirectoryDigest string    `json:"directory_digest"`
 	// Load maps each node ID to its live sessions.
 	Load map[string]int `json:"load"`
+
+	// Protocol is the panel's sync protocol version; 0 is version 1. The
+	// fields below are sent only to a node that announced protocol 2.
+	Protocol int `json:"protocol,omitempty"`
+	// Profile is the profile assigned to the node; nil means none, and the
+	// node runs its YAML alone.
+	Profile *Profile `json:"profile,omitempty"`
+	// Commands are new commands for the node; each is sent once.
+	Commands []Command `json:"commands,omitempty"`
 }
 
 // JoinRequest exchanges the join token's secret for node credentials.
