@@ -128,7 +128,13 @@ export type JoinCommand = { token: string; command: string; expires_at: number }
 export type Group = { id: string; name: string; nodes: number; users: number };
 
 /** What a new user starts with, and the device limit of users that follow the default (0 is unlimited). */
-export type Defaults = { group_id: string; device_limit: number; reset_strategy: ResetStrategy };
+export type Defaults = {
+  group_id: string;
+  device_limit: number;
+  reset_strategy: ResetStrategy;
+  /** Days the audit log keeps an entry; omitted on save keeps the current value. */
+  audit_retention_days?: number;
+};
 
 /** A device that has connected with a user's key. last_node is a node ID. */
 export type Device = {
@@ -178,7 +184,8 @@ export type Permission =
   | 'settings:write'
   | 'admins:manage'
   | 'owners:manage'
-  | 'tokens:manage';
+  | 'tokens:manage'
+  | 'audit:read';
 
 /** Who is signed in and what they may do. */
 export type Me = {
@@ -232,4 +239,34 @@ export type RoleMatrix = {
   roles: { role: Role; permissions: Permission[] }[];
   /** The permissions a token may carry. */
   token_permissions: Permission[];
+};
+
+/** One audit log entry: who did what to which target, from where. */
+export type AuditEntry = {
+  id: number;
+  at: number;
+  /** An admin's username, "system" for the panel's own changes, or "" for an unknown caller. */
+  actor: string;
+  /** Set when the admin acted through an API token. */
+  token?: { id: string; name: string };
+  ip: string;
+  /** A stable code such as "user.create". */
+  action: string;
+  target?: { type: string; id: string; label?: string };
+  /** Changed fields under "changes" as {from, to}, and other facts by name. */
+  detail: Record<string, unknown>;
+};
+
+/** One page of the audit log, newest first; next_cursor is null on the last. */
+export type AuditPage = { items: AuditEntry[]; next_cursor: string | null };
+
+/** What the audit log is filtered by; empty fields match everything. */
+export type AuditFilter = {
+  actor?: string;
+  /** An action code, or "family.*". */
+  action?: string;
+  target?: string;
+  /** Unix seconds. */
+  since?: number;
+  until?: number;
 };

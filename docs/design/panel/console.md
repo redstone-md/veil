@@ -26,9 +26,10 @@ Waiting nodes (a join command no node has used yet) do not count. While the node
 | `/users` | Users table. URL parameters: `q` (name, ID prefix, tag or note), `status` (`active`, `quota_exceeded`, `expiring`, `expired`, `revoked`, `on_hold`), `group`, `tag`, `user` (opens the side sheet). Selecting rows shows the bulk bar: extend 30 days, move to group, add tag, reset traffic, enable, disable, delete. Export (CSV or JSON) and Import buttons sit by Add user. |
 | `/nodes` | Node list and inspector; `?node=<id>` selects one. |
 | `/groups` | Groups (fleet only). |
-| `/settings` | Defaults for new users: group, device limit and traffic reset. |
+| `/settings` | Defaults for new users: group, device limit and traffic reset; how many days the audit log keeps entries. |
 | `/admins` | Admins (with `admins:manage`): role, status, last sign-in. Add admin sets a password or gets a one-time one, shown once. The row menu changes the role, disables or enables sign-in, resets the password (a new one-time password) or removes the admin. Your own row and, without `owners:manage`, owners' rows have no menu. |
 | `/api-tokens` | API tokens (with `tokens:manage`): scopes, creator, last use and address, expiry, Revoke. New token takes a name, a role or a list of permissions within your own role, and an expiry; the token is shown once with a `curl` example. |
+| `/audit` | Audit log (with `audit:read`): time, actor, action, target, address. Filters by actor, action and UTC dates live in the address (`actor`, `action`, `target`, `from`, `to`); a row opens the entry and its changes in a sheet; Export (CSV or JSON) downloads the filtered log. See [audit.md](audit.md). |
 | `/roles` | The permission matrix from `GET /api/roles`, for everyone. |
 
 ## Users
@@ -49,7 +50,7 @@ Export and import share one format: `id`, `name`, `status`, `quota_bytes`, `used
 
 ## Access
 
-The console reads `GET /api/me` and hides what the admin's role does not permit: Add user and Import (`users:write`), the bulk bar (`users:billing`; each action by its own permission), the user link (`users:links`), node and group changes, Save under Settings, and the Organization pages. A page outside the role redirects to `/`. A 403 from the API shows a toast. The matrix and rules are in [ADR-0006](../../architecture/ADR-0006-panel-authorization.md).
+The console reads `GET /api/me` and hides what the admin's role does not permit: Add user and Import (`users:write`), the bulk bar (`users:billing`; each action by its own permission), the user link (`users:links`), a user's Recent activity (`audit:read`), node and group changes, Save under Settings, and the Organization pages. A page outside the role redirects to `/`. A 403 from the API shows a toast. The matrix and rules are in [ADR-0006](../../architecture/ADR-0006-panel-authorization.md).
 
 New SPA paths must also be added to `spaRoutes` in `core/internal/panel/embed.go`.
 
@@ -58,7 +59,7 @@ New SPA paths must also be added to `spaRoutes` in `core/internal/panel/embed.go
 ```
 src/
   app/        shell, routes, mode, navigation, command palette
-  domains/    access, auth, overview, users, nodes, groups — each with api.ts, pages and components/
+  domains/    access, audit, auth, overview, users, nodes, groups — each with api.ts, pages and components/
   shared/     api client and query keys, ui (vendored shadcn), components, lib, state
   test/       test setup and render helpers
 ```

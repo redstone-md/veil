@@ -25,6 +25,7 @@ const ALL: Permission[] = [
   'admins:manage',
   'owners:manage',
   'tokens:manage',
+  'audit:read',
 ];
 
 /** GET /api/me answering an admin with role and permissions (an owner's by default). */

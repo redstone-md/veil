@@ -35,6 +35,9 @@ const AdminsPage = lazy(() =>
 const TokensPage = lazy(() =>
   import('@/domains/access/tokens-page').then((m) => ({ default: m.TokensPage })),
 );
+const AuditPage = lazy(() =>
+  import('@/domains/audit/audit-page').then((m) => ({ default: m.AuditPage })),
+);
 const RolesPage = lazy(() =>
   import('@/domains/access/roles-page').then((m) => ({ default: m.RolesPage })),
 );
@@ -83,6 +86,14 @@ function Gate() {
           element={
             <Allowed perm="tokens:manage">
               <TokensPage />
+            </Allowed>
+          }
+        />
+        <Route
+          path="audit"
+          element={
+            <Allowed perm="audit:read">
+              <AuditPage />
             </Allowed>
           }
         />

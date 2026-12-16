@@ -12,6 +12,7 @@ export const KEYS = {
   admins: ['admins'],
   tokens: ['tokens'],
   roles: ['roles'],
+  audit: ['audit'],
 } as const satisfies Record<string, QueryKey>;
 
 /** Polling of the live figures on the overview. */

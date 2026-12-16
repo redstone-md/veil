@@ -12,7 +12,7 @@ export const ROLE_LABEL: Record<Role, string> = {
 export const ROLE_SUMMARY: Record<Role, string> = {
   owner: 'Everything, including other owners.',
   admin: 'Everything except owners.',
-  operator: 'Users, nodes and groups. No admins, tokens or settings.',
+  operator: 'Users, nodes and groups. No admins, tokens, settings or audit log.',
   viewer: 'Sees everything except user links. Changes nothing.',
   billing: 'Sees everything except user links. Changes traffic limits and expiry.',
 };
@@ -33,4 +33,5 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
   'admins:manage': 'Admins: add, change, remove',
   'owners:manage': 'Owners: grant, change, remove',
   'tokens:manage': 'API tokens',
+  'audit:read': 'Audit log: view, export',
 };

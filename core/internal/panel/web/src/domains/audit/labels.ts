@@ -1,0 +1,109 @@
+import type { AuditEntry } from '@/shared/api/types';
+
+/** Action codes by family, in the order the filter lists them, with the panel's words for each. */
+export const ACTION_FAMILIES: { family: string; label: string; actions: Record<string, string> }[] =
+  [
+    {
+      family: 'auth',
+      label: 'Sign-in',
+      actions: {
+        'auth.login': 'Signed in',
+        'auth.login_failed': 'Failed sign-in',
+        'auth.logout': 'Signed out',
+      },
+    },
+    {
+      family: 'access',
+      label: 'Access',
+      actions: { 'access.denied': 'Refused by role' },
+    },
+    {
+      family: 'user',
+      label: 'Users',
+      actions: {
+        'user.create': 'Added user',
+        'user.update': 'Edited user',
+        'user.delete': 'Deleted user',
+        'user.reset_key': 'Reset key',
+        'user.reset_usage': 'Reset traffic',
+        'user.remove_device': 'Removed device',
+        'user.period_reset': 'Traffic period ended',
+        'user.hold_ended': 'First connection, expiry started',
+        'user.status_change': 'Status changed',
+      },
+    },
+    {
+      family: 'users',
+      label: 'All users',
+      actions: { 'users.import': 'Imported users', 'users.month_reset': 'Monthly traffic reset' },
+    },
+    {
+      family: 'group',
+      label: 'Groups',
+      actions: {
+        'group.create': 'Added group',
+        'group.update': 'Renamed group',
+        'group.delete': 'Deleted group',
+      },
+    },
+    {
+      family: 'node',
+      label: 'Nodes',
+      actions: {
+        'node.create': 'Made join command',
+        'node.join_command': 'Re-issued join command',
+        'node.joined': 'Node joined',
+        'node.update': 'Changed node groups',
+        'node.delete': 'Removed node',
+      },
+    },
+    {
+      family: 'defaults',
+      label: 'Settings',
+      actions: { 'defaults.update': 'Changed defaults' },
+    },
+    {
+      family: 'admin',
+      label: 'Admins',
+      actions: {
+        'admin.create': 'Added admin',
+        'admin.update': 'Changed admin',
+        'admin.delete': 'Removed admin',
+        'admin.reset_password': 'Reset admin password',
+        'admin.password_change': 'Changed own password',
+        'admin.password_change_failed': 'Wrong current password',
+      },
+    },
+    {
+      family: 'token',
+      label: 'API tokens',
+      actions: { 'token.create': 'Created token', 'token.delete': 'Revoked token' },
+    },
+  ];
+
+const ACTION_LABEL = new Map(ACTION_FAMILIES.flatMap((f) => Object.entries(f.actions)));
+
+/** Security events: worth a second look when scanning the log. */
+export const ALERT_ACTIONS = new Set([
+  'auth.login_failed',
+  'access.denied',
+  'admin.password_change_failed',
+]);
+
+/** The panel's words for an action; an unknown code shows as it is. */
+export function actionLabel(action: string): string {
+  return ACTION_LABEL.get(action) ?? action;
+}
+
+/** Who acted, in words: the admin, through which token, or the panel itself. */
+export function actorLabel(e: AuditEntry): string {
+  if (e.actor === 'system') return 'Panel';
+  if (e.actor === '') return 'Unknown';
+  return e.token ? `${e.actor} via ${e.token.name}` : e.actor;
+}
+
+/** The target as one line: its label, else its ID. */
+export function targetLabel(e: AuditEntry): string {
+  if (!e.target) return '';
+  return e.target.label || e.target.id;
+}

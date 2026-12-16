@@ -102,6 +102,7 @@ export function buildNav(
       links: [
         ...(can('admins:manage') ? [{ label: 'Admins', to: '/admins' }] : []),
         ...(can('tokens:manage') ? [{ label: 'API tokens', to: '/api-tokens' }] : []),
+        ...(can('audit:read') ? [{ label: 'Audit log', to: '/audit' }] : []),
         { label: 'Roles', to: '/roles' },
       ],
     },

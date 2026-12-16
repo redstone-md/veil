@@ -2,6 +2,7 @@ import { toast } from 'sonner';
 
 import { useMode } from '@/app/mode';
 import { useCan } from '@/domains/access/api';
+import { RetentionCard } from '@/domains/audit/components/retention-card';
 import { RESET_STRATEGIES } from '@/domains/users/components/user-form';
 import type { ResetStrategy } from '@/shared/api/types';
 import { PageTitle } from '@/shared/components/page-title';
@@ -119,6 +120,7 @@ export function SettingsPage() {
           </CardContent>
         </Card>
       )}
+      {defaults && <RetentionCard defaults={defaults} canSave={canSave} />}
     </div>
   );
 }

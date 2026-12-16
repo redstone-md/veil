@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { useCan } from '@/domains/access/api';
+import { RecentActivity } from '@/domains/audit/components/recent-activity';
 import type { Group, User } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { UsageBar } from '@/shared/components/usage-bar';
@@ -145,6 +146,11 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
                   canRemove={can('users:write')}
                 />
               </Section>
+              {can('audit:read') && (
+                <Section title="Recent activity">
+                  <RecentActivity target={user.id} />
+                </Section>
+              )}
             </div>
             <SheetFooter className="flex-row flex-wrap border-t">
               {can('users:write') && (

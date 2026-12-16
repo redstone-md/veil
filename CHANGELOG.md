@@ -66,6 +66,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   the new `audit:read` permission (owners and admins; tokens may hold
   it). Entries are kept for `audit_retention_days` (default 365), set
   under Settings or in `PUT /api/defaults`.
+- Panel console: Organization → Audit log with actor, action and date
+  filters, an entry sheet and Export; Recent activity in the user sheet.
 - Panel console: Organization → Admins, API tokens and Roles. One-time
   passwords and new tokens are shown once with a copy button. The
   sidebar footer shows the signed-in admin and role and changes their
