@@ -138,4 +138,21 @@ INSERT INTO node_groups(node_id, group_id) SELECT id, group_id FROM nodes WHERE 
 UPDATE nodes SET group_id = NULL;
 ALTER TABLE nodes ADD COLUMN groups_rev INTEGER NOT NULL DEFAULT 0;
 `,
+	// v6 — the operator's notes and tags on a user, a traffic reset strategy
+	// per user and the on-hold status. period_start/period_end bound the
+	// user's current usage period for strategies other than the panel-wide
+	// calendar month ("month") and a lifetime quota ("never"), which keep
+	// period_end NULL. on_hold_days, when set, is the length of the expiry
+	// that starts at the user's first connection.
+	`
+ALTER TABLE users ADD COLUMN note TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';           -- JSON array of strings
+ALTER TABLE users ADD COLUMN reset_strategy TEXT NOT NULL DEFAULT 'month';
+ALTER TABLE users ADD COLUMN period_start INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN period_end INTEGER;
+ALTER TABLE users ADD COLUMN on_hold_days INTEGER;
+UPDATE users SET period_start = created_at;
+CREATE INDEX idx_users_period_end ON users(period_end) WHERE period_end IS NOT NULL;
+INSERT INTO settings(key, value) VALUES ('default_reset_strategy', 'month');
+`,
 }

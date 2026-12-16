@@ -280,41 +280,6 @@ func (p *Panel) applyDevices(ctx context.Context, node store.Node, req panelsync
 	return rejected, nil
 }
 
-// userRecords turns users into their replicated form, with each user's
-// effective device limit and accepted devices.
-func (p *Panel) userRecords(ctx context.Context, us []store.User) ([]panelsync.UserRecord, error) {
-	out := make([]panelsync.UserRecord, 0, len(us))
-	if len(us) == 0 {
-		return out, nil
-	}
-	defaults, err := p.Store.GetDefaults(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, u := range us {
-		devices, err := p.Store.ListDevices(ctx, u.ID)
-		if err != nil {
-			return nil, err
-		}
-		rec := panelsync.UserRecord{
-			ID: u.ID, Name: u.Name, PubkeyB64: u.PubkeyB64,
-			Status: string(u.Status), Quota: u.Quota, Used: u.Used,
-			Groups:      u.Groups,
-			DeviceLimit: store.EffectiveLimit(u, defaults),
-			Devices:     make([]string, 0, len(devices)),
-		}
-		if u.ExpiresAt != nil {
-			t := u.ExpiresAt.Unix()
-			rec.ExpiresAt = &t
-		}
-		for _, d := range devices {
-			rec.Devices = append(rec.Devices, d.ID)
-		}
-		out = append(out, rec)
-	}
-	return out, nil
-}
-
 // load maps every node that has reported to its live sessions.
 func (p *Panel) load(ctx context.Context) (map[string]int, error) {
 	nodes, err := p.Store.ListNodes(ctx)

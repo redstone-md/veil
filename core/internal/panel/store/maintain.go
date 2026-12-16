@@ -26,8 +26,8 @@ type Maintenance struct {
 
 // Maintain brings stored users in line with the clock, in one transaction.
 //
-// When now falls in a later UTC month than the stored period, every user's
-// Used and every node's UsedMonth are zeroed; a period of 0 (never recorded)
+// When now falls in a later UTC month than the stored period, the Used of
+// every user on the month strategy and every node's UsedMonth are zeroed; a period of 0 (never recorded)
 // is only stamped, nothing is reset. An earlier month means the clock stepped
 // back: the period is re-stamped without a reset, since that month's reset
 // has already happened, and RewoundFrom reports it. The cost is that a step
@@ -35,8 +35,10 @@ type Maintenance struct {
 // passes midnight again; keeping the later period instead would skip the real
 // next reset after a clock that ran a month ahead.
 //
-// Then every user who is not revoked is settled (see SettleStatus): expired
-// past ExpiresAt, else quota_exceeded at or over the quota, else active. Past
+// Users on a per-user strategy whose period has ended start the next one
+// with Used zeroed (see rollDuePeriods).
+//
+// Then every user who is not revoked is settled (see SettleStatus). Past
 // node_usage rows are kept as history.
 //
 // Each user whose status or Used changed gets a new revision, so nodes learn
@@ -95,13 +97,17 @@ func maintainTx(ctx context.Context, tx *sql.Tx, now time.Time) (Maintenance, er
 		}
 	}
 
+	if m.Changed, err = rollDuePeriods(ctx, tx, now); err != nil {
+		return m, err
+	}
+
 	all, err := queryUsers(ctx, tx, selectUserSQL+` ORDER BY created_at, id`)
 	if err != nil {
 		return m, err
 	}
 	for _, u := range all {
 		next := u
-		if rollover {
+		if rollover && u.ResetStrategy == ResetMonth {
 			next.Used = 0
 		}
 		next.Status = SettleStatus(next, now)
@@ -122,14 +128,17 @@ func maintainTx(ctx context.Context, tx *sql.Tx, now time.Time) (Maintenance, er
 }
 
 // SettleStatus derives u's status at now. Revoked is the operator's choice
-// and stays. Every other status is recomputed: expired once ExpiresAt has
-// passed, else quota_exceeded at or over Quota, else active. The rule works
-// both ways, so an extended expiry, a raised or cleared quota and the
-// monthly reset each let a user back in as promptly as they were shut out.
+// and stays. Every other status is recomputed: on hold while OnHoldDays is
+// set, else expired once ExpiresAt has passed, else quota_exceeded at or over
+// Quota, else active. The rule works both ways, so an extended expiry, a
+// raised or cleared quota and a usage reset each let a user back in as
+// promptly as they were shut out.
 func SettleStatus(u User, now time.Time) users.Status {
 	switch {
 	case u.Status == users.StatusRevoked:
 		return users.StatusRevoked
+	case u.OnHoldDays != nil:
+		return StatusOnHold
 	case u.ExpiresAt != nil && !u.ExpiresAt.After(now):
 		return users.StatusExpired
 	case u.Quota != nil && u.Used >= *u.Quota:

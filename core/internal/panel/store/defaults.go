@@ -8,10 +8,12 @@ import (
 )
 
 // Defaults are the panel-wide settings for users: the group a new user joins
-// when none is given and the device limit of a user without an override.
+// when none is given, the device limit of a user without an override and
+// the traffic reset strategy a new user gets when none is given.
 type Defaults struct {
-	GroupID     string
-	DeviceLimit int // 0 = unlimited
+	GroupID       string
+	DeviceLimit   int // 0 = unlimited
+	ResetStrategy ResetStrategy
 }
 
 // GetDefaults returns the panel-wide user defaults.
@@ -22,10 +24,14 @@ func (s *Store) GetDefaults(ctx context.Context) (Defaults, error) {
 // SetDefaults replaces the panel-wide user defaults. A new device limit
 // gives every user without their own a new revision, so nodes pick up the
 // limit; a new default group concerns only users created later. An unknown
-// group is ErrNotFound and a negative limit ErrBadLimit.
+// group is ErrNotFound, a negative limit ErrBadLimit and an unknown reset
+// strategy ErrBadStrategy; an empty one keeps the current default.
 func (s *Store) SetDefaults(ctx context.Context, d Defaults) error {
 	if err := checkLimit(&d.DeviceLimit); err != nil {
 		return err
+	}
+	if d.ResetStrategy != "" && !d.ResetStrategy.Valid() {
+		return ErrBadStrategy
 	}
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if err := requireGroup(ctx, tx, d.GroupID); err != nil {
@@ -35,14 +41,17 @@ func (s *Store) SetDefaults(ctx context.Context, d Defaults) error {
 		if err != nil {
 			return err
 		}
+		if d.ResetStrategy == "" {
+			d.ResetStrategy = old.ResetStrategy
+		}
 		if old.DeviceLimit != d.DeviceLimit {
 			if err := bumpDefaultLimitUsers(ctx, tx); err != nil {
 				return err
 			}
 		}
 		_, err = tx.ExecContext(ctx, `
-INSERT INTO settings(key, value) VALUES ('default_group', ?), ('default_device_limit', ?)
-ON CONFLICT(key) DO UPDATE SET value = excluded.value`, d.GroupID, strconv.Itoa(d.DeviceLimit))
+INSERT INTO settings(key, value) VALUES ('default_group', ?), ('default_device_limit', ?), ('default_reset_strategy', ?)
+ON CONFLICT(key) DO UPDATE SET value = excluded.value`, d.GroupID, strconv.Itoa(d.DeviceLimit), string(d.ResetStrategy))
 		if err != nil {
 			return fmt.Errorf("panel store: set defaults: %w", err)
 		}
@@ -67,8 +76,9 @@ func getDefaults(ctx context.Context, q execer) (Defaults, error) {
 	var d Defaults
 	err := q.QueryRowContext(ctx, `
 SELECT (SELECT value FROM settings WHERE key = 'default_group'),
-       CAST((SELECT value FROM settings WHERE key = 'default_device_limit') AS INTEGER)`,
-	).Scan(&d.GroupID, &d.DeviceLimit)
+       CAST((SELECT value FROM settings WHERE key = 'default_device_limit') AS INTEGER),
+       COALESCE((SELECT value FROM settings WHERE key = 'default_reset_strategy'), 'month')`,
+	).Scan(&d.GroupID, &d.DeviceLimit, &d.ResetStrategy)
 	if err != nil {
 		return Defaults{}, fmt.Errorf("panel store: read defaults: %w", err)
 	}

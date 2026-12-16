@@ -26,6 +26,20 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   public URL defaults to `https://<public_host>:<port>`.
 - `veil panel serve` logs the `veil panel admin create` command while
   the panel has no admin login.
+- Panel: notes and tags on users. A note holds up to 2000 characters; a
+  user has up to 10 tags of 1 to 32 characters.
+- Panel: a traffic reset strategy per user: `month` (the 1st, 00:00 UTC,
+  as before), `day`, `week` (Monday, 00:00 UTC), `rolling_30` (30 days
+  after the period began) or `never` (a lifetime quota). New users get
+  the default set under Settings; existing users stay on `month`.
+  `POST /api/users/{id}/reset-usage` zeroes a user's traffic and starts
+  a new period.
+- Panel: the on-hold status. A user created with `on_hold_days` has no
+  expiry until their first connection, which sets it to that many days
+  later. Nodes admit an on-hold user as active.
+- Panel: `GET /api/users/export?format=csv|json` and
+  `POST /api/users/import` (with `dry_run`). Exports carry no private
+  keys; imported users get fresh ones and groups are matched by name.
 
 ### Changed
 

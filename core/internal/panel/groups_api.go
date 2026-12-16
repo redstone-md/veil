@@ -152,8 +152,9 @@ func (p *Panel) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 // --- defaults ---
 
 type defaultsBody struct {
-	GroupID     string `json:"group_id"`
-	DeviceLimit int    `json:"device_limit"` // 0 = unlimited
+	GroupID       string              `json:"group_id"`
+	DeviceLimit   int                 `json:"device_limit"`             // 0 = unlimited
+	ResetStrategy store.ResetStrategy `json:"reset_strategy,omitempty"` // empty on PUT = unchanged
 }
 
 func (p *Panel) handleGetDefaults(w http.ResponseWriter, r *http.Request) {
@@ -162,7 +163,7 @@ func (p *Panel) handleGetDefaults(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "read defaults", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, defaultsBody{GroupID: d.GroupID, DeviceLimit: d.DeviceLimit})
+	writeJSON(w, http.StatusOK, defaultsBody{GroupID: d.GroupID, DeviceLimit: d.DeviceLimit, ResetStrategy: d.ResetStrategy})
 }
 
 func (p *Panel) handlePutDefaults(w http.ResponseWriter, r *http.Request) {
@@ -170,16 +171,16 @@ func (p *Panel) handlePutDefaults(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	err := p.Store.SetDefaults(r.Context(), store.Defaults{GroupID: req.GroupID, DeviceLimit: req.DeviceLimit})
+	err := p.Store.SetDefaults(r.Context(), store.Defaults{GroupID: req.GroupID, DeviceLimit: req.DeviceLimit, ResetStrategy: req.ResetStrategy})
 	switch {
-	case errors.Is(err, store.ErrBadLimit):
-		writeError(w, http.StatusBadRequest, errBadLimit)
+	case metaErrCode(err) != "":
+		writeError(w, http.StatusBadRequest, metaErrCode(err))
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusBadRequest, errUnknownGroup)
 	case err != nil:
 		p.fail(w, "set defaults", err)
 	default:
-		writeJSON(w, http.StatusOK, req)
+		p.handleGetDefaults(w, r)
 	}
 }
 

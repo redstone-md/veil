@@ -19,52 +19,74 @@ type User struct {
 	CreatedAt           time.Time
 	ExpiresAt           *time.Time
 	Quota               *int64
-	Used                int64 // current month, all nodes
+	Used                int64 // current period, all nodes
 	LastSeen            *time.Time
 	Status              users.Status
 	Revision            int64
 	DeviceLimit         *int     // nil = panel default, 0 = unlimited
 	Groups              []string // group IDs; written by CreateUser and UpdateUser
+
+	Note          string
+	Tags          []string
+	ResetStrategy ResetStrategy // "" on CreateUser = the panel default
+	PeriodStart   time.Time     // start of the current usage period
+	PeriodEnd     *time.Time    // per-user reset time; nil for month and never
+	OnHoldDays    *int          // set while on hold: the expiry that starts at first connection
 }
 
-// --- users ---
-
 const selectUserSQL = `SELECT id, name, pubkey_b64, privkey_sealed, created_at, expires_at,
-    quota, used, last_seen, status, revision, device_limit FROM users`
+    quota, used, last_seen, status, revision, device_limit,
+    note, tags, reset_strategy, period_start, period_end, on_hold_days FROM users`
 
 // CreateUser inserts u, assigning its ID, creation time and revision. An
-// empty Status becomes active, and a user without Groups joins the default
-// group. An unknown group is ErrNotFound.
+// empty Status becomes active, an empty ResetStrategy the panel default, and
+// a user without Groups joins the default group. The usage period starts at
+// PeriodStart, or at creation when that is zero. A user with OnHoldDays is
+// on hold unless revoked. An unknown group is ErrNotFound; invalid metadata
+// is one of the errors CheckMeta returns.
 func (s *Store) CreateUser(ctx context.Context, u User) (User, error) {
 	id, err := users.NewID()
 	if err != nil {
 		return User{}, err
 	}
 	u.ID = id
-	u.CreatedAt = time.Now()
+	u.CreatedAt = time.Unix(time.Now().Unix(), 0)
 	if u.Status == "" {
 		u.Status = users.StatusActive
 	}
-	if err := checkLimit(u.DeviceLimit); err != nil {
-		return User{}, err
-	}
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
+		d, err := getDefaults(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if u.ResetStrategy == "" {
+			u.ResetStrategy = d.ResetStrategy
+		}
+		if err := CheckMeta(&u); err != nil {
+			return err
+		}
+		anchor := u.CreatedAt
+		if !u.PeriodStart.IsZero() {
+			anchor = u.PeriodStart
+		}
+		u.PeriodStart, u.PeriodEnd = u.ResetStrategy.period(anchor, anchor)
+		if u.OnHoldDays != nil && u.Status != users.StatusRevoked {
+			u.Status = StatusOnHold
+		}
 		if u.Revision, err = nextRevision(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `
-INSERT INTO users (id, name, pubkey_b64, privkey_sealed, created_at, expires_at, quota, used, last_seen, status, revision, device_limit)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		_, err = tx.ExecContext(ctx, `
+INSERT INTO users (id, name, pubkey_b64, privkey_sealed, created_at, expires_at, quota, used, last_seen, status, revision, device_limit,
+                   note, tags, reset_strategy, period_start, period_end, on_hold_days)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			u.ID, u.Name, u.PubkeyB64, u.PrivkeySealed, u.CreatedAt.Unix(), unixOrNull(u.ExpiresAt),
-			u.Quota, u.Used, unixOrNull(u.LastSeen), string(u.Status), u.Revision, u.DeviceLimit)
+			u.Quota, u.Used, unixOrNull(u.LastSeen), string(u.Status), u.Revision, u.DeviceLimit,
+			u.Note, encodeTags(u.Tags), string(u.ResetStrategy), u.PeriodStart.Unix(), unixOrNull(u.PeriodEnd), u.OnHoldDays)
 		if err := classifyUserErr(err, u); err != nil {
 			return err
 		}
 		if len(u.Groups) == 0 {
-			d, err := getDefaults(ctx, tx)
-			if err != nil {
-				return err
-			}
 			u.Groups = []string{d.GroupID}
 		}
 		if err := insertUserGroups(ctx, tx, u.ID, u.Groups); err != nil {
@@ -76,7 +98,6 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	if err != nil {
 		return User{}, err
 	}
-	u.CreatedAt = time.Unix(u.CreatedAt.Unix(), 0)
 	return u, nil
 }
 
@@ -85,7 +106,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 // status written is settled at now (see SettleStatus), so fn states the
 // operator's intent, active or revoked, and a quota or expiry change takes
 // effect at once. Groups fn sets replace the user's, an unknown one being
-// ErrNotFound. If fn returns an error nothing is written.
+// ErrNotFound. A new ResetStrategy starts a new usage period at now, without
+// resetting Used. If fn returns an error, or the result fails CheckMeta,
+// nothing is written.
 func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn func(*User) error) (User, error) {
 	var out User
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -96,12 +119,15 @@ func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn fun
 		if u.Groups, err = userGroups(ctx, tx, id); err != nil {
 			return err
 		}
-		groups := slices.Clone(u.Groups)
+		groups, strategy := slices.Clone(u.Groups), u.ResetStrategy
 		if err := fn(&u); err != nil {
 			return err
 		}
-		if err := checkLimit(u.DeviceLimit); err != nil {
+		if err := CheckMeta(&u); err != nil {
 			return err
+		}
+		if u.ResetStrategy != strategy {
+			u.PeriodStart, u.PeriodEnd = u.ResetStrategy.period(now, now)
 		}
 		u.ID = id
 		u.Status = SettleStatus(u, now)
@@ -110,9 +136,11 @@ func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn fun
 		}
 		_, err = tx.ExecContext(ctx, `
 UPDATE users SET name = ?, pubkey_b64 = ?, privkey_sealed = ?, expires_at = ?, quota = ?,
-    used = ?, last_seen = ?, status = ?, revision = ?, device_limit = ? WHERE id = ?`,
+    used = ?, last_seen = ?, status = ?, revision = ?, device_limit = ?,
+    note = ?, tags = ?, reset_strategy = ?, period_start = ?, period_end = ?, on_hold_days = ? WHERE id = ?`,
 			u.Name, u.PubkeyB64, u.PrivkeySealed, unixOrNull(u.ExpiresAt), u.Quota,
-			u.Used, unixOrNull(u.LastSeen), string(u.Status), u.Revision, u.DeviceLimit, id)
+			u.Used, unixOrNull(u.LastSeen), string(u.Status), u.Revision, u.DeviceLimit,
+			u.Note, encodeTags(u.Tags), string(u.ResetStrategy), u.PeriodStart.Unix(), unixOrNull(u.PeriodEnd), u.OnHoldDays, id)
 		if err := classifyUserErr(err, u); err != nil {
 			return err
 		}
@@ -179,11 +207,13 @@ func scanUser(r rowScanner) (User, error) {
 		u                        User
 		created                  int64
 		expires, quota, lastSeen sql.NullInt64
-		limit                    sql.NullInt64
-		status                   string
+		limit, periodEnd, onHold sql.NullInt64
+		status, tags, strategy   string
+		periodStart              int64
 	)
 	err := r.Scan(&u.ID, &u.Name, &u.PubkeyB64, &u.PrivkeySealed, &created, &expires,
-		&quota, &u.Used, &lastSeen, &status, &u.Revision, &limit)
+		&quota, &u.Used, &lastSeen, &status, &u.Revision, &limit,
+		&u.Note, &tags, &strategy, &periodStart, &periodEnd, &onHold)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -198,6 +228,13 @@ func scanUser(r rowScanner) (User, error) {
 	}
 	u.Status = users.Status(status)
 	u.DeviceLimit = intOrNil(limit)
+	u.ResetStrategy = ResetStrategy(strategy)
+	u.PeriodStart = time.Unix(periodStart, 0)
+	u.PeriodEnd = timeOrNil(periodEnd)
+	u.OnHoldDays = intOrNil(onHold)
+	if u.Tags, err = decodeTags(tags); err != nil {
+		return User{}, err
+	}
 	return u, nil
 }
 

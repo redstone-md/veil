@@ -3,7 +3,6 @@ package panel
 import (
 	"context"
 	"encoding/base64"
-	"errors"
 	"net/http"
 	"time"
 
@@ -27,6 +26,12 @@ type userView struct {
 	Groups      []string          `json:"groups"`
 	DeviceLimit *int              `json:"device_limit"` // null = the panel default
 	Devices     int               `json:"devices"`
+
+	Note          string              `json:"note"`
+	Tags          []string            `json:"tags"`
+	ResetStrategy store.ResetStrategy `json:"reset_strategy"`
+	NextResetAt   *int64              `json:"next_reset_at,omitempty"` // absent for a lifetime quota
+	OnHoldDays    *int                `json:"on_hold_days,omitempty"`  // set while on hold
 }
 
 func unixPtr(t *time.Time) *int64 {
@@ -37,17 +42,22 @@ func unixPtr(t *time.Time) *int64 {
 	return &s
 }
 
-func toUserView(u store.User, usage []store.NodeBytes, devices int) userView {
+func toUserView(u store.User, usage []store.NodeBytes, devices int, now time.Time) userView {
 	if usage == nil {
 		usage = []store.NodeBytes{}
 	}
 	if u.Groups == nil {
 		u.Groups = []string{}
 	}
+	if u.Tags == nil {
+		u.Tags = []string{}
+	}
 	return userView{
 		ID: u.ID, Name: u.Name, CreatedAt: u.CreatedAt.Unix(), ExpiresAt: unixPtr(u.ExpiresAt),
 		QuotaBytes: u.Quota, UsedBytes: u.Used, LastSeen: unixPtr(u.LastSeen),
 		Status: u.Status, UsageByNode: usage, Groups: u.Groups, DeviceLimit: u.DeviceLimit, Devices: devices,
+		Note: u.Note, Tags: u.Tags, ResetStrategy: u.ResetStrategy, NextResetAt: unixPtr(store.NextReset(u, now)),
+		OnHoldDays: u.OnHoldDays,
 	}
 }
 
@@ -68,7 +78,7 @@ func (p *Panel) writeUser(w http.ResponseWriter, r *http.Request, status int, u 
 		p.fail(w, "list devices", err)
 		return
 	}
-	writeJSON(w, status, toUserView(u, usage[u.ID], len(devices)))
+	writeJSON(w, status, toUserView(u, usage[u.ID], len(devices), p.now()))
 }
 
 func (p *Panel) handleListUsers(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +99,7 @@ func (p *Panel) handleListUsers(w http.ResponseWriter, r *http.Request) {
 			p.fail(w, "list devices", err)
 			return
 		}
-		out = append(out, toUserView(u, usage[u.ID], len(devices)))
+		out = append(out, toUserView(u, usage[u.ID], len(devices), p.now()))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -108,15 +118,10 @@ func (p *Panel) newKeyPair() (pubB64 string, privSealed []byte, err error) {
 	return base64.StdEncoding.EncodeToString(kp.Public), sealed, nil
 }
 
-func validQuota(q *int64) bool { return q == nil || *q >= 0 }
-
 func (p *Panel) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name        string   `json:"name"`
-		QuotaBytes  *int64   `json:"quota_bytes"`
-		ExpiresAt   *int64   `json:"expires_at"`
-		Groups      []string `json:"groups"`
-		DeviceLimit *int     `json:"device_limit"`
+		Name string `json:"name"`
+		userFields
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -125,49 +130,38 @@ func (p *Panel) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "name is required")
 		return
 	}
-	if !validQuota(req.QuotaBytes) {
-		writeError(w, http.StatusBadRequest, "quota_bytes cannot be negative")
+	if !p.checkUserFields(w, r.Context(), req.userFields) {
 		return
 	}
-	if !p.checkGroupsAndLimit(w, r.Context(), req.Groups, req.DeviceLimit) {
-		return
+	u, err := p.createUser(r.Context(), req.Name, req.userFields)
+	if p.userWriteOK(w, "create user", err) {
+		p.writeUser(w, r, http.StatusCreated, u)
 	}
+}
+
+// createUser stores a new user called name with a fresh key pair and the
+// given settings, which the caller has checked.
+func (p *Panel) createUser(ctx context.Context, name string, f userFields) (store.User, error) {
 	pub, sealed, err := p.newKeyPair()
 	if err != nil {
-		p.fail(w, "generate user key", err)
-		return
+		return store.User{}, err
 	}
-	u := store.User{Name: req.Name, PubkeyB64: pub, PrivkeySealed: sealed, Quota: req.QuotaBytes, Groups: req.Groups, DeviceLimit: req.DeviceLimit}
-	if req.ExpiresAt != nil {
-		t := time.Unix(*req.ExpiresAt, 0)
-		u.ExpiresAt = &t
-	}
+	u := store.User{Name: name, PubkeyB64: pub, PrivkeySealed: sealed}
+	f.apply(&u)
 	// Settled as an edit is: a user created past expiry or at quota is not
 	// admitted until maintenance runs.
 	u.Status = store.SettleStatus(u, p.now())
-	u, err = p.Store.CreateUser(r.Context(), u)
-	if errors.Is(err, store.ErrDuplicateName) {
-		writeError(w, http.StatusConflict, "a user with this name already exists")
-		return
-	}
-	if err != nil {
-		p.fail(w, "create user", err)
-		return
-	}
-	p.writeUser(w, r, http.StatusCreated, u)
+	return p.Store.CreateUser(ctx, u)
 }
 
 func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Status      *users.Status `json:"status"`
-		QuotaBytes  *int64        `json:"quota_bytes"`
-		ClearQuota  bool          `json:"clear_quota"`
-		ExpiresAt   *int64        `json:"expires_at"`
-		ClearExpiry bool          `json:"clear_expiry"`
-
-		Groups           []string `json:"groups"`
-		DeviceLimit      *int     `json:"device_limit"`
-		ClearDeviceLimit bool     `json:"clear_device_limit"`
+		Status *users.Status `json:"status"`
+		userFields
+		ClearQuota       bool `json:"clear_quota"`
+		ClearExpiry      bool `json:"clear_expiry"`
+		ClearDeviceLimit bool `json:"clear_device_limit"`
+		ClearOnHold      bool `json:"clear_on_hold"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -176,45 +170,39 @@ func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, `status must be "active" or "revoked"`)
 		return
 	}
-	if !validQuota(req.QuotaBytes) {
-		writeError(w, http.StatusBadRequest, "quota_bytes cannot be negative")
-		return
-	}
-	if !p.checkGroupsAndLimit(w, r.Context(), req.Groups, req.DeviceLimit) {
+	if !p.checkUserFields(w, r.Context(), req.userFields) {
 		return
 	}
 	u, err := p.Store.UpdateUser(r.Context(), r.PathValue("id"), p.now(), func(u *store.User) error {
 		if req.Status != nil {
 			u.Status = *req.Status
 		}
-		if req.Groups != nil {
-			u.Groups = req.Groups
-		}
-		switch {
-		case req.ClearQuota:
+		if req.ClearQuota {
 			u.Quota = nil
-		case req.QuotaBytes != nil:
-			u.Quota = req.QuotaBytes
 		}
-		switch {
-		case req.ClearExpiry:
+		if req.ClearExpiry {
 			u.ExpiresAt = nil
-		case req.ExpiresAt != nil:
-			t := time.Unix(*req.ExpiresAt, 0)
-			u.ExpiresAt = &t
 		}
-		switch {
-		case req.ClearDeviceLimit:
+		if req.ClearDeviceLimit {
 			u.DeviceLimit = nil
-		case req.DeviceLimit != nil:
-			u.DeviceLimit = req.DeviceLimit
 		}
+		if req.ClearOnHold {
+			u.OnHoldDays = nil
+		}
+		req.apply(u)
 		return nil
 	})
-	if !p.storeOK(w, "update user", err) {
-		return
+	if p.userWriteOK(w, "update user", err) {
+		p.writeUser(w, r, http.StatusOK, u)
 	}
-	p.writeUser(w, r, http.StatusOK, u)
+}
+
+// handleResetUsage zeroes a user's traffic and starts a new usage period.
+func (p *Panel) handleResetUsage(w http.ResponseWriter, r *http.Request) {
+	u, err := p.Store.ResetUsage(r.Context(), r.PathValue("id"), p.now())
+	if p.storeOK(w, "reset usage", err) {
+		p.writeUser(w, r, http.StatusOK, u)
+	}
 }
 
 func (p *Panel) handleResetKey(w http.ResponseWriter, r *http.Request) {

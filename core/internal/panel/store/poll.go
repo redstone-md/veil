@@ -29,8 +29,11 @@ import (
 // quota and has used at least that much is set to quota_exceeded at a new
 // revision and listed in exceeded. Because the flip is atomic with the usage,
 // a lost response cannot leave such a user active. A poll that arrives in a
-// new UTC month first runs the monthly reset (see Maintain), so its bytes
-// count in the new month.
+// new UTC month first runs the monthly reset (see Maintain), and users whose
+// own period has ended start the next one, so the bytes count in the new
+// period. A user on hold who appears in the poll, with usage or a device, has
+// connected for the first time: their expiry starts (see activateOnHold)
+// before the usage is applied.
 func (s *Store) RecordPoll(ctx context.Context, nodeID string, req panelsync.PollRequest, remote string, now time.Time) (exceeded []string, err error) {
 	for _, n := range req.Usage {
 		if n < 0 {
@@ -43,6 +46,12 @@ func (s *Store) RecordPoll(ctx context.Context, nodeID string, req panelsync.Pol
 	}
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
 		if err := rollIfNewMonth(ctx, tx, now); err != nil {
+			return err
+		}
+		if _, err := rollDuePeriods(ctx, tx, now); err != nil {
+			return err
+		}
+		if _, err := activateOnHold(ctx, tx, seenUsers(req), now); err != nil {
 			return err
 		}
 		var (
@@ -147,4 +156,20 @@ func satAdd(a, b int64) int64 {
 		return math.MaxInt64
 	}
 	return a + b
+}
+
+// seenUsers lists the users a poll shows connecting: those with usage and
+// those with a device seen, sorted and without duplicates.
+func seenUsers(req panelsync.PollRequest) []string {
+	var ids []string
+	for id, n := range req.Usage {
+		if n > 0 {
+			ids = append(ids, id)
+		}
+	}
+	for _, d := range req.Devices {
+		ids = append(ids, d.UserID)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }

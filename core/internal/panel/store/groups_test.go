@@ -78,7 +78,7 @@ INSERT INTO nodes (id, name, created_at, secret_hash) VALUES ('n1', 'de-1', 1, x
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d != (Defaults{GroupID: def, DeviceLimit: 3}) {
+	if d != (Defaults{GroupID: def, DeviceLimit: 3, ResetStrategy: ResetMonth}) {
 		t.Errorf("defaults = %+v, want {%s 3}", d, def)
 	}
 }
