@@ -38,6 +38,9 @@ func (p *Panel) Maintain(ctx context.Context, now time.Time) error {
 	if _, err := p.Store.PruneNotify(ctx, now); err != nil {
 		return err
 	}
+	if err := p.Store.PruneCommands(ctx, now); err != nil {
+		return err
+	}
 	_, err = p.Store.PruneUsage(ctx, now)
 	return err
 }

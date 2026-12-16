@@ -58,6 +58,15 @@ var routeRules = map[string]routeRule{
 	"PATCH /api/nodes/{id}":                   {perm: authz.NodesWrite},
 	"DELETE /api/nodes/{id}":                  {perm: authz.NodesWrite},
 	"POST /api/nodes/{id}/join-command":       {perm: authz.NodesWrite},
+	"PUT /api/nodes/{id}/profile":             {perm: authz.NodesManage},
+	"GET /api/nodes/{id}/commands":            {perm: authz.NodesManage},
+	"POST /api/nodes/{id}/commands":           {perm: authz.NodesManage},
+	"GET /api/nodes/{id}/commands/{command}":  {perm: authz.NodesManage}, // a logs command's output is the node's log
+	"POST /api/nodes/commands":                {perm: authz.NodesManage},
+	"GET /api/node-profiles":                  {perm: authz.NodesRead},
+	"POST /api/node-profiles":                 {perm: authz.NodesManage},
+	"PATCH /api/node-profiles/{id}":           {perm: authz.NodesManage},
+	"DELETE /api/node-profiles/{id}":          {perm: authz.NodesManage},
 	"GET /api/audit":                          {perm: authz.AuditRead},
 	"GET /api/audit/export":                   {perm: authz.AuditRead},
 

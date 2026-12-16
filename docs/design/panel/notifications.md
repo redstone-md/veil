@@ -21,6 +21,7 @@ Notifications; nothing lives in YAML. Code: `core/internal/panel/notify`
 | `node.offline` | A node that polled before has not polled for *node offline minutes* | node |
 | `node.online` | A node announced offline polls again | node |
 | `node.outdated` | A node reports a release older than the panel's (plain `vX.Y.Z` only); once per node and version | node + `panel_version` |
+| `node.action_failed` | A node reports that a restart, update, logs, drain or undrain command failed or that it cannot run it | node + `command_id`, `kind`, `status`, `error` |
 | `admin.login_failed` | 5 failed sign-ins from one address within 15 minutes; at most once per address and hour | `ip`, `failures`, `window_minutes`, `username` |
 | `test` | "Send test" in the console; always delivered | `message` |
 

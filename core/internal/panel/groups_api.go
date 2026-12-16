@@ -219,6 +219,6 @@ func (p *Panel) handlePatchNode(w http.ResponseWriter, r *http.Request) {
 		c := changes{}
 		c.add("group_ids", before.GroupIDs, n.GroupIDs)
 		auditChanges(r, c)
-		writeJSON(w, http.StatusOK, p.toNodeView(n))
+		writeJSON(w, http.StatusOK, p.toNodeView(n, p.profileRevisions(r.Context())))
 	}
 }

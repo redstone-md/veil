@@ -108,6 +108,26 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   sidebar footer shows the signed-in admin and role and changes their
   password. Actions outside the admin's role are hidden, and a 403 shows
   a toast.
+- Panel: node profiles. A profile sets transports, listen ports, the
+  Reality target, the WSS path and deny lists for the nodes it is
+  assigned to (`/api/node-profiles`, `PUT /api/nodes/{id}/profile`). A
+  node applies it over its YAML by rebinding its listeners, falls back
+  to the YAML when a listener does not bind, and reports the revision it
+  runs; the node list shows the profile as applied, pending, failed or
+  unsupported. See docs/architecture/ADR-0007-node-profiles.md.
+- Panel: remote node commands: restart (the node re-executes itself),
+  update (installs the latest release and restarts), logs (the node's
+  newest log lines, redacted), drain and undrain, per node
+  (`/api/nodes/{id}/commands`) or on many nodes at once
+  (`POST /api/nodes/commands`). Commands ride in poll answers, results
+  in the next poll; a command expires after 10 minutes without a poll.
+  Draining nodes leave the client directory. A failed command raises the
+  `node.action_failed` notification.
+- Panel: the `nodes:manage` permission for profiles and commands, held
+  by owners, admins and operators.
+- Sync protocol version 2, additive over version 1: node capabilities
+  and draining, profiles and commands. Old nodes and old panels keep
+  working. See docs/design/panel/sync.md.
 
 ### Changed
 
@@ -136,6 +156,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   from usage history, so removing a node mid-month no longer lowers it,
   and `GET /api/overview` reports on-hold users as `users_on_hold`
   instead of leaving them out of every count.
+- `veil update apply` prints one progress line for the download and its
+  checks.
 
 ## [0.8.1] – 2026-12-09
 

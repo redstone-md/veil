@@ -34,10 +34,10 @@ var readAll = []Permission{OverviewRead, UsersRead, GroupsRead, NodesRead, Setti
 var grants = map[Role][]Permission{
 	RoleOwner: All,
 	RoleAdmin: {
-		OverviewRead, UsersLinks, UsersWrite, UsersDelete, GroupsWrite, NodesWrite,
+		OverviewRead, UsersLinks, UsersWrite, UsersDelete, GroupsWrite, NodesWrite, NodesManage,
 		SettingsWrite, AdminsManage, TokensManage, AuditRead, MetricsRead, NotificationsManage,
 	},
-	RoleOperator: {OverviewRead, UsersLinks, UsersWrite, UsersDelete, GroupsWrite, NodesWrite, SettingsRead},
+	RoleOperator: {OverviewRead, UsersLinks, UsersWrite, UsersDelete, GroupsWrite, NodesWrite, NodesManage, SettingsRead},
 	RoleViewer:   readAll,
 	RoleBilling:  append(slices.Clone(readAll), UsersBilling),
 }

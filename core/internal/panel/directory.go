@@ -15,10 +15,10 @@ import (
 // as a member of the group called groupName. A transport listening on a
 // wildcard host is reached at the node's PublicHost, or else at the address
 // it polled from when that address is public; Reality hellos rotate between
-// browsers. It is false when no client could connect: n has not reported,
-// has no static key, or has no transport a client could dial.
+// browsers. It is false when no client should connect: n has not reported,
+// has no static key, drains, or has no transport a client could dial.
 func nodeEntry(n store.Node, groupName string) (config.ClientNode, bool) {
-	if n.Info == nil || n.Info.StaticPubkeyB64 == "" {
+	if n.Info == nil || n.Info.StaticPubkeyB64 == "" || n.Info.Draining {
 		return config.ClientNode{}, false
 	}
 	fallback := n.Info.PublicHost

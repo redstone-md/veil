@@ -35,6 +35,8 @@ type nodeView struct {
 	RateBps    float64             `json:"rate_bps"`
 	UsedMonth  int64               `json:"used_month"`
 	GroupIDs   []string            `json:"group_ids"`
+	ProfileID  string              `json:"profile_id"` // "" = none
+	Profile    profileStateView    `json:"profile"`
 }
 
 type waitingNodeView struct {
@@ -66,7 +68,9 @@ func (p *Panel) allNodes(ctx context.Context) ([]store.Node, []store.JoinToken, 
 	return nodes, pending, err
 }
 
-func (p *Panel) toNodeView(n store.Node) nodeView {
+// toNodeView describes n; revs maps profile IDs to their revisions, for
+// the state of n's profile.
+func (p *Panel) toNodeView(n store.Node, revs map[string]int64) nodeView {
 	state := stateOffline
 	if p.online(n) {
 		state = stateOnline
@@ -77,7 +81,22 @@ func (p *Panel) toNodeView(n store.Node) nodeView {
 	return nodeView{
 		ID: n.ID, Name: n.Name, State: state, CreatedAt: n.CreatedAt.Unix(), LastPoll: unixPtr(n.LastPoll),
 		RemoteAddr: n.RemoteAddr, Info: n.Info, RateBps: n.RateBps, UsedMonth: n.UsedMonth, GroupIDs: n.GroupIDs,
+		ProfileID: n.ProfileID, Profile: profileState(n, revs[n.ProfileID]),
 	}
+}
+
+// profileRevisions maps every profile ID to its revision. A failure is
+// logged and leaves the map empty, so assigned profiles read as pending.
+func (p *Panel) profileRevisions(ctx context.Context) map[string]int64 {
+	list, err := p.Store.ListNodeProfiles(ctx)
+	if err != nil {
+		p.logger().Error("list profiles", "err", err)
+	}
+	revs := make(map[string]int64, len(list))
+	for _, pr := range list {
+		revs[pr.ID] = pr.Revision
+	}
+	return revs
 }
 
 func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
@@ -87,8 +106,9 @@ func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]any, 0, len(nodes)+len(pending))
+	revs := p.profileRevisions(r.Context())
 	for _, n := range nodes {
-		out = append(out, p.toNodeView(n))
+		out = append(out, p.toNodeView(n, revs))
 	}
 	for _, jt := range pending {
 		out = append(out, waitingNodeView{ID: jt.ID, Name: jt.Name, State: stateWaiting, ExpiresAt: jt.ExpiresAt.Unix(), GroupIDs: []string{jt.GroupID}})

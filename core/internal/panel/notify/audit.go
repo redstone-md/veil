@@ -86,6 +86,11 @@ func (s *Service) fromAudit(ctx context.Context, e store.AuditEntry) ([]pendingE
 		data = u
 	case "node.joined":
 		typ, data = NodeJoined, NodeData{ID: e.TargetID, Name: e.TargetLabel}
+	case "node.command_failed":
+		d := ActionFailedData{NodeData: NodeData{ID: e.TargetID, Name: e.TargetLabel}}
+		_ = json.Unmarshal(e.Detail, &d)
+		d.ID, d.Name = e.TargetID, e.TargetLabel
+		typ, data = NodeActionFailed, d
 	case "auth.login_failed":
 		return s.loginBurst(ctx, e)
 	default:

@@ -27,6 +27,7 @@ the API enforces it and the console reads it from `GET /api/roles`.
 | `users:billing` (quota, expiry, on-hold, reset strategy, traffic reset) | ✓ | ✓ | ✓ | | ✓ |
 | `users:write` (everything else about a user), `users:delete` | ✓ | ✓ | ✓ | | |
 | `groups:write`, `nodes:write` | ✓ | ✓ | ✓ | | |
+| `nodes:manage` (node profiles, restart, update, drain, node logs) | ✓ | ✓ | ✓ | | |
 | `settings:write` | ✓ | ✓ | | | |
 | `admins:manage`, `tokens:manage` | ✓ | ✓ | | | |
 | `owners:manage` (grant owner, change or remove an owner) | ✓ | | | | |

@@ -46,6 +46,12 @@ var auditActions = map[string]auditAction{
 	"PATCH /api/nodes/{id}":             {"node.update", "node", "id"},
 	"DELETE /api/nodes/{id}":            {"node.delete", "node", "id"},
 	"POST /api/nodes/{id}/join-command": {"node.join_command", "node", "id"},
+	"PUT /api/nodes/{id}/profile":       {"node.set_profile", "node", "id"},
+	"POST /api/nodes/{id}/commands":     {"node.command", "node", "id"},
+	"POST /api/nodes/commands":          {"nodes.command", "", ""},
+	"POST /api/node-profiles":           {"profile.create", "profile", ""},
+	"PATCH /api/node-profiles/{id}":     {"profile.update", "profile", "id"},
+	"DELETE /api/node-profiles/{id}":    {"profile.delete", "profile", "id"},
 
 	"POST /api/notifications/channels":             {"channel.create", "channel", ""},
 	"PATCH /api/notifications/channels/{id}":       {"channel.update", "channel", "id"},

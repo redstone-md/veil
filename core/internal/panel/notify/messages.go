@@ -23,6 +23,7 @@ var messages = map[string]string{
 	NodeOffline:      `Node {{.name}} is offline: no contact since {{when .last_poll_at}}.`,
 	NodeOnline:       `Node {{.name}} is back online.`,
 	NodeOutdated:     `Node {{.name}} runs {{.version}}, older than the panel's {{.panel_version}}.`,
+	NodeActionFailed: `Node {{.name}} could not {{.kind}}: {{.error}}`,
 	LoginFailed:      `{{.failures}} failed sign-ins from {{.ip}} within {{.window_minutes}} minutes, the last as "{{.username}}".`,
 	Test:             `{{.message}}`,
 }

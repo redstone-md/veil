@@ -13,6 +13,7 @@ rest of the panel's data.
 | Any route | The caller lacked the permission: 403 from the route table or a handler (`access.denied`, the route in the detail) | The caller |
 | `POST /api/me/password` | Wrong current password (`admin.password_change_failed`) | The caller |
 | Sync | A node redeems its join command (`node.joined`) | `system` |
+| Sync | A node reports a command failed or unsupported (`node.command_failed`, detail `command_id`, `kind`, `status`, `error`) | `system` |
 | Maintenance and polls | A usage period ends (`user.period_reset`), the monthly reset (`users.month_reset`), an on-hold user's first connection starts the expiry (`user.hold_ended`), a user's status changes to expired, limited or back (`user.status_change`) | `system` |
 
 Sign-ins refused by the rate limits (429) and requests without valid
@@ -35,7 +36,9 @@ detail larger than 4 KiB is replaced by `{"truncated": true, "keys": […]}`.
 `user.hold_ended`, `user.status_change`, `users.import`,
 `users.month_reset`, `group.create`, `group.update`, `group.delete`,
 `node.create`, `node.update`, `node.delete`, `node.join_command`,
-`node.joined`, `defaults.update`, `admin.create`, `admin.update`,
+`node.joined`, `node.set_profile`, `node.command`, `nodes.command`,
+`node.command_failed`, `profile.create`, `profile.update`,
+`profile.delete`, `defaults.update`, `admin.create`, `admin.update`,
 `admin.delete`, `admin.reset_password`, `admin.password_change`,
 `admin.password_change_failed`, `token.create`, `token.delete`,
 `channel.create`, `channel.update`, `channel.delete`,

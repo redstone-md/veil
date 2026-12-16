@@ -32,6 +32,11 @@ type Node struct {
 	// by polling from at least that revision, and until then gets it again.
 	FullSync    bool
 	FullSyncRev int64
+	// ProfileID is the node profile assigned, "" for none; ProfileStatus
+	// the node's last report of the profile it runs, nil before a
+	// protocol 2 node reported.
+	ProfileID     string
+	ProfileStatus *panelsync.ProfileStatus
 }
 
 // --- nodes and joining ---
@@ -40,7 +45,7 @@ const selectNodeSQL = `SELECT id, name, created_at, last_poll, last_seq, info, r
     (SELECT COALESCE(group_concat(group_id), '') FROM (
         SELECT ng.group_id FROM node_groups ng JOIN groups g ON g.id = ng.group_id
         WHERE ng.node_id = nodes.id ORDER BY g.created_at, g.id)),
-    full_sync_rev FROM nodes`
+    full_sync_rev, COALESCE(profile_id, ''), profile_status FROM nodes`
 
 // newSecret returns a random 32-byte secret as base64url (no padding) along
 // with the SHA-256 hash that is stored in its place.
@@ -126,9 +131,10 @@ func scanNode(r rowScanner) (Node, error) {
 		info     sql.NullString
 		groups   string
 		fullSync sql.NullInt64
+		pstatus  sql.NullString
 	)
 	err := r.Scan(&n.ID, &n.Name, &created, &lastPoll, &n.LastSeq, &info, &n.RemoteAddr, &n.RateBps, &n.UsedMonth,
-		&groups, &fullSync)
+		&groups, &fullSync, &n.ProfileID, &pstatus)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Node{}, ErrNotFound
 	}
@@ -141,6 +147,12 @@ func scanNode(r rowScanner) (Node, error) {
 		n.GroupIDs = strings.Split(groups, ",") // group IDs are hex, never holding a comma
 	}
 	n.FullSync, n.FullSyncRev = fullSync.Valid, fullSync.Int64
+	if pstatus.Valid {
+		n.ProfileStatus = new(panelsync.ProfileStatus)
+		if err := json.Unmarshal([]byte(pstatus.String), n.ProfileStatus); err != nil {
+			return Node{}, fmt.Errorf("panel store: decode profile status: %w", err)
+		}
+	}
 	if info.Valid {
 		n.Info = new(panelsync.NodeInfo)
 		if err := json.Unmarshal([]byte(info.String), n.Info); err != nil {

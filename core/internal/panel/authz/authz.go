@@ -16,16 +16,19 @@ type Permission string
 
 // The panel's permissions.
 const (
-	OverviewRead  Permission = "overview:read"
-	UsersRead     Permission = "users:read"
-	UsersLinks    Permission = "users:links"   // read a user's connection link, which holds the private key
-	UsersBilling  Permission = "users:billing" // change quota, expiry and on-hold, reset traffic
-	UsersWrite    Permission = "users:write"   // everything about a user but deleting it
-	UsersDelete   Permission = "users:delete"
-	GroupsRead    Permission = "groups:read"
-	GroupsWrite   Permission = "groups:write"
-	NodesRead     Permission = "nodes:read"
-	NodesWrite    Permission = "nodes:write"
+	OverviewRead Permission = "overview:read"
+	UsersRead    Permission = "users:read"
+	UsersLinks   Permission = "users:links"   // read a user's connection link, which holds the private key
+	UsersBilling Permission = "users:billing" // change quota, expiry and on-hold, reset traffic
+	UsersWrite   Permission = "users:write"   // everything about a user but deleting it
+	UsersDelete  Permission = "users:delete"
+	GroupsRead   Permission = "groups:read"
+	GroupsWrite  Permission = "groups:write"
+	NodesRead    Permission = "nodes:read"
+	NodesWrite   Permission = "nodes:write"
+	// NodesManage runs a node remotely: profiles of its settings, restart,
+	// update, drain and reading its log.
+	NodesManage   Permission = "nodes:manage"
 	SettingsRead  Permission = "settings:read"
 	SettingsWrite Permission = "settings:write"
 	AdminsManage  Permission = "admins:manage" // list, add, change and remove admins below owner
@@ -41,7 +44,7 @@ const (
 // All is every permission, in the order the console lists them.
 var All = []Permission{
 	OverviewRead, UsersRead, UsersLinks, UsersBilling, UsersWrite, UsersDelete,
-	GroupsRead, GroupsWrite, NodesRead, NodesWrite, SettingsRead, SettingsWrite,
+	GroupsRead, GroupsWrite, NodesRead, NodesWrite, NodesManage, SettingsRead, SettingsWrite,
 	AdminsManage, OwnersManage, TokensManage, AuditRead, MetricsRead, NotificationsManage,
 }
 
@@ -66,6 +69,7 @@ var implies = map[Permission][]Permission{
 	UsersDelete:   {UsersRead},
 	GroupsWrite:   {GroupsRead},
 	NodesWrite:    {NodesRead},
+	NodesManage:   {NodesRead},
 	SettingsWrite: {SettingsRead},
 	OwnersManage:  {AdminsManage},
 }

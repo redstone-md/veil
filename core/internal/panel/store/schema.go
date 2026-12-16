@@ -10,4 +10,5 @@ var migrations = slices.Concat(
 	migrationsV1toV5,
 	migrationsV6toV8,
 	migrationsV9toV10,
+	migrationsV11toV15,
 )
