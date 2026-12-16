@@ -1,0 +1,158 @@
+package panel
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/redstone-md/veil/core/internal/panel/store"
+	"github.com/redstone-md/veil/core/internal/panelsync"
+)
+
+// --- nodes ---
+
+// GET /api/nodes lists joined nodes, then the join tokens no node has
+// redeemed yet as nodes "waiting" for their first connection. A waiting
+// node's ID is its join token's ID, which starts with "join-" (see
+// store.IsJoinTokenID), so it never collides with a joined node's.
+
+// A node's state in the list.
+const (
+	stateOnline  = "online"  // polled within onlineWithin
+	stateOffline = "offline" // joined, but has not polled lately
+	stateWaiting = "waiting" // a join command no node has used yet
+)
+
+type nodeView struct {
+	ID         string              `json:"id"`
+	Name       string              `json:"name"`
+	State      string              `json:"state"`
+	CreatedAt  int64               `json:"created_at"`
+	LastPoll   *int64              `json:"last_poll,omitempty"`
+	RemoteAddr string              `json:"remote_addr"`
+	Info       *panelsync.NodeInfo `json:"info,omitempty"`
+	RateBps    float64             `json:"rate_bps"`
+	UsedMonth  int64               `json:"used_month"`
+	GroupIDs   []string            `json:"group_ids"`
+}
+
+type waitingNodeView struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	State     string   `json:"state"`
+	ExpiresAt int64    `json:"expires_at"`
+	GroupIDs  []string `json:"group_ids"` // the group it joins
+}
+
+// online reports whether the node polled recently. A poll in the future,
+// left by the clock stepping back, does not count.
+func (p *Panel) online(n store.Node) bool {
+	if n.LastPoll == nil {
+		return false
+	}
+	age := p.now().Sub(*n.LastPoll)
+	return age >= 0 && age <= onlineWithin
+}
+
+// allNodes returns every node the Nodes page lists: the joined ones, and the
+// join tokens still waiting for theirs.
+func (p *Panel) allNodes(ctx context.Context) ([]store.Node, []store.JoinToken, error) {
+	nodes, err := p.Store.ListNodes(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	pending, err := p.Store.PendingJoinTokens(ctx, p.now())
+	return nodes, pending, err
+}
+
+func (p *Panel) toNodeView(n store.Node) nodeView {
+	state := stateOffline
+	if p.online(n) {
+		state = stateOnline
+	}
+	if n.Info != nil && n.Info.Transports == nil {
+		n.Info.Transports = []panelsync.Transport{} // the client maps over it
+	}
+	return nodeView{
+		ID: n.ID, Name: n.Name, State: state, CreatedAt: n.CreatedAt.Unix(), LastPoll: unixPtr(n.LastPoll),
+		RemoteAddr: n.RemoteAddr, Info: n.Info, RateBps: n.RateBps, UsedMonth: n.UsedMonth, GroupIDs: n.GroupIDs,
+	}
+}
+
+func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
+	nodes, pending, err := p.allNodes(r.Context())
+	if err != nil {
+		p.fail(w, "list nodes", err)
+		return
+	}
+	out := make([]any, 0, len(nodes)+len(pending))
+	for _, n := range nodes {
+		out = append(out, p.toNodeView(n))
+	}
+	for _, jt := range pending {
+		out = append(out, waitingNodeView{ID: jt.ID, Name: jt.Name, State: stateWaiting, ExpiresAt: jt.ExpiresAt.Unix(), GroupIDs: []string{jt.GroupID}})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// writeJoinCommand answers with a join token for secret and the command that
+// joins a node with it.
+func (p *Panel) writeJoinCommand(w http.ResponseWriter, status int, secret string, expires time.Time) {
+	token := panelsync.JoinToken{URL: p.PublicURL, PinSHA256: p.PinSHA256, Secret: secret}.Encode()
+	writeJSON(w, status, struct {
+		Token     string `json:"token"`
+		Command   string `json:"command"`
+		ExpiresAt int64  `json:"expires_at"`
+	}{token, joinCommand + token, expires.Unix()})
+}
+
+func (p *Panel) handleCreateNode(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name    string `json:"name"`
+		GroupID string `json:"group_id"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Name == "" {
+		writeError(w, http.StatusBadRequest, "name is required")
+		return
+	}
+	if req.GroupID == "" {
+		writeError(w, http.StatusBadRequest, errGroupRequired)
+		return
+	}
+	now := p.now()
+	secret, err := p.Store.CreateJoinToken(r.Context(), req.Name, req.GroupID, joinTokenTTL, now)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusBadRequest, errUnknownGroup)
+		return
+	}
+	if err != nil {
+		p.fail(w, "create join token", err)
+		return
+	}
+	p.writeJoinCommand(w, http.StatusCreated, secret, now.Add(joinTokenTTL))
+}
+
+// handleNewJoinCommand re-issues a waiting node's join token: the command
+// given out before stops working. Joined nodes and expired tokens are 404.
+func (p *Panel) handleNewJoinCommand(w http.ResponseWriter, r *http.Request) {
+	jt, secret, err := p.Store.ReissueJoinToken(r.Context(), r.PathValue("id"), joinTokenTTL, p.now())
+	if p.storeOK(w, "reissue join token", err) {
+		p.writeJoinCommand(w, http.StatusOK, secret, jt.ExpiresAt)
+	}
+}
+
+// handleDeleteNode removes a joined node, or a waiting node's join token.
+func (p *Panel) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	remove := p.Store.DeleteNode
+	if store.IsJoinTokenID(id) {
+		remove = p.Store.DeleteJoinToken
+	}
+	if p.storeOK(w, "delete node", remove(r.Context(), id)) {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
