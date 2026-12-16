@@ -1,4 +1,6 @@
-import { defineConfig, lazyPlugins } from 'vite-plus';
+import { fileURLToPath, URL } from 'node:url';
+
+import { defineConfig, lazyPlugins, type PluginOption } from 'vite-plus';
 
 import landmines from '@interfere/landmines/configs/recommended.json' with { type: 'json' };
 
@@ -9,11 +11,20 @@ const landminesRules = Object.fromEntries(
 );
 
 export default defineConfig({
-  plugins: lazyPlugins(async () => [(await import('@preact/preset-vite')).default()]),
+  plugins: lazyPlugins(async () => [
+    (await import('@vitejs/plugin-react')).default(),
+    // Tailwind's plugin is typed against upstream Vite; vite-plus runs it unchanged.
+    ...((await import('@tailwindcss/vite')).default() as PluginOption[]),
+  ]),
+  resolve: {
+    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+  },
   build: {
     outDir: 'dist',
     assetsDir: 'assets',
     emptyOutDir: true,
+    // The shell (React, router, Radix, motion) is ~210 kB gzipped and served from the panel itself.
+    chunkSizeWarningLimit: 700,
   },
   server: {
     // Dev against a panel started with --ui-listen.
@@ -22,17 +33,15 @@ export default defineConfig({
   test: {
     environment: 'happy-dom',
     setupFiles: ['./src/test/setup.ts'],
-    // zustand imports react; inlining lets the preset's react -> preact/compat alias apply.
-    server: { deps: { inline: ['zustand'] } },
     // happy-dom echoes every non-2xx fetch like a browser console; tests assert on those on purpose.
     onConsoleLog: (log) => !/^[A-Z]+ http\S+ \d{3} \(/.test(log),
   },
   fmt: {
-    ignorePatterns: ['dist/**', 'src/fonts/**'],
+    ignorePatterns: ['dist/**'],
     singleQuote: true,
   },
   lint: {
-    plugins: ['typescript'],
+    plugins: ['typescript', 'react'],
     jsPlugins: landmines.jsPlugins,
     rules: landminesRules,
     options: { typeAware: true, typeCheck: true },

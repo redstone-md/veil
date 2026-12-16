@@ -1,0 +1,95 @@
+import { Search } from 'lucide-react';
+import { useState } from 'react';
+
+import type { Node } from '@/shared/api/types';
+import { formatRate } from '@/shared/lib/format';
+import { cn } from '@/shared/lib/utils';
+import { Input } from '@/shared/ui/input';
+import { ToggleGroup, ToggleGroupItem } from '@/shared/ui/toggle-group';
+
+type Filter = 'all' | 'online' | 'offline' | 'waiting';
+
+const DOT: Record<Node['state'], string> = {
+  online: 'bg-emerald-400',
+  offline: 'bg-destructive',
+  waiting: 'bg-muted-foreground',
+};
+
+/** Every node, filterable by name and state; the chosen one is open beside it. */
+export function NodeList({
+  nodes,
+  selected,
+  onSelect,
+}: {
+  nodes: Node[];
+  selected?: string;
+  onSelect: (id: string) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
+  const count = (s: Filter) =>
+    s === 'all' ? nodes.length : nodes.filter((n) => n.state === s).length;
+  const shown = nodes.filter(
+    (n) =>
+      (filter === 'all' || n.state === filter) &&
+      n.name.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  return (
+    <aside className="flex w-full shrink-0 flex-col gap-3 border-b p-4 lg:w-80 lg:border-r lg:border-b-0">
+      <div className="relative">
+        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          aria-label="Filter nodes"
+          placeholder="Filter by name"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          className="pl-8"
+        />
+      </div>
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        size="sm"
+        value={filter}
+        onValueChange={(v) => setFilter((v || 'all') as Filter)}
+        className="w-full"
+      >
+        {(['all', 'online', 'offline', 'waiting'] as const).map((s) => (
+          <ToggleGroupItem key={s} value={s} className="flex-1 capitalize">
+            {s === 'all' ? 'All' : s === 'online' ? 'Up' : s === 'offline' ? 'Down' : 'Waiting'}
+            <span className="ml-1 text-muted-foreground tabular-nums">{count(s)}</span>
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      <ul className="grid gap-0.5" aria-label="Nodes">
+        {shown.map((n) => (
+          <li key={n.id}>
+            <button
+              type="button"
+              aria-current={n.id === selected ? 'true' : undefined}
+              onClick={() => onSelect(n.id)}
+              className={cn(
+                'flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm hover:bg-muted',
+                n.id === selected &&
+                  'bg-accent shadow-[inset_2px_0_0_var(--primary)] hover:bg-accent',
+              )}
+            >
+              <span className={cn('size-1.5 shrink-0 rounded-full', DOT[n.state])} aria-hidden />
+              <span className="min-w-0 flex-1 truncate font-mono">{n.name}</span>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {n.state === 'online'
+                  ? formatRate(n.rate_bps)
+                  : n.state === 'offline'
+                    ? 'down'
+                    : 'not joined'}
+              </span>
+            </button>
+          </li>
+        ))}
+        {shown.length === 0 && (
+          <li className="px-2.5 py-6 text-center text-xs text-muted-foreground">No nodes match.</li>
+        )}
+      </ul>
+    </aside>
+  );
+}

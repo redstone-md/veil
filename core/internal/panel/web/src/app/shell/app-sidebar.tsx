@@ -1,0 +1,130 @@
+import { LogOut } from 'lucide-react';
+import { NavLink as RouterLink, useLocation, useNavigate } from 'react-router';
+
+import { useLogout } from '@/domains/auth/api';
+import { useVersion } from '@/domains/overview/api';
+import { VeilMark } from '@/shared/components/veil-mark';
+import { cn } from '@/shared/lib/utils';
+import { Button } from '@/shared/ui/button';
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuBadge,
+  SidebarMenuButton,
+  SidebarMenuItem,
+} from '@/shared/ui/sidebar';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
+
+import { useMode } from '../mode';
+import { locate, type NavCategory, useNav } from '../nav';
+
+const TONE = { bad: 'text-destructive', warn: 'text-chart-3' } as const;
+
+/** The category icons; choosing one opens its first page. */
+function Rail({ nav, active }: { nav: NavCategory[]; active?: string }) {
+  const navigate = useNavigate();
+  return (
+    <nav
+      aria-label="Sections"
+      className="flex w-14 shrink-0 flex-col items-center gap-1 border-r py-3"
+    >
+      {nav.map((category) => {
+        const Icon = category.icon;
+        const on = category.id === active;
+        return (
+          <Tooltip key={category.id}>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={category.label}
+                aria-current={on ? 'true' : undefined}
+                onClick={() => navigate(category.links[0]?.to ?? '/')}
+                className={cn('relative size-10', on && 'bg-accent text-accent-foreground')}
+              >
+                <Icon className="size-[18px]" />
+                {category.alert && (
+                  <span className="absolute top-2 right-2 size-1.5 rounded-full bg-destructive ring-2 ring-sidebar" />
+                )}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="right">{category.label}</TooltipContent>
+          </Tooltip>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** The pages of the open category. */
+function Pages({ category, path }: { category: NavCategory; path: string }) {
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-2 px-2 py-3">
+      <h2 className="px-2 pt-1 text-sm font-semibold">{category.label}</h2>
+      <SidebarMenu>
+        {category.links.map((link) => (
+          <SidebarMenuItem key={link.to}>
+            <SidebarMenuButton
+              asChild
+              isActive={link.to === path}
+              className="data-[active=true]:bg-accent data-[active=true]:text-accent-foreground data-[active=true]:shadow-[inset_2px_0_0_var(--primary)]"
+            >
+              <RouterLink to={link.to}>{link.label}</RouterLink>
+            </SidebarMenuButton>
+            {link.badge && (
+              <SidebarMenuBadge
+                className={cn(
+                  'font-mono tabular-nums',
+                  link.tone && link.to !== path && TONE[link.tone],
+                )}
+              >
+                {link.badge}
+              </SidebarMenuBadge>
+            )}
+          </SidebarMenuItem>
+        ))}
+      </SidebarMenu>
+    </div>
+  );
+}
+
+/** Two columns between a fixed header and footer: section icons, then that section's pages. */
+export function AppSidebar() {
+  const nav = useNav();
+  const mode = useMode();
+  const { pathname } = useLocation();
+  const here = locate(nav, pathname);
+  const category = here?.category ?? nav[0];
+  const version = useVersion().data?.version;
+  const logout = useLogout();
+
+  return (
+    <Sidebar collapsible="offcanvas">
+      <SidebarHeader className="h-14 flex-row items-center gap-3 border-b px-4">
+        <VeilMark className="h-5 w-auto text-foreground" />
+        <div className="grid leading-tight">
+          <span className="text-sm font-semibold">Veil panel</span>
+          <span className="text-xs text-muted-foreground">
+            {mode === 'fleet' ? 'Fleet' : 'Single server'}
+          </span>
+        </div>
+      </SidebarHeader>
+      <SidebarContent className="flex-row gap-0">
+        <Rail nav={nav} active={category?.id} />
+        {category && <Pages category={category} path={pathname} />}
+      </SidebarContent>
+      <SidebarFooter className="flex-row items-center gap-2 border-t px-4 py-3">
+        <div className="grid min-w-0 flex-1 leading-tight">
+          <span className="truncate text-sm">Administrator</span>
+          <span className="truncate font-mono text-xs text-muted-foreground">{version ?? '…'}</span>
+        </div>
+        <Button variant="ghost" size="icon" aria-label="Sign out" onClick={() => logout.mutate()}>
+          <LogOut className="size-4" />
+        </Button>
+      </SidebarFooter>
+    </Sidebar>
+  );
+}

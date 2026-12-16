@@ -123,7 +123,7 @@ func TestHTTPServerTimeouts(t *testing.T) {
 }
 
 func TestSPARoutesServeIndexWithNoCache(t *testing.T) {
-	for _, path := range []string{"/", "/users", "/nodes", "/groups", "/login"} {
+	for _, path := range []string{"/", "/users", "/nodes", "/groups", "/settings", "/login"} {
 		rec := get(spa(path != "/login"), "GET", path)
 		body, _ := io.ReadAll(rec.Body)
 		if rec.Code != 200 || !strings.Contains(string(body), "Veil panel") {
@@ -191,6 +191,8 @@ func TestBuiltUILoadsNothingFromOtherHosts(t *testing.T) {
 	h := spaHandler(WebAssets(), func(*http.Request) bool { return true })
 	external := regexp.MustCompile(`(https?:)?//[a-zA-Z0-9.-]+\.[a-z]{2,}`)
 	localRef := regexp.MustCompile(`["'(](/assets/[^"')\s]+)`)
+	// Licence banners such as Tailwind's name a homepage but load nothing.
+	comment := regexp.MustCompile(`(?s)/\*.*?\*/`)
 
 	page := get(h, "GET", "/").Body.String()
 	if !localRef.MatchString(page) {
@@ -199,7 +201,7 @@ func TestBuiltUILoadsNothingFromOtherHosts(t *testing.T) {
 	// The page, then each stylesheet it links, whose url()s load the fonts.
 	docs := []string{page}
 	for i := 0; i < len(docs); i++ {
-		if m := external.FindString(docs[i]); m != "" {
+		if m := external.FindString(comment.ReplaceAllString(docs[i], "")); m != "" {
 			t.Errorf("references another host: %s", m)
 		}
 		for _, ref := range localRef.FindAllStringSubmatch(docs[i], -1) {

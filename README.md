@@ -49,14 +49,11 @@ follow [docs/INSTALL.md](docs/INSTALL.md) to set up the server, the panel and mo
 with [Docker](deploy/docker/README.md).
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshots/panel-users-light.png">
-    <img src="docs/assets/screenshots/panel-users-dark.png" alt="Veil panel: users, usage, quotas and devices" width="820">
-  </picture>
+  <img src="docs/assets/screenshots/panel-overview-dark.png" alt="Veil panel: throughput, nodes and what needs attention" width="820">
 </p>
 <p align="center">
-  <img src="docs/assets/screenshots/panel-nodes-dark.png" alt="Veil panel: nodes and their groups" width="49%">
-  <img src="docs/assets/screenshots/panel-groups-dark.png" alt="Veil panel: groups and defaults" width="49%">
+  <img src="docs/assets/screenshots/panel-users-dark.png" alt="Veil panel: users, usage, quotas and devices" width="49%">
+  <img src="docs/assets/screenshots/panel-nodes-dark.png" alt="Veil panel: nodes and their details" width="49%">
 </p>
 
 ## Learn more

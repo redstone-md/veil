@@ -1,0 +1,96 @@
+import { toast } from 'sonner';
+
+import { useMode } from '@/app/mode';
+import { PageTitle } from '@/shared/components/page-title';
+import { text } from '@/shared/lib/form';
+import { COUNT_PATTERN, parseCount } from '@/shared/lib/limits';
+import { Button } from '@/shared/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card';
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/shared/ui/field';
+import { Input } from '@/shared/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
+import { Skeleton } from '@/shared/ui/skeleton';
+
+import { useDefaults, useGroups, useSetDefaults } from './api';
+
+/** What new users start with, and the device limit of users who follow the default. */
+export function SettingsPage() {
+  const fleet = useMode() === 'fleet';
+  const defaults = useDefaults().data;
+  const groups = useGroups().data ?? [];
+  const save = useSetDefaults();
+
+  return (
+    <div className="grid gap-4 p-4 md:p-6">
+      <PageTitle
+        title="Defaults"
+        summary="Applied to new users, and to users whose limit says “Panel default”."
+      />
+      {!defaults ? (
+        <Skeleton className="h-56 max-w-xl" />
+      ) : (
+        <Card className="max-w-xl">
+          <CardHeader>
+            <CardTitle>New users</CardTitle>
+            <CardDescription>
+              Changes apply from the next sync, within a few seconds.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const data = new FormData(e.currentTarget);
+                const limit = text(data, 'device_limit').trim();
+                save.mutate(
+                  {
+                    group_id: text(data, 'group_id') || defaults.group_id,
+                    device_limit: limit === '' ? 0 : (parseCount(limit) ?? defaults.device_limit),
+                  },
+                  { onSuccess: () => toast.success('Defaults saved') },
+                );
+              }}
+            >
+              <FieldGroup>
+                {fleet && (
+                  <Field>
+                    <FieldLabel>Group for new users</FieldLabel>
+                    <Select name="group_id" defaultValue={defaults.group_id}>
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {groups.map((g) => (
+                          <SelectItem key={g.id} value={g.id}>
+                            {g.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                )}
+                <Field>
+                  <FieldLabel htmlFor="device-limit">Devices per user</FieldLabel>
+                  <Input
+                    id="device-limit"
+                    name="device_limit"
+                    inputMode="numeric"
+                    pattern={COUNT_PATTERN}
+                    placeholder="Unlimited"
+                    defaultValue={defaults.device_limit || ''}
+                    className="w-40"
+                  />
+                  <FieldDescription>Empty for no limit.</FieldDescription>
+                </Field>
+                {save.error && <FieldError role="alert">{save.error.message}</FieldError>}
+                <Button type="submit" className="w-fit" disabled={save.isPending}>
+                  Save
+                </Button>
+              </FieldGroup>
+            </form>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}

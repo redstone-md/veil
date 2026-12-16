@@ -16,6 +16,24 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Changed
+
+- Panel: a new console in React with shadcn/ui and the solar-dusk theme.
+  A two-column sidebar (sections, then their pages), a breadcrumb header
+  and a command palette (⌘K) that finds users, nodes, pages and commands.
+- Panel: the console follows the number of joined nodes. With one server
+  it shows that server's status and hides groups; from the second node on
+  it shows the node list, groups and per-node traffic.
+- Panel: an Overview page with live throughput, monthly traffic, node
+  health and a list of what needs attention (offline nodes, users at their
+  limit or about to expire, nodes on an older release).
+- Panel: the users table filters by status and group from the URL, selects
+  many users at once and extends, moves, enables, disables or deletes them
+  together. A side sheet shows a user's link, QR code and devices.
+- Panel: adding a node is a three-step dialog that waits for the node to
+  connect and opens it once it joins.
+- Panel: defaults for new users moved to Settings → Defaults (`/settings`).
+
 ## [0.8.1] – 2026-12-09
 
 ### Fixed

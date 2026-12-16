@@ -1,0 +1,66 @@
+import { Server } from 'lucide-react';
+import { useSearchParams } from 'react-router';
+
+import { useMode } from '@/app/mode';
+import { useGroups } from '@/domains/groups/api';
+import { useUi } from '@/shared/state/ui';
+import { Button } from '@/shared/ui/button';
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/shared/ui/empty';
+import { Skeleton } from '@/shared/ui/skeleton';
+
+import { isJoined, useNodes } from './api';
+import { NodeInspector } from './components/node-inspector';
+import { NodeList } from './components/node-list';
+import { WaitingNodeView } from './components/waiting-node';
+
+/** The node list beside the chosen node; a single-server panel shows only its server. */
+export function NodesPage() {
+  const fleet = useMode() === 'fleet';
+  const nodes = useNodes().data;
+  const groups = useGroups().data ?? [];
+  const open = useUi((s) => s.open);
+  const [params, setParams] = useSearchParams();
+
+  if (!nodes) return <Skeleton className="m-6 h-96" />;
+  if (nodes.length === 0) {
+    return (
+      <Empty className="m-6 border">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <Server />
+          </EmptyMedia>
+          <EmptyTitle>No servers yet</EmptyTitle>
+          <EmptyDescription>
+            Add the server your users connect to. You get one command to run on it.
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <Button onClick={() => open('add-node')}>Add a server</Button>
+        </EmptyContent>
+      </Empty>
+    );
+  }
+
+  const chosenId = params.get('node') ?? nodes[0]?.id;
+  const chosen = nodes.find((n) => n.id === chosenId) ?? nodes[0];
+  const select = (id: string) => setParams({ node: id }, { replace: true });
+  const cleared = () => setParams({}, { replace: true });
+  const showList = fleet || nodes.length > 1;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+      {showList && <NodeList nodes={nodes} selected={chosen?.id} onSelect={select} />}
+      {chosen && isJoined(chosen) && (
+        <NodeInspector node={chosen} groups={groups} fleet={fleet} onRemoved={cleared} />
+      )}
+      {chosen && !isJoined(chosen) && <WaitingNodeView node={chosen} onRemoved={cleared} />}
+    </div>
+  );
+}
