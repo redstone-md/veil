@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"strings"
 
 	"github.com/urfave/cli/v3"
 
@@ -70,7 +69,7 @@ func checkCmd() *cli.Command {
 				}{
 					Current:         buildinfo.Version,
 					Latest:          r.TagName,
-					UpdateAvailable: isNewer(r.TagName, buildinfo.Version),
+					UpdateAvailable: upd.IsNewer(r.TagName, buildinfo.Version),
 					URL:             r.HTMLURL,
 					PublishedAt:     r.PublishedAt.UTC().Format("2006-01-02"),
 				}
@@ -80,7 +79,7 @@ func checkCmd() *cli.Command {
 			fmt.Printf("Published      : %s\n", r.PublishedAt.UTC().Format("2006-01-02"))
 			fmt.Printf("URL            : %s\n", r.HTMLURL)
 			fmt.Printf("Running version: %s\n", buildinfo.Version)
-			if isNewer(r.TagName, buildinfo.Version) {
+			if upd.IsNewer(r.TagName, buildinfo.Version) {
 				fmt.Println("\nA newer release is available. Run `veil update apply` to install.")
 			} else {
 				fmt.Println("\nUp to date.")
@@ -133,7 +132,7 @@ func applyCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			if !cmd.Bool("force") && !isNewer(r.TagName, buildinfo.Version) {
+			if !cmd.Bool("force") && !upd.IsNewer(r.TagName, buildinfo.Version) {
 				fmt.Printf("Already on %s; pass --force to reinstall.\n", buildinfo.Version)
 				return nil
 			}
@@ -141,19 +140,7 @@ func applyCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("Downloading %s (%d bytes)…\n", asset.Name, asset.Size)
-			blob, err := c.Download(ctx, asset)
-			if err != nil {
-				return err
-			}
-			fmt.Println("Fetching checksums.txt…")
-			expected, err := c.FetchChecksum(ctx, r, asset.Name)
-			if err != nil {
-				return err
-			}
-			verifiers := []upd.Verifier{upd.ChecksumVerifier{ExpectedHex: expected}}
-			fmt.Printf("Verifying SHA-256 (%s…)…\n", expected[:12])
-
+			var extra []upd.Verifier
 			if cmd.Bool("cosign") {
 				bundle, err := fetchCosignBundle(ctx, c, r, asset.Name+".sigstore")
 				if err != nil {
@@ -163,14 +150,15 @@ func applyCmd() *cli.Command {
 				if subject == "" {
 					subject = defaultCosignSubject(cmd.String("repo"), r.TagName)
 				}
-				verifiers = append(verifiers, upd.CosignVerifier{
+				extra = append(extra, upd.CosignVerifier{
 					BundleJSON:      bundle,
 					Subject:         subject,
 					Issuer:          cmd.String("cosign-issuer"),
 					TrustedRootPath: cmd.String("cosign-trusted-root"),
 				})
-				fmt.Printf("Verifying Sigstore signature (subject=%s)…\n", subject)
+				fmt.Printf("Verifying the Sigstore signature too (subject=%s)\n", subject)
 			}
+			fmt.Printf("Downloading %s (%d bytes) and verifying its SHA-256…\n", asset.Name, asset.Size)
 
 			target := cmd.String("target")
 			if target == "" {
@@ -180,7 +168,7 @@ func applyCmd() *cli.Command {
 				}
 				target = exe
 			}
-			err = upd.Replace(target, blob, verifiers...)
+			err = c.Install(ctx, r, target, extra...)
 			switch {
 			case err == nil:
 				fmt.Println("Installed.")
@@ -217,18 +205,4 @@ func defaultCosignSubject(repo, tag string) string {
 		"https://github.com/%s/.github/workflows/release.yml@refs/tags/%s",
 		repo, tag,
 	)
-}
-
-// isNewer is a deliberately conservative semver comparator: it
-// returns true when latest != current and current does not begin
-// with latest. The full semver dance is overkill for the present
-// release cadence (single linear `vX.Y.Z` tags); we will swap in
-// `golang.org/x/mod/semver` once pre-release tags appear.
-func isNewer(latestTag, currentVersion string) bool {
-	latest := strings.TrimPrefix(latestTag, "v")
-	current := strings.TrimPrefix(currentVersion, "v")
-	if current == "dev" || current == "" {
-		return latest != ""
-	}
-	return latest != current
 }
