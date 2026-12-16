@@ -79,6 +79,22 @@ export const ACTION_FAMILIES: { family: string; label: string; actions: Record<s
       label: 'API tokens',
       actions: { 'token.create': 'Created token', 'token.delete': 'Revoked token' },
     },
+    {
+      family: 'channel',
+      label: 'Notifications',
+      actions: {
+        'channel.create': 'Added notification channel',
+        'channel.update': 'Changed notification channel',
+        'channel.delete': 'Removed notification channel',
+        'channel.rotate_secret': 'Rotated webhook secret',
+        'channel.test': 'Sent test notification',
+      },
+    },
+    {
+      family: 'notifications',
+      label: 'Notification settings',
+      actions: { 'notifications.settings_update': 'Changed notification thresholds' },
+    },
   ];
 
 const ACTION_LABEL = new Map(ACTION_FAMILIES.flatMap((f) => Object.entries(f.actions)));

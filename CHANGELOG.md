@@ -98,6 +98,11 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   allows private networks. Configured under `/api/notifications/*` with
   the new `notifications:manage` permission (owners and admins; tokens
   cannot hold it). See docs/design/panel/notifications.md.
+- Panel console: Settings → Notifications with Webhooks and Telegram tabs:
+  each channel's last delivery, Send test, a delivery log, pause, a new
+  signing secret (shown once) and an add and edit dialog with events
+  grouped by domain; a Warnings card sets the expiry, quota and node
+  offline thresholds.
 - Panel console: Organization → Admins, API tokens and Roles. One-time
   passwords and new tokens are shown once with a copy button. The
   sidebar footer shows the signed-in admin and role and changes their

@@ -27,6 +27,7 @@ Waiting nodes (a join command no node has used yet) do not count. While the node
 | `/nodes` | Node list and inspector; `?node=<id>` selects one. The inspector has a traffic history chart (24 h, 7, 30 or 90 days). |
 | `/groups` | Groups (fleet only). |
 | `/settings` | Defaults for new users: group, device limit and traffic reset; how many days the audit log keeps entries; how many days hourly (7–90, default 30) and daily (30–3650, default 400) traffic history is kept. |
+| `/notifications` | Settings → Notifications (with `notifications:manage`): tabs Webhooks and Telegram list each channel with its destination, events, last delivery, Send test and a menu (delivery log sheet, edit, pause or resume, new signing secret, remove). The add and edit dialog takes a name, the URL and, for owners, Allow private network (webhooks) or the bot token and chats (Telegram), every event or events picked by domain, and Enabled; a new webhook's signing secret is shown once. The Warnings card sets the expiry warning days, quota warning percent and node offline minutes. See [notifications.md](notifications.md). |
 | `/admins` | Admins (with `admins:manage`): role, status, last sign-in. Add admin sets a password or gets a one-time one, shown once. The row menu changes the role, disables or enables sign-in, resets the password (a new one-time password) or removes the admin. Your own row and, without `owners:manage`, owners' rows have no menu. |
 | `/api-tokens` | API tokens (with `tokens:manage`): scopes, creator, last use and address, expiry, Revoke. New token takes a name, a role or a list of permissions within your own role, and an expiry; the token is shown once with a `curl` example. |
 | `/audit` | Audit log (with `audit:read`): time, actor, action, target, address. Filters by actor, action and UTC dates live in the address (`actor`, `action`, `target`, `from`, `to`); a row opens the entry and its changes in a sheet; Export (CSV or JSON) downloads the filtered log. See [audit.md](audit.md). |
@@ -61,7 +62,7 @@ New SPA paths must also be added to `spaRoutes` in `core/internal/panel/embed.go
 ```
 src/
   app/        shell, routes, mode, navigation, command palette
-  domains/    access, audit, auth, overview, usage, users, nodes, groups — each with api.ts, pages and components/
+  domains/    access, audit, auth, notifications, overview, usage, users, nodes, groups — each with api.ts, pages and components/
   shared/     api client and query keys, ui (vendored shadcn), components, lib, state
   test/       test setup and render helpers
 ```

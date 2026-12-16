@@ -14,6 +14,7 @@ export const KEYS = {
   roles: ['roles'],
   audit: ['audit'],
   usage: ['usage'],
+  channels: ['notifications'],
 } as const satisfies Record<string, QueryKey>;
 
 /** Polling of the live figures on the overview. */

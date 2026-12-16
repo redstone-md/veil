@@ -38,6 +38,11 @@ const TokensPage = lazy(() =>
 const AuditPage = lazy(() =>
   import('@/domains/audit/audit-page').then((m) => ({ default: m.AuditPage })),
 );
+const NotificationsPage = lazy(() =>
+  import('@/domains/notifications/notifications-page').then((m) => ({
+    default: m.NotificationsPage,
+  })),
+);
 const RolesPage = lazy(() =>
   import('@/domains/access/roles-page').then((m) => ({ default: m.RolesPage })),
 );
@@ -73,6 +78,14 @@ function Gate() {
           }
         />
         <Route path="settings" element={<SettingsPage />} />
+        <Route
+          path="notifications"
+          element={
+            <Allowed perm="notifications:manage">
+              <NotificationsPage />
+            </Allowed>
+          }
+        />
         <Route
           path="admins"
           element={

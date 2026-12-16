@@ -39,6 +39,17 @@ const REASONS = new Map([
   ['scope_exceeds_role', 'A token cannot do more than your own role allows.'],
   ['bad_token_expiry', 'The expiry must be in the future.'],
   ['bad_retention', 'That retention is out of range. Each field lists the days it allows.'],
+  ['bad_channel_name', 'The name needs 1 to 64 characters.'],
+  ['bad_webhook_url', 'The URL must be a full https:// address.'],
+  ['webhook_url_not_https', 'Webhooks must use https://.'],
+  ['webhook_url_private', 'That address is on a private network. Only an owner can allow that.'],
+  ['bad_chat_ids', 'Add 1 to 10 chats: numeric IDs or @channel names, each once.'],
+  ['bad_bot_token', 'That is not a bot token. BotFather gives one like 123456:ABC…'],
+  ['bad_events', 'Unknown event type.'],
+  ['bad_channel_kind', 'Unknown channel kind.'],
+  ['channel_has_no_secret', 'Telegram channels have no signing secret.'],
+  ['bad_notification_setting', 'That value is out of range. Each field lists what it allows.'],
+  ['owner_only', 'Only an owner can let a webhook reach private networks or change its address.'],
 ]);
 
 /** The toast that says a request was outside the admin's role; one at a time. */

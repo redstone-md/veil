@@ -192,7 +192,8 @@ export type Permission =
   | 'owners:manage'
   | 'tokens:manage'
   | 'audit:read'
-  | 'metrics:read';
+  | 'metrics:read'
+  | 'notifications:manage';
 
 /** Who is signed in and what they may do. */
 export type Me = {

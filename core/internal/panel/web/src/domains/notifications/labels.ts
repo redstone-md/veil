@@ -1,0 +1,28 @@
+import type { EventDomain } from './types';
+
+/** The panel's words for each event type; an unknown type shows as it is. */
+export const EVENT_LABEL: Record<string, string> = {
+  'user.created': 'User created',
+  'user.deleted': 'User deleted',
+  'user.expiring': 'Expiry approaching',
+  'user.expired': 'User expired',
+  'user.quota_warning': 'Traffic limit approaching',
+  'user.quota_reached': 'Traffic limit reached',
+  'user.hold_ended': 'First connection after hold',
+  'node.joined': 'Node joined',
+  'node.offline': 'Node offline',
+  'node.online': 'Node back online',
+  'node.outdated': 'Node on an older release',
+  'admin.login_failed': 'Repeated failed sign-ins',
+  test: 'Test',
+};
+
+export const DOMAIN_LABEL: Record<EventDomain, string> = {
+  user: 'Users',
+  node: 'Nodes',
+  admin: 'Security',
+};
+
+export function eventLabel(type: string): string {
+  return EVENT_LABEL[type] ?? type;
+}

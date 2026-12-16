@@ -35,4 +35,5 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
   'tokens:manage': 'API tokens',
   'audit:read': 'Audit log: view, export',
   'metrics:read': 'Prometheus metrics',
+  'notifications:manage': 'Notifications: webhooks, Telegram',
 };

@@ -93,7 +93,10 @@ export function buildNav(
       id: 'settings',
       label: 'Settings',
       icon: Settings,
-      links: [{ label: 'Defaults', to: '/settings' }],
+      links: [
+        { label: 'Defaults', to: '/settings' },
+        ...(can('notifications:manage') ? [{ label: 'Notifications', to: '/notifications' }] : []),
+      ],
     },
     {
       id: 'organization',
