@@ -10,8 +10,23 @@ const REASONS = new Map([
   ['unknown_group', 'That group no longer exists.'],
   ['group_required', 'Choose a group.'],
   ['bad_limit', 'The device limit cannot be negative.'],
+  ['bad_quota', 'The traffic limit cannot be negative.'],
+  ['bad_note', 'The note is longer than 2000 characters.'],
+  ['bad_tags', 'Tags are 1 to 32 characters each, at most 10 per user.'],
+  ['bad_reset_strategy', 'Unknown traffic reset.'],
+  ['bad_on_hold', 'Days after the first connection must be between 1 and 3650.'],
+  ['on_hold_with_expiry', 'Choose an expiry date or days after the first connection, not both.'],
+  ['name_required', 'The name is missing.'],
+  ['duplicate_name', 'A user with this name already exists.'],
+  ['bad_expires_at', 'The expiry is not an RFC 3339 time.'],
+  ['bad_cell', 'A number or list in this row cannot be read.'],
   ['no_nodes', "This user's groups have no nodes yet."],
 ]);
+
+/** The panel's words for an API error code; an unknown code is returned as it is. */
+export function reason(code: string): string {
+  return REASONS.get(code) ?? code;
+}
 
 /**
  * A non-2xx answer: the HTTP status plus the server's `{error}` text when it

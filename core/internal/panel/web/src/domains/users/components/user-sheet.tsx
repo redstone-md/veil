@@ -17,8 +17,10 @@ import {
   SheetTitle,
 } from '@/shared/ui/sheet';
 
-import { useDeleteUsers, usePatchUser, useResetKey } from '../api';
+import { useDeleteUsers, usePatchUser, useResetKey, useResetUsage } from '../api';
 import { EditUserDialog } from './edit-user-dialog';
+import { TagBadges } from './tag-badges';
+import { RESET_STRATEGIES } from './user-form';
 import { UserDevices } from './user-devices';
 import { UserLink } from './user-link';
 
@@ -44,6 +46,7 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
   const [editing, setEditing] = useState(false);
   const patch = usePatchUser();
   const reset = useResetKey();
+  const resetUsage = useResetUsage();
   const remove = useDeleteUsers();
   const groupName = new Map(groups.map((g) => [g.id, g.name]));
 
@@ -65,8 +68,13 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
             <div className="grid flex-1 content-start gap-6 overflow-y-auto p-4">
               <UserLink id={user.id} />
               <Separator />
-              <Section title="Traffic this month">
+              <Section title="Traffic">
                 <UsageBar used={user.used_bytes} limit={user.quota_bytes} />
+                <p className="text-xs text-muted-foreground">
+                  {user.next_reset_at
+                    ? `Resets ${formatDate(user.next_reset_at)}`
+                    : 'Never resets: a lifetime limit'}
+                </p>
                 {fleet && user.usage_by_node.length > 0 && (
                   <ul className="grid gap-1 text-xs">
                     {user.usage_by_node.map((u) => (
@@ -83,11 +91,20 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
               <Section title="Limits">
                 <dl className="grid gap-2 text-sm">
                   {[
+                    ['Traffic', user.quota_bytes ? formatBytes(user.quota_bytes) : 'No limit'],
                     [
-                      'Traffic',
-                      user.quota_bytes ? `${formatBytes(user.quota_bytes)} per month` : 'No limit',
+                      'Resets',
+                      RESET_STRATEGIES.find((r) => r.value === user.reset_strategy)?.label ??
+                        user.reset_strategy,
                     ],
-                    ['Expires', user.expires_at ? formatDate(user.expires_at) : 'Never'],
+                    [
+                      'Expires',
+                      user.on_hold_days !== undefined
+                        ? `${user.on_hold_days} days after first connection`
+                        : user.expires_at
+                          ? formatDate(user.expires_at)
+                          : 'Never',
+                    ],
                     [
                       'Devices',
                       user.device_limit === null
@@ -107,6 +124,14 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
                   ))}
                 </dl>
               </Section>
+              {(user.tags.length > 0 || user.note) && (
+                <Section title="Notes">
+                  {user.tags.length > 0 && <TagBadges tags={user.tags} />}
+                  {user.note && (
+                    <p className="text-sm whitespace-pre-wrap text-muted-foreground">{user.note}</p>
+                  )}
+                </Section>
+              )}
               <Section title="Devices">
                 <UserDevices userId={user.id} nodeNames={nodeNames} />
               </Section>
@@ -122,6 +147,15 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
                 action="Reset key"
                 onConfirm={() =>
                   reset.mutate(user.id, { onSuccess: () => toast.success('New key made') })
+                }
+              />
+              <Confirm
+                trigger={<Button variant="outline">Reset traffic</Button>}
+                title="Reset this user's traffic?"
+                description="Their traffic goes back to zero and a new period starts now."
+                action="Reset traffic"
+                onConfirm={() =>
+                  resetUsage.mutate([user.id], { onSuccess: () => toast.success('Traffic reset') })
                 }
               />
               <Button

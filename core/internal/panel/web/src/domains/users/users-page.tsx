@@ -5,7 +5,7 @@ import {
   type RowSelectionState,
   useReactTable,
 } from '@tanstack/react-table';
-import { Search } from 'lucide-react';
+import { Download, Search, Upload } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
@@ -16,19 +16,27 @@ import { PageTitle } from '@/shared/components/page-title';
 import { useClock } from '@/shared/lib/clock';
 import { useUi } from '@/shared/state/ui';
 import { Button } from '@/shared/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/shared/ui/dropdown-menu';
 import { Input } from '@/shared/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 import { ToggleGroup, ToggleGroupItem } from '@/shared/ui/toggle-group';
 
-import { useUsers } from './api';
+import { exportUrl, useUsers } from './api';
 import { BulkBar } from './components/bulk-bar';
 import {
+  allTags,
   groupNames,
   matches,
   STATUS_FILTERS,
   type StatusFilter,
   userColumns,
 } from './components/columns';
+import { ImportUsersDialog } from './components/import-users-dialog';
 import { UserSheet } from './components/user-sheet';
 import { UsersTable } from './components/users-table';
 
@@ -44,10 +52,12 @@ export function UsersPage() {
   const now = useClock((t) => Math.floor(t / 60) * 60);
   const open = useUi((s) => s.open);
   const [selection, setSelection] = useState<RowSelectionState>({});
+  const [importing, setImporting] = useState(false);
 
   const query = params.get('q') ?? '';
   const status = (params.get('status') ?? 'all') as StatusFilter;
   const group = params.get('group') ?? 'all';
+  const tag = params.get('tag') ?? 'all';
   const openId = params.get('user') ?? undefined;
   const set = (key: string, value: string | undefined) =>
     setParams(
@@ -65,9 +75,10 @@ export function UsersPage() {
     () => new Map((nodeList ?? []).filter(isJoined).map((n) => [n.id, n.name])),
     [nodeList],
   );
+  const tags = useMemo(() => allTags(users ?? []), [users]);
   const data = useMemo(
-    () => (users ?? []).filter((u) => matches(u, status, group, query, now)),
-    [users, status, group, query, now],
+    () => (users ?? []).filter((u) => matches(u, { status, group, tag, query }, now)),
+    [users, status, group, tag, query, now],
   );
   const columns = useMemo(() => userColumns(names, now, fleet), [names, now, fleet]);
   const table = useReactTable({
@@ -89,14 +100,42 @@ export function UsersPage() {
       <PageTitle
         title="Users"
         count={users ? users.length.toLocaleString('en-US') : undefined}
-        actions={<Button onClick={() => open('add-user')}>Add user</Button>}
+        actions={
+          <>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline">
+                  <Download />
+                  Export
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem asChild>
+                  <a href={exportUrl('csv')} download>
+                    CSV
+                  </a>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <a href={exportUrl('json')} download>
+                    JSON
+                  </a>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button variant="outline" onClick={() => setImporting(true)}>
+              <Upload />
+              Import
+            </Button>
+            <Button onClick={() => open('add-user')}>Add user</Button>
+          </>
+        }
       />
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative w-full sm:w-72">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             aria-label="Search users"
-            placeholder="Name or ID"
+            placeholder="Name, ID, tag or note"
             value={query}
             onChange={(e) => set('q', e.target.value)}
             className="pl-8"
@@ -130,6 +169,21 @@ export function UsersPage() {
             </SelectContent>
           </Select>
         )}
+        {tags.length > 0 && (
+          <Select value={tag} onValueChange={(v) => set('tag', v)}>
+            <SelectTrigger size="sm" aria-label="Tag" className="w-40">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All tags</SelectItem>
+              {tags.map((t) => (
+                <SelectItem key={t} value={t}>
+                  {t}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
       </div>
       {selected.length > 0 && (
         <BulkBar
@@ -148,6 +202,7 @@ export function UsersPage() {
         fleet={fleet}
         onClose={() => set('user', undefined)}
       />
+      <ImportUsersDialog open={importing} onOpenChange={setImporting} />
     </div>
   );
 }

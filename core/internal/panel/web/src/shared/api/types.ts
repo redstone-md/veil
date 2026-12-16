@@ -1,7 +1,11 @@
-// Mirrors the panel API's JSON (core/internal/panel/api.go). Times are unix
+// Mirrors the panel API's JSON (core/internal/panel/*_api.go). Times are unix
 // seconds; optional fields are omitted by the server when empty.
 
-export type UserStatus = 'active' | 'revoked' | 'expired' | 'quota_exceeded';
+/** on_hold: the expiry starts at the user's first connection. */
+export type UserStatus = 'active' | 'revoked' | 'expired' | 'quota_exceeded' | 'on_hold';
+
+/** When a user's traffic goes back to zero; times are UTC. */
+export type ResetStrategy = 'month' | 'day' | 'week' | 'rolling_30' | 'never';
 
 export type NodeBytes = { node_id: string; bytes: number };
 
@@ -21,6 +25,13 @@ export type User = {
   device_limit: number | null;
   /** How many devices have connected with this user's key. */
   devices: number;
+  note: string;
+  tags: string[];
+  reset_strategy: ResetStrategy;
+  /** Absent for a lifetime quota ("never"). */
+  next_reset_at?: number;
+  /** Set while on hold: the expiry, in days, that starts at the first connection. */
+  on_hold_days?: number;
 };
 
 /** Absent groups join the default group; an absent device limit follows the default. */
@@ -30,6 +41,12 @@ export type CreateUserBody = {
   expires_at?: number;
   groups?: string[];
   device_limit?: number;
+  note?: string;
+  tags?: string[];
+  /** Absent follows the panel default. */
+  reset_strategy?: ResetStrategy;
+  /** Instead of expires_at: the expiry starts this many days after the first connection. */
+  on_hold_days?: number;
 };
 
 /** Absent fields stay as they are; the clear_* flags remove the limit. */
@@ -43,7 +60,19 @@ export type PatchUserBody = {
   device_limit?: number;
   /** Back to the panel default. */
   clear_device_limit?: boolean;
+  note?: string;
+  /** Replaces the user's tags; an empty list clears them. */
+  tags?: string[];
+  reset_strategy?: ResetStrategy;
+  /** Puts the user on hold; their expiry is cleared. */
+  on_hold_days?: number;
+  clear_on_hold?: boolean;
 };
+
+/** One row of POST /api/users/import; error is an API error code. */
+export type ImportRow = { row: number; name: string; id?: string; error?: string };
+
+export type ImportReport = { dry_run: boolean; created: number; rows: ImportRow[] };
 
 /** One link for every node of the user's groups. */
 export type UserLink = {
@@ -99,7 +128,7 @@ export type JoinCommand = { token: string; command: string; expires_at: number }
 export type Group = { id: string; name: string; nodes: number; users: number };
 
 /** What a new user starts with, and the device limit of users that follow the default (0 is unlimited). */
-export type Defaults = { group_id: string; device_limit: number };
+export type Defaults = { group_id: string; device_limit: number; reset_strategy: ResetStrategy };
 
 /** A device that has connected with a user's key. last_node is a node ID. */
 export type Device = {

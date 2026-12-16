@@ -40,6 +40,11 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - Panel: `GET /api/users/export?format=csv|json` and
   `POST /api/users/import` (with `dry_run`). Exports carry no private
   keys; imported users get fresh ones and groups are matched by name.
+- Panel console: tags as badges and a `tag` filter on the Users page,
+  search over tags and notes, an On hold status filter, Export (CSV or
+  JSON) and an Import dialog that checks the file first, "Reset traffic"
+  and "Add tag" in the bulk bar and the user sheet, and the traffic reset
+  default under Settings.
 
 ### Changed
 

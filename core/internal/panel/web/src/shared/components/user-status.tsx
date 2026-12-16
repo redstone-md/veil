@@ -6,6 +6,7 @@ const LOOK: Record<UserStatus, { label: string; dot: string; text: string }> = {
   quota_exceeded: { label: 'Limited', dot: 'bg-chart-3', text: 'text-chart-3' },
   expired: { label: 'Expired', dot: 'bg-destructive', text: 'text-destructive' },
   revoked: { label: 'Disabled', dot: 'bg-muted-foreground', text: 'text-muted-foreground' },
+  on_hold: { label: 'On hold', dot: 'bg-chart-2', text: 'text-chart-2' },
 };
 
 export function statusLabel(status: UserStatus): string {

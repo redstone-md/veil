@@ -39,6 +39,7 @@ const STATUS: Record<User['status'], [string, Tone]> = {
   revoked: ['Disabled', 'muted'],
   expired: ['Expired', 'bad'],
   quota_exceeded: ['Limited', 'warn'],
+  on_hold: ['On hold', 'muted'],
 };
 
 function userItem(u: User, open: (id: string) => void): PaletteItem {
@@ -59,7 +60,7 @@ function userItem(u: User, open: (id: string) => void): PaletteItem {
       sub: status,
       subTone: tone,
       bar: u.quota_bytes
-        ? { label: 'Traffic this month', value: `${pct}%`, pct, tone: pct >= 90 ? 'warn' : 'muted' }
+        ? { label: 'Traffic', value: `${pct}%`, pct, tone: pct >= 90 ? 'warn' : 'muted' }
         : undefined,
       facts: [
         ['Expires', u.expires_at ? formatDate(u.expires_at) : 'Never'],

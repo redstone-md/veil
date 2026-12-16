@@ -1,6 +1,8 @@
 import { toast } from 'sonner';
 
 import { useMode } from '@/app/mode';
+import { RESET_STRATEGIES } from '@/domains/users/components/user-form';
+import type { ResetStrategy } from '@/shared/api/types';
 import { PageTitle } from '@/shared/components/page-title';
 import { text } from '@/shared/lib/form';
 import { COUNT_PATTERN, parseCount } from '@/shared/lib/limits';
@@ -46,6 +48,8 @@ export function SettingsPage() {
                   {
                     group_id: text(data, 'group_id') || defaults.group_id,
                     device_limit: limit === '' ? 0 : (parseCount(limit) ?? defaults.device_limit),
+                    reset_strategy:
+                      (text(data, 'reset_strategy') as ResetStrategy) || defaults.reset_strategy,
                   },
                   { onSuccess: () => toast.success('Defaults saved') },
                 );
@@ -81,6 +85,22 @@ export function SettingsPage() {
                     className="w-40"
                   />
                   <FieldDescription>Empty for no limit.</FieldDescription>
+                </Field>
+                <Field>
+                  <FieldLabel>Traffic resets</FieldLabel>
+                  <Select name="reset_strategy" defaultValue={defaults.reset_strategy}>
+                    <SelectTrigger className="w-full sm:w-72">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {RESET_STRATEGIES.map((r) => (
+                        <SelectItem key={r.value} value={r.value}>
+                          {r.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <FieldDescription>For new users. Existing users keep theirs.</FieldDescription>
                 </Field>
                 {save.error && <FieldError role="alert">{save.error.message}</FieldError>}
                 <Button type="submit" className="w-fit" disabled={save.isPending}>

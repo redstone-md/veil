@@ -9,7 +9,7 @@ import { UsersPage } from './users-page';
 
 const server = mockApi();
 
-const user = (id: string, name: string, status: User['status']): User => ({
+const user = (id: string, name: string, status: User['status'], tags: string[] = []): User => ({
   id,
   name,
   created_at: 0,
@@ -19,18 +19,23 @@ const user = (id: string, name: string, status: User['status']): User => ({
   groups: ['g1'],
   device_limit: null,
   devices: 0,
+  note: '',
+  tags,
+  reset_strategy: 'month',
 });
 
 const USERS = [
-  user('00000001', 'alice', 'active'),
+  user('00000001', 'alice', 'active', ['vip']),
   user('00000002', 'bob', 'quota_exceeded'),
-  user('00000003', 'carol', 'active'),
+  user('00000003', 'carol', 'active', ['vip', 'family']),
 ];
 
 let patches: { id: string; body: unknown }[];
+let imports: { dry_run: boolean }[];
 
 beforeEach(() => {
   patches = [];
+  imports = [];
   server.use(
     http.get('/api/users', () => HttpResponse.json(USERS)),
     http.get('/api/groups', () =>
@@ -40,6 +45,18 @@ beforeEach(() => {
     http.patch('/api/users/:id', async ({ params, request }) => {
       patches.push({ id: String(params.id), body: await request.json() });
       return HttpResponse.json(USERS.find((u) => u.id === params.id));
+    }),
+    http.post('/api/users/import', async ({ request }) => {
+      const body = (await request.json()) as { dry_run: boolean };
+      imports.push(body);
+      return HttpResponse.json({
+        dry_run: body.dry_run,
+        created: body.dry_run ? 0 : 1,
+        rows: [
+          { row: 1, name: 'dave', id: body.dry_run ? undefined : 'd1' },
+          { row: 2, name: 'alice', error: 'duplicate_name' },
+        ],
+      });
     }),
   );
 });
@@ -63,5 +80,24 @@ describe('UsersPage', () => {
       { id: '00000001', body: { status: 'revoked' } },
       { id: '00000003', body: { status: 'revoked' } },
     ]);
+  });
+
+  it('shows only the users with the tag in the URL', async () => {
+    renderApp(<UsersPage />, '/users?tag=family');
+    expect(await screen.findByText('carol')).toBeTruthy();
+    expect(screen.queryByText('alice')).toBeNull();
+    expect(screen.queryByText('bob')).toBeNull();
+  });
+
+  it('checks an import file before creating its users', async () => {
+    renderApp(<UsersPage />, '/users');
+    fireEvent.click(await screen.findByRole('button', { name: 'Import' }));
+    const file = new File(['name\ndave\nalice\n'], 'users.csv', { type: 'text/csv' });
+    fireEvent.change(screen.getByLabelText('CSV or JSON file'), { target: { files: [file] } });
+    expect(await screen.findByText('A user with this name already exists.')).toBeTruthy();
+    expect(imports).toEqual([{ format: 'csv', data: 'name\ndave\nalice\n', dry_run: true }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Import 1 user' }));
+    await waitFor(() => expect(imports).toHaveLength(2));
+    expect(imports[1]).toMatchObject({ dry_run: false });
   });
 });

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { toast } from 'sonner';
 
 import type { Group, User } from '@/shared/api/types';
@@ -10,8 +11,10 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '@/shared/ui/dropdown-menu';
+import { Input } from '@/shared/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
 
-import { useDeleteUsers, usePatchUsers } from '../api';
+import { useDeleteUsers, usePatchUsers, useResetUsage } from '../api';
 
 const MONTH = 30 * 86_400;
 
@@ -20,14 +23,29 @@ export function extended(u: User, now: number): number {
   return Math.max(now, u.expires_at ?? now) + MONTH;
 }
 
+/** Extends a user by 30 days: their expiry, or the days an on-hold user gets from the first connection. */
+function extendPatch(u: User, now: number) {
+  return u.on_hold_days !== undefined
+    ? { id: u.id, on_hold_days: u.on_hold_days + 30 }
+    : { id: u.id, expires_at: extended(u, now) };
+}
+
+/** The user's tags with tag added, unless they have it already (in any case). */
+function withTag(u: User, tag: string): string[] {
+  const has = u.tags.some((t) => t.toLowerCase() === tag.toLowerCase());
+  return has ? u.tags : [...u.tags, tag];
+}
+
 type Props = { selected: User[]; groups: Group[]; fleet: boolean; now: number; onDone: () => void };
 
 /** Actions on every selected user at once. */
 export function BulkBar({ selected, groups, fleet, now, onDone }: Props) {
   const patch = usePatchUsers();
   const remove = useDeleteUsers();
+  const resetUsage = useResetUsage();
+  const [tag, setTag] = useState('');
   const n = selected.length;
-  const busy = patch.isPending || remove.isPending;
+  const busy = patch.isPending || remove.isPending || resetUsage.isPending;
 
   const apply = (label: string, patches: Parameters<typeof patch.mutate>[0]) =>
     patch.mutate(patches, {
@@ -52,7 +70,7 @@ export function BulkBar({ selected, groups, fleet, now, onDone }: Props) {
         onClick={() =>
           apply(
             'Extended by 30 days',
-            selected.map((u) => ({ id: u.id, expires_at: extended(u, now) })),
+            selected.map((u) => extendPatch(u, now)),
           )
         }
       >
@@ -83,6 +101,61 @@ export function BulkBar({ selected, groups, fleet, now, onDone }: Props) {
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+      <Popover>
+        <PopoverTrigger asChild>
+          <Button size="sm" variant="outline" disabled={busy}>
+            Add tag
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent className="w-64">
+          <form
+            className="flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const t = tag.trim();
+              if (!t) return;
+              apply(
+                `Tagged ${t}`,
+                selected.map((u) => ({ id: u.id, tags: withTag(u, t) })),
+              );
+              setTag('');
+            }}
+          >
+            <Input
+              aria-label="Tag"
+              value={tag}
+              maxLength={32}
+              onChange={(e) => setTag(e.target.value)}
+              autoFocus
+            />
+            <Button type="submit" size="sm">
+              Add
+            </Button>
+          </form>
+        </PopoverContent>
+      </Popover>
+      <Confirm
+        trigger={
+          <Button size="sm" variant="outline" disabled={busy}>
+            Reset traffic
+          </Button>
+        }
+        title={`Reset traffic of ${n} users?`}
+        description="Their traffic goes back to zero and a new period starts now."
+        action="Reset traffic"
+        onConfirm={() =>
+          resetUsage.mutate(
+            selected.map((u) => u.id),
+            {
+              onSuccess: () => {
+                toast.success(`Traffic reset: ${n} users`);
+                onDone();
+              },
+              onError: (e) => toast.error(e.message),
+            },
+          )
+        }
+      />
       <Button
         size="sm"
         variant="outline"

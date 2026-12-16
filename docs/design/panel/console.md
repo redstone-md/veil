@@ -22,10 +22,26 @@ Waiting nodes (a join command no node has used yet) do not count. While the node
 | Path | Page |
 |---|---|
 | `/` | Overview: throughput now, active users, traffic this month, nodes online or users at their limit; the two-minute throughput chart; nodes or server card; Needs attention. |
-| `/users` | Users table. URL parameters: `q`, `status` (`active`, `quota_exceeded`, `expiring`, `expired`, `revoked`), `group`, `user` (opens the side sheet). Selecting rows shows the bulk bar. |
+| `/users` | Users table. URL parameters: `q` (name, ID prefix, tag or note), `status` (`active`, `quota_exceeded`, `expiring`, `expired`, `revoked`, `on_hold`), `group`, `tag`, `user` (opens the side sheet). Selecting rows shows the bulk bar: extend 30 days, move to group, add tag, reset traffic, enable, disable, delete. Export (CSV or JSON) and Import buttons sit by Add user. |
 | `/nodes` | Node list and inspector; `?node=<id>` selects one. |
 | `/groups` | Groups (fleet only). |
-| `/settings` | Defaults for new users: group and device limit. |
+| `/settings` | Defaults for new users: group, device limit and traffic reset. |
+
+## Users
+
+| Status | Shown as | Meaning |
+|---|---|---|
+| `active` | Active | Can connect. |
+| `quota_exceeded` | Limited | Used at least the traffic limit in the current period. |
+| `expired` | Expired | Past the expiry. |
+| `revoked` | Disabled | Turned off by an operator. |
+| `on_hold` | On hold | Created with "Expiry: from first connection". The expiry is set to that many days after the first connection a node reports, and the user becomes active. Nodes admit an on-hold user as active. |
+
+Traffic resets (`reset_strategy`), all in UTC: `month` (the 1st, the default), `week` (Monday 00:00), `day` (00:00), `rolling_30` (30 days after the period began; "Reset traffic" starts a new one) and `never` (a lifetime limit). The panel default for new users is set under Settings. Per-node traffic is still kept per calendar month.
+
+Tags (up to 10, 1–32 characters) show as badges in the table and the sheet; the note (up to 2000 characters) only in the sheet. Neither reaches the nodes.
+
+Export and import share one format: `id`, `name`, `status`, `quota_bytes`, `used_bytes`, `expires_at` (RFC 3339, empty for never), `groups` (names), `tags`, `note`, `device_limit` (empty for the panel default), `reset_strategy`, `on_hold_days`, `created_at`. In CSV a list cell joins its items with `;`, or holds a JSON array when an item contains `;`. Private keys are never exported. Import creates a new user with a new key for each row; `id`, `used_bytes`, `created_at` and any `status` but `revoked` are ignored. The dialog runs a dry run first and lists the rows that would fail (duplicate name, unknown group, bad tag and so on).
 
 New SPA paths must also be added to `spaRoutes` in `core/internal/panel/embed.go`.
 

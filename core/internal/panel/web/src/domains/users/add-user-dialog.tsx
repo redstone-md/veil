@@ -47,7 +47,12 @@ export function AddUserDialog() {
             });
           }}
         >
-          <UserFormFields groups={groups} defaultGroup={defaults?.group_id} fleet={fleet} />
+          <UserFormFields
+            groups={groups}
+            defaultGroup={defaults?.group_id}
+            defaultStrategy={defaults?.reset_strategy}
+            fleet={fleet}
+          />
         </form>
         {create.error && <FieldError role="alert">{create.error.message}</FieldError>}
         <DialogFooter>

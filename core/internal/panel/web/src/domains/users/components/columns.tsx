@@ -7,6 +7,8 @@ import { expiryNote, formatDate } from '@/shared/lib/format';
 import { cn } from '@/shared/lib/utils';
 import { Checkbox } from '@/shared/ui/checkbox';
 
+import { TagBadges } from './tag-badges';
+
 /** The users table's columns. Group names and the current time come from the page. */
 export function userColumns(
   groups: Map<string, string>,
@@ -49,6 +51,7 @@ export function userColumns(
               {u.id.slice(0, 8)}
               {fleet && names && ` · ${names}`}
             </span>
+            {u.tags.length > 0 && <TagBadges tags={u.tags} />}
           </div>
         );
       },
@@ -60,7 +63,7 @@ export function userColumns(
     },
     {
       id: 'usage',
-      header: 'Traffic this month',
+      header: 'Traffic',
       accessorFn: (u) => u.used_bytes,
       cell: ({ row }) => (
         <div className="w-48">
@@ -84,7 +87,11 @@ export function userColumns(
       header: 'Expires',
       accessorFn: (u) => u.expires_at ?? Number.MAX_SAFE_INTEGER,
       cell: ({ row }) => {
-        const at = row.original.expires_at;
+        const { expires_at: at, on_hold_days: hold } = row.original;
+        if (hold !== undefined)
+          return (
+            <span className="text-muted-foreground">{`${hold} days from first connection`}</span>
+          );
         if (at === undefined) return <span className="text-muted-foreground">Never</span>;
         const note = expiryNote(at, now);
         return (
@@ -115,29 +122,39 @@ export const STATUS_FILTERS = [
   { value: 'expiring', label: 'Expiring' },
   { value: 'expired', label: 'Expired' },
   { value: 'revoked', label: 'Disabled' },
+  { value: 'on_hold', label: 'On hold' },
 ] as const;
 
 export type StatusFilter = (typeof STATUS_FILTERS)[number]['value'];
 
 const WEEK = 7 * 86_400;
 
-/** Whether a user passes the page's filters. */
-export function matches(
-  u: User,
-  status: StatusFilter,
-  group: string,
-  query: string,
-  now: number,
-): boolean {
-  if (status === 'expiring') {
+/** The page's filters, as read from the address; "all" turns one off. */
+export type UserFilter = { status: StatusFilter; group: string; tag: string; query: string };
+
+/** Whether a user passes the page's filters. The search matches name, ID prefix, tags and note. */
+export function matches(u: User, f: UserFilter, now: number): boolean {
+  if (f.status === 'expiring') {
     if (u.status !== 'active' || u.expires_at === undefined || u.expires_at - now > WEEK)
       return false;
-  } else if (status !== 'all' && u.status !== status) {
+  } else if (f.status !== 'all' && u.status !== f.status) {
     return false;
   }
-  if (group !== 'all' && !u.groups.includes(group)) return false;
-  const q = query.trim().toLowerCase();
-  return !q || u.name.toLowerCase().includes(q) || u.id.startsWith(q);
+  if (f.group !== 'all' && !u.groups.includes(f.group)) return false;
+  if (f.tag !== 'all' && !u.tags.includes(f.tag)) return false;
+  const q = f.query.trim().toLowerCase();
+  return (
+    !q ||
+    u.name.toLowerCase().includes(q) ||
+    u.id.startsWith(q) ||
+    u.tags.some((t) => t.toLowerCase().includes(q)) ||
+    u.note.toLowerCase().includes(q)
+  );
+}
+
+/** Every tag in use, sorted, for the tag filter. */
+export function allTags(users: User[]): string[] {
+  return [...new Set(users.flatMap((u) => u.tags))].sort((a, b) => a.localeCompare(b));
 }
 
 export function groupNames(groups: Group[] | undefined): Map<string, string> {
