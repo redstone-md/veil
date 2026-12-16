@@ -8,6 +8,10 @@ export const KEYS = {
   groups: ['groups'],
   defaults: ['defaults'],
   version: ['version'],
+  me: ['me'],
+  admins: ['admins'],
+  tokens: ['tokens'],
+  roles: ['roles'],
 } as const satisfies Record<string, QueryKey>;
 
 /** Polling of the live figures on the overview. */

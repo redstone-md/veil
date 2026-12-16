@@ -156,3 +156,80 @@ export type Overview = {
 };
 
 export type Credentials = { username: string; password: string };
+
+// Access (core/internal/panel/authz, admins_api.go, tokens_api.go).
+
+/** A built-in admin role; GET /api/roles answers what each grants. */
+export type Role = 'owner' | 'admin' | 'operator' | 'viewer' | 'billing';
+
+/** An "area:verb" permission the API checks per route. */
+export type Permission =
+  | 'overview:read'
+  | 'users:read'
+  | 'users:links'
+  | 'users:billing'
+  | 'users:write'
+  | 'users:delete'
+  | 'groups:read'
+  | 'groups:write'
+  | 'nodes:read'
+  | 'nodes:write'
+  | 'settings:read'
+  | 'settings:write'
+  | 'admins:manage'
+  | 'owners:manage'
+  | 'tokens:manage';
+
+/** Who is signed in and what they may do. */
+export type Me = {
+  username: string;
+  role: Role;
+  permissions: Permission[];
+  /** Set when the caller used an API token. */
+  token?: { id: string; name: string };
+};
+
+export type Admin = {
+  username: string;
+  role: Role;
+  disabled: boolean;
+  created_at: number;
+  last_login?: number;
+};
+
+/** An omitted password makes the server generate a one-time one. */
+export type CreateAdminBody = { username: string; role: Role; password?: string };
+
+/** A generated password, shown once; absent when the caller chose one. */
+export type PasswordAnswer = { admin?: Admin; password?: string };
+
+export type ApiToken = {
+  id: string;
+  name: string;
+  /** "vpt_<id>": the start of the token, to recognise it by. */
+  prefix: string;
+  scopes: Permission[];
+  created_by: string;
+  created_at: number;
+  expires_at?: number;
+  last_used_at?: number;
+  last_used_ip?: string;
+};
+
+/** Either scopes or a role, whose token-grantable permissions become the scopes. */
+export type CreateTokenBody = {
+  name: string;
+  scopes?: Permission[];
+  role?: Role;
+  expires_at?: number;
+};
+
+/** The secret is the whole token, shown once. */
+export type TokenCreated = { token: ApiToken; secret: string };
+
+export type RoleMatrix = {
+  permissions: Permission[];
+  roles: { role: Role; permissions: Permission[] }[];
+  /** The permissions a token may carry. */
+  token_permissions: Permission[];
+};

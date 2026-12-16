@@ -10,6 +10,7 @@ import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { useMode } from '@/app/mode';
+import { useCan } from '@/domains/access/api';
 import { useGroups } from '@/domains/groups/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
 import { PageTitle } from '@/shared/components/page-title';
@@ -53,6 +54,7 @@ export function UsersPage() {
   const open = useUi((s) => s.open);
   const [selection, setSelection] = useState<RowSelectionState>({});
   const [importing, setImporting] = useState(false);
+  const can = useCan();
 
   const query = params.get('q') ?? '';
   const status = (params.get('status') ?? 'all') as StatusFilter;
@@ -122,11 +124,15 @@ export function UsersPage() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <Button variant="outline" onClick={() => setImporting(true)}>
-              <Upload />
-              Import
-            </Button>
-            <Button onClick={() => open('add-user')}>Add user</Button>
+            {can('users:write') && (
+              <>
+                <Button variant="outline" onClick={() => setImporting(true)}>
+                  <Upload />
+                  Import
+                </Button>
+                <Button onClick={() => open('add-user')}>Add user</Button>
+              </>
+            )}
           </>
         }
       />
@@ -185,7 +191,7 @@ export function UsersPage() {
           </Select>
         )}
       </div>
-      {selected.length > 0 && (
+      {selected.length > 0 && can('users:billing') && (
         <BulkBar
           selected={selected}
           groups={groups}

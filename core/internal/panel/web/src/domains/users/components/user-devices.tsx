@@ -8,9 +8,11 @@ import { useRemoveDevice, useUserDevices } from '../api';
 export function UserDevices({
   userId,
   nodeNames,
+  canRemove,
 }: {
   userId: string;
   nodeNames: Map<string, string>;
+  canRemove: boolean;
 }) {
   const devices = useUserDevices(userId).data ?? [];
   const remove = useRemoveDevice(userId);
@@ -25,14 +27,16 @@ export function UserDevices({
           <span className="text-xs text-muted-foreground">
             {nodeNames.get(d.last_node) ?? d.last_node} · {formatAgo(d.last_seen, now)}
           </span>
-          <Button
-            variant="outline"
-            size="xs"
-            disabled={remove.isPending}
-            onClick={() => remove.mutate(d.id)}
-          >
-            Remove
-          </Button>
+          {canRemove && (
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate(d.id)}
+            >
+              Remove
+            </Button>
+          )}
         </li>
       ))}
     </ul>

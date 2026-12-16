@@ -2,6 +2,7 @@ import { Server } from 'lucide-react';
 import { useSearchParams } from 'react-router';
 
 import { useMode } from '@/app/mode';
+import { useCan } from '@/domains/access/api';
 import { useGroups } from '@/domains/groups/api';
 import { useUi } from '@/shared/state/ui';
 import { Button } from '@/shared/ui/button';
@@ -22,6 +23,7 @@ import { WaitingNodeView } from './components/waiting-node';
 
 /** The node list beside the chosen node; a single-server panel shows only its server. */
 export function NodesPage() {
+  const can = useCan();
   const fleet = useMode() === 'fleet';
   const nodes = useNodes().data;
   const groups = useGroups().data ?? [];
@@ -41,9 +43,11 @@ export function NodesPage() {
             Add the server your users connect to. You get one command to run on it.
           </EmptyDescription>
         </EmptyHeader>
-        <EmptyContent>
-          <Button onClick={() => open('add-node')}>Add a server</Button>
-        </EmptyContent>
+        {can('nodes:write') && (
+          <EmptyContent>
+            <Button onClick={() => open('add-node')}>Add a server</Button>
+          </EmptyContent>
+        )}
       </Empty>
     );
   }

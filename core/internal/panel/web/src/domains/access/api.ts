@@ -1,0 +1,114 @@
+import { useQuery } from '@tanstack/react-query';
+
+import { api, json } from '@/shared/api/client';
+import { KEYS, LIST_POLL_MS } from '@/shared/api/keys';
+import type {
+  Admin,
+  ApiToken,
+  CreateAdminBody,
+  CreateTokenBody,
+  Me,
+  PasswordAnswer,
+  Permission,
+  Role,
+  RoleMatrix,
+  TokenCreated,
+} from '@/shared/api/types';
+import { useWrite } from '@/shared/api/use-write';
+
+const adminPath = (username: string) => `/api/admins/${encodeURIComponent(username)}`;
+
+/** The signed-in admin, their role and permissions. */
+export function useMe() {
+  return useQuery({ queryKey: KEYS.me, queryFn: () => api<Me>('/api/me'), staleTime: 60_000 });
+}
+
+/**
+ * Whether the signed-in admin holds a permission. False until /api/me
+ * answers, so an action appears once allowed rather than vanishing.
+ */
+export function useCan(): (perm: Permission) => boolean {
+  const permissions = useMe().data?.permissions;
+  return (perm) => permissions?.includes(perm) ?? false;
+}
+
+/** The built-in roles and what each grants, as the API enforces them. */
+export function useRoles() {
+  return useQuery({
+    queryKey: KEYS.roles,
+    queryFn: () => api<RoleMatrix>('/api/roles'),
+    staleTime: Infinity,
+  });
+}
+
+export function useAdmins(enabled = true) {
+  return useQuery({
+    queryKey: KEYS.admins,
+    queryFn: () => api<Admin[]>('/api/admins'),
+    refetchInterval: LIST_POLL_MS,
+    enabled,
+  });
+}
+
+export function useCreateAdmin() {
+  return useWrite(
+    (body: CreateAdminBody) =>
+      api<PasswordAnswer>('/api/admins', { method: 'POST', ...json(body) }),
+    [KEYS.admins],
+  );
+}
+
+export function usePatchAdmin() {
+  return useWrite(
+    ({ username, ...body }: { username: string; role?: Role; disabled?: boolean }) =>
+      api<Admin>(adminPath(username), { method: 'PATCH', ...json(body) }),
+    [KEYS.admins],
+  );
+}
+
+/** Sets a generated one-time password; the answer carries it once. */
+export function useResetAdminPassword() {
+  return useWrite(
+    (username: string) =>
+      api<PasswordAnswer>(`${adminPath(username)}/password`, { method: 'POST', ...json({}) }),
+    [KEYS.admins],
+  );
+}
+
+export function useDeleteAdmin() {
+  return useWrite(
+    (username: string) => api<void>(adminPath(username), { method: 'DELETE' }),
+    [KEYS.admins, KEYS.tokens],
+  );
+}
+
+export function useChangeOwnPassword() {
+  return useWrite(
+    (body: { current_password: string; new_password: string }) =>
+      api<void>('/api/me/password', { method: 'POST', ...json(body) }),
+    [],
+  );
+}
+
+export function useTokens(enabled = true) {
+  return useQuery({
+    queryKey: KEYS.tokens,
+    queryFn: () => api<ApiToken[]>('/api/tokens'),
+    refetchInterval: LIST_POLL_MS,
+    enabled,
+  });
+}
+
+export function useCreateToken() {
+  return useWrite(
+    (body: CreateTokenBody) => api<TokenCreated>('/api/tokens', { method: 'POST', ...json(body) }),
+    [KEYS.tokens],
+  );
+}
+
+export function useRevokeToken() {
+  return useWrite(
+    (id: string) => api<void>(`/api/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    [KEYS.tokens],
+  );
+}

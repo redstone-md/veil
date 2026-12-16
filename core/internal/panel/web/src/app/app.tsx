@@ -2,8 +2,10 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 
+import { useMe } from '@/domains/access/api';
 import { LoginPage } from '@/domains/auth/login-page';
 import { queryClient } from '@/shared/api/query-client';
+import type { Permission } from '@/shared/api/types';
 import { useUi } from '@/shared/state/ui';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 
@@ -26,6 +28,23 @@ const GroupsPage = lazy(() =>
 const SettingsPage = lazy(() =>
   import('@/domains/groups/settings-page').then((m) => ({ default: m.SettingsPage })),
 );
+
+const AdminsPage = lazy(() =>
+  import('@/domains/access/admins-page').then((m) => ({ default: m.AdminsPage })),
+);
+const TokensPage = lazy(() =>
+  import('@/domains/access/tokens-page').then((m) => ({ default: m.TokensPage })),
+);
+const RolesPage = lazy(() =>
+  import('@/domains/access/roles-page').then((m) => ({ default: m.RolesPage })),
+);
+
+/** A page the admin's role cannot use sends them home; nothing shows until the role is known. */
+function Allowed({ perm, children }: { perm: Permission; children: React.ReactNode }) {
+  const me = useMe();
+  if (!me.data) return null;
+  return me.data.permissions.includes(perm) ? children : <Navigate to="/" replace />;
+}
 
 /** Groups only mean something with more than one server; a single server sends the page to its users. */
 function FleetOnly({ children }: { children: React.ReactNode }) {
@@ -51,6 +70,23 @@ function Gate() {
           }
         />
         <Route path="settings" element={<SettingsPage />} />
+        <Route
+          path="admins"
+          element={
+            <Allowed perm="admins:manage">
+              <AdminsPage />
+            </Allowed>
+          }
+        />
+        <Route
+          path="api-tokens"
+          element={
+            <Allowed perm="tokens:manage">
+              <TokensPage />
+            </Allowed>
+          }
+        />
+        <Route path="roles" element={<RolesPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

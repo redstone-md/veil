@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router';
 
+import { useCan } from '@/domains/access/api';
 import { useLogout } from '@/domains/auth/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
 import { useUsers } from '@/domains/users/api';
@@ -114,6 +115,7 @@ export function usePaletteItems(): PaletteItem[] {
   const nav = useNav();
   const open = useUi((s) => s.open);
   const logout = useLogout();
+  const can = useCan();
   const users = useUsers().data ?? [];
   const nodes = (useNodes().data ?? []).filter(isJoined);
 
@@ -121,14 +123,32 @@ export function usePaletteItems(): PaletteItem[] {
   const openNode = (id: string) => navigate(`/nodes?node=${encodeURIComponent(id)}`);
 
   const commands = [
-    command('Add user', 'Name, traffic limit, expiry and groups.', () => open('add-user'), 'U'),
-    mode === 'fleet'
-      ? command('Add node', 'A join command to run on the new server.', () => open('add-node'), 'N')
-      : command(
-          'Add a second server',
-          'Turns on the fleet view: node list, groups, per-node figures.',
-          () => open('add-node'),
-        ),
+    ...(can('users:write')
+      ? [
+          command(
+            'Add user',
+            'Name, traffic limit, expiry and groups.',
+            () => open('add-user'),
+            'U',
+          ),
+        ]
+      : []),
+    ...(!can('nodes:write')
+      ? []
+      : [
+          mode === 'fleet'
+            ? command(
+                'Add node',
+                'A join command to run on the new server.',
+                () => open('add-node'),
+                'N',
+              )
+            : command(
+                'Add a second server',
+                'Turns on the fleet view: node list, groups, per-node figures.',
+                () => open('add-node'),
+              ),
+        ]),
     command('Sign out', 'Ends this browser session.', () => logout.mutate()),
   ];
   const pages: PaletteItem[] = nav.flatMap((c) =>

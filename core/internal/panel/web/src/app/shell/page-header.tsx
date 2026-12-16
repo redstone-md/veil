@@ -1,6 +1,7 @@
 import { Plus, Search } from 'lucide-react';
 import { useLocation } from 'react-router';
 
+import { useCan } from '@/domains/access/api';
 import { useUi } from '@/shared/state/ui';
 import {
   Breadcrumb,
@@ -24,6 +25,8 @@ export function PageHeader() {
   const { pathname } = useLocation();
   const here = locate(nav, pathname);
   const open = useUi((s) => s.open);
+  const can = useCan();
+  const quickAdd = mode === 'fleet' ? can('nodes:write') : can('users:write');
 
   return (
     <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b bg-background px-4 md:px-6">
@@ -62,10 +65,12 @@ export function PageHeader() {
         >
           <Search className="size-4" />
         </Button>
-        <Button onClick={() => open(mode === 'fleet' ? 'add-node' : 'add-user')}>
-          <Plus className="size-4" />
-          {mode === 'fleet' ? 'Add node' : 'Add user'}
-        </Button>
+        {quickAdd && (
+          <Button onClick={() => open(mode === 'fleet' ? 'add-node' : 'add-user')}>
+            <Plus className="size-4" />
+            {mode === 'fleet' ? 'Add node' : 'Add user'}
+          </Button>
+        )}
       </div>
     </header>
   );

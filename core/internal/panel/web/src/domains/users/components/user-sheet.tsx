@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import { useCan } from '@/domains/access/api';
 import type { Group, User } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { UsageBar } from '@/shared/components/usage-bar';
@@ -48,6 +49,7 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
   const reset = useResetKey();
   const resetUsage = useResetUsage();
   const remove = useDeleteUsers();
+  const can = useCan();
   const groupName = new Map(groups.map((g) => [g.id, g.name]));
 
   return (
@@ -66,8 +68,12 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
               </SheetDescription>
             </SheetHeader>
             <div className="grid flex-1 content-start gap-6 overflow-y-auto p-4">
-              <UserLink id={user.id} />
-              <Separator />
+              {can('users:links') && (
+                <>
+                  <UserLink id={user.id} />
+                  <Separator />
+                </>
+              )}
               <Section title="Traffic">
                 <UsageBar used={user.used_bytes} limit={user.quota_bytes} />
                 <p className="text-xs text-muted-foreground">
@@ -133,54 +139,70 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
                 </Section>
               )}
               <Section title="Devices">
-                <UserDevices userId={user.id} nodeNames={nodeNames} />
+                <UserDevices
+                  userId={user.id}
+                  nodeNames={nodeNames}
+                  canRemove={can('users:write')}
+                />
               </Section>
             </div>
             <SheetFooter className="flex-row flex-wrap border-t">
-              <Button variant="outline" onClick={() => setEditing(true)}>
-                Edit
-              </Button>
-              <Confirm
-                trigger={<Button variant="outline">Reset key</Button>}
-                title="Reset this user's key?"
-                description="The old link stops working. Send the user the new one."
-                action="Reset key"
-                onConfirm={() =>
-                  reset.mutate(user.id, { onSuccess: () => toast.success('New key made') })
-                }
-              />
-              <Confirm
-                trigger={<Button variant="outline">Reset traffic</Button>}
-                title="Reset this user's traffic?"
-                description="Their traffic goes back to zero and a new period starts now."
-                action="Reset traffic"
-                onConfirm={() =>
-                  resetUsage.mutate([user.id], { onSuccess: () => toast.success('Traffic reset') })
-                }
-              />
-              <Button
-                variant="outline"
-                disabled={patch.isPending}
-                onClick={() =>
-                  patch.mutate({
-                    id: user.id,
-                    status: user.status === 'revoked' ? 'active' : 'revoked',
-                  })
-                }
-              >
-                {user.status === 'revoked' ? 'Enable' : 'Disable'}
-              </Button>
-              <Confirm
-                trigger={
-                  <Button variant="outline" className="ml-auto text-destructive">
-                    Delete
+              {can('users:write') && (
+                <>
+                  <Button variant="outline" onClick={() => setEditing(true)}>
+                    Edit
                   </Button>
-                }
-                title={`Delete ${user.name}?`}
-                description="Their link stops working at once. This cannot be undone."
-                action="Delete"
-                onConfirm={() => remove.mutate([user.id], { onSuccess: onClose })}
-              />
+                  <Confirm
+                    trigger={<Button variant="outline">Reset key</Button>}
+                    title="Reset this user's key?"
+                    description="The old link stops working. Send the user the new one."
+                    action="Reset key"
+                    onConfirm={() =>
+                      reset.mutate(user.id, { onSuccess: () => toast.success('New key made') })
+                    }
+                  />
+                </>
+              )}
+              {can('users:billing') && (
+                <Confirm
+                  trigger={<Button variant="outline">Reset traffic</Button>}
+                  title="Reset this user's traffic?"
+                  description="Their traffic goes back to zero and a new period starts now."
+                  action="Reset traffic"
+                  onConfirm={() =>
+                    resetUsage.mutate([user.id], {
+                      onSuccess: () => toast.success('Traffic reset'),
+                    })
+                  }
+                />
+              )}
+              {can('users:write') && (
+                <Button
+                  variant="outline"
+                  disabled={patch.isPending}
+                  onClick={() =>
+                    patch.mutate({
+                      id: user.id,
+                      status: user.status === 'revoked' ? 'active' : 'revoked',
+                    })
+                  }
+                >
+                  {user.status === 'revoked' ? 'Enable' : 'Disable'}
+                </Button>
+              )}
+              {can('users:delete') && (
+                <Confirm
+                  trigger={
+                    <Button variant="outline" className="ml-auto text-destructive">
+                      Delete
+                    </Button>
+                  }
+                  title={`Delete ${user.name}?`}
+                  description="Their link stops working at once. This cannot be undone."
+                  action="Delete"
+                  onConfirm={() => remove.mutate([user.id], { onSuccess: onClose })}
+                />
+              )}
             </SheetFooter>
             <EditUserDialog
               user={user}

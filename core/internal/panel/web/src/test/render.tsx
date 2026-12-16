@@ -1,15 +1,44 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterAll, afterEach, beforeAll } from 'vite-plus/test';
 
+import type { Me, Permission, Role } from '@/shared/api/types';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 
-/** An msw server for one test file; unhandled requests fail the test. */
+const ALL: Permission[] = [
+  'overview:read',
+  'users:read',
+  'users:links',
+  'users:billing',
+  'users:write',
+  'users:delete',
+  'groups:read',
+  'groups:write',
+  'nodes:read',
+  'nodes:write',
+  'settings:read',
+  'settings:write',
+  'admins:manage',
+  'owners:manage',
+  'tokens:manage',
+];
+
+/** GET /api/me answering an admin with role and permissions (an owner's by default). */
+export function meHandler(role: Role = 'owner', permissions: Permission[] = ALL) {
+  const me: Me = { username: 'root', role, permissions };
+  return http.get('/api/me', () => HttpResponse.json(me));
+}
+
+/**
+ * An msw server for one test file; unhandled requests fail the test. The
+ * caller is an owner unless a test installs another meHandler.
+ */
 export function mockApi() {
-  const server = setupServer();
+  const server = setupServer(meHandler());
   beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
   afterEach(() => server.resetHandlers());
   afterAll(() => server.close());

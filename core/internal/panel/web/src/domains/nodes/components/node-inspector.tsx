@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import { useCan } from '@/domains/access/api';
 import { useVersion } from '@/domains/overview/api';
 import type { Group, JoinedNode } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
@@ -34,6 +35,8 @@ type Props = { node: JoinedNode; groups: Group[]; fleet: boolean; onRemoved: () 
 export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
   const [editing, setEditing] = useState(false);
   const remove = useDeleteNode();
+  const can = useCan();
+  const manage = fleet && can('nodes:write');
   const panel = useVersion().data?.version;
   const now = useClock((t) => Math.floor(t / 10) * 10);
   const online = node.state === 'online';
@@ -77,12 +80,12 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
           </p>
         </div>
         <div className="ml-auto flex gap-2">
-          {fleet && (
+          {manage && (
             <Button variant="outline" onClick={() => setEditing(true)}>
               Groups
             </Button>
           )}
-          {fleet && (
+          {manage && (
             <Confirm
               trigger={
                 <Button variant="outline" className="text-destructive">

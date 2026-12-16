@@ -57,6 +57,11 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   token acts within its creator's role and cannot manage admins or
   tokens.
 - `veil panel admin create --role`.
+- Panel console: Organization → Admins, API tokens and Roles. One-time
+  passwords and new tokens are shown once with a copy button. The
+  sidebar footer shows the signed-in admin and role and changes their
+  password. Actions outside the admin's role are hidden, and a 403 shows
+  a toast.
 
 ### Changed
 

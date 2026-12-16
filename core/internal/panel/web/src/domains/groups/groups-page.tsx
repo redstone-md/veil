@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 
+import { useCan } from '@/domains/access/api';
 import type { Group } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { PageTitle } from '@/shared/components/page-title';
@@ -18,6 +19,7 @@ export function GroupsPage() {
   const defaultGroup = useDefaults().data?.group_id;
   const remove = useDeleteGroup();
   const [editing, setEditing] = useState<{ group?: Group } | null>(null);
+  const write = useCan()('groups:write');
 
   return (
     <div className="grid gap-4 p-4 md:p-6">
@@ -25,7 +27,7 @@ export function GroupsPage() {
         title="Groups"
         count={String(groups.length)}
         summary="A user's link carries every node of the groups they are in."
-        actions={<Button onClick={() => setEditing({})}>New group</Button>}
+        actions={write && <Button onClick={() => setEditing({})}>New group</Button>}
       />
       <div className="overflow-hidden rounded-md border">
         <Table>
@@ -51,29 +53,31 @@ export function GroupsPage() {
                   </Link>
                 </TableCell>
                 <TableCell className="pr-4 text-right">
-                  <div className="flex justify-end gap-2">
-                    <Button variant="outline" size="sm" onClick={() => setEditing({ group: g })}>
-                      Rename
-                    </Button>
-                    <Confirm
-                      trigger={
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="text-destructive"
-                          disabled={g.id === defaultGroup || g.nodes + g.users > 0}
-                        >
-                          Delete
-                        </Button>
-                      }
-                      title={`Delete ${g.name}?`}
-                      description="Only an empty group can be deleted."
-                      action="Delete"
-                      onConfirm={() =>
-                        remove.mutate(g.id, { onError: (e) => toast.error(e.message) })
-                      }
-                    />
-                  </div>
+                  {write && (
+                    <div className="flex justify-end gap-2">
+                      <Button variant="outline" size="sm" onClick={() => setEditing({ group: g })}>
+                        Rename
+                      </Button>
+                      <Confirm
+                        trigger={
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="text-destructive"
+                            disabled={g.id === defaultGroup || g.nodes + g.users > 0}
+                          >
+                            Delete
+                          </Button>
+                        }
+                        title={`Delete ${g.name}?`}
+                        description="Only an empty group can be deleted."
+                        action="Delete"
+                        onConfirm={() =>
+                          remove.mutate(g.id, { onError: (e) => toast.error(e.message) })
+                        }
+                      />
+                    </div>
+                  )}
                 </TableCell>
               </TableRow>
             ))}

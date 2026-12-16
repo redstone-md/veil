@@ -1,5 +1,6 @@
 import { toast } from 'sonner';
 
+import { useCan } from '@/domains/access/api';
 import type { WaitingNode } from '@/shared/api/types';
 import { CommandBlock } from '@/shared/components/command-block';
 import { Confirm } from '@/shared/components/confirm';
@@ -17,6 +18,7 @@ import { useDeleteNode, useNewJoinCommand } from '../api';
 export function WaitingNodeView({ node, onRemoved }: { node: WaitingNode; onRemoved: () => void }) {
   const reissue = useNewJoinCommand();
   const remove = useDeleteNode();
+  const manage = useCan()('nodes:write');
   const now = useClock((t) => Math.floor(t / 60) * 60);
   const left = node.expires_at - now;
   return (
@@ -29,17 +31,19 @@ export function WaitingNodeView({ node, onRemoved }: { node: WaitingNode; onRemo
             {left > 0 ? `works for ${formatSpan(left)} more` : 'has expired'}
           </p>
         </div>
-        <Confirm
-          trigger={
-            <Button variant="outline" className="ml-auto text-destructive">
-              Cancel node
-            </Button>
-          }
-          title={`Cancel ${node.name}?`}
-          description="Its join command stops working."
-          action="Cancel node"
-          onConfirm={() => remove.mutate(node.id, { onSuccess: onRemoved })}
-        />
+        {manage && (
+          <Confirm
+            trigger={
+              <Button variant="outline" className="ml-auto text-destructive">
+                Cancel node
+              </Button>
+            }
+            title={`Cancel ${node.name}?`}
+            description="Its join command stops working."
+            action="Cancel node"
+            onConfirm={() => remove.mutate(node.id, { onSuccess: onRemoved })}
+          />
+        )}
       </div>
       <Card className="max-w-2xl">
         <CardHeader>
@@ -51,14 +55,16 @@ export function WaitingNodeView({ node, onRemoved }: { node: WaitingNode; onRemo
         </CardHeader>
         <CardContent className="grid gap-3">
           {reissue.data && <CommandBlock command={reissue.data.command} />}
-          <Button
-            variant="outline"
-            className="w-fit"
-            disabled={reissue.isPending}
-            onClick={() => reissue.mutate(node.id, { onError: (e) => toast.error(e.message) })}
-          >
-            {reissue.data ? 'Issue another' : 'Issue a new join command'}
-          </Button>
+          {manage && (
+            <Button
+              variant="outline"
+              className="w-fit"
+              disabled={reissue.isPending}
+              onClick={() => reissue.mutate(node.id, { onError: (e) => toast.error(e.message) })}
+            >
+              {reissue.data ? 'Issue another' : 'Issue a new join command'}
+            </Button>
+          )}
         </CardContent>
       </Card>
     </div>

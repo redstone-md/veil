@@ -3,7 +3,7 @@ import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
 
 import type { User } from '@/shared/api/types';
-import { mockApi, renderApp } from '@/test/render';
+import { meHandler, mockApi, renderApp } from '@/test/render';
 
 import { UsersPage } from './users-page';
 
@@ -99,5 +99,14 @@ describe('UsersPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Import 1 user' }));
     await waitFor(() => expect(imports).toHaveLength(2));
     expect(imports[1]).toMatchObject({ dry_run: false });
+  });
+
+  it('hides the writes a viewer cannot make', async () => {
+    server.use(meHandler('viewer', ['overview:read', 'users:read', 'groups:read', 'nodes:read']));
+    renderApp(<UsersPage />, '/users');
+    expect(await screen.findByText('alice')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Export' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Add user' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
   });
 });

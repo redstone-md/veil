@@ -1,7 +1,16 @@
-import { LayoutDashboard, type LucideIcon, Server, Settings, Users } from 'lucide-react';
+import {
+  LayoutDashboard,
+  type LucideIcon,
+  Server,
+  Settings,
+  ShieldCheck,
+  Users,
+} from 'lucide-react';
 
+import { useCan } from '@/domains/access/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
 import { useUsers } from '@/domains/users/api';
+import type { Permission } from '@/shared/api/types';
 
 import { type Mode, useMode } from './mode';
 
@@ -31,9 +40,16 @@ function count(n: number | undefined): string | undefined {
 /**
  * The navigation: categories in the rail, their pages in the second column.
  * Only pages the panel serves are listed; fleet-only pages (groups, the node
- * list) appear once a second node joins.
+ * list) appear once a second node joins. Organization pages appear for the
+ * admins whose role may use them; Roles is open to everyone.
  */
-export function buildNav(mode: Mode, users?: number, nodes?: number, down = 0): NavCategory[] {
+export function buildNav(
+  mode: Mode,
+  users?: number,
+  nodes?: number,
+  down = 0,
+  can: (perm: Permission) => boolean = () => false,
+): NavCategory[] {
   const fleet = mode === 'fleet';
   const downBadge = down > 0 ? `${down} down` : count(nodes);
   return [
@@ -79,6 +95,16 @@ export function buildNav(mode: Mode, users?: number, nodes?: number, down = 0): 
       icon: Settings,
       links: [{ label: 'Defaults', to: '/settings' }],
     },
+    {
+      id: 'organization',
+      label: 'Organization',
+      icon: ShieldCheck,
+      links: [
+        ...(can('admins:manage') ? [{ label: 'Admins', to: '/admins' }] : []),
+        ...(can('tokens:manage') ? [{ label: 'API tokens', to: '/api-tokens' }] : []),
+        { label: 'Roles', to: '/roles' },
+      ],
+    },
   ];
 }
 
@@ -87,8 +113,9 @@ export function useNav(): NavCategory[] {
   const mode = useMode();
   const users = useUsers().data;
   const nodes = useNodes().data?.filter(isJoined);
+  const can = useCan();
   const down = nodes?.filter((n) => n.state === 'offline').length ?? 0;
-  return buildNav(mode, users?.length, nodes?.length, down);
+  return buildNav(mode, users?.length, nodes?.length, down, can);
 }
 
 /** The category and page a path belongs to. */

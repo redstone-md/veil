@@ -14,7 +14,10 @@ import {
 import { buttonVariants } from '@/shared/ui/button';
 
 type Props = {
-  trigger: ReactNode;
+  /** Opens the dialog; leave it out and pass open/onOpenChange to open it from elsewhere, such as a menu. */
+  trigger?: ReactNode;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   title: string;
   description: ReactNode;
   action: string;
@@ -22,10 +25,18 @@ type Props = {
 };
 
 /** A destructive action that asks first. */
-export function Confirm({ trigger, title, description, action, onConfirm }: Props) {
+export function Confirm({
+  trigger,
+  open,
+  onOpenChange,
+  title,
+  description,
+  action,
+  onConfirm,
+}: Props) {
   return (
-    <AlertDialog>
-      <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      {trigger && <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>}
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>

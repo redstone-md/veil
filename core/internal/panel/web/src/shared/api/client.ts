@@ -1,3 +1,5 @@
+import { toast } from 'sonner';
+
 import { useUi } from '@/shared/state/ui';
 
 /** The panel's words for the error codes the API answers with; other errors come as text. */
@@ -21,7 +23,25 @@ const REASONS = new Map([
   ['bad_expires_at', 'The expiry is not an RFC 3339 time.'],
   ['bad_cell', 'A number or list in this row cannot be read.'],
   ['no_nodes', "This user's groups have no nodes yet."],
+  ['forbidden', 'Your role does not allow this. Ask an owner or an admin.'],
+  [
+    'bad_username',
+    'Usernames are up to 64 letters, digits and . _ @ -, starting with a letter or digit.',
+  ],
+  ['bad_password', 'The password needs at least 8 characters.'],
+  ['bad_role', 'Unknown role.'],
+  ['self', 'You cannot change your own role, sign-in or account here.'],
+  ['last_owner', 'The panel needs an owner. Make someone else an owner first.'],
+  ['duplicate_admin', 'An admin with this username already exists.'],
+  ['wrong_password', 'The current password is wrong.'],
+  ['bad_token_name', 'The token needs a name of up to 64 characters.'],
+  ['bad_scopes', 'Choose a role or at least one permission a token may hold.'],
+  ['scope_exceeds_role', 'A token cannot do more than your own role allows.'],
+  ['bad_token_expiry', 'The expiry must be in the future.'],
 ]);
+
+/** The toast that says a request was outside the admin's role; one at a time. */
+const FORBIDDEN_TOAST = 'forbidden';
 
 /** The panel's words for an API error code; an unknown code is returned as it is. */
 export function reason(code: string): string {
@@ -70,7 +90,8 @@ async function errorMessage(res: Response): Promise<string> {
 /**
  * Calls the panel API on the same origin. Writes always declare
  * application/json (the server answers 415 otherwise, even with no body). A
- * 401 (other than the login call's own) signs the operator out; any other non-2xx throws an ApiError.
+ * 401 (other than the login call's own) signs the operator out; a 403 is
+ * toasted; any non-2xx throws an ApiError.
  */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
@@ -82,7 +103,11 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     useUi.getState().setSignedIn(false);
   }
   if (!res.ok) {
-    throw new ApiError(res.status, await errorMessage(res));
+    const error = new ApiError(res.status, await errorMessage(res));
+    // The console hides what the role cannot do, so a 403 means the role
+    // changed under an open page; say so wherever the request came from.
+    if (res.status === 403) toast.error(error.message, { id: FORBIDDEN_TOAST });
+    throw error;
   }
   if (res.status === 204) {
     return undefined as T;

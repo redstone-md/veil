@@ -1,4 +1,5 @@
 import { useMode } from '@/app/mode';
+import { useCan } from '@/domains/access/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
 import { useUsers } from '@/domains/users/api';
 import { KpiCard } from '@/shared/components/kpi-card';
@@ -19,6 +20,7 @@ import { ThroughputChart } from './components/throughput-chart';
 export function OverviewPage() {
   const mode = useMode();
   const fleet = mode === 'fleet';
+  const can = useCan();
   const overview = useOverview().data;
   const nodes = (useNodes().data ?? []).filter(isJoined);
   const users = useUsers().data ?? [];
@@ -104,7 +106,7 @@ export function OverviewPage() {
         ) : (
           <div className="grid gap-4">
             <AttentionCard items={attention} />
-            <GrowCard onAdd={() => open('add-node')} />
+            {can('nodes:write') && <GrowCard onAdd={() => open('add-node')} />}
           </div>
         )}
       </div>

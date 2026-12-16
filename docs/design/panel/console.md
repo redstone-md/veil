@@ -13,8 +13,9 @@ Waiting nodes (a join command no node has used yet) do not count. While the node
 
 ## Layout
 
-- **Sidebar**, two columns between a fixed header and footer: section icons (Overview, Users, Nodes, Settings), then the active section's pages. A red dot on the Nodes icon means a node is offline.
+- **Sidebar**, two columns between a fixed header and footer: section icons (Overview, Users, Nodes, Settings, Organization), then the active section's pages. A red dot on the Nodes icon means a node is offline.
 - **Header**: breadcrumb (section › page), search button that opens the palette, the mode's primary action.
+- **Footer**: the signed-in admin's username and role, the panel version, Change password and Sign out.
 - **Command palette** (⌘K / Ctrl+K): users, nodes, pages and commands; `>` limits to commands, `@` to users, `#` to nodes. A preview pane shows the highlighted item.
 
 ## Pages
@@ -26,6 +27,9 @@ Waiting nodes (a join command no node has used yet) do not count. While the node
 | `/nodes` | Node list and inspector; `?node=<id>` selects one. |
 | `/groups` | Groups (fleet only). |
 | `/settings` | Defaults for new users: group, device limit and traffic reset. |
+| `/admins` | Admins (with `admins:manage`): role, status, last sign-in. Add admin sets a password or gets a one-time one, shown once. The row menu changes the role, disables or enables sign-in, resets the password (a new one-time password) or removes the admin. Your own row and, without `owners:manage`, owners' rows have no menu. |
+| `/api-tokens` | API tokens (with `tokens:manage`): scopes, creator, last use and address, expiry, Revoke. New token takes a name, a role or a list of permissions within your own role, and an expiry; the token is shown once with a `curl` example. |
+| `/roles` | The permission matrix from `GET /api/roles`, for everyone. |
 
 ## Users
 
@@ -43,6 +47,10 @@ Tags (up to 10, 1–32 characters) show as badges in the table and the sheet; th
 
 Export and import share one format: `id`, `name`, `status`, `quota_bytes`, `used_bytes`, `expires_at` (RFC 3339, empty for never), `groups` (names), `tags`, `note`, `device_limit` (empty for the panel default), `reset_strategy`, `on_hold_days`, `created_at`. In CSV a list cell joins its items with `;`, or holds a JSON array when an item contains `;`. Private keys are never exported. Import creates a new user with a new key for each row; `id`, `used_bytes`, `created_at` and any `status` but `revoked` are ignored. The dialog runs a dry run first and lists the rows that would fail (duplicate name, unknown group, bad tag and so on).
 
+## Access
+
+The console reads `GET /api/me` and hides what the admin's role does not permit: Add user and Import (`users:write`), the bulk bar (`users:billing`; each action by its own permission), the user link (`users:links`), node and group changes, Save under Settings, and the Organization pages. A page outside the role redirects to `/`. A 403 from the API shows a toast. The matrix and rules are in [ADR-0006](../../architecture/ADR-0006-panel-authorization.md).
+
 New SPA paths must also be added to `spaRoutes` in `core/internal/panel/embed.go`.
 
 ## Code layout
@@ -50,7 +58,7 @@ New SPA paths must also be added to `spaRoutes` in `core/internal/panel/embed.go
 ```
 src/
   app/        shell, routes, mode, navigation, command palette
-  domains/    auth, overview, users, nodes, groups — each with api.ts, pages and components/
+  domains/    access, auth, overview, users, nodes, groups — each with api.ts, pages and components/
   shared/     api client and query keys, ui (vendored shadcn), components, lib, state
   test/       test setup and render helpers
 ```

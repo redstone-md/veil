@@ -1,6 +1,10 @@
-import { LogOut } from 'lucide-react';
+import { KeyRound, LogOut } from 'lucide-react';
+import { useState } from 'react';
 import { NavLink as RouterLink, useLocation, useNavigate } from 'react-router';
 
+import { useMe } from '@/domains/access/api';
+import { ChangePasswordDialog } from '@/domains/access/components/change-password-dialog';
+import { ROLE_LABEL } from '@/domains/access/labels';
 import { useLogout } from '@/domains/auth/api';
 import { useVersion } from '@/domains/overview/api';
 import { VeilMark } from '@/shared/components/veil-mark';
@@ -100,6 +104,8 @@ export function AppSidebar() {
   const category = here?.category ?? nav[0];
   const version = useVersion().data?.version;
   const logout = useLogout();
+  const me = useMe().data;
+  const [changing, setChanging] = useState(false);
 
   return (
     <Sidebar collapsible="offcanvas">
@@ -118,12 +124,28 @@ export function AppSidebar() {
       </SidebarContent>
       <SidebarFooter className="flex-row items-center gap-2 border-t px-4 py-3">
         <div className="grid min-w-0 flex-1 leading-tight">
-          <span className="truncate text-sm">Administrator</span>
-          <span className="truncate font-mono text-xs text-muted-foreground">{version ?? '…'}</span>
+          <span className="truncate font-mono text-sm">{me?.username ?? '…'}</span>
+          <span className="truncate text-xs text-muted-foreground">
+            {me ? ROLE_LABEL[me.role] : '…'} · <span className="font-mono">{version ?? '…'}</span>
+          </span>
         </div>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Change password"
+              onClick={() => setChanging(true)}
+            >
+              <KeyRound className="size-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="top">Change password</TooltipContent>
+        </Tooltip>
         <Button variant="ghost" size="icon" aria-label="Sign out" onClick={() => logout.mutate()}>
           <LogOut className="size-4" />
         </Button>
+        <ChangePasswordDialog open={changing} onOpenChange={setChanging} />
       </SidebarFooter>
     </Sidebar>
   );

@@ -1,6 +1,7 @@
 import { toast } from 'sonner';
 
 import { useMode } from '@/app/mode';
+import { useCan } from '@/domains/access/api';
 import { RESET_STRATEGIES } from '@/domains/users/components/user-form';
 import type { ResetStrategy } from '@/shared/api/types';
 import { PageTitle } from '@/shared/components/page-title';
@@ -21,6 +22,7 @@ export function SettingsPage() {
   const defaults = useDefaults().data;
   const groups = useGroups().data ?? [];
   const save = useSetDefaults();
+  const canSave = useCan()('settings:write');
 
   return (
     <div className="grid gap-4 p-4 md:p-6">
@@ -103,9 +105,15 @@ export function SettingsPage() {
                   <FieldDescription>For new users. Existing users keep theirs.</FieldDescription>
                 </Field>
                 {save.error && <FieldError role="alert">{save.error.message}</FieldError>}
-                <Button type="submit" className="w-fit" disabled={save.isPending}>
-                  Save
-                </Button>
+                {canSave ? (
+                  <Button type="submit" className="w-fit" disabled={save.isPending}>
+                    Save
+                  </Button>
+                ) : (
+                  <FieldDescription>
+                    Your role can view these defaults but not change them.
+                  </FieldDescription>
+                )}
               </FieldGroup>
             </form>
           </CardContent>

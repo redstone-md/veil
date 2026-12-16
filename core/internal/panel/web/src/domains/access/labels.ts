@@ -1,0 +1,36 @@
+import type { Permission, Role } from '@/shared/api/types';
+
+export const ROLE_LABEL: Record<Role, string> = {
+  owner: 'Owner',
+  admin: 'Admin',
+  operator: 'Operator',
+  viewer: 'Viewer',
+  billing: 'Billing',
+};
+
+/** One line on what a role is for. */
+export const ROLE_SUMMARY: Record<Role, string> = {
+  owner: 'Everything, including other owners.',
+  admin: 'Everything except owners.',
+  operator: 'Users, nodes and groups. No admins, tokens or settings.',
+  viewer: 'Sees everything except user links. Changes nothing.',
+  billing: 'Sees everything except user links. Changes traffic limits and expiry.',
+};
+
+export const PERMISSION_LABEL: Record<Permission, string> = {
+  'overview:read': 'Overview',
+  'users:read': 'Users: view, export',
+  'users:links': 'Users: connection links',
+  'users:billing': 'Users: traffic limit, expiry, traffic reset',
+  'users:write': 'Users: create, edit, import, reset key',
+  'users:delete': 'Users: delete',
+  'groups:read': 'Groups: view',
+  'groups:write': 'Groups: create, rename, delete',
+  'nodes:read': 'Nodes: view',
+  'nodes:write': 'Nodes: add, edit, remove',
+  'settings:read': 'Settings: view',
+  'settings:write': 'Settings: change',
+  'admins:manage': 'Admins: add, change, remove',
+  'owners:manage': 'Owners: grant, change, remove',
+  'tokens:manage': 'API tokens',
+};
