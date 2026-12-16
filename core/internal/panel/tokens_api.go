@@ -117,11 +117,23 @@ func (p *Panel) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "create api token", err)
 		return
 	}
+	auditTarget(r, "token", t.ID, t.Name)
+	auditDetail(r, "scopes", t.Scopes)
+	auditDetail(r, "expires_at", unixPtr(t.ExpiresAt))
 	writeJSON(w, http.StatusCreated, map[string]any{"token": toTokenView(t), "secret": secret})
 }
 
 func (p *Panel) handleDeleteToken(w http.ResponseWriter, r *http.Request) {
-	if p.storeOK(w, "delete api token", p.Store.DeleteAPIToken(r.Context(), r.PathValue("id"))) {
+	id := r.PathValue("id")
+	if list, err := p.Store.ListAPITokens(r.Context()); err == nil {
+		for _, t := range list {
+			if t.ID == id {
+				auditTarget(r, "token", t.ID, t.Name)
+				auditDetail(r, "created_by", t.CreatedBy)
+			}
+		}
+	}
+	if p.storeOK(w, "delete api token", p.Store.DeleteAPIToken(r.Context(), id)) {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

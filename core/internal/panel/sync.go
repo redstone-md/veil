@@ -82,6 +82,7 @@ func (p *Panel) handleJoin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 	default:
 		p.logger().Info("node joined", "node", node.ID, "name", node.Name)
+		p.auditNodeJoined(r, node)
 		writeJSON(w, http.StatusOK, panelsync.JoinResponse{NodeID: node.ID, NodeSecret: secret})
 	}
 }

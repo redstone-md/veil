@@ -10,7 +10,8 @@ const maintenanceInterval = time.Minute
 
 // Maintain applies the monthly usage reset, expiry and quota rules at now
 // (see store.Store.Maintain) and logs how many users changed, and a clock
-// that stepped back into an earlier month.
+// that stepped back into an earlier month. It then drops audit entries past
+// their retention.
 func (p *Panel) Maintain(ctx context.Context, now time.Time) error {
 	m, err := p.Store.Maintain(ctx, now)
 	if err != nil {
@@ -22,6 +23,13 @@ func (p *Panel) Maintain(ctx context.Context, now time.Time) error {
 	}
 	if len(m.Changed) > 0 {
 		p.logger().Info("panel maintenance updated users", "count", len(m.Changed))
+	}
+	pruned, err := p.Store.PruneAudit(ctx, now)
+	if err != nil {
+		return err
+	}
+	if pruned > 0 {
+		p.logger().Info("panel maintenance pruned the audit log", "entries", pruned)
 	}
 	return nil
 }

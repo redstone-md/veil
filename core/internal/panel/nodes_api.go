@@ -133,6 +133,8 @@ func (p *Panel) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "create join token", err)
 		return
 	}
+	auditTarget(r, "node", "", req.Name)
+	auditDetail(r, "group_id", req.GroupID)
 	p.writeJoinCommand(w, http.StatusCreated, secret, now.Add(joinTokenTTL))
 }
 
@@ -141,6 +143,7 @@ func (p *Panel) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 func (p *Panel) handleNewJoinCommand(w http.ResponseWriter, r *http.Request) {
 	jt, secret, err := p.Store.ReissueJoinToken(r.Context(), r.PathValue("id"), joinTokenTTL, p.now())
 	if p.storeOK(w, "reissue join token", err) {
+		auditTarget(r, "node", jt.ID, jt.Name)
 		p.writeJoinCommand(w, http.StatusOK, secret, jt.ExpiresAt)
 	}
 }
@@ -148,6 +151,7 @@ func (p *Panel) handleNewJoinCommand(w http.ResponseWriter, r *http.Request) {
 // handleDeleteNode removes a joined node, or a waiting node's join token.
 func (p *Panel) handleDeleteNode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	auditTarget(r, "node", id, p.nodeLabel(r, id))
 	remove := p.Store.DeleteNode
 	if store.IsJoinTokenID(id) {
 		remove = p.Store.DeleteJoinToken

@@ -121,3 +121,21 @@ func (p *Panel) userWriteOK(w http.ResponseWriter, op string, err error) bool {
 	}
 	return p.storeOK(w, op, err)
 }
+
+// userChanges lists the settings that differ between two versions of a
+// user, for the audit log. The note is long free text, so only the fact
+// that it changed is kept; the keys never appear.
+func userChanges(before, after store.User) changes {
+	c := changes{}
+	c.add("name", before.Name, after.Name)
+	c.add("status", before.Status, after.Status)
+	c.add("quota_bytes", before.Quota, after.Quota)
+	c.add("expires_at", unixPtr(before.ExpiresAt), unixPtr(after.ExpiresAt))
+	c.add("groups", before.Groups, after.Groups)
+	c.add("device_limit", before.DeviceLimit, after.DeviceLimit)
+	c.add("tags", before.Tags, after.Tags)
+	c.add("reset_strategy", before.ResetStrategy, after.ResetStrategy)
+	c.add("on_hold_days", before.OnHoldDays, after.OnHoldDays)
+	c.fieldOnly("note", before.Note, after.Note)
+	return c
+}

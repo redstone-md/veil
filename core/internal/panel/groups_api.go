@@ -16,6 +16,7 @@ const (
 	errGroupNotEmpty = "group_not_empty"
 	errDefaultGroup  = "default_group"
 	errNoNodes       = "no_nodes"
+	errBadRetention  = "bad_retention"
 )
 
 // checkGroupsAndLimit answers 400 and reports false when groups names a group
@@ -122,6 +123,7 @@ func (p *Panel) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	if !p.groupNameOK(w, "create group", err) {
 		return
 	}
+	auditTarget(r, "group", g.ID, g.Name)
 	writeJSON(w, http.StatusCreated, groupView{ID: g.ID, Name: g.Name})
 }
 
@@ -131,13 +133,19 @@ func (p *Panel) handleRenameGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	old := p.groupLabel(r, id)
 	if !p.groupNameOK(w, "rename group", p.Store.RenameGroup(r.Context(), id, name)) {
 		return
 	}
+	auditTarget(r, "group", id, name)
+	c := changes{}
+	c.add("name", old, name)
+	auditChanges(r, c)
 	writeJSON(w, http.StatusOK, groupView{ID: id, Name: name})
 }
 
 func (p *Panel) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
+	auditTarget(r, "group", r.PathValue("id"), p.groupLabel(r, r.PathValue("id")))
 	err := p.Store.DeleteGroup(r.Context(), r.PathValue("id"))
 	switch {
 	case errors.Is(err, store.ErrGroupNotEmpty):
@@ -152,9 +160,10 @@ func (p *Panel) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 // --- defaults ---
 
 type defaultsBody struct {
-	GroupID       string              `json:"group_id"`
-	DeviceLimit   int                 `json:"device_limit"`             // 0 = unlimited
-	ResetStrategy store.ResetStrategy `json:"reset_strategy,omitempty"` // empty on PUT = unchanged
+	GroupID            string              `json:"group_id"`
+	DeviceLimit        int                 `json:"device_limit"`                   // 0 = unlimited
+	ResetStrategy      store.ResetStrategy `json:"reset_strategy,omitempty"`       // empty on PUT = unchanged
+	AuditRetentionDays int                 `json:"audit_retention_days,omitempty"` // 0 on PUT = unchanged
 }
 
 func (p *Panel) handleGetDefaults(w http.ResponseWriter, r *http.Request) {
@@ -163,7 +172,9 @@ func (p *Panel) handleGetDefaults(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "read defaults", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, defaultsBody{GroupID: d.GroupID, DeviceLimit: d.DeviceLimit, ResetStrategy: d.ResetStrategy})
+	writeJSON(w, http.StatusOK, defaultsBody{
+		GroupID: d.GroupID, DeviceLimit: d.DeviceLimit, ResetStrategy: d.ResetStrategy, AuditRetentionDays: d.AuditRetentionDays,
+	})
 }
 
 func (p *Panel) handlePutDefaults(w http.ResponseWriter, r *http.Request) {
@@ -171,10 +182,23 @@ func (p *Panel) handlePutDefaults(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	err := p.Store.SetDefaults(r.Context(), store.Defaults{GroupID: req.GroupID, DeviceLimit: req.DeviceLimit, ResetStrategy: req.ResetStrategy})
+	before, err := p.Store.GetDefaults(r.Context())
+	if err != nil {
+		p.fail(w, "read defaults", err)
+		return
+	}
+	err = p.Store.SetDefaults(r.Context(), store.Defaults{
+		GroupID: req.GroupID, DeviceLimit: req.DeviceLimit, ResetStrategy: req.ResetStrategy,
+		AuditRetentionDays: req.AuditRetentionDays,
+	})
+	if err == nil {
+		p.auditDefaults(r, before)
+	}
 	switch {
 	case metaErrCode(err) != "":
 		writeError(w, http.StatusBadRequest, metaErrCode(err))
+	case errors.Is(err, store.ErrBadRetention):
+		writeError(w, http.StatusBadRequest, errBadRetention)
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusBadRequest, errUnknownGroup)
 	case err != nil:
@@ -213,6 +237,7 @@ func (p *Panel) handleListDevices(w http.ResponseWriter, r *http.Request) {
 func (p *Panel) handleRemoveDevice(w http.ResponseWriter, r *http.Request) {
 	err := p.Store.RemoveDevice(r.Context(), r.PathValue("id"), r.PathValue("device"))
 	if p.storeOK(w, "remove device", err) {
+		auditDetail(r, "device", r.PathValue("device"))
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -235,11 +260,16 @@ func (p *Panel) handlePatchNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	before, _ := p.Store.GetNode(r.Context(), id)
 	if !p.storeOK(w, "set node groups", p.Store.SetNodeGroups(r.Context(), id, req.GroupIDs)) {
 		return
 	}
 	n, err := p.Store.GetNode(r.Context(), id)
 	if p.storeOK(w, "get node", err) {
+		auditTarget(r, "node", n.ID, n.Name)
+		c := changes{}
+		c.add("group_ids", before.GroupIDs, n.GroupIDs)
+		auditChanges(r, c)
 		writeJSON(w, http.StatusOK, p.toNodeView(n))
 	}
 }

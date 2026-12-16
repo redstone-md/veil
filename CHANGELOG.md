@@ -57,6 +57,15 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   token acts within its creator's role and cannot manage admins or
   tokens.
 - `veil panel admin create --role`.
+- Panel: an audit log. Every successful write through the console or the
+  API, sign-ins, failed sign-ins, requests a role refused, nodes joining
+  and the panel's own changes (period resets, on-hold users starting,
+  status changes) are recorded with actor, token, address, target and the
+  changed fields, never secrets. `GET /api/audit` pages through it with
+  filters and `GET /api/audit/export` downloads CSV or JSON; both need
+  the new `audit:read` permission (owners and admins; tokens may hold
+  it). Entries are kept for `audit_retention_days` (default 365), set
+  under Settings or in `PUT /api/defaults`.
 - Panel console: Organization → Admins, API tokens and Roles. One-time
   passwords and new tokens are shown once with a copy button. The
   sidebar footer shows the signed-in admin and role and changes their

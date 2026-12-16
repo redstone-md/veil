@@ -120,6 +120,9 @@ func (p *Panel) handleCreateAdmin(w http.ResponseWriter, r *http.Request) {
 	if !p.storeOK(w, "get admin", err) {
 		return
 	}
+	auditTarget(r, "admin", a.Username, "")
+	auditDetail(r, "role", a.Role)
+	auditDetail(r, "one_time_password", generated)
 	view := toAdminView(a)
 	ans := passwordAnswer{Admin: &view}
 	if generated {
@@ -187,6 +190,10 @@ func (p *Panel) handlePatchAdmin(w http.ResponseWriter, r *http.Request) {
 	if !p.adminWriteOK(w, "update admin", err) {
 		return
 	}
+	c := changes{}
+	c.add("role", t.Role, a.Role)
+	c.add("disabled", t.Disabled, a.Disabled)
+	auditChanges(r, c)
 	// A session holds the role it signed in with, so any change ends them.
 	p.sessions.revoke(a.Username, "")
 	writeJSON(w, http.StatusOK, toAdminView(a))
@@ -211,6 +218,7 @@ func (p *Panel) handleResetAdminPassword(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	p.sessions.revoke(t.Username, "")
+	auditDetail(r, "one_time_password", generated)
 	var ans passwordAnswer
 	if generated {
 		ans.Password = pw
@@ -226,6 +234,7 @@ func (p *Panel) handleDeleteAdmin(w http.ResponseWriter, r *http.Request) {
 	if !p.adminWriteOK(w, "delete admin", p.Store.DeleteAdmin(r.Context(), t.Username)) {
 		return
 	}
+	auditDetail(r, "role", t.Role)
 	p.sessions.revoke(t.Username, "")
 	w.WriteHeader(http.StatusNoContent)
 }

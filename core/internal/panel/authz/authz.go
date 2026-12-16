@@ -31,13 +31,14 @@ const (
 	AdminsManage  Permission = "admins:manage" // list, add, change and remove admins below owner
 	OwnersManage  Permission = "owners:manage" // grant the owner role, or change or remove an owner
 	TokensManage  Permission = "tokens:manage"
+	AuditRead     Permission = "audit:read" // read and export the audit log
 )
 
 // All is every permission, in the order the console lists them.
 var All = []Permission{
 	OverviewRead, UsersRead, UsersLinks, UsersBilling, UsersWrite, UsersDelete,
 	GroupsRead, GroupsWrite, NodesRead, NodesWrite, SettingsRead, SettingsWrite,
-	AdminsManage, OwnersManage, TokensManage,
+	AdminsManage, OwnersManage, TokensManage, AuditRead,
 }
 
 // Valid reports whether p is a known permission.

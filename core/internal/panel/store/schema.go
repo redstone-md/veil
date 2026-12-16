@@ -174,4 +174,27 @@ CREATE TABLE api_tokens (
     last_used_ip TEXT    NOT NULL DEFAULT ''
 );
 `,
+	// v8 — the audit log: who changed what, and failed sign-ins and
+	// refused requests. Times are unix seconds; id orders entries within a
+	// second and is the API's cursor. Entries older than
+	// audit_retention_days are pruned by maintenance.
+	`
+CREATE TABLE audit_log (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    at           INTEGER NOT NULL,
+    actor        TEXT    NOT NULL,                -- admin username, 'system', or '' for an unknown caller
+    token_id     TEXT    NOT NULL DEFAULT '',
+    token_name   TEXT    NOT NULL DEFAULT '',
+    ip           TEXT    NOT NULL DEFAULT '',
+    action       TEXT    NOT NULL,
+    target_type  TEXT    NOT NULL DEFAULT '',
+    target_id    TEXT    NOT NULL DEFAULT '',
+    target_label TEXT    NOT NULL DEFAULT '',
+    detail       TEXT    NOT NULL DEFAULT '{}'    -- JSON object
+);
+CREATE INDEX idx_audit_at ON audit_log(at);
+CREATE INDEX idx_audit_actor ON audit_log(actor, id);
+CREATE INDEX idx_audit_target ON audit_log(target_id, id);
+INSERT INTO settings(key, value) VALUES ('audit_retention_days', '365');
+`,
 }

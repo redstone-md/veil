@@ -95,6 +95,10 @@ func maintainTx(ctx context.Context, tx *sql.Tx, now time.Time) (Maintenance, er
 		if _, err := tx.ExecContext(ctx, `UPDATE nodes SET used_month = 0`); err != nil {
 			return m, fmt.Errorf("panel store: reset node usage: %w", err)
 		}
+		if err := addAudit(ctx, tx, AuditEntry{At: now, Actor: SystemActor, Action: "users.month_reset",
+			Detail: []byte(fmt.Sprintf(`{"from":%d,"to":%d}`, stored, period))}); err != nil {
+			return m, err
+		}
 	}
 
 	if m.Changed, err = rollDuePeriods(ctx, tx, now); err != nil {
@@ -121,6 +125,11 @@ func maintainTx(ctx context.Context, tx *sql.Tx, now time.Time) (Maintenance, er
 		if _, err := tx.ExecContext(ctx, `UPDATE users SET status = ?, used = ?, revision = ? WHERE id = ?`,
 			string(next.Status), next.Used, rev, u.ID); err != nil {
 			return m, fmt.Errorf("panel store: maintain user: %w", err)
+		}
+		if next.Status != u.Status {
+			if err := systemAudit(ctx, tx, now, "user.status_change", u, statusChange(u.Status, next.Status)); err != nil {
+				return m, err
+			}
 		}
 		m.Changed = append(m.Changed, u.ID)
 	}

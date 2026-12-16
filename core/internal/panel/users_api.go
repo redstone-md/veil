@@ -136,6 +136,8 @@ func (p *Panel) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := p.createUser(r.Context(), req.Name, req.userFields)
 	if p.userWriteOK(w, "create user", err) {
+		auditTarget(r, "user", u.ID, u.Name)
+		auditChanges(r, userChanges(store.User{}, u))
 		p.writeUser(w, r, http.StatusCreated, u)
 	}
 }
@@ -181,7 +183,9 @@ func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 	if !p.checkUserFields(w, r.Context(), req.userFields) {
 		return
 	}
+	var before store.User
 	u, err := p.Store.UpdateUser(r.Context(), r.PathValue("id"), p.now(), func(u *store.User) error {
+		before = *u
 		if req.Status != nil {
 			u.Status = *req.Status
 		}
@@ -201,6 +205,8 @@ func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if p.userWriteOK(w, "update user", err) {
+		auditTarget(r, "user", u.ID, u.Name)
+		auditChanges(r, userChanges(before, u))
 		p.writeUser(w, r, http.StatusOK, u)
 	}
 }
@@ -209,6 +215,7 @@ func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 func (p *Panel) handleResetUsage(w http.ResponseWriter, r *http.Request) {
 	u, err := p.Store.ResetUsage(r.Context(), r.PathValue("id"), p.now())
 	if p.storeOK(w, "reset usage", err) {
+		auditTarget(r, "user", u.ID, u.Name)
 		p.writeUser(w, r, http.StatusOK, u)
 	}
 }
@@ -226,11 +233,16 @@ func (p *Panel) handleResetKey(w http.ResponseWriter, r *http.Request) {
 	if !p.storeOK(w, "reset user key", err) {
 		return
 	}
+	auditTarget(r, "user", u.ID, u.Name)
 	p.writeUser(w, r, http.StatusOK, u)
 }
 
 func (p *Panel) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
-	if p.storeOK(w, "delete user", p.Store.DeleteUser(r.Context(), r.PathValue("id"))) {
+	id := r.PathValue("id")
+	if u, err := p.Store.GetUser(r.Context(), id); err == nil {
+		auditTarget(r, "user", id, u.Name)
+	}
+	if p.storeOK(w, "delete user", p.Store.DeleteUser(r.Context(), id)) {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

@@ -47,9 +47,11 @@ func (p *Panel) handleChangeOwnPassword(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	pr := principalFrom(r.Context())
+	auditTarget(r, "admin", pr.Admin, "")
 	_, err := p.verifyPassword(r.Context(), pr.Admin, req.Current)
 	switch {
 	case errors.Is(err, store.ErrBadCredentials):
+		auditEvent(r, "admin.password_change_failed")
 		time.Sleep(failedLoginDelay) // the same pace as a failed sign-in
 		writeError(w, http.StatusBadRequest, errWrongPassword)
 		return

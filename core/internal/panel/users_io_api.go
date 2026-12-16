@@ -143,6 +143,12 @@ func (p *Panel) handleImportUsers(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Rows = append(out.Rows, res)
 	}
+	if req.DryRun {
+		skipAudit(r)
+	}
+	auditDetail(r, "format", req.Format)
+	auditDetail(r, "created", out.Created)
+	auditDetail(r, "failed", len(out.Rows)-out.Created)
 	writeJSON(w, http.StatusOK, out)
 }
 

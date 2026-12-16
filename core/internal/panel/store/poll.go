@@ -111,12 +111,12 @@ func applyUsage(ctx context.Context, tx *sql.Tx, nodeID string, usage map[string
 			continue
 		}
 		var (
-			used   int64
-			quota  sql.NullInt64
-			status string
+			used         int64
+			quota        sql.NullInt64
+			status, name string
 		)
-		err := tx.QueryRowContext(ctx, `SELECT used, quota, status FROM users WHERE id = ?`, userID).
-			Scan(&used, &quota, &status)
+		err := tx.QueryRowContext(ctx, `SELECT used, quota, status, name FROM users WHERE id = ?`, userID).
+			Scan(&used, &quota, &status, &name)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -143,6 +143,10 @@ ON CONFLICT(node_id, user_id, month) DO UPDATE SET bytes = MIN(bytes, ? - exclud
 			if _, err := tx.ExecContext(ctx, `UPDATE users SET status = ?, revision = ? WHERE id = ?`,
 				string(users.StatusQuotaExceeded), rev, userID); err != nil {
 				return 0, nil, fmt.Errorf("panel store: mark quota exceeded: %w", err)
+			}
+			if err := systemAudit(ctx, tx, now, "user.status_change", User{ID: userID, Name: name},
+				statusChange(users.StatusActive, users.StatusQuotaExceeded)); err != nil {
+				return 0, nil, err
 			}
 			exceeded = append(exceeded, userID)
 		}

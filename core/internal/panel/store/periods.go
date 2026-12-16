@@ -30,6 +30,9 @@ func rollDuePeriods(ctx context.Context, tx *sql.Tx, now time.Time) ([]string, e
 			u.PeriodStart.Unix(), unixOrNull(u.PeriodEnd), string(u.Status), rev, u.ID); err != nil {
 			return nil, fmt.Errorf("panel store: roll usage period: %w", err)
 		}
+		if err := systemAudit(ctx, tx, now, "user.period_reset", u, map[string]any{"reset_strategy": u.ResetStrategy}); err != nil {
+			return nil, err
+		}
 		ids = append(ids, u.ID)
 	}
 	return ids, nil
@@ -71,6 +74,9 @@ func activateOnHold(ctx context.Context, tx *sql.Tx, ids []string, now time.Time
 		if _, err := tx.ExecContext(ctx, `UPDATE users SET expires_at = ?, on_hold_days = NULL, status = ?, revision = ? WHERE id = ?`,
 			expires.Unix(), string(u.Status), rev, id); err != nil {
 			return nil, fmt.Errorf("panel store: activate on-hold user: %w", err)
+		}
+		if err := systemAudit(ctx, tx, now, "user.hold_ended", u, map[string]any{"expires_at": expires.Unix()}); err != nil {
+			return nil, err
 		}
 		activated = append(activated, id)
 	}

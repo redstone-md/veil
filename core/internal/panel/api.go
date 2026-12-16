@@ -67,13 +67,16 @@ func (p *Panel) apiRoutes() []apiRoute {
 		{"PATCH /api/nodes/{id}", p.handlePatchNode},
 		{"DELETE /api/nodes/{id}", p.handleDeleteNode},
 		{"POST /api/nodes/{id}/join-command", p.handleNewJoinCommand},
+		{"GET /api/audit", p.handleListAudit},
+		{"GET /api/audit/export", p.handleExportAudit},
 	}
 }
 
 // apiHandler serves the operator JSON API. Anything that is not a known
 // route and method answers 404 with an empty body. Every route but login and
 // version needs credentials (401 without), and then the permission its
-// entry in routeRules names (403 without); see ADR-0006.
+// entry in routeRules names (403 without); see ADR-0006. Successful writes,
+// sign-ins and refusals go to the audit log (see serveAudited).
 //
 // CSRF: a console request (session cookie) that is a POST, PUT, PATCH or
 // DELETE must declare Content-Type application/json. A cross-site form
@@ -102,7 +105,7 @@ func (p *Panel) apiHandler() http.Handler {
 				writeError(w, http.StatusUnsupportedMediaType, "requests must be sent as application/json")
 				return
 			}
-			mux.ServeHTTP(w, r)
+			p.serveAudited(mux, w, r, pattern, principal{})
 			return
 		}
 		pr, err := p.authenticate(r)
@@ -114,9 +117,10 @@ func (p *Panel) apiHandler() http.Handler {
 		case !pr.viaToken() && isStateChanging(r.Method) && !isJSON(r):
 			writeError(w, http.StatusUnsupportedMediaType, "requests must be sent as application/json")
 		case !allowed(pr, pattern):
+			p.auditDenied(r, pr, pattern)
 			forbid(w)
 		default:
-			mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, pr)))
+			p.serveAudited(mux, w, r.WithContext(context.WithValue(r.Context(), principalKey{}, pr)), pattern, pr)
 		}
 	})
 }

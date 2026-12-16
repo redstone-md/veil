@@ -56,6 +56,8 @@ func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 	admin, err := p.verifyPassword(ctx, req.Username, req.Password)
 	switch {
 	case errors.Is(err, store.ErrBadCredentials):
+		auditTarget(r, "admin", req.Username, "")
+		auditEvent(r, actionLoginFailed)
 		time.Sleep(failedLoginDelay)
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -79,6 +81,8 @@ func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "open session", err)
 		return
 	}
+	auditActor(r, admin.Username)
+	auditTarget(r, "admin", admin.Username, "")
 	setSessionCookie(w, r, token)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -87,6 +91,7 @@ func (p *Panel) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		p.sessions.close(c.Value)
 	}
+	auditTarget(r, "admin", principalFrom(r.Context()).Admin, "")
 	setSessionCookie(w, r, "")
 	w.WriteHeader(http.StatusNoContent)
 }

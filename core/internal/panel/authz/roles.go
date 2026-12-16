@@ -12,7 +12,8 @@ const (
 	// RoleAdmin can do everything but grant, change or remove the owner role.
 	RoleAdmin Role = "admin"
 	// RoleOperator runs the service day to day: users, nodes and groups,
-	// with no say over admins, API tokens or panel settings.
+	// with no say over admins, API tokens or panel settings, and no view of
+	// the audit log, which records what every admin does.
 	RoleOperator Role = "operator"
 	// RoleViewer sees everything an operator sees, except users' private
 	// links, and changes nothing.
@@ -34,7 +35,7 @@ var grants = map[Role][]Permission{
 	RoleOwner: All,
 	RoleAdmin: {
 		OverviewRead, UsersLinks, UsersWrite, UsersDelete, GroupsWrite, NodesWrite,
-		SettingsWrite, AdminsManage, TokensManage,
+		SettingsWrite, AdminsManage, TokensManage, AuditRead,
 	},
 	RoleOperator: {OverviewRead, UsersLinks, UsersWrite, UsersDelete, GroupsWrite, NodesWrite, SettingsRead},
 	RoleViewer:   readAll,

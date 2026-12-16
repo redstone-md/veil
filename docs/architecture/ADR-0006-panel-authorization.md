@@ -30,6 +30,7 @@ the API enforces it and the console reads it from `GET /api/roles`.
 | `settings:write` | ✓ | ✓ | | | |
 | `admins:manage`, `tokens:manage` | ✓ | ✓ | | | |
 | `owners:manage` (grant owner, change or remove an owner) | ✓ | | | | |
+| `audit:read` (read and export the audit log) | ✓ | ✓ | | | |
 
 Writing implies reading, and `users:write` implies `users:billing`.
 
@@ -75,6 +76,16 @@ and address, written at most once a minute).
   rule exists because a browser sends the session cookie with a
   cross-site form; it never adds an `Authorization` header on its own,
   so a page that could forge a Bearer request already holds the token.
+
+### Audit
+
+Every request runs with its principal, so the audit log records the
+admin, and the token when there is one, for each successful write, each
+sign-in and each 403. Routes map to action codes in a second table,
+`auditActions`, kept complete by a test as `routeRules` is. `audit:read`
+stays with owners and admins: the log shows what every admin did. A
+token may hold it, so a log collector can export entries. Details are in
+[the audit log design](../design/panel/audit.md).
 
 ### Workspaces
 

@@ -56,4 +56,6 @@ var routeRules = map[string]routeRule{
 	"PATCH /api/nodes/{id}":                   {perm: authz.NodesWrite},
 	"DELETE /api/nodes/{id}":                  {perm: authz.NodesWrite},
 	"POST /api/nodes/{id}/join-command":       {perm: authz.NodesWrite},
+	"GET /api/audit":                          {perm: authz.AuditRead},
+	"GET /api/audit/export":                   {perm: authz.AuditRead},
 }
