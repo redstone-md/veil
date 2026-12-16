@@ -6,17 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
-	"net"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 
 	"github.com/urfave/cli/v3"
 	"golang.org/x/term"
 
-	"github.com/redstone-md/veil/core/internal/panel"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
@@ -44,24 +40,15 @@ func Command() *cli.Command {
 	}
 }
 
-func dbFlag() cli.Flag {
-	return &cli.StringFlag{Name: "db", Usage: "Path to the panel database", Value: "/var/lib/veil/panel.db"}
+func dbFlag(name string) cli.Flag {
+	return &cli.StringFlag{Name: name, Usage: "Path to the panel database", Value: "/var/lib/veil/panel.db"}
 }
 
 func serveCmd() *cli.Command {
 	return &cli.Command{
-		Name:  "serve",
-		Usage: "Run the panel: node sync API, operator API and web UI",
-		Flags: []cli.Flag{
-			dbFlag(),
-			&cli.StringFlag{Name: "secret", Usage: "Path to the key that seals user keys at rest", Value: "/var/lib/veil/panel.key"},
-			&cli.StringFlag{Name: "listen", Usage: "Public HTTPS address", Value: ":443"},
-			&cli.StringFlag{Name: "public-url", Usage: "HTTPS URL nodes reach the panel at, e.g. https://panel.example", Required: true},
-			&cli.StringFlag{Name: "acme-email", Usage: "Get a Let's Encrypt certificate for the --public-url domain, registered to this email"},
-			&cli.StringFlag{Name: "tls-cert", Usage: "TLS certificate file (with --tls-key)"},
-			&cli.StringFlag{Name: "tls-key", Usage: "TLS private key file (with --tls-cert)"},
-			&cli.StringFlag{Name: "ui-listen", Usage: "Serve the API and web UI only on this plain-HTTP address, e.g. 127.0.0.1:8080"},
-		},
+		Name:   "serve",
+		Usage:  "Run the panel: node sync API, operator API and web UI",
+		Flags:  Flags("", ":443"),
 		Action: runServe,
 	}
 }
@@ -70,61 +57,12 @@ func runServe(ctx context.Context, cmd *cli.Command) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	dbPath, secretPath := cmd.String("db"), cmd.String("secret")
-	// The secret and TLS key sit next to the database; the directory may not exist yet.
-	if err := os.MkdirAll(filepath.Dir(secretPath), 0o700); err != nil {
-		return err
-	}
-	secret, err := panel.LoadOrCreateSecret(secretPath)
+	rt, err := Open(ctx, ConfigFrom(cmd, ""))
 	if err != nil {
 		return err
 	}
-	tlsCfg, pin, err := panel.LoadTLS(panel.TLSOptions{
-		PublicURL:  cmd.String("public-url"),
-		DBPath:     dbPath,
-		SecretPath: secretPath,
-		ACMEEmail:  cmd.String("acme-email"),
-		CertFile:   cmd.String("tls-cert"),
-		KeyFile:    cmd.String("tls-key"),
-	})
-	if err != nil {
-		return err
-	}
-	if pin != "" {
-		slog.Info("self-signed certificate; nodes pin this key", "pin_sha256", pin)
-	}
-
-	s, err := store.Open(dbPath)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = s.Close() }()
-
-	p := &panel.Panel{Store: s, Secret: secret, PublicURL: cmd.String("public-url"), PinSHA256: pin}
-	if ui := cmd.String("ui-listen"); ui != "" && !loopbackListen(ui) {
-		slog.Warn("--ui-listen is not a loopback address: the web interface, the admin password and users' links travel as plain HTTP to anyone who can reach it",
-			"ui_listen", ui, "hint", "use 127.0.0.1:8080 and an SSH forward or a tailnet")
-	}
-	slog.Info("panel listening", "listen", cmd.String("listen"), "ui_listen", cmd.String("ui-listen"))
-	return p.Serve(ctx, panel.WebAssets(), panel.ServeOptions{
-		Listen:   cmd.String("listen"),
-		UIListen: cmd.String("ui-listen"),
-		TLS:      tlsCfg,
-	})
-}
-
-// loopbackListen reports whether a listen address only accepts connections
-// from this host.
-func loopbackListen(addr string) bool {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return false
-	}
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	defer func() { _ = rt.Close() }()
+	return rt.Serve(ctx)
 }
 
 // adminCmd builds `admin create` / `admin passwd`: both take an admin name and
@@ -133,7 +71,7 @@ func adminCmd(name, usage, prompt string, apply func(*store.Store, context.Conte
 	return &cli.Command{
 		Name:  name,
 		Usage: usage,
-		Flags: []cli.Flag{dbFlag(), &cli.StringFlag{Name: "username", Required: true}},
+		Flags: []cli.Flag{dbFlag("db"), &cli.StringFlag{Name: "username", Required: true}},
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			pw, err := readPassword(prompt)
 			if err != nil {

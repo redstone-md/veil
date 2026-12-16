@@ -16,6 +16,17 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+### Added
+
+- `veil serve --panel` runs the panel in the server's process on
+  `:8443`. The node joins it on the first start without a join token,
+  reuses its credential on later starts and syncs over loopback, so more
+  nodes can join the same panel later. The panel's flags carry a
+  `panel-` prefix (`--panel-listen`, `--panel-public-url`, ...); the
+  public URL defaults to `https://<public_host>:<port>`.
+- `veil panel serve` logs the `veil panel admin create` command while
+  the panel has no admin login.
+
 ### Changed
 
 - Panel: a new console in React with shadcn/ui and the solar-dusk theme.

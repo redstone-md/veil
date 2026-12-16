@@ -105,6 +105,52 @@ received while the panel is down. Usage is added up across nodes, so a
 50 GB quota is 50 GB in total. If you run a single node and prefer the
 command line, skip this step and step 2d.
 
+#### One server: the panel inside `veil serve`
+
+On a single server, run the panel in the server's own process. Add the
+user store and the panel credential to `server.yaml`, with the host
+clients and the panel are reached at:
+
+```yaml
+user_db_path:          "/var/lib/veil/users.db"
+panel_credential_path: "/var/lib/veil/panel.json"
+public_host:           "vpn.example.net"
+```
+
+Create the admin login, then start the server with `--panel`:
+
+```bash
+veil panel admin create --username admin
+veil serve --config /etc/veil/server.yaml --panel
+```
+
+The panel listens on `--panel-listen` (`:8443` by default, so it does
+not take 443 from Reality) at `https://<public_host>:8443`; set
+`--panel-public-url` when it is reached at another address. The other
+`veil panel serve` flags below exist here with a `panel-` prefix:
+`--panel-db`, `--panel-secret`, `--panel-acme-email`,
+`--panel-tls-cert`, `--panel-tls-key` and `--panel-ui-listen`, with the
+same defaults and certificate rules. If the panel has no admin yet,
+the server logs the `veil panel admin create` command to run.
+
+On its first start the node joins its own panel without a join token:
+it logs `joined the panel in this process`, saves its credential to
+`panel_credential_path` and syncs with the panel over loopback like any
+other node. Later starts reuse that credential, so the Nodes page lists
+the server once. If the panel no longer knows the node (its database was
+replaced, or the node was removed on the Nodes page), the next start
+joins it again as a new node. The first sync replaces the server's own
+users with the panel's, as in step 2d.
+
+To grow into a fleet later, keep this server as it is and add the next
+node from the panel's Nodes page as in step 2d; open the panel port in
+the firewall so other nodes reach it. From the second node on the
+console shows the node list and groups. In step 2c start this server
+with `--panel` as above; step 2d is for the other nodes. `--panel` and
+`--join` exclude each other.
+
+#### Several servers: a panel on its own host
+
 The panel is best run on a host of its own, since it needs an HTTPS
 port and a node usually holds 443 for Reality. Create the admin login
 first; the password is read from a prompt, or from
@@ -196,7 +242,8 @@ to join a node and start it with its join token.
 ### 2c. Start the server
 
 A node that joins a panel starts with its join token instead: run the
-command in step 2d, not this one.
+command in step 2d, not this one. A single server running its own panel
+adds `--panel` (step 2b).
 
 ```bash
 veil serve --config /etc/veil/server.yaml

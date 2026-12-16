@@ -18,13 +18,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"os"
 	"time"
-
-	"github.com/urfave/cli/v3"
 
 	"github.com/redstone-md/veil/core/internal/acme"
 	"github.com/redstone-md/veil/core/internal/auth"
+	clipanel "github.com/redstone-md/veil/core/internal/cli/panel"
 	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/crypto"
 	"github.com/redstone-md/veil/core/internal/forward"
@@ -40,37 +38,31 @@ import (
 	"github.com/redstone-md/veil/core/internal/users"
 )
 
-// Command returns the `veil serve` cli.Command.
-func Command() *cli.Command {
-	return &cli.Command{
-		Name:  "serve",
-		Usage: "Run a Veil server",
-		Flags: []cli.Flag{
-			&cli.StringFlag{
-				Name:     "config",
-				Aliases:  []string{"c"},
-				Usage:    "Path to the server YAML configuration file",
-				Required: true,
-			},
-			&cli.StringFlag{
-				Name:    "join",
-				Usage:   "Join token from a panel. Used when the node has no panel_credential_path file yet, when it names another panel, or when the panel refuses the saved credential; ignored otherwise",
-				Sources: cli.EnvVars("VEIL_JOIN_TOKEN"),
-			},
-		},
-		Action: func(ctx context.Context, cmd *cli.Command) error {
-			return run(ctx, cmd.String("config"), cmd.String("join"))
-		},
-	}
-}
-
-func run(ctx context.Context, cfgPath, joinToken string) error {
+// run serves cfgPath's server; embedded, when set, is a panel to run in this
+// process for the node to join.
+func run(ctx context.Context, cfgPath, joinToken string, embedded *clipanel.Config) (err error) {
+	ctx, fail := context.WithCancelCause(ctx)
+	defer func() {
+		// A failed panel cancels ctx: report its error, not what the
+		// cancellation made of the step that was running.
+		if cause := stopCause(ctx); cause != nil {
+			err = cause
+		}
+		fail(nil)
+	}()
 	cfg, err := config.LoadServer(cfgPath)
 	if err != nil {
 		return err
 	}
 	if err := checkPanelConfig(cfg, joinToken); err != nil {
 		return err
+	}
+	var local *localPanel
+	if embedded != nil {
+		if local, err = startLocalPanel(ctx, fail, cfg, *embedded, joinToken); err != nil {
+			return err
+		}
+		defer local.Close()
 	}
 	deny, denyPolicy, err := buildDeny(cfg)
 	if err != nil {
@@ -93,7 +85,7 @@ func run(ctx context.Context, cfgPath, joinToken string) error {
 	if store != nil {
 		defer store.Close()
 	}
-	rejoin, err := joinPanel(ctx, cfg, store, joinToken)
+	link, err := linkPanel(ctx, cfg, store, joinToken, local)
 	if err != nil {
 		return err
 	}
@@ -116,7 +108,7 @@ func run(ctx context.Context, cfgPath, joinToken string) error {
 		deny:          deny,
 		denyPolicy:    denyPolicy,
 	}
-	if err := startPanelAgent(ctx, cfg, srv, staticKP.Public, rejoin); err != nil {
+	if err := startPanelAgent(ctx, cfg, srv, staticKP.Public, link); err != nil {
 		return err
 	}
 	var br *bridge
@@ -514,6 +506,3 @@ func accountantOrNil(a *users.Accountant) forward.Accountant {
 	}
 	return a
 }
-
-// _ keeps the os import used even if the file is later trimmed.
-var _ = os.Args
