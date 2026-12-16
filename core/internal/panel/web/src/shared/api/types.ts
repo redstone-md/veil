@@ -134,6 +134,10 @@ export type Defaults = {
   reset_strategy: ResetStrategy;
   /** Days the audit log keeps an entry; omitted on save keeps the current value. */
   audit_retention_days?: number;
+  /** Days hourly usage history is kept (7–90); omitted on save keeps the current value. */
+  usage_hourly_retention_days?: number;
+  /** Days daily usage history is kept (30–3650); omitted on save keeps the current value. */
+  usage_daily_retention_days?: number;
 };
 
 /** A device that has connected with a user's key. last_node is a node ID. */
@@ -151,7 +155,9 @@ export type RatePoint = { t: number; bps: number };
 
 export type Overview = {
   users_total: number;
+  /** Active users only; on-hold users, who have not connected yet, are users_on_hold. */
   users_active: number;
+  users_on_hold: number;
   users_with_quota: number;
   users_at_quota: number;
   bytes_used_month: number;
@@ -185,7 +191,8 @@ export type Permission =
   | 'admins:manage'
   | 'owners:manage'
   | 'tokens:manage'
-  | 'audit:read';
+  | 'audit:read'
+  | 'metrics:read';
 
 /** Who is signed in and what they may do. */
 export type Me = {

@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 
 import { useCan } from '@/domains/access/api';
 import { useVersion } from '@/domains/overview/api';
+import { UsageHistoryCard } from '@/domains/usage/components/usage-history-card';
 import type { Group, JoinedNode } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { useClock } from '@/shared/lib/clock';
@@ -110,6 +111,7 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
         <Stat label="Traffic this month" value={formatBytes(node.used_month)} />
         <Stat label="Uptime" value={info ? formatSpan(info.uptime_s) : '—'} />
       </div>
+      <UsageHistoryCard scope="node" id={node.id} />
       <div className="grid gap-4 xl:grid-cols-[1.5fr_1fr]">
         <Card className="gap-2">
           <CardHeader>

@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 
 import { useCan } from '@/domains/access/api';
 import { RecentActivity } from '@/domains/audit/components/recent-activity';
+import { UserUsageHistory } from '@/domains/usage/components/usage-history-card';
 import type { Group, User } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { UsageBar } from '@/shared/components/usage-bar';
@@ -139,6 +140,9 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
                   )}
                 </Section>
               )}
+              <Section title="Traffic history">
+                <UserUsageHistory userId={user.id} />
+              </Section>
               <Section title="Devices">
                 <UserDevices
                   userId={user.id}

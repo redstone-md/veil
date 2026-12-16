@@ -38,7 +38,7 @@ const REASONS = new Map([
   ['bad_scopes', 'Choose a role or at least one permission a token may hold.'],
   ['scope_exceeds_role', 'A token cannot do more than your own role allows.'],
   ['bad_token_expiry', 'The expiry must be in the future.'],
-  ['bad_retention', 'Keep audit entries for 1 to 3650 days.'],
+  ['bad_retention', 'That retention is out of range. Each field lists the days it allows.'],
 ]);
 
 /** The toast that says a request was outside the admin's role; one at a time. */

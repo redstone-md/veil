@@ -1,0 +1,42 @@
+import { fireEvent, screen } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { describe, expect, it } from 'vite-plus/test';
+
+import type { Usage } from '@/domains/usage/types';
+import { mockApi, renderApp } from '@/test/render';
+
+import { TrafficCard } from './traffic-card';
+
+const server = mockApi();
+
+describe('TrafficCard', () => {
+  it('reads the usage history when a longer range is picked', async () => {
+    const asked: string[] = [];
+    server.use(
+      http.get('/api/usage', ({ request }) => {
+        const q = new URL(request.url).searchParams;
+        asked.push(`${q.get('scope')} ${q.get('range')}`);
+        const usage: Usage = {
+          scope: 'fleet',
+          range: '7d',
+          step: 3600,
+          series: [
+            { t: 1_797_000_000, bytes: 2e9 },
+            { t: 1_797_003_600, bytes: 3e9 },
+          ],
+          total_bytes: 5e9,
+        };
+        return HttpResponse.json(usage);
+      }),
+    );
+    renderApp(<TrafficCard live={[]} scope="All nodes" />);
+    expect(screen.getByText('All nodes, last two minutes, MB/s')).toBeTruthy();
+    expect(asked).toEqual([]);
+
+    fireEvent.click(screen.getByRole('radio', { name: '7 days' }));
+    expect(
+      await screen.findByText('All nodes, last 7 days, per hour · 5.0 GB carried'),
+    ).toBeTruthy();
+    expect(asked).toEqual(['fleet 7d']);
+  });
+});

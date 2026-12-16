@@ -34,4 +34,5 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
   'owners:manage': 'Owners: grant, change, remove',
   'tokens:manage': 'API tokens',
   'audit:read': 'Audit log: view, export',
+  'metrics:read': 'Prometheus metrics',
 };

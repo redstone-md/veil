@@ -83,6 +83,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   total, per-node throughput and monthly bytes, all-time bytes, polls,
   sync errors, failed sign-ins and build info. See docs/INSTALL.md for a
   scrape configuration.
+- Panel console: a range switch on the Overview throughput chart (2 min,
+  24 h, 7 and 30 days), a Top users card, a traffic history chart in the
+  node inspector, 30 days of traffic in the user sheet and traffic
+  history retention under Settings.
 - Panel console: Organization → Admins, API tokens and Roles. One-time
   passwords and new tokens are shown once with a copy button. The
   sidebar footer shows the signed-in admin and role and changes their

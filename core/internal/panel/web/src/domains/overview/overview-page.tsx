@@ -1,6 +1,7 @@
 import { useMode } from '@/app/mode';
 import { useCan } from '@/domains/access/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
+import { TopUsersCard } from '@/domains/usage/components/top-users-card';
 import { useUsers } from '@/domains/users/api';
 import { KpiCard } from '@/shared/components/kpi-card';
 import { PageTitle } from '@/shared/components/page-title';
@@ -14,7 +15,7 @@ import { attentionItems } from './components/attention';
 import { AttentionCard } from './components/attention-card';
 import { NodesCard } from './components/nodes-card';
 import { GrowCard, ServerCard } from './components/server-card';
-import { ThroughputChart } from './components/throughput-chart';
+import { TrafficCard } from './components/traffic-card';
 
 /** The first page after signing in: live figures, throughput, and what needs a person. */
 export function OverviewPage() {
@@ -69,14 +70,14 @@ export function OverviewPage() {
         <KpiCard
           label="Active users"
           value={overview.users_active}
-          foot={`of ${overview.users_total.toLocaleString('en-US')} users`}
+          foot={`of ${overview.users_total.toLocaleString('en-US')} users${overview.users_on_hold ? ` · ${overview.users_on_hold.toLocaleString('en-US')} on hold` : ''}`}
         />
         <KpiCard
           label={`Traffic in ${monthName(now)}`}
           value={Number(month.value)}
           decimals={month.value.includes('.') ? month.value.split('.')[1]?.length : 0}
           unit={month.unit}
-          foot={fleet ? 'Counted across all nodes' : 'This server, since the 1st'}
+          foot={fleet ? 'All users across all nodes, since the 1st' : 'All users, since the 1st'}
         />
         {fleet ? (
           <KpiCard
@@ -98,7 +99,14 @@ export function OverviewPage() {
           />
         )}
       </div>
-      <ThroughputChart series={overview.rate_series} scope={fleet ? 'All nodes' : 'This server'} />
+      {can('users:read') ? (
+        <div className="grid gap-4 xl:grid-cols-[2fr_1fr]">
+          <TrafficCard live={overview.rate_series} scope={fleet ? 'All nodes' : 'This server'} />
+          <TopUsersCard />
+        </div>
+      ) : (
+        <TrafficCard live={overview.rate_series} scope={fleet ? 'All nodes' : 'This server'} />
+      )}
       <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
         {fleet ? <NodesCard nodes={nodes} /> : <ServerCard node={nodes[0]} />}
         {fleet ? (
