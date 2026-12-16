@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/crypto"
+	"github.com/redstone-md/veil/core/internal/panel/authz"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 	"github.com/redstone-md/veil/core/internal/users"
 )
@@ -168,6 +169,13 @@ func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Status != nil && *req.Status != users.StatusActive && *req.Status != users.StatusRevoked {
 		writeError(w, http.StatusBadRequest, `status must be "active" or "revoked"`)
+		return
+	}
+	// The route admits users:billing; anything past the billing fields is a
+	// full edit.
+	beyondBilling := req.Status != nil || req.Groups != nil || req.DeviceLimit != nil || req.Note != nil ||
+		req.Tags != nil || req.ClearDeviceLimit
+	if beyondBilling && !can(w, r, authz.UsersWrite) {
 		return
 	}
 	if !p.checkUserFields(w, r.Context(), req.userFields) {

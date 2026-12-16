@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -19,59 +20,103 @@ const (
 	joinCommand    = "veil serve --config /etc/veil/server.yaml --join "
 )
 
+// apiRoute is one operator API endpoint: a ServeMux pattern and its
+// handler. Each pattern needs an entry in routeRules or publicRoutes.
+type apiRoute struct {
+	pattern string
+	handler http.HandlerFunc
+}
+
+// apiRoutes lists every operator API endpoint.
+func (p *Panel) apiRoutes() []apiRoute {
+	return []apiRoute{
+		{"POST /api/login", p.handleLogin},
+		{"POST /api/logout", p.handleLogout},
+		{"GET /api/version", p.handleVersion},
+		{"GET /api/me", p.handleMe},
+		{"POST /api/me/password", p.handleChangeOwnPassword},
+		{"GET /api/roles", p.handleRoles},
+		{"GET /api/admins", p.handleListAdmins},
+		{"POST /api/admins", p.handleCreateAdmin},
+		{"PATCH /api/admins/{username}", p.handlePatchAdmin},
+		{"POST /api/admins/{username}/password", p.handleResetAdminPassword},
+		{"DELETE /api/admins/{username}", p.handleDeleteAdmin},
+		{"GET /api/tokens", p.handleListTokens},
+		{"POST /api/tokens", p.handleCreateToken},
+		{"DELETE /api/tokens/{id}", p.handleDeleteToken},
+		{"GET /api/overview", p.handleOverview},
+		{"GET /api/users", p.handleListUsers},
+		{"POST /api/users", p.handleCreateUser},
+		{"GET /api/users/export", p.handleExportUsers},
+		{"POST /api/users/import", p.handleImportUsers},
+		{"PATCH /api/users/{id}", p.handlePatchUser},
+		{"POST /api/users/{id}/reset-key", p.handleResetKey},
+		{"POST /api/users/{id}/reset-usage", p.handleResetUsage},
+		{"DELETE /api/users/{id}", p.handleDeleteUser},
+		{"GET /api/users/{id}/link", p.handleUserLink},
+		{"GET /api/users/{id}/devices", p.handleListDevices},
+		{"DELETE /api/users/{id}/devices/{device}", p.handleRemoveDevice},
+		{"GET /api/groups", p.handleListGroups},
+		{"POST /api/groups", p.handleCreateGroup},
+		{"PATCH /api/groups/{id}", p.handleRenameGroup},
+		{"DELETE /api/groups/{id}", p.handleDeleteGroup},
+		{"GET /api/defaults", p.handleGetDefaults},
+		{"PUT /api/defaults", p.handlePutDefaults},
+		{"GET /api/nodes", p.handleListNodes},
+		{"POST /api/nodes", p.handleCreateNode},
+		{"PATCH /api/nodes/{id}", p.handlePatchNode},
+		{"DELETE /api/nodes/{id}", p.handleDeleteNode},
+		{"POST /api/nodes/{id}/join-command", p.handleNewJoinCommand},
+	}
+}
+
 // apiHandler serves the operator JSON API. Anything that is not a known
-// route and method answers 404 with an empty body; every route but login and
-// version needs a session.
+// route and method answers 404 with an empty body. Every route but login and
+// version needs credentials (401 without), and then the permission its
+// entry in routeRules names (403 without); see ADR-0006.
 //
-// CSRF: every POST, PUT, PATCH and DELETE must declare Content-Type
-// application/json. A cross-site form cannot send that without a CORS
-// preflight, and the session cookie is SameSite=Strict, so together they keep
-// other sites from driving the API with the operator's session.
+// CSRF: a console request (session cookie) that is a POST, PUT, PATCH or
+// DELETE must declare Content-Type application/json. A cross-site form
+// cannot send that without a CORS preflight, and the session cookie is
+// SameSite=Strict, so together they keep other sites from driving the API
+// with the operator's session. A request with an API token is exempt: the
+// browser never adds an Authorization header on its own, so a cross-site
+// page cannot make one without already holding the token.
 func (p *Panel) apiHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/login", p.handleLogin)
-	mux.HandleFunc("POST /api/logout", p.handleLogout)
-	mux.HandleFunc("GET /api/version", p.handleVersion)
-	mux.HandleFunc("GET /api/overview", p.handleOverview)
-	mux.HandleFunc("GET /api/users", p.handleListUsers)
-	mux.HandleFunc("POST /api/users", p.handleCreateUser)
-	mux.HandleFunc("GET /api/users/export", p.handleExportUsers)
-	mux.HandleFunc("POST /api/users/import", p.handleImportUsers)
-	mux.HandleFunc("PATCH /api/users/{id}", p.handlePatchUser)
-	mux.HandleFunc("POST /api/users/{id}/reset-key", p.handleResetKey)
-	mux.HandleFunc("POST /api/users/{id}/reset-usage", p.handleResetUsage)
-	mux.HandleFunc("DELETE /api/users/{id}", p.handleDeleteUser)
-	mux.HandleFunc("GET /api/users/{id}/link", p.handleUserLink)
-	mux.HandleFunc("GET /api/users/{id}/devices", p.handleListDevices)
-	mux.HandleFunc("DELETE /api/users/{id}/devices/{device}", p.handleRemoveDevice)
-	mux.HandleFunc("GET /api/groups", p.handleListGroups)
-	mux.HandleFunc("POST /api/groups", p.handleCreateGroup)
-	mux.HandleFunc("PATCH /api/groups/{id}", p.handleRenameGroup)
-	mux.HandleFunc("DELETE /api/groups/{id}", p.handleDeleteGroup)
-	mux.HandleFunc("GET /api/defaults", p.handleGetDefaults)
-	mux.HandleFunc("PUT /api/defaults", p.handlePutDefaults)
-	mux.HandleFunc("GET /api/nodes", p.handleListNodes)
-	mux.HandleFunc("POST /api/nodes", p.handleCreateNode)
-	mux.HandleFunc("PATCH /api/nodes/{id}", p.handlePatchNode)
-	mux.HandleFunc("DELETE /api/nodes/{id}", p.handleDeleteNode)
-	mux.HandleFunc("POST /api/nodes/{id}/join-command", p.handleNewJoinCommand)
-
-	public := map[string]bool{"POST /api/login": true, "GET /api/version": true}
+	for _, rt := range p.apiRoutes() {
+		mux.HandleFunc(rt.pattern, rt.handler)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Answers carry user data and private-key links; errors too stay
 		// out of every cache.
 		w.Header().Set("Cache-Control", "no-store")
 		// Handler only matches; mux.ServeHTTP below re-matches and fills in the path values.
 		_, pattern := mux.Handler(r)
-		switch {
-		case pattern == "": // unknown path, or a known path with the wrong method
+		if pattern == "" { // unknown path, or a known path with the wrong method
 			w.WriteHeader(http.StatusNotFound)
-		case !public[pattern] && !p.hasSession(r):
-			w.WriteHeader(http.StatusUnauthorized)
-		case isStateChanging(r.Method) && !isJSON(r):
-			writeError(w, http.StatusUnsupportedMediaType, "requests must be sent as application/json")
-		default:
+			return
+		}
+		if publicRoutes[pattern] {
+			if isStateChanging(r.Method) && !isJSON(r) {
+				writeError(w, http.StatusUnsupportedMediaType, "requests must be sent as application/json")
+				return
+			}
 			mux.ServeHTTP(w, r)
+			return
+		}
+		pr, err := p.authenticate(r)
+		switch {
+		case errors.Is(err, errNoCredentials):
+			w.WriteHeader(http.StatusUnauthorized)
+		case err != nil:
+			p.fail(w, "authenticate", err)
+		case !pr.viaToken() && isStateChanging(r.Method) && !isJSON(r):
+			writeError(w, http.StatusUnsupportedMediaType, "requests must be sent as application/json")
+		case !allowed(pr, pattern):
+			forbid(w)
+		default:
+			mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, pr)))
 		}
 	})
 }

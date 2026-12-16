@@ -1,6 +1,6 @@
 // Package store is the panel's SQLite database: users (with sealed private
-// keys), nodes, groups, devices, join tokens, per-node usage and admin
-// logins.
+// keys), nodes, groups, devices, join tokens, per-node usage, admin
+// logins and API tokens.
 //
 // Every user change takes the next value of one global revision counter, so
 // a node that remembers the last revision it applied can ask for exactly

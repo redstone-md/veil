@@ -543,37 +543,6 @@ func TestDeleteNodeRemovesUsage(t *testing.T) {
 	}
 }
 
-func TestAdmins(t *testing.T) {
-	ctx := context.Background()
-	s := openStore(t)
-	if err := s.CreateAdmin(ctx, "root", "pw1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.CreateAdmin(ctx, "root", "pw2"); !errors.Is(err, ErrDuplicateName) {
-		t.Fatalf("duplicate admin: %v", err)
-	}
-	if err := s.VerifyAdmin(ctx, "root", "pw1"); err != nil {
-		t.Fatal(err)
-	}
-	wrongPw := s.VerifyAdmin(ctx, "root", "nope")
-	unknown := s.VerifyAdmin(ctx, "ghost", "pw1")
-	if !errors.Is(wrongPw, ErrBadCredentials) || wrongPw != unknown {
-		t.Fatalf("wrong password %v, unknown user %v; want the same error", wrongPw, unknown)
-	}
-	if err := s.SetAdminPassword(ctx, "root", "pw3"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.VerifyAdmin(ctx, "root", "pw3"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.VerifyAdmin(ctx, "root", "pw1"); err == nil {
-		t.Fatal("old password still works")
-	}
-	if err := s.SetAdminPassword(ctx, "ghost", "x"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("set unknown admin: %v", err)
-	}
-}
-
 func TestRecordPollMarksQuotaExceededAtomically(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)

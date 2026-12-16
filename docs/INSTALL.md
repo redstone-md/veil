@@ -177,6 +177,18 @@ private keys at rest is created on first start at `--secret`
 (`:443`). `veil panel admin passwd --username admin` changes the
 password later.
 
+The first admin is an owner. More admins can be added in the console
+(Organization → Admins) or here with a role:
+
+```bash
+veil panel admin create --username noc --role operator
+```
+
+Roles are `owner`, `admin`, `operator`, `viewer` and `billing`; without
+`--role` the first admin is an owner and later ones are admins. What
+each role may do is listed under Organization → Roles and in
+[ADR-0006](architecture/ADR-0006-panel-authorization.md).
+
 The panel picks its certificate in this order. With `--acme-email` and
 a domain name in `--public-url` it gets one from Let's Encrypt, which
 needs the domain to point at the host and port 80 to be reachable for

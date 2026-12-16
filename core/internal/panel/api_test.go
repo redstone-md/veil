@@ -39,7 +39,7 @@ func newAPIFixture(t *testing.T) *apiFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	if err := s.CreateAdmin(context.Background(), "root", "hunter2"); err != nil {
+	if err := s.CreateAdmin(context.Background(), "root", "hunter2", "owner"); err != nil {
 		t.Fatal(err)
 	}
 	f := &apiFixture{now: time.Now()}

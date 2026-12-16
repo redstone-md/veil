@@ -155,4 +155,23 @@ UPDATE users SET period_start = created_at;
 CREATE INDEX idx_users_period_end ON users(period_end) WHERE period_end IS NOT NULL;
 INSERT INTO settings(key, value) VALUES ('default_reset_strategy', 'month');
 `,
+	// v7 — admin roles and API tokens. Every existing admin becomes an
+	// owner, so an upgrade changes nobody's access. A token belongs to the
+	// admin who made it and goes with them.
+	`
+ALTER TABLE admins ADD COLUMN role TEXT NOT NULL DEFAULT 'owner';
+ALTER TABLE admins ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE admins ADD COLUMN last_login INTEGER;
+CREATE TABLE api_tokens (
+    id           TEXT    PRIMARY KEY,
+    secret_hash  BLOB    NOT NULL,                -- SHA-256 of the token secret
+    name         TEXT    NOT NULL,
+    scopes       TEXT    NOT NULL,                -- JSON array of permissions
+    created_by   TEXT    NOT NULL REFERENCES admins(username) ON DELETE CASCADE,
+    created_at   INTEGER NOT NULL,
+    expires_at   INTEGER,
+    last_used_at INTEGER,
+    last_used_ip TEXT    NOT NULL DEFAULT ''
+);
+`,
 }

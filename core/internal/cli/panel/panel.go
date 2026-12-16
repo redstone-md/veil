@@ -4,7 +4,6 @@ package panel
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -13,13 +12,11 @@ import (
 	"github.com/urfave/cli/v3"
 	"golang.org/x/term"
 
+	"github.com/redstone-md/veil/core/internal/panel/authz"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
-const (
-	passwordEnv       = "VEIL_ADMIN_PASSWORD"
-	minPasswordLength = 8
-)
+const passwordEnv = "VEIL_ADMIN_PASSWORD"
 
 // Command returns the `veil panel` command tree.
 func Command() *cli.Command {
@@ -32,8 +29,8 @@ func Command() *cli.Command {
 				Name:  "admin",
 				Usage: "Manage panel admin logins",
 				Commands: []*cli.Command{
-					adminCmd("create", "Create an admin login", "Password: ", (*store.Store).CreateAdmin),
-					adminCmd("passwd", "Change an admin login's password", "New password: ", (*store.Store).SetAdminPassword),
+					adminCreateCmd(),
+					adminCmd("passwd", "Change an admin login's password", "New password: ", nil, setPassword),
 				},
 			},
 		},
@@ -65,13 +62,17 @@ func runServe(ctx context.Context, cmd *cli.Command) error {
 	return rt.Serve(ctx)
 }
 
-// adminCmd builds `admin create` / `admin passwd`: both take an admin name and
-// a password, from VEIL_ADMIN_PASSWORD or an interactive prompt.
-func adminCmd(name, usage, prompt string, apply func(*store.Store, context.Context, string, string) error) *cli.Command {
+// adminAction applies an admin command to the store once the password is
+// read, and returns what to report.
+type adminAction func(ctx context.Context, s *store.Store, cmd *cli.Command, username, password string) (string, error)
+
+// adminCmd builds an admin subcommand: it takes an admin name and a
+// password, from VEIL_ADMIN_PASSWORD or an interactive prompt.
+func adminCmd(name, usage, prompt string, extra []cli.Flag, apply adminAction) *cli.Command {
 	return &cli.Command{
 		Name:  name,
 		Usage: usage,
-		Flags: []cli.Flag{dbFlag("db"), &cli.StringFlag{Name: "username", Required: true}},
+		Flags: append([]cli.Flag{dbFlag("db"), &cli.StringFlag{Name: "username", Required: true}}, extra...),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			pw, err := readPassword(prompt)
 			if err != nil {
@@ -82,13 +83,61 @@ func adminCmd(name, usage, prompt string, apply func(*store.Store, context.Conte
 				return err
 			}
 			defer func() { _ = s.Close() }()
-			if err := apply(s, ctx, cmd.String("username"), pw); err != nil {
+			msg, err := apply(ctx, s, cmd, cmd.String("username"), pw)
+			if err != nil {
 				return err
 			}
-			fmt.Printf("admin %q: done\n", cmd.String("username"))
+			fmt.Println(msg)
 			return nil
 		},
 	}
+}
+
+// adminCreateCmd is `admin create`. Without --role the first admin is an
+// owner and later ones are admins, so a script that adds staff never hands
+// out the owner role by accident.
+func adminCreateCmd() *cli.Command {
+	roleFlag := &cli.StringFlag{
+		Name:  "role",
+		Usage: "Role: owner, admin, operator, viewer or billing (default: owner for the first admin, admin after)",
+	}
+	return adminCmd("create", "Create an admin login", "Password: ", []cli.Flag{roleFlag},
+		func(ctx context.Context, s *store.Store, cmd *cli.Command, username, pw string) (string, error) {
+			role, err := createRole(ctx, s, cmd.String("role"))
+			if err != nil {
+				return "", err
+			}
+			if err := s.CreateAdmin(ctx, username, pw, role); err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("admin %q (%s): created", username, role), nil
+		})
+}
+
+// createRole is the role a new admin gets: the one asked for, or the
+// default for the store's state.
+func createRole(ctx context.Context, s *store.Store, asked string) (authz.Role, error) {
+	if asked != "" {
+		if role := authz.Role(asked); role.Valid() {
+			return role, nil
+		}
+		return "", fmt.Errorf("unknown role %q: use owner, admin, operator, viewer or billing", asked)
+	}
+	exists, err := s.HasAdmin(ctx)
+	if err != nil {
+		return "", err
+	}
+	if exists {
+		return authz.RoleAdmin, nil
+	}
+	return authz.RoleOwner, nil
+}
+
+func setPassword(ctx context.Context, s *store.Store, _ *cli.Command, username, pw string) (string, error) {
+	if err := s.SetAdminPassword(ctx, username, pw); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("admin %q: password changed", username), nil
 }
 
 func readPassword(prompt string) (string, error) {
@@ -102,8 +151,8 @@ func readPassword(prompt string) (string, error) {
 		}
 		pw = string(b)
 	}
-	if len(pw) < minPasswordLength {
-		return "", errors.New("password too short (>=8)")
+	if len(pw) < store.MinPasswordLength {
+		return "", fmt.Errorf("password too short (>=%d)", store.MinPasswordLength)
 	}
 	return pw, nil
 }

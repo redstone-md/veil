@@ -1,0 +1,103 @@
+# ADR-0006: Panel authorization: roles, a route table and API tokens
+
+**Status:** Accepted
+**Date:** 2026-12-16
+**Deciders:** Rxflex
+
+## Context
+
+The panel had one kind of login: every admin could do everything, and a
+session did not record who opened it. A fleet is run by several people
+(on-call operators, support, finance) and by programs (a shop that sells
+subscriptions, monitoring). Each needs a different slice of the API, and
+the panel must say who did what before the audit log can.
+
+## Decision
+
+### Permissions and roles
+
+`core/internal/panel/authz` defines the permissions (`area:verb`) and
+the built-in roles that grant them. It is the only copy of the matrix:
+the API enforces it and the console reads it from `GET /api/roles`.
+
+| Permission | owner | admin | operator | viewer | billing |
+|---|---|---|---|---|---|
+| `overview:read`, `users:read`, `groups:read`, `nodes:read`, `settings:read` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `users:links` (connection links hold private keys) | ✓ | ✓ | ✓ | | |
+| `users:billing` (quota, expiry, on-hold, reset strategy, traffic reset) | ✓ | ✓ | ✓ | | ✓ |
+| `users:write` (everything else about a user), `users:delete` | ✓ | ✓ | ✓ | | |
+| `groups:write`, `nodes:write` | ✓ | ✓ | ✓ | | |
+| `settings:write` | ✓ | ✓ | | | |
+| `admins:manage`, `tokens:manage` | ✓ | ✓ | | | |
+| `owners:manage` (grant owner, change or remove an owner) | ✓ | | | | |
+
+Writing implies reading, and `users:write` implies `users:billing`.
+
+### Enforcement
+
+`apiRoutes` lists every endpoint; `routeRules` maps each route pattern to
+the permission it needs, and whether an API token may call it at all.
+`apiHandler` matches the pattern, authenticates, and checks the rule
+before any handler runs. A pattern with no rule is refused (403), and a
+test fails when a served route has no rule or a rule names no route.
+Finer checks stay rare and go through one helper, `can`: the user edit
+route admits `users:billing` and asks for `users:write` when the request
+touches other fields; the admin routes ask for `owners:manage` when the
+target is, or would become, an owner.
+
+### Admins
+
+Admins have a role, a disabled flag, a creation time and a last sign-in.
+Migration v7 makes every existing admin an owner. Sessions are in memory
+and carry the admin and role; changing an admin's role, disabling,
+removing or resetting their password ends their sessions. An admin
+cannot change, disable, reset or remove themselves through the admin
+routes (`/api/me/password` changes one's own password), and the store
+refuses any change that leaves no enabled owner. `veil panel admin
+create --role` sets the role; without it the first admin is an owner.
+
+### API tokens
+
+`Authorization: Bearer vpt_<id>_<secret>`. The panel stores the
+SHA-256 of the secret, as for node secrets, and shows the token once.
+A token has a name, scopes (permissions, or a role that stands for its
+permissions), an optional expiry, its creator, and its last use (time
+and address, written at most once a minute).
+
+- A token acts for its creator: its permissions are its scopes within
+  what the creator's role grants now. Demoting the creator narrows the
+  token; disabling or removing the creator stops it (removal deletes it).
+- Scopes cannot exceed the creator's role at creation.
+- `admins:manage`, `owners:manage` and `tokens:manage` are never granted
+  to a token, and the admin, token and own-password routes refuse tokens
+  outright. A leaked token cannot mint access or lock admins out.
+- Bearer requests skip the rule that writes are `application/json`. That
+  rule exists because a browser sends the session cookie with a
+  cross-site form; it never adds an `Authorization` header on its own,
+  so a page that could forge a Bearer request already holds the token.
+
+### Workspaces
+
+A grant is global for now. Workspaces (plan item 4) will give a grant a
+workspace next to its role; `principal` and `routeRules` stay the same.
+
+## Alternatives considered
+
+- **Checks inside each handler.** Easy to miss on a new route; the table
+  plus default deny makes a forgotten rule fail closed and fail a test.
+- **Custom roles now.** More UI and storage for little gain before
+  workspaces; the five roles cover the cases in the research plan.
+- **Tokens with their own role, independent of a creator.** A token would
+  then outlive the person who made it and could hold more than any
+  current admin. Binding it to its creator keeps "who can do what" in
+  one place.
+- **Signed (JWT) tokens.** Revocation needs a lookup anyway; a random
+  secret with a stored hash is simpler and matches node secrets.
+
+## Consequences
+
+- A single-server install changes nothing: its admin is an owner.
+- Sessions still live in memory, so a restart signs everyone out.
+- An API token request costs a SQLite read (and at most a write a minute).
+- The console hides what `GET /api/me` does not permit; the API is still
+  the authority and answers 403 with `{"error":"forbidden"}`.

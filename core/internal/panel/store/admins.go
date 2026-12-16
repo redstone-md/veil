@@ -10,7 +10,21 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/redstone-md/veil/core/internal/panel/authz"
 )
+
+// MinPasswordLength is the shortest admin password the panel accepts.
+const MinPasswordLength = 8
+
+// Admin is a panel login. Its password hash never leaves the store.
+type Admin struct {
+	Username  string
+	Role      authz.Role
+	Disabled  bool
+	CreatedAt time.Time
+	LastLogin *time.Time
+}
 
 // HasAdmin reports whether at least one admin login exists.
 func (s *Store) HasAdmin(ctx context.Context) (bool, error) {
@@ -21,15 +35,16 @@ func (s *Store) HasAdmin(ctx context.Context) (bool, error) {
 	return ok, nil
 }
 
-// CreateAdmin adds an admin login. An existing username is ErrDuplicateName.
-func (s *Store) CreateAdmin(ctx context.Context, username, password string) error {
+// CreateAdmin adds an admin login with role. An existing username is
+// ErrDuplicateName.
+func (s *Store) CreateAdmin(ctx context.Context, username, password string, role authz.Role) error {
 	hash, err := hashPassword(password)
 	if err != nil {
 		return err
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO admins(username, password_hash, created_at) VALUES (?, ?, ?)`,
-		username, hash, time.Now().Unix())
+		`INSERT INTO admins(username, password_hash, created_at, role) VALUES (?, ?, ?, ?)`,
+		username, hash, time.Now().Unix(), string(role))
 	if err != nil {
 		if strings.Contains(err.Error(), "admins.username") {
 			return fmt.Errorf("%w: %s", ErrDuplicateName, username)
@@ -52,24 +67,56 @@ func (s *Store) SetAdminPassword(ctx context.Context, username, password string)
 	return notFoundIfZero(res)
 }
 
-// VerifyAdmin returns nil when the username and password match. An unknown
-// user and a wrong password both yield ErrBadCredentials.
-func (s *Store) VerifyAdmin(ctx context.Context, username, password string) error {
+// VerifyAdmin returns the admin when the username and password match and
+// the login is enabled. An unknown user, a wrong password and a disabled
+// login all yield ErrBadCredentials, so a sign-in reveals none of them.
+func (s *Store) VerifyAdmin(ctx context.Context, username, password string) (Admin, error) {
 	var hash []byte
-	err := s.db.QueryRowContext(ctx, `SELECT password_hash FROM admins WHERE username = ?`, username).Scan(&hash)
-	if errors.Is(err, sql.ErrNoRows) {
+	row := s.db.QueryRowContext(ctx, `SELECT `+adminCols+`, password_hash FROM admins WHERE username = ?`, username)
+	a, err := scanAdmin(row, &hash)
+	if errors.Is(err, ErrNotFound) {
 		// Spend the same bcrypt time so response timing does not reveal
 		// which usernames exist.
 		_ = bcrypt.CompareHashAndPassword(dummyHash(), []byte(password))
-		return ErrBadCredentials
+		return Admin{}, ErrBadCredentials
 	}
 	if err != nil {
-		return fmt.Errorf("panel store: lookup admin: %w", err)
+		return Admin{}, err
 	}
-	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil {
-		return ErrBadCredentials
+	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || a.Disabled {
+		return Admin{}, ErrBadCredentials
+	}
+	return a, nil
+}
+
+// RecordAdminLogin stamps the admin's last sign-in at now.
+func (s *Store) RecordAdminLogin(ctx context.Context, username string, now time.Time) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE admins SET last_login = ? WHERE username = ?`, now.Unix(), username); err != nil {
+		return fmt.Errorf("panel store: record admin login: %w", err)
 	}
 	return nil
+}
+
+const adminCols = `username, role, disabled, created_at, last_login`
+
+// scanAdmin reads adminCols, then any extra columns into extra. No row is
+// ErrNotFound.
+func scanAdmin(r rowScanner, extra ...any) (Admin, error) {
+	var (
+		a       Admin
+		role    string
+		created int64
+		last    sql.NullInt64
+	)
+	err := r.Scan(append([]any{&a.Username, &role, &a.Disabled, &created, &last}, extra...)...)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Admin{}, ErrNotFound
+	}
+	if err != nil {
+		return Admin{}, fmt.Errorf("panel store: scan admin: %w", err)
+	}
+	a.Role, a.CreatedAt, a.LastLogin = authz.Role(role), time.Unix(created, 0), timeOrNil(last)
+	return a, nil
 }
 
 var dummyHash = sync.OnceValue(func() []byte {

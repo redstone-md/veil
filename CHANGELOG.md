@@ -45,6 +45,18 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   JSON) and an Import dialog that checks the file first, "Reset traffic"
   and "Add tag" in the bulk bar and the user sheet, and the traffic reset
   default under Settings.
+- Panel: admin roles `owner`, `admin`, `operator`, `viewer` and
+  `billing`, enforced per API route (see ADR-0006). `GET /api/admins`
+  and `POST`/`PATCH`/`DELETE /api/admins/{username}` manage admins (with
+  a one-time password when none is given), `GET /api/me` answers the
+  caller's role and permissions, `POST /api/me/password` changes one's
+  own password and `GET /api/roles` the permission matrix. The last
+  owner cannot be demoted, disabled or removed.
+- Panel: API tokens (`Authorization: Bearer vpt_...`) with scopes, an
+  optional expiry and their last use, managed under `/api/tokens`. A
+  token acts within its creator's role and cannot manage admins or
+  tokens.
+- `veil panel admin create --role`.
 
 ### Changed
 
@@ -63,6 +75,11 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - Panel: adding a node is a three-step dialog that waits for the node to
   connect and opens it once it joins.
 - Panel: defaults for new users moved to Settings → Defaults (`/settings`).
+- Panel: existing admins become owners. Sessions record the admin who
+  signed in and end when that admin is disabled, removed, given another
+  role or has their password reset. Disabled admins cannot sign in.
+- Panel: a request outside the caller's role answers 403
+  `{"error":"forbidden"}`.
 
 ## [0.8.1] – 2026-12-09
 

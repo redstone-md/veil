@@ -39,7 +39,7 @@ func TestPanelAndNodeEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ps.Close() })
-	if err := ps.CreateAdmin(ctx, "root", "hunter2"); err != nil {
+	if err := ps.CreateAdmin(ctx, "root", "hunter2", "owner"); err != nil {
 		t.Fatal(err)
 	}
 	// The store stamps join tokens with the wall clock, so the panel's fixed
