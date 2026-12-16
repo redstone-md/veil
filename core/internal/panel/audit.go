@@ -140,7 +140,10 @@ func (p *Panel) writeAudit(r *http.Request, rec *auditRecord, action string) {
 	// The request's context ends with the answer; the entry must not.
 	if err := p.Store.AddAudit(context.WithoutCancel(r.Context()), e); err != nil {
 		p.logger().Error("write audit entry", "action", action, "err", err)
+		return
 	}
+	// The entry may stand for an event; deliver it now, not at the next tick.
+	p.notifications().Wake()
 }
 
 // encodeDetail encodes d as JSON within maxAuditDetail.

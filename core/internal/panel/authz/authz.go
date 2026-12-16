@@ -33,13 +33,16 @@ const (
 	TokensManage  Permission = "tokens:manage"
 	AuditRead     Permission = "audit:read"   // read and export the audit log
 	MetricsRead   Permission = "metrics:read" // scrape /metrics, for a Prometheus token
+	// NotificationsManage configures webhooks and Telegram notifications,
+	// whose secrets and bot tokens it handles.
+	NotificationsManage Permission = "notifications:manage"
 )
 
 // All is every permission, in the order the console lists them.
 var All = []Permission{
 	OverviewRead, UsersRead, UsersLinks, UsersBilling, UsersWrite, UsersDelete,
 	GroupsRead, GroupsWrite, NodesRead, NodesWrite, SettingsRead, SettingsWrite,
-	AdminsManage, OwnersManage, TokensManage, AuditRead, MetricsRead,
+	AdminsManage, OwnersManage, TokensManage, AuditRead, MetricsRead, NotificationsManage,
 }
 
 // Valid reports whether p is a known permission.
@@ -47,9 +50,11 @@ func (p Permission) Valid() bool { return slices.Contains(All, p) }
 
 // TokenGrantable reports whether an API token may carry p. Managing admins
 // and tokens stays with people signed in to the console, so a leaked token
-// can never mint more access or lock its owners out.
+// can never mint more access or lock its owners out; so do notification
+// channels, which hold signing secrets and bot tokens and can send panel
+// events anywhere.
 func (p Permission) TokenGrantable() bool {
-	return p != AdminsManage && p != OwnersManage && p != TokensManage
+	return p != AdminsManage && p != OwnersManage && p != TokensManage && p != NotificationsManage
 }
 
 // implies lists what a permission brings along: writing something means

@@ -46,6 +46,13 @@ var auditActions = map[string]auditAction{
 	"PATCH /api/nodes/{id}":             {"node.update", "node", "id"},
 	"DELETE /api/nodes/{id}":            {"node.delete", "node", "id"},
 	"POST /api/nodes/{id}/join-command": {"node.join_command", "node", "id"},
+
+	"POST /api/notifications/channels":             {"channel.create", "channel", ""},
+	"PATCH /api/notifications/channels/{id}":       {"channel.update", "channel", "id"},
+	"DELETE /api/notifications/channels/{id}":      {"channel.delete", "channel", "id"},
+	"POST /api/notifications/channels/{id}/secret": {"channel.rotate_secret", "channel", "id"},
+	"POST /api/notifications/channels/{id}/test":   {"channel.test", "channel", "id"},
+	"PUT /api/notifications/settings":              {"notifications.settings_update", "", ""},
 }
 
 // change is one field's old and new value in an audit detail.

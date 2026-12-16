@@ -87,6 +87,17 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   24 h, 7 and 30 days), a Top users card, a traffic history chart in the
   node inspector, 30 days of traffic in the user sheet and traffic
   history retention under Settings.
+- Panel: webhooks and Telegram notifications for user (created, deleted,
+  expiring, expired, quota warning and reached, hold ended), node
+  (joined, offline, back online, outdated) and failed sign-in burst
+  events. Webhooks get a versioned JSON body signed with HMAC-SHA256 in
+  `Veil-Signature`; Telegram channels send plain-text messages to one or
+  more chats. Deliveries go through a persistent outbox, are retried
+  after 1 m, 5 m, 30 m, 2 h and 12 h and are logged per channel. Webhooks
+  refuse private, loopback and link-local addresses unless an owner
+  allows private networks. Configured under `/api/notifications/*` with
+  the new `notifications:manage` permission (owners and admins; tokens
+  cannot hold it). See docs/design/panel/notifications.md.
 - Panel console: Organization → Admins, API tokens and Roles. One-time
   passwords and new tokens are shown once with a copy button. The
   sidebar footer shows the signed-in admin and role and changes their

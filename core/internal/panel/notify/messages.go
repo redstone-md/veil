@@ -1,0 +1,105 @@
+package notify
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"text/template"
+	"time"
+)
+
+// messages are the Telegram texts per event type, in English. They are
+// text/template sources over the event's data, kept together so a
+// translation replaces this one table.
+var messages = map[string]string{
+	UserCreated:      `User {{.name}} was created.`,
+	UserDeleted:      `User {{.name}} was deleted.`,
+	UserExpired:      `User {{.name}} has expired.`,
+	UserExpiring:     `User {{.name}} expires in {{days .days_left}}, on {{date .expires_at}}.`,
+	UserQuotaReached: `User {{.name}} has used their whole traffic limit of {{bytes .quota}}.`,
+	UserQuotaWarning: `User {{.name}} has used {{.percent}}% of their traffic limit: {{bytes .used}} of {{bytes .quota}}.`,
+	UserHoldEnded:    `User {{.name}} connected for the first time; their access runs until {{date .expires_at}}.`,
+	NodeJoined:       `Node {{.name}} joined the panel.`,
+	NodeOffline:      `Node {{.name}} is offline: no contact since {{when .last_poll_at}}.`,
+	NodeOnline:       `Node {{.name}} is back online.`,
+	NodeOutdated:     `Node {{.name}} runs {{.version}}, older than the panel's {{.panel_version}}.`,
+	LoginFailed:      `{{.failures}} failed sign-ins from {{.ip}} within {{.window_minutes}} minutes, the last as "{{.username}}".`,
+	Test:             `{{.message}}`,
+}
+
+// messagePrefix starts every message, so a shared chat shows where it came
+// from.
+const messagePrefix = "Veil: "
+
+var templates = func() map[string]*template.Template {
+	funcs := template.FuncMap{"bytes": formatBytes, "date": formatDate, "when": formatWhen, "days": formatDays}
+	out := make(map[string]*template.Template, len(messages))
+	for typ, src := range messages {
+		out[typ] = template.Must(template.New(typ).Funcs(funcs).Option("missingkey=zero").Parse(src))
+	}
+	return out
+}()
+
+// Message renders the plain-text message for an event body.
+func Message(payload []byte) (string, error) {
+	var e struct {
+		Type string         `json:"type"`
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(payload, &e); err != nil {
+		return "", fmt.Errorf("notify: decode event: %w", err)
+	}
+	t, ok := templates[e.Type]
+	if !ok {
+		return messagePrefix + e.Type, nil
+	}
+	var b strings.Builder
+	b.WriteString(messagePrefix)
+	if err := t.Execute(&b, e.Data); err != nil {
+		return "", fmt.Errorf("notify: render %s: %w", e.Type, err)
+	}
+	return b.String(), nil
+}
+
+// formatBytes writes a JSON number of bytes in binary units.
+func formatBytes(v any) string {
+	n, _ := v.(float64)
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%.0f B", n)
+	}
+	exp, div := 0, float64(unit)
+	for n/div >= unit && exp < 4 {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", n/div, "KMGTP"[exp])
+}
+
+func parseTime(v any) (time.Time, bool) {
+	s, _ := v.(string)
+	t, err := time.Parse(time.RFC3339, s)
+	return t.UTC(), err == nil
+}
+
+func formatDate(v any) string {
+	if t, ok := parseTime(v); ok {
+		return t.Format("2 Jan 2006")
+	}
+	return "an unknown date"
+}
+
+func formatWhen(v any) string {
+	if t, ok := parseTime(v); ok {
+		return t.Format("2 Jan 2006 15:04 UTC")
+	}
+	return "it joined"
+}
+
+func formatDays(v any) string {
+	n, _ := v.(float64)
+	if n == 1 {
+		return "1 day"
+	}
+	return fmt.Sprintf("%.0f days", n)
+}

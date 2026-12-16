@@ -32,6 +32,7 @@ the API enforces it and the console reads it from `GET /api/roles`.
 | `owners:manage` (grant owner, change or remove an owner) | ✓ | | | | |
 | `audit:read` (read and export the audit log) | ✓ | ✓ | | | |
 | `metrics:read` (scrape `/metrics`) | ✓ | ✓ | | | |
+| `notifications:manage` (webhooks and Telegram) | ✓ | ✓ | | | |
 
 Writing implies reading, and `users:write` implies `users:billing`.
 
@@ -70,8 +71,9 @@ and address, written at most once a minute).
   what the creator's role grants now. Demoting the creator narrows the
   token; disabling or removing the creator stops it (removal deletes it).
 - Scopes cannot exceed the creator's role at creation.
-- `admins:manage`, `owners:manage` and `tokens:manage` are never granted
-  to a token, and the admin, token and own-password routes refuse tokens
+- `admins:manage`, `owners:manage`, `tokens:manage` and
+  `notifications:manage` are never granted to a token, and the admin,
+  token, notification and own-password routes refuse tokens
   outright. A leaked token cannot mint access or lock admins out.
 - Bearer requests skip the rule that writes are `application/json`. That
   rule exists because a browser sends the session cookie with a
@@ -94,6 +96,14 @@ and checks it in its own handler. `GET /api/usage` has an empty rule and
 checks the read permission of the scope asked for in the handler:
 `overview:read` for the fleet, `nodes:read` for a node, `users:read` for
 a user.
+
+`notifications:manage` configures webhooks and Telegram channels. A
+channel holds a signing secret or a bot token and can send panel events
+to any address, so tokens cannot hold it and its routes are console-only.
+Letting a webhook reach private networks is finer still: only an owner
+may turn it on or change the URL of a webhook that has it, checked in the
+handler. Details are in [the notifications
+design](../design/panel/notifications.md).
 
 ### Workspaces
 

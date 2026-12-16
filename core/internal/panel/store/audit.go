@@ -121,6 +121,12 @@ func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, err
 		return nil, fmt.Errorf("panel store: list audit: %w", err)
 	}
 	defer rows.Close()
+	return scanAuditRows(rows)
+}
+
+// scanAuditRows reads audit entries from rows that select the columns of
+// audit_log in table order.
+func scanAuditRows(rows *sql.Rows) ([]AuditEntry, error) {
 	var out []AuditEntry
 	for rows.Next() {
 		var (

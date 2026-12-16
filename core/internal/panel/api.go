@@ -71,6 +71,16 @@ func (p *Panel) apiRoutes() []apiRoute {
 		{"POST /api/nodes/{id}/join-command", p.handleNewJoinCommand},
 		{"GET /api/audit", p.handleListAudit},
 		{"GET /api/audit/export", p.handleExportAudit},
+		{"GET /api/notifications/channels", p.handleListChannels},
+		{"POST /api/notifications/channels", p.handleCreateChannel},
+		{"PATCH /api/notifications/channels/{id}", p.handlePatchChannel},
+		{"DELETE /api/notifications/channels/{id}", p.handleDeleteChannel},
+		{"POST /api/notifications/channels/{id}/secret", p.handleRotateSecret},
+		{"POST /api/notifications/channels/{id}/test", p.handleTestChannel},
+		{"GET /api/notifications/channels/{id}/attempts", p.handleListAttempts},
+		{"GET /api/notifications/events", p.handleEventTypes},
+		{"GET /api/notifications/settings", p.handleGetNotifySettings},
+		{"PUT /api/notifications/settings", p.handlePutNotifySettings},
 	}
 }
 

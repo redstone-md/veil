@@ -37,7 +37,13 @@ detail larger than 4 KiB is replaced by `{"truncated": true, "keys": […]}`.
 `node.create`, `node.update`, `node.delete`, `node.join_command`,
 `node.joined`, `defaults.update`, `admin.create`, `admin.update`,
 `admin.delete`, `admin.reset_password`, `admin.password_change`,
-`admin.password_change_failed`, `token.create`, `token.delete`.
+`admin.password_change_failed`, `token.create`, `token.delete`,
+`channel.create`, `channel.update`, `channel.delete`,
+`channel.rotate_secret`, `channel.test`,
+`notifications.settings_update`.
+
+Several entries also become notifications; see
+[notifications](notifications.md).
 
 Codes are stable: tools filter on them. A new code is added, never
 renamed.

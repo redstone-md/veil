@@ -60,4 +60,15 @@ var routeRules = map[string]routeRule{
 	"POST /api/nodes/{id}/join-command":       {perm: authz.NodesWrite},
 	"GET /api/audit":                          {perm: authz.AuditRead},
 	"GET /api/audit/export":                   {perm: authz.AuditRead},
+
+	"GET /api/notifications/channels":               {perm: authz.NotificationsManage, consoleOnly: true},
+	"POST /api/notifications/channels":              {perm: authz.NotificationsManage, consoleOnly: true},
+	"PATCH /api/notifications/channels/{id}":        {perm: authz.NotificationsManage, consoleOnly: true},
+	"DELETE /api/notifications/channels/{id}":       {perm: authz.NotificationsManage, consoleOnly: true},
+	"POST /api/notifications/channels/{id}/secret":  {perm: authz.NotificationsManage, consoleOnly: true},
+	"POST /api/notifications/channels/{id}/test":    {perm: authz.NotificationsManage, consoleOnly: true},
+	"GET /api/notifications/channels/{id}/attempts": {perm: authz.NotificationsManage, consoleOnly: true},
+	"GET /api/notifications/events":                 {perm: authz.NotificationsManage, consoleOnly: true},
+	"GET /api/notifications/settings":               {perm: authz.NotificationsManage, consoleOnly: true},
+	"PUT /api/notifications/settings":               {perm: authz.NotificationsManage, consoleOnly: true},
 }
