@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/redstone-md/veil/core/internal/users"
 )
@@ -27,11 +28,23 @@ func (s *Store) UserStatusCounts(ctx context.Context) (map[users.Status]int, err
 	return out, rows.Err()
 }
 
-// MonthBytes returns every byte counted in month ("YYYY-MM", UTC) across
-// all users and nodes, whatever each user's reset strategy.
-func (s *Store) MonthBytes(ctx context.Context, month string) (int64, error) {
+// MonthBytes returns every byte counted in the UTC calendar month that
+// holds now, across all users and nodes whatever each user's reset
+// strategy. It reads usage history, which outlives deleted nodes, and
+// never answers less than the per-node monthly counters: those also hold
+// what was counted before usage history existed.
+func (s *Store) MonthBytes(ctx context.Context, now time.Time) (int64, error) {
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Unix()
+	args, err := s.bucketArgs(ctx, day, start)
+	if err != nil {
+		return 0, err
+	}
 	var n int64
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(bytes), 0) FROM node_usage WHERE month = ?`, month).Scan(&n)
+	err = s.db.QueryRowContext(ctx, `SELECT MAX(
+    (SELECT COALESCE(SUM(bytes), 0) FROM (`+bucketSource(day)+`) WHERE scope = 'n'),
+    (SELECT COALESCE(SUM(bytes), 0) FROM node_usage WHERE month = ?))`,
+		append(args, now.Format("2006-01"))...).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("panel store: month bytes: %w", err)
 	}

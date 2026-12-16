@@ -126,7 +126,7 @@ func (p *Panel) handleOverview(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "list nodes", err)
 		return
 	}
-	month, err := p.Store.MonthBytes(r.Context(), p.now().UTC().Format("2006-01"))
+	month, err := p.Store.MonthBytes(r.Context(), p.now())
 	if err != nil {
 		p.fail(w, "month bytes", err)
 		return

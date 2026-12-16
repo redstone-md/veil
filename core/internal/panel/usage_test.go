@@ -46,6 +46,25 @@ func TestOverviewMonthTrafficIgnoresResetStrategy(t *testing.T) {
 	}
 }
 
+// Removing a node mid-month leaves the month's traffic as it was: the
+// figure comes from usage history, which outlives the node.
+func TestOverviewMonthTrafficSurvivesNodeRemoval(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	var u userView
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "u"}), http.StatusCreated, &u)
+	keep, gone := f.addNode(t, "n1", realityNode(), 0), f.addNode(t, "n2", realityNode(), 0)
+	f.pollUsage(t, keep, 1, map[string]int64{u.ID: 1000})
+	f.pollUsage(t, gone, 1, map[string]int64{u.ID: 500})
+	mustDecode(t, f.call("DELETE", "/api/nodes/"+gone.ID, nil), http.StatusNoContent, nil)
+
+	var ov overviewView
+	mustDecode(t, f.call("GET", "/api/overview", nil), http.StatusOK, &ov)
+	if ov.BytesUsedMonth != 1500 {
+		t.Errorf("bytes_used_month = %d after removing a node, want 1500", ov.BytesUsedMonth)
+	}
+}
+
 // Usage history reads with the scope's own read permission: a token with
 // users:read gets a user's series and the top users, not the fleet's.
 func TestUsageHistoryAPI(t *testing.T) {

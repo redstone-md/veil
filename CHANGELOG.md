@@ -117,6 +117,7 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   `{"error":"forbidden"}`.
 - Panel: Overview's monthly traffic counts every byte of the calendar
   month across all users and nodes, whatever each user's reset strategy,
+  from usage history, so removing a node mid-month no longer lowers it,
   and `GET /api/overview` reports on-hold users as `users_on_hold`
   instead of leaving them out of every count.
 

@@ -49,8 +49,12 @@ node or user is 404, an unknown scope or range 400.
 `GET /api/usage/top?range=&limit=` (`users:read`, limit 1–100, default
 10) answers `{range, users: [{id, name, bytes}]}`, most traffic first.
 
-`GET /api/overview` counts `bytes_used_month` from per-node usage of the
-calendar month, whatever each user's reset strategy, and reports
+`GET /api/overview` counts `bytes_used_month` from the node buckets of
+usage history for the calendar month, whatever each user's reset
+strategy. History outlives a deleted node, so removing one mid-month
+leaves the figure as it was. It never answers less than the per-node
+monthly counters, which also hold bytes counted before usage history
+existed (the month of the upgrade). It reports
 on-hold users as `users_on_hold` apart from `users_active`.
 
 ## Metrics
