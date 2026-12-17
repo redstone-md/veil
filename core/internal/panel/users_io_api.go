@@ -127,7 +127,9 @@ func (p *Panel) handleImportUsers(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "list groups", err)
 		return
 	}
-	taken, err := p.userNames(ctx)
+	// Only names the caller can see are checked up front, so a dry run tells
+	// no more about other workspaces than creating the user would.
+	taken, err := p.userNames(ctx, listScope(r, authz.UsersRead))
 	if err != nil {
 		p.fail(w, "list users", err)
 		return
@@ -239,10 +241,11 @@ func (p *Panel) groupIDsByName(ctx context.Context, ws string) (map[string]strin
 	return out, nil
 }
 
-// userNames is the set of names in use. Names are unique across the panel,
-// since nodes and links know users by name too.
-func (p *Panel) userNames(ctx context.Context) (map[string]bool, error) {
-	list, err := p.Store.ListUsers(ctx, store.AllWorkspaces())
+// userNames is the set of names in use within sc. Names are unique across
+// the panel, since nodes and links know users by name too; the store
+// refuses a name taken outside sc when the user is created.
+func (p *Panel) userNames(ctx context.Context, sc store.Scope) (map[string]bool, error) {
+	list, err := p.Store.ListUsers(ctx, sc)
 	if err != nil {
 		return nil, err
 	}

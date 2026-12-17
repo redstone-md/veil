@@ -243,3 +243,25 @@ func TestWorkspaceUsageAndEvents(t *testing.T) {
 		t.Errorf("deliveries per channel = %v; want acme's 1 (acme-1 created), the panel's 2", got)
 	}
 }
+
+// A workspace admin's import dry run checks names against its own
+// workspace only, so it cannot list the names used in other workspaces;
+// the import itself is refused like creating that user would be.
+func TestWorkspaceImportHidesOtherNames(t *testing.T) {
+	f := newTenancy(t)
+	data := `[{"name": "acme-1"}, {"name": "panel-1"}]`
+	for _, dry := range []bool{true, false} {
+		var rep importReport
+		body := map[string]any{"format": "json", "data": data, "dry_run": dry, "workspace": f.acme.ID}
+		if err := json.NewDecoder(f.send("POST", "/api/users/import", body, f.res).Body).Decode(&rep); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{errDuplicateName, ""}
+		if !dry {
+			want[1] = errDuplicateName
+		}
+		if len(rep.Rows) != 2 || rep.Rows[0].Error != want[0] || rep.Rows[1].Error != want[1] {
+			t.Errorf("dry run %v: %+v, want errors %q", dry, rep.Rows, want)
+		}
+	}
+}
