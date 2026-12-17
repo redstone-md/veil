@@ -127,6 +127,70 @@ export type JoinedNode = {
   /** The node profile assigned, "" for none. */
   profile_id: string;
   profile: ProfileState;
+  /** ISO 3166-1 alpha-2, "" when not set. */
+  country: string;
+  region: string;
+  traffic: NodeTraffic;
+  /** What the node costs; absent for workspace admins. */
+  billing?: NodeBilling;
+};
+
+/** A node's traffic cap and consumption multiplier; `used` is raw bytes this cap period. */
+export type NodeTraffic = {
+  cap_bytes: number | null;
+  alert_pct: number | null;
+  /** Day of month (UTC) the cap period starts, 1-28. */
+  reset_day: number;
+  multiplier: number;
+  used: number;
+  period_start: number;
+  cap_reached: boolean;
+};
+
+export type NodeBilling = {
+  provider: string;
+  monthly_cost: number | null;
+  currency: string;
+  billing_day: number | null;
+  /** YYYY-MM-DD, with a billing day. */
+  next_renewal?: string;
+  notes: string;
+};
+
+/** The body of PUT /api/nodes/{id}/details; every field is replaced. */
+export type NodeDetailsBody = {
+  country: string;
+  region: string;
+  traffic_cap_bytes: number | null;
+  traffic_alert_pct: number | null;
+  traffic_reset_day: number;
+  consumption_multiplier: number;
+  provider: string;
+  monthly_cost: number | null;
+  currency: string;
+  billing_day: number | null;
+  notes: string;
+};
+
+/** GET /api/nodes/billing: monthly cost per currency and renewals within 7 days. */
+export type FleetBilling = {
+  costs: {
+    currency: string;
+    monthly_cost: number;
+    nodes: number;
+    bytes_month: number;
+    /** Per decimal TB served this month; null before any traffic. */
+    cost_per_tb: number | null;
+  }[];
+  renewals: {
+    node_id: string;
+    name: string;
+    provider: string;
+    renews_on: string;
+    days_left: number;
+    monthly_cost: number | null;
+    currency: string;
+  }[];
 };
 
 /** A join command no node has used yet. Its ID is the join token's ("join-…"). */

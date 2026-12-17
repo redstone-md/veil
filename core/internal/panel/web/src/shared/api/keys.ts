@@ -18,6 +18,7 @@ export const KEYS = {
   profiles: ['node-profiles'],
   commands: ['node-commands'],
   workspaces: ['workspaces'],
+  billing: ['node-billing'],
 } as const satisfies Record<string, QueryKey>;
 
 /** Polling of the live figures on the overview. */

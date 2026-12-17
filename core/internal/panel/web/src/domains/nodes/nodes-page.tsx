@@ -17,6 +17,8 @@ import {
 import { Skeleton } from '@/shared/ui/skeleton';
 
 import { isJoined, useNodes } from './api';
+import { useFleetBilling, useSeesCosts } from './details/api';
+import { FleetCosts } from './details/fleet-costs';
 import { NodeInspector } from './components/node-inspector';
 import { NodeList } from './components/node-list';
 import { WaitingNodeView } from './components/waiting-node';
@@ -29,6 +31,8 @@ export function NodesPage() {
   const groups = useGroups().data ?? [];
   const open = useUi((s) => s.open);
   const [params, setParams] = useSearchParams();
+  const seesCosts = useSeesCosts();
+  const billing = useFleetBilling(fleet && seesCosts).data;
 
   if (!nodes) return <Skeleton className="m-6 h-96" />;
   if (nodes.length === 0) {
@@ -66,6 +70,14 @@ export function NodesPage() {
           selected={chosen?.id}
           onSelect={select}
           bulk={fleet && can('nodes:manage')}
+          footer={
+            billing && (
+              <div className="mt-auto grid gap-2 border-t pt-3">
+                <span className="text-xs text-muted-foreground">Fleet cost</span>
+                <FleetCosts costs={billing.costs} />
+              </div>
+            )
+          }
         />
       )}
       {chosen && isJoined(chosen) && (

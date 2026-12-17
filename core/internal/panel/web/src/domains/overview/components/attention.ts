@@ -38,7 +38,17 @@ export function attentionItems(
   const outdated = panelVersion
     ? nodes.filter((n) => n.info && isOlder(n.info.version, panelVersion))
     : [];
-  const out: Attention[] = [...down];
+  const capped = nodes
+    .filter((n) => n.traffic.cap_reached)
+    .map<Attention>((n) => ({
+      id: `capped:${n.id}`,
+      tone: 'bad',
+      title: `${n.name} reached its traffic cap`,
+      detail: 'Clients are not offered it until its period resets or the cap is raised.',
+      to: `/nodes?node=${encodeURIComponent(n.id)}`,
+      action: 'Open',
+    }));
+  const out: Attention[] = [...down, ...capped];
   if (limited.length > 0) {
     out.push({
       id: 'limited',

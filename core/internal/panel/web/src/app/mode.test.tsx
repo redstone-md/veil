@@ -21,6 +21,17 @@ const joined = (id: string): Node => ({
   group_ids: ['g1'],
   profile_id: '',
   profile: { state: 'none' },
+  country: '',
+  region: '',
+  traffic: {
+    cap_bytes: null,
+    alert_pct: null,
+    reset_day: 1,
+    multiplier: 1,
+    used: 0,
+    period_start: 0,
+    cap_reached: false,
+  },
 });
 const waiting: Node = {
   id: 'join-1',

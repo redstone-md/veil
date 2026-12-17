@@ -66,6 +66,13 @@ const REASONS = new Map([
     'Only an empty workspace can be deleted. Remove its users, groups and admins first.',
   ],
   ['default_workspace', 'The Default workspace cannot be deleted.'],
+  ['invalid_country', 'Choose a country from the list.'],
+  ['invalid_currency', 'The currency must be a three-letter ISO 4217 code, such as EUR.'],
+  ['invalid_multiplier', 'The multiplier must be between 0.1 and 10.'],
+  ['invalid_day', 'Days of the month must be between 1 and 28.'],
+  ['invalid_traffic', 'The cap must be above zero and the alert between 1 and 100 %.'],
+  ['invalid_cost', 'The cost cannot be negative and needs a currency.'],
+  ['text_too_long', 'Region and provider take up to 64 characters, notes up to 2000.'],
 ]);
 
 /** The toast that says a request was outside the admin's role; one at a time. */

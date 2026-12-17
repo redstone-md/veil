@@ -20,6 +20,9 @@ import { CommandHistory } from '../control/components/command-history';
 import { LogsSheet } from '../control/components/logs-sheet';
 import { NodeActions } from '../control/components/node-actions';
 import { NodeProfileCard } from '../control/components/node-profile-card';
+import { countryName, flag } from '../details/countries';
+import { NodeDetailsCard } from '../details/node-details-card';
+import { NodeDetailsDialog } from '../details/node-details-dialog';
 import { NodeGroupsDialog } from './node-groups-dialog';
 
 function Stat({ label, value, foot }: { label: string; value: string; foot?: string }) {
@@ -39,6 +42,7 @@ type Props = { node: JoinedNode; groups: Group[]; fleet: boolean; onRemoved: () 
 /** One joined node: what it serves, how busy it is, and what it runs. */
 export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
   const [editing, setEditing] = useState(false);
+  const [details, setDetails] = useState(false);
   const remove = useDeleteNode();
   const can = useCan();
   const manage = fleet && can('nodes:write');
@@ -58,6 +62,9 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
     ['Version', info ? `${info.version}${outdated ? ` · panel is ${panel}` : ''}` : '—'],
     ['Last poll', node.last_poll ? formatAgo(node.last_poll, now) : 'never'],
     ['Joined', formatDate(node.created_at)],
+    ...(!fleet && node.country
+      ? ([['Country', `${flag(node.country)} ${countryName(node.country)}`]] as [string, string][])
+      : []),
     ...(fleet
       ? ([['Groups', node.group_ids.map((g) => groupName.get(g) ?? g).join(', ')]] as [
           string,
@@ -95,6 +102,11 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
         </div>
         <div className="ml-auto flex gap-2">
           {control && <NodeActions node={node} fleet={fleet} onLogs={() => setLogs(true)} />}
+          {fleet && control && !workspaceAdmin && (
+            <Button variant="outline" onClick={() => setDetails(true)}>
+              Details
+            </Button>
+          )}
           {manage && (
             <Button variant="outline" onClick={() => setEditing(true)}>
               Groups
@@ -125,7 +137,14 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
         <Stat label="Traffic this month" value={formatBytes(node.used_month)} />
         <Stat label="Uptime" value={info ? formatSpan(info.uptime_s) : '—'} />
       </div>
-      <UsageHistoryCard scope="node" id={node.id} />
+      {fleet ? (
+        <div className="grid gap-4 xl:grid-cols-[2fr_1fr]">
+          <UsageHistoryCard scope="node" id={node.id} />
+          <NodeDetailsCard node={node} />
+        </div>
+      ) : (
+        <UsageHistoryCard scope="node" id={node.id} />
+      )}
       <div className="grid gap-4 xl:grid-cols-[1.5fr_1fr]">
         <Card className="gap-2">
           <CardHeader>
@@ -184,6 +203,7 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
         </div>
       )}
       {control && <LogsSheet node={node} open={logs} onOpenChange={setLogs} />}
+      {details && <NodeDetailsDialog node={node} open onOpenChange={setDetails} />}
       {fleet && (
         <NodeGroupsDialog node={node} groups={groups} open={editing} onOpenChange={setEditing} />
       )}

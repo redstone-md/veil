@@ -1,7 +1,9 @@
 import { Search } from 'lucide-react';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 
 import { BulkActions } from '@/domains/nodes/control/components/bulk-actions';
+import { countryName, flag } from '@/domains/nodes/details/countries';
+import { ANY_COUNTRY, CountryFilter, inCountry } from '@/domains/nodes/details/country-filter';
 import type { JoinedNode, Node } from '@/shared/api/types';
 import { formatRate } from '@/shared/lib/format';
 import { cn } from '@/shared/lib/utils';
@@ -26,11 +28,14 @@ export function NodeList({
   selected,
   onSelect,
   bulk = false,
+  footer,
 }: {
   nodes: Node[];
   selected?: string;
   onSelect: (id: string) => void;
   bulk?: boolean;
+  /** Shown under the list, such as the fleet's costs. */
+  footer?: ReactNode;
 }) {
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -45,11 +50,13 @@ export function NodeList({
     (n): n is JoinedNode => n.state !== 'waiting' && picked.has(n.id),
   );
   const [filter, setFilter] = useState<Filter>('all');
+  const [country, setCountry] = useState(ANY_COUNTRY);
   const count = (s: Filter) =>
     s === 'all' ? nodes.length : nodes.filter((n) => n.state === s).length;
   const shown = nodes.filter(
     (n) =>
       (filter === 'all' || n.state === filter) &&
+      inCountry(n, country) &&
       n.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
@@ -79,6 +86,7 @@ export function NodeList({
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
+      <CountryFilter nodes={nodes} value={country} onValueChange={setCountry} />
       {pickedNodes.length > 0 && (
         <BulkActions nodes={pickedNodes} onClear={() => setPicked(new Set())} />
       )}
@@ -106,11 +114,18 @@ export function NodeList({
             >
               <span className={cn('size-1.5 shrink-0 rounded-full', DOT[n.state])} aria-hidden />
               <span className="min-w-0 flex-1 truncate font-mono">{n.name}</span>
+              {n.state !== 'waiting' && n.country && (
+                <span title={countryName(n.country)} aria-label={countryName(n.country)}>
+                  {flag(n.country)}
+                </span>
+              )}
               <span className="text-xs text-muted-foreground tabular-nums">
                 {n.state === 'online'
                   ? n.info?.draining
                     ? 'draining'
-                    : formatRate(n.rate_bps)
+                    : n.traffic.cap_reached
+                      ? 'capped'
+                      : formatRate(n.rate_bps)
                   : n.state === 'offline'
                     ? 'down'
                     : 'not joined'}
@@ -122,6 +137,7 @@ export function NodeList({
           <li className="px-2.5 py-6 text-center text-xs text-muted-foreground">No nodes match.</li>
         )}
       </ul>
+      {footer}
     </aside>
   );
 }

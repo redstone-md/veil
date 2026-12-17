@@ -1,1 +1,0 @@
-var e=/^v(\d+)\.(\d+)\.(\d+)$/;function t(t){return e.exec(t)?.slice(1).map(Number)}function n(e,n){let r=t(e),i=t(n);if(!r||!i)return!1;let a=r.map((e,t)=>e-(i[t]??0)).find(e=>e!==0);return a!==void 0&&a<0}export{n as t};

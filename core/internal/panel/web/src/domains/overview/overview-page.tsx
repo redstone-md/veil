@@ -1,6 +1,7 @@
 import { useMode } from '@/app/mode';
 import { useCan } from '@/domains/access/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
+import { useFleetBilling, useSeesCosts } from '@/domains/nodes/details/api';
 import { TopUsersCard } from '@/domains/usage/components/top-users-card';
 import { useUsers } from '@/domains/users/api';
 import { KpiCard } from '@/shared/components/kpi-card';
@@ -13,6 +14,8 @@ import { Skeleton } from '@/shared/ui/skeleton';
 import { useOverview, useVersion } from './api';
 import { attentionItems } from './components/attention';
 import { AttentionCard } from './components/attention-card';
+import { BillingCard } from './components/billing-card';
+import { CountriesCard } from './components/countries-card';
 import { NodesCard } from './components/nodes-card';
 import { GrowCard, ServerCard } from './components/server-card';
 import { TrafficCard } from './components/traffic-card';
@@ -28,6 +31,8 @@ export function OverviewPage() {
   const version = useVersion().data?.version;
   const now = useClock((t) => Math.floor(t / 60) * 60);
   const open = useUi((s) => s.open);
+  const seesCosts = useSeesCosts();
+  const billing = useFleetBilling(fleet && seesCosts).data;
 
   if (!overview) {
     return (
@@ -118,6 +123,12 @@ export function OverviewPage() {
           </div>
         )}
       </div>
+      {fleet && (billing || nodes.some((n) => n.country)) && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {nodes.some((n) => n.country) && <CountriesCard nodes={nodes} />}
+          {billing && <BillingCard billing={billing} />}
+        </div>
+      )}
     </div>
   );
 }

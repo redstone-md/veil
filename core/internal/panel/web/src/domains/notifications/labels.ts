@@ -14,6 +14,9 @@ export const EVENT_LABEL: Record<string, string> = {
   'node.online': 'Node back online',
   'node.outdated': 'Node on an older release',
   'node.action_failed': 'Node command failed',
+  'node.traffic_alert': 'Node near its traffic cap',
+  'node.traffic_cap_reached': 'Node reached its traffic cap',
+  'node.renewal_due': 'Node renews soon',
   'admin.login_failed': 'Repeated failed sign-ins',
   test: 'Test',
 };
