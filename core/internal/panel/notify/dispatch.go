@@ -78,7 +78,7 @@ func (s *Service) send(ctx context.Context, c store.Channel, eventID, eventType,
 	case store.ChannelWebhook:
 		return postWebhook(ctx, s.client(c.AllowPrivate), c.URL, string(secret), eventID, eventType, body, s.now())
 	case store.ChannelTelegram:
-		text, err := Message(body)
+		text, err := Message(body, c.Language)
 		if err != nil {
 			return 0, err
 		}

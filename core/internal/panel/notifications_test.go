@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
@@ -97,11 +98,16 @@ func TestNotificationAccess(t *testing.T) {
 		t.Errorf("admin adding an http webhook: %d, want 400", rec.Code)
 	}
 	tg := map[string]any{"kind": "telegram", "name": "ops", "chat_ids": []string{"-100123"},
-		"bot_token": "123456:ABCdefGhIJKlmnOPQrstUVwxyz0123456789"}
+		"bot_token": "123456:ABCdefGhIJKlmnOPQrstUVwxyz0123456789", "language": "ru"}
 	var c channelView
 	mustDecode(t, f.send("POST", "/api/notifications/channels", tg, admin), http.StatusCreated, &c)
-	if c.Secret != "" {
-		t.Error("a Telegram channel answered its bot token")
+	if c.Secret != "" || c.Language != "ru" {
+		t.Errorf("Telegram channel = %+v, want Russian and no bot token", c)
+	}
+	german := map[string]any{"language": "de"}
+	if rec := f.send("PATCH", "/api/notifications/channels/"+c.ID, german, admin); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), "bad_language") {
+		t.Errorf("a German Telegram channel: %d %s, want 400 bad_language", rec.Code, rec.Body)
 	}
 
 	var tok struct {

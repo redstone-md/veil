@@ -35,6 +35,7 @@
   "bad_chat_ids": "Add 1 to 10 chats: numeric IDs or @channel names, each once.",
   "bad_bot_token": "That is not a bot token. BotFather gives one like 123456:ABC…",
   "bad_events": "Unknown event type.",
+  "bad_language": "Unknown message language.",
   "bad_channel_kind": "Unknown channel kind.",
   "channel_has_no_secret": "Telegram channels have no signing secret.",
   "bad_notification_setting": "That value is out of range. Each field lists what it allows.",

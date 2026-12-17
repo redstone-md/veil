@@ -28,6 +28,7 @@ var (
 	ErrBadChats    = errors.New("bad_chat_ids")
 	ErrBadToken    = errors.New("bad_bot_token")
 	ErrBadEvents   = errors.New("bad_events")
+	ErrBadLanguage = errors.New("bad_language")
 )
 
 var (
@@ -41,10 +42,16 @@ var (
 )
 
 // Check validates a channel's settings other than its secret, trimming
-// its name.
+// its name; a channel without a language writes English.
 func Check(c *store.Channel) error {
 	if c.Name = strings.TrimSpace(c.Name); c.Name == "" || utf8.RuneCountInString(c.Name) > MaxChannelName {
 		return ErrBadName
+	}
+	if c.Language == "" {
+		c.Language = English
+	}
+	if !ValidLanguage(c.Language) {
+		return ErrBadLanguage
 	}
 	if err := CheckEvents(c.Events); err != nil {
 		return err

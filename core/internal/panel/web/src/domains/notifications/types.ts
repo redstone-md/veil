@@ -1,3 +1,5 @@
+import type { Language } from '@/shared/i18n';
+
 // Notifications (core/internal/panel/notifications_api.go, notify/events.go).
 
 export type ChannelKind = 'webhook' | 'telegram';
@@ -25,6 +27,8 @@ export type Channel = {
   /** Event types; empty means every event. */
   events: string[];
   enabled: boolean;
+  /** The language of a Telegram channel's messages. */
+  language?: Language;
   created_at: number;
   last?: Attempt;
   secret?: string;
@@ -40,6 +44,7 @@ export type ChannelBody = {
   events?: string[];
   enabled?: boolean;
   bot_token?: string;
+  language?: Language;
 };
 
 export type EventDomain = 'user' | 'node' | 'admin' | 'panel';

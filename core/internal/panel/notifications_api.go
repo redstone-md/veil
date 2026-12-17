@@ -50,6 +50,7 @@ type channelView struct {
 	AllowPrivate bool              `json:"allow_private"`
 	Events       []string          `json:"events"` // empty = every event
 	Enabled      bool              `json:"enabled"`
+	Language     string            `json:"language"` // of Telegram messages
 	CreatedAt    int64             `json:"created_at"`
 	Last         *attemptView      `json:"last,omitempty"`
 	Secret       string            `json:"secret,omitempty"`
@@ -59,7 +60,7 @@ type channelView struct {
 func toChannelView(c store.Channel) channelView {
 	v := channelView{
 		ID: c.ID, Kind: c.Kind, Name: c.Name, URL: c.URL, ChatIDs: c.ChatIDs, AllowPrivate: c.AllowPrivate,
-		Events: c.Events, Enabled: c.Enabled, CreatedAt: c.CreatedAt.Unix(), Workspace: c.Workspace,
+		Events: c.Events, Enabled: c.Enabled, Language: c.Language, CreatedAt: c.CreatedAt.Unix(), Workspace: c.Workspace,
 	}
 	if v.Events == nil {
 		v.Events = []string{}
@@ -82,6 +83,7 @@ type channelBody struct {
 	Events       *[]string         `json:"events"`
 	Enabled      *bool             `json:"enabled"`
 	BotToken     *string           `json:"bot_token"`
+	Language     *string           `json:"language"`
 	// Workspace, on create, limits the channel to the events of one
 	// workspace's users; a workspace admin's channels always have one.
 	Workspace string `json:"workspace"`
@@ -97,6 +99,7 @@ func (b channelBody) apply(c *store.Channel, ch changes) {
 	}
 	set("name", &c.Name, b.Name)
 	set("url", &c.URL, b.URL)
+	set("language", &c.Language, b.Language)
 	if b.ChatIDs != nil {
 		ch.add("chat_ids", c.ChatIDs, *b.ChatIDs)
 		c.ChatIDs = *b.ChatIDs
@@ -129,7 +132,7 @@ func ownerGuard(r *http.Request, before, after store.Channel) bool {
 // else as storeOK does.
 func (p *Panel) writeChannelError(w http.ResponseWriter, op string, err error) {
 	for _, e := range []error{notify.ErrBadName, notify.ErrBadURL, notify.ErrInsecureURL, notify.ErrPrivateURL,
-		notify.ErrBadChats, notify.ErrBadToken, notify.ErrBadEvents} {
+		notify.ErrBadChats, notify.ErrBadToken, notify.ErrBadEvents, notify.ErrBadLanguage} {
 		if errors.Is(err, e) {
 			writeError(w, http.StatusBadRequest, e.Error())
 			return

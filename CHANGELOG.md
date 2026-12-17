@@ -209,6 +209,9 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   until one is picked in the sidebar footer, on the sign-in page or under
   Account; the choice is kept in the browser. Dates, numbers, sizes and
   currencies follow the language, and Russian loads only when picked.
+- Panel: a message language per Telegram channel, `en` or `ru`
+  (`language` in the channel API). Existing channels stay in English;
+  webhook payloads do not change.
 
 ### Changed
 

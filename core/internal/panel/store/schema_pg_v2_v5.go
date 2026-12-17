@@ -96,4 +96,6 @@ CREATE TABLE auth_challenges (
 );
 CREATE INDEX idx_auth_challenges_expires ON auth_challenges(expires_at);
 `,
+	// v5 — the language of Telegram messages, as SQLite v16.
+	`ALTER TABLE notify_channels ADD COLUMN language TEXT NOT NULL DEFAULT 'en';`,
 }

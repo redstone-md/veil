@@ -39,6 +39,9 @@ type Channel struct {
 	Events       []string // event types; empty means every event
 	Enabled      bool
 	CreatedAt    time.Time
+	// Language is what a Telegram channel's messages are written in, "en"
+	// or "ru"; "" is stored as "en".
+	Language string
 	// Workspace limits the channel to the events of one workspace's users;
 	// "" takes every event. It is set when the channel is created.
 	Workspace string
@@ -66,7 +69,7 @@ func (c Channel) targets() []string {
 }
 
 const selectChannelSQL = `SELECT id, kind, name, url, chat_ids, secret_sealed, allow_private, events, enabled, created_at,
-    COALESCE(workspace_id, '') FROM notify_channels`
+    COALESCE(workspace_id, ''), language FROM notify_channels`
 
 func scanChannel(row rowScanner) (Channel, error) {
 	var (
@@ -75,7 +78,7 @@ func scanChannel(row rowScanner) (Channel, error) {
 		private, onOff int
 		created        int64
 	)
-	if err := row.Scan(&c.ID, &c.Kind, &c.Name, &c.URL, &chats, &c.SecretSealed, &private, &events, &onOff, &created, &c.Workspace); err != nil {
+	if err := row.Scan(&c.ID, &c.Kind, &c.Name, &c.URL, &chats, &c.SecretSealed, &private, &events, &onOff, &created, &c.Workspace, &c.Language); err != nil {
 		return Channel{}, err
 	}
 	if err := json.Unmarshal([]byte(chats), &c.ChatIDs); err != nil {
@@ -105,13 +108,17 @@ func (s *Store) CreateChannel(ctx context.Context, c Channel, now time.Time) (Ch
 func writeChannel(ctx context.Context, q execer, c Channel, insert bool) error {
 	chats, _ := json.Marshal(nonNil(c.ChatIDs))
 	events, _ := json.Marshal(nonNil(c.Events))
+	language := c.Language
+	if language == "" {
+		language = "en"
+	}
 	query := `UPDATE notify_channels SET kind = ?, name = ?, url = ?, chat_ids = ?, secret_sealed = ?, allow_private = ?,
-    events = ?, enabled = ?, created_at = ? WHERE id = ?`
+    events = ?, enabled = ?, language = ?, created_at = ? WHERE id = ?`
 	args := []any{c.Kind, c.Name, c.URL, string(chats), c.SecretSealed,
-		boolInt(c.AllowPrivate), string(events), boolInt(c.Enabled), c.CreatedAt.Unix(), c.ID}
+		boolInt(c.AllowPrivate), string(events), boolInt(c.Enabled), language, c.CreatedAt.Unix(), c.ID}
 	if insert {
-		query = `INSERT INTO notify_channels(kind, name, url, chat_ids, secret_sealed, allow_private, events, enabled, created_at, id,
-    workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		query = `INSERT INTO notify_channels(kind, name, url, chat_ids, secret_sealed, allow_private, events, enabled, language,
+    created_at, id, workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 		args = append(args, nullIfEmpty(c.Workspace))
 	}
 	_, err := q.ExecContext(ctx, query, args...)

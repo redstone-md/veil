@@ -4,6 +4,8 @@ import { toast } from 'sonner';
 
 import { useMe } from '@/domains/access/api';
 import { SecretOnce } from '@/domains/access/components/secret-once';
+import { LANGUAGE_NAMES } from '@/shared/components/language-menu';
+import { type Language, LANGUAGES, language as currentLanguage } from '@/shared/i18n';
 import { text } from '@/shared/lib/form';
 import { Button } from '@/shared/ui/button';
 import {
@@ -23,6 +25,7 @@ import {
   FieldLabel,
 } from '@/shared/ui/field';
 import { Input } from '@/shared/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 import { Switch } from '@/shared/ui/switch';
 import { Textarea } from '@/shared/ui/textarea';
 
@@ -55,6 +58,7 @@ export function ChannelDialog({ kind, channel, open, onOpenChange }: Props) {
   const [enabled, setEnabled] = useState(channel?.enabled ?? true);
   const [allowPrivate, setAllowPrivate] = useState(channel?.allow_private ?? false);
   const [secret, setSecret] = useState<string | null>(null);
+  const [language, setLanguageChoice] = useState<Language>(channel?.language ?? currentLanguage());
   const { t } = useTranslation(['notifications', 'common']);
   const write = channel ? patch : create;
   const webhook = kind === 'webhook';
@@ -75,6 +79,7 @@ export function ChannelDialog({ kind, channel, open, onOpenChange }: Props) {
       if (owner) body.allow_private = allowPrivate;
     } else {
       body.chat_ids = parseChats(text(data, 'chat_ids'));
+      body.language = language;
       const token = text(data, 'bot_token').trim();
       if (token || !channel) body.bot_token = token;
     }
@@ -189,6 +194,25 @@ export function ChannelDialog({ kind, channel, open, onOpenChange }: Props) {
                       defaultValue={channel?.chat_ids?.join('\n')}
                     />
                     <FieldDescription>{t('dialog.chatsHint')}</FieldDescription>
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="channel-language">{t('dialog.language')}</FieldLabel>
+                    <Select
+                      value={language}
+                      onValueChange={(v) => setLanguageChoice(v as Language)}
+                    >
+                      <SelectTrigger id="channel-language" className="w-48">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {LANGUAGES.map((lng) => (
+                          <SelectItem key={lng} value={lng} lang={lng}>
+                            {LANGUAGE_NAMES[lng]}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FieldDescription>{t('dialog.languageHint')}</FieldDescription>
                   </Field>
                 </>
               )}

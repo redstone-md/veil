@@ -145,9 +145,13 @@ A Telegram channel is a bot token (from @BotFather), one to ten chats
 The token is stored sealed and never shown again; it can be replaced.
 Each event is sent to each chat as a plain-text message with
 `sendMessage` on `https://api.telegram.org`, as its own delivery with its
-own retries. Message texts are English templates in
-`notify/messages.go`, the one table a translation replaces. Telegram's
-error description is kept in the delivery log; the token never is.
+own retries. Each Telegram channel has a message language, `en` (the
+default) or `ru`, chosen in its dialog; the console offers its own
+language for a new channel. The texts are templates per language in
+`notify/messages.go` and `notify/messages_ru.go`, which must cover the
+same event types. Webhook payloads carry no text and stay the same
+whatever the language. Telegram's error description is kept in the
+delivery log; the token never is.
 
 ## Delivery
 
@@ -179,8 +183,8 @@ send panel data anywhere.
 | Route | |
 |---|---|
 | `GET /api/notifications/channels` | Channels with their last attempt |
-| `POST /api/notifications/channels` | `{kind: "webhook", name, url, events?, enabled?, allow_private?, workspace?}` answers the channel with `secret`; `{kind: "telegram", name, chat_ids, bot_token, events?, workspace?}` |
-| `PATCH /api/notifications/channels/{id}` | Any of `name`, `url`, `chat_ids`, `events`, `enabled`, `allow_private`, `bot_token` |
+| `POST /api/notifications/channels` | `{kind: "webhook", name, url, events?, enabled?, allow_private?, workspace?}` answers the channel with `secret`; `{kind: "telegram", name, chat_ids, bot_token, language?, events?, workspace?}` |
+| `PATCH /api/notifications/channels/{id}` | Any of `name`, `url`, `chat_ids`, `events`, `enabled`, `allow_private`, `bot_token`, `language` |
 | `DELETE /api/notifications/channels/{id}` | |
 | `POST /api/notifications/channels/{id}/secret` | A new webhook secret, answered once |
 | `POST /api/notifications/channels/{id}/test` | Sends `test` now, answers `{attempts: [...]}` |
@@ -190,7 +194,7 @@ send panel data anywhere.
 
 Validation errors answer 400 with `bad_channel_name`, `bad_webhook_url`,
 `webhook_url_not_https`, `webhook_url_private`, `bad_chat_ids`,
-`bad_bot_token`, `bad_events`, `bad_channel_kind`,
+`bad_bot_token`, `bad_language`, `bad_events`, `bad_channel_kind`,
 `channel_has_no_secret` or `bad_notification_setting`; a non-owner
 touching *Allow private network* gets 403 `owner_only`. Changes are
 audited as `channel.create`, `channel.update`, `channel.delete`,

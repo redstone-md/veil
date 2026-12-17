@@ -8,10 +8,19 @@ import (
 	"time"
 )
 
-// messages are the Telegram texts per event type, in English. They are
-// text/template sources over the event's data, kept together so a
-// translation replaces this one table.
-var messages = map[string]string{
+// The languages Telegram messages are written in.
+const (
+	English = "en"
+	Russian = "ru"
+)
+
+// ValidLanguage reports whether lang is a language messages are written in.
+func ValidLanguage(lang string) bool { return lang == English || lang == Russian }
+
+// messagesEN are the Telegram texts per event type, in English. They are
+// text/template sources over the event's data; every language has the same
+// types (messages_ru.go).
+var messagesEN = map[string]string{
 	UserCreated:           `User {{.name}} was created.`,
 	UserDeleted:           `User {{.name}} was deleted.`,
 	UserExpired:           `User {{.name}} has expired.`,
@@ -36,17 +45,23 @@ var messages = map[string]string{
 // from.
 const messagePrefix = "Veil: "
 
-var templates = func() map[string]*template.Template {
-	funcs := template.FuncMap{"bytes": formatBytes, "date": formatDate, "when": formatWhen, "days": formatDays}
+// templates are the parsed messages per language, then per event type.
+var templates = map[string]map[string]*template.Template{
+	English: parse(messagesEN, template.FuncMap{"bytes": formatBytes, "date": formatDate, "when": formatWhen, "days": formatDays}),
+	Russian: parse(messagesRU, funcsRU),
+}
+
+func parse(messages map[string]string, funcs template.FuncMap) map[string]*template.Template {
 	out := make(map[string]*template.Template, len(messages))
 	for typ, src := range messages {
 		out[typ] = template.Must(template.New(typ).Funcs(funcs).Option("missingkey=zero").Parse(src))
 	}
 	return out
-}()
+}
 
-// Message renders the plain-text message for an event body.
-func Message(payload []byte) (string, error) {
+// Message renders the plain-text message for an event body in lang; an
+// unknown language is English.
+func Message(payload []byte, lang string) (string, error) {
 	var e struct {
 		Type string         `json:"type"`
 		Data map[string]any `json:"data"`
@@ -54,7 +69,11 @@ func Message(payload []byte) (string, error) {
 	if err := json.Unmarshal(payload, &e); err != nil {
 		return "", fmt.Errorf("notify: decode event: %w", err)
 	}
-	t, ok := templates[e.Type]
+	byType, ok := templates[lang]
+	if !ok {
+		byType = templates[English]
+	}
+	t, ok := byType[e.Type]
 	if !ok {
 		return messagePrefix + e.Type, nil
 	}
