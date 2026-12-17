@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/redstone-md/veil/core/internal/panelsync"
 )
@@ -173,12 +175,20 @@ func (s *Store) RecordNodeControl(ctx context.Context, nodeID string, status *pa
 	return done, err
 }
 
-// truncate keeps the end of s within n bytes: the newest log lines.
+// truncate keeps the end of s within n bytes: the newest log lines. It
+// cuts on a character boundary and stores invalid UTF-8 and NUL bytes as
+// U+FFFD, which PostgreSQL text columns would refuse, failing the node's
+// polls until the result was gone.
 func truncate(s string, n int) string {
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "\uFFFD")
 	if len(s) <= n {
 		return s
 	}
-	return s[len(s)-n:]
+	i := len(s) - n
+	for i < len(s) && !utf8.RuneStart(s[i]) {
+		i++
+	}
+	return s[i:]
 }
 
 // ListCommands returns a node's newest commands, at most limit.

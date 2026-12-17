@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/redstone-md/veil/core/internal/nodeprofile"
 	"github.com/redstone-md/veil/core/internal/panelsync"
@@ -129,5 +131,27 @@ func TestProfileRevisionAndAssignment(t *testing.T) {
 	}
 	if err := s.DeleteNodeProfile(ctx, p.ID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A long result is cut on a character boundary, so PostgreSQL takes it.
+func TestCommandResultCutKeepsUTF8(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	n := mustJoin(t, s)
+	now := time.Unix(1_800_000_000, 0)
+	c, _ := s.QueueCommand(ctx, n.ID, panelsync.CommandUpdate, 0, "", now)
+	if _, err := s.TakeCommands(ctx, n.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	long := "x" + strings.Repeat("ошибка ", maxCommandError) // odd length: a byte cut splits a letter
+	done, err := s.RecordNodeControl(ctx, n.ID, nil, []panelsync.CommandResult{
+		{ID: c.ID, Status: panelsync.ResultFailed, Error: long},
+	}, now.Add(time.Second))
+	if err != nil || len(done) != 1 {
+		t.Fatalf("record = %+v, %v", done, err)
+	}
+	if e := done[0].Error; !utf8.ValidString(e) || len(e) > maxCommandError || e == "" {
+		t.Fatalf("stored error: %d bytes, valid %v", len(e), utf8.ValidString(e))
 	}
 }
