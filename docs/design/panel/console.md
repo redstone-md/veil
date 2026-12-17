@@ -33,9 +33,9 @@ An admin of one workspace sees its name under "Veil panel" and their role there 
 
 | Path | Page |
 |---|---|
-| `/` | Overview: throughput now, active users (on-hold users counted apart), traffic this calendar month across all users and nodes, nodes online or users at their limit; the throughput chart with a range switch (2 min live, 24 h of per-minute throughput, 7 days per hour, 30 days per day); Top users (with `users:read`, 24 h, 7 or 30 days); nodes or server card; Needs attention. |
+| `/` | Overview: throughput now, active users (on-hold users counted apart), traffic this calendar month across all users and nodes, nodes online or users at their limit; the throughput chart with a range switch (2 min live, 24 h of per-minute throughput, 7 days per hour, 30 days per day); Top users (with `users:read`, 24 h, 7 or 30 days); nodes or server card; Needs attention; in fleet mode Nodes by country and Billing (see [Node details](#node-details)). |
 | `/users` | Users table. URL parameters: `q` (name, ID prefix, tag or note), `status` (`active`, `quota_exceeded`, `expiring`, `expired`, `revoked`, `on_hold`), `group`, `tag`, `user` (opens the side sheet). Selecting rows shows the bulk bar: extend 30 days, move to group, add tag, reset traffic, enable, disable, delete. Export (CSV or JSON) and Import buttons sit by Add user. |
-| `/nodes` | Node list and inspector; `?node=<id>` selects one. The inspector has a traffic history chart (24 h, 7, 30 or 90 days). With `nodes:manage` it also has an Actions menu (Restart, Update, View logs: the node's newest 500 log lines, redacted, in a monospace sheet with Refresh; Drain and Undrain in fleet mode), a Draining badge, the command history and, in fleet mode, a Profile card that assigns a profile and shows it as applied, pending, failed (with the node's error) or unsupported. Actions a node does not report as a capability are disabled. In fleet mode list rows have checkboxes; the bulk bar queues restart, update, drain or undrain on every selected node and reports the nodes that refused. See [sync.md](sync.md). |
+| `/nodes` | Node list and inspector; `?node=<id>` selects one. The inspector has a traffic history chart (24 h, 7, 30 or 90 days). With `nodes:manage` it also has an Actions menu (Restart, Update, View logs: the node's newest 500 log lines, redacted, in a monospace sheet with Refresh; Drain and Undrain in fleet mode), a Draining badge, the command history and, in fleet mode, a Profile card that assigns a profile and shows it as applied, pending, failed (with the node's error) or unsupported. Actions a node does not report as a capability are disabled. In fleet mode the inspector has Details and a Details card (see [Node details](#node-details)), and list rows have checkboxes; the bulk bar queues restart, update, drain or undrain on every selected node and reports the nodes that refused. See [sync.md](sync.md). |
 | `/node-profiles` | Profiles (fleet only): name, settings, revision and the nodes using each with their state. With `nodes:manage`, New profile and Edit open a typed editor (transports by type: listen address, Reality target SNI and address, WSS path; deny domains and deny networks, each either kept from the node's YAML or replaced); Delete works only for a profile no node uses. See [ADR-0007](../../architecture/ADR-0007-node-profiles.md). |
 | `/groups` | Groups (fleet only). |
 | `/settings` | Defaults for new users: group, device limit and traffic reset; how many days the audit log keeps entries; how many days hourly (7–90, default 30) and daily (30–3650, default 400) traffic history is kept. |
@@ -45,6 +45,46 @@ An admin of one workspace sees its name under "Veil panel" and their role there 
 | `/api-tokens` | API tokens (with `tokens:manage`): scopes, creator, last use and address, expiry, Revoke. New token takes a name, a role or a list of permissions within your own role, and an expiry; the token is shown once with a `curl` example. |
 | `/audit` | Audit log (with `audit:read`): time, actor, action, target, address. Filters by actor, action and UTC dates live in the address (`actor`, `action`, `target`, `from`, `to`); a row opens the entry and its changes in a sheet; Export (CSV or JSON) downloads the filtered log. See [audit.md](audit.md). |
 | `/roles` | The permission matrix from `GET /api/roles`, for everyone. |
+
+## Node details
+
+Fleet only. A panel-wide admin with `nodes:manage` opens **Details** in
+the node inspector; `PUT /api/nodes/{id}/details` replaces every field
+(audited as `node.set_details`, notes recorded by name only).
+
+| Field | Rules |
+|---|---|
+| `country` | ISO 3166-1 alpha-2, chosen from a list; `""` for none. Goes into the client directory (see [sync.md](sync.md)) |
+| `region` | Free label such as a region or city, up to 64 characters |
+| `traffic_cap_bytes` | Raw node bytes per cap period; null for no cap. At the cap the node leaves the client directory until the period resets |
+| `traffic_alert_pct` | 1–100; `node.traffic_alert` at that share, once per period |
+| `traffic_reset_day` | 1–28 (UTC); the cap period starts on that day each month, 1 being the calendar month. Changing it recounts the new period from the node's usage history |
+| `consumption_multiplier` | 0.1–10, default 1. User bytes through the node count this many times toward the user's quota, user history and workspace traffic; the node's own figures stay raw |
+| `provider`, `notes` | Up to 64 and 2000 characters |
+| `monthly_cost`, `currency` | Cost (two decimals, stored in hundredths) in an ISO 4217 currency; a cost needs a currency |
+| `billing_day` | 1–28: the day the node renews |
+
+Invalid fields answer 400 `invalid_country`, `invalid_currency`,
+`invalid_multiplier`, `invalid_day`, `invalid_traffic`, `invalid_cost` or
+`text_too_long`.
+
+The inspector's Details card shows the cap usage bar for the current
+period, the location and multiplier and, for those who may see costs,
+provider, cost, next renewal and notes. The node list shows each node's
+flag and "capped" for a node at its cap, and filters by country.
+Overview adds **Nodes by country** (online of total) once a node has a
+country, and **Billing**; the node list ends with the fleet cost.
+
+Costs (`billing` on each node of `GET /api/nodes`, and `GET
+/api/nodes/billing`) are for panel-wide holders of `nodes:read`.
+Workspace admins see the nodes their groups use, with location and
+traffic, but `billing` is left out and `/api/nodes/billing` answers 403.
+`GET /api/nodes/billing` returns `costs` (per currency: monthly sum,
+node count, those nodes' bytes this UTC month, cost per decimal TB, null
+before any traffic) and `renewals` within 7 days, soonest first.
+
+A single-server panel shows the server's country among its facts when
+one is set, and nothing else from this section.
 
 ## Users
 

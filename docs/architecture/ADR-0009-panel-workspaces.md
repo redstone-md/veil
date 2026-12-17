@@ -130,6 +130,8 @@ write's transaction, so concurrent creates cannot overshoot:
   review finding.
 - Node usage is per node, not per workspace, so a workspace admin sees
   their workspace's traffic and the nodes their groups use, not those
-  nodes' rate or other tenants' share.
+  nodes' rate or other tenants' share. Node costs (provider, price,
+  renewal, notes) are left out for them too; location and traffic cap
+  state are shown.
 - Moving a user or group between workspaces is not supported; export
   and import into the other workspace does it.

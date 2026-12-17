@@ -63,6 +63,17 @@ as "none assigned" and drop the one it runs. So:
 | `profile` | `{id, revision, settings}` assigned to the node; absent for none |
 | `commands` | `[{id, kind, lines}]` queued for the node. Each is sent once |
 
+## Directory entries
+
+Each entry of the node directory (`PollResponse` and the control
+stream's `nodes`) is a `config.ClientNode`: `ID`, `Name`, `Group`,
+`Groups`, `ServerStaticKeyB64`, `Servers` and, since the panel stores
+node countries, `Country` (ISO 3166-1 alpha-2). `Country` is omitted when
+empty, so a directory of nodes without one has the bytes and digest it
+had before. The panel leaves out of the directory a node that has not
+reported, has no static key, drains, or has reached its traffic cap for
+the current cap period.
+
 ## Profiles
 
 `settings` is `nodeprofile.Settings`:

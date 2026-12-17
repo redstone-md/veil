@@ -151,6 +151,22 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   `/api/workspaces` and the `workspaces:manage` permission. The console
   shows workspace controls only once a second workspace exists. See
   docs/INSTALL.md and ADR-0009.
+- Panel: node details for fleets. A node records its country (ISO
+  3166-1) and a region or city, a monthly traffic cap with an alert
+  share and its own reset day, a consumption multiplier (0.1-10) that
+  scales the usage its users are charged, and its provider, monthly cost
+  in an ISO 4217 currency, renewal day and notes. A node at its cap
+  leaves the client directory until the period resets. New events
+  `node.traffic_alert`, `node.traffic_cap_reached` and
+  `node.renewal_due`. The console edits them in the node inspector,
+  shows cap usage, flags and a country filter in the node list, and on
+  Overview the nodes by country and a Billing card (monthly cost per
+  currency, cost per TB served this month, renewals within 7 days).
+  Workspace admins see no costs. API: `PUT /api/nodes/{id}/details`
+  (`nodes:manage`), `GET /api/nodes/billing`.
+- Client directory entries carry the node's `Country` when the panel
+  has one; it is left out otherwise, so existing directories, digests
+  and links are unchanged.
 
 ### Changed
 

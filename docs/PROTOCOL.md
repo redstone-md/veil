@@ -545,7 +545,11 @@ Any other `op` is answered `{"error":"unknown op"}`.
 - `nodes` is the nodes of the user's groups, group by group, and its
   digest is that of the list. A node in several of them is listed
   once, where it first appears, with `Groups` naming each and `Group`
-  the first. `load` covers those nodes only, whether
+  the first. A node may carry `Country`, its ISO 3166-1 alpha-2 code,
+  for the client to show; it is left out when the panel has none. A
+  client that predates it drops the field, so its digest differs from
+  the server's while a node has a country and it receives `nodes` on
+  every hello. `load` covers those nodes only, whether
   `nodes` is sent or not. An empty list is left out like an
   unchanged one, so a new digest without `nodes` means no nodes. A
   server that holds no node directory (no panel, or none received yet)

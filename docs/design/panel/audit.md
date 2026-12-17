@@ -39,7 +39,7 @@ detail larger than 4 KiB is replaced by `{"truncated": true, "keys": […]}`.
 `user.hold_ended`, `user.status_change`, `users.import`,
 `users.month_reset`, `group.create`, `group.update`, `group.delete`,
 `node.create`, `node.update`, `node.delete`, `node.join_command`,
-`node.joined`, `node.set_profile`, `node.command`, `nodes.command`,
+`node.joined`, `node.set_details`, `node.set_profile`, `node.command`, `nodes.command`,
 `node.command_failed`, `profile.create`, `profile.update`,
 `profile.delete`, `defaults.update`, `admin.create`, `admin.update`,
 `admin.delete`, `admin.reset_password`, `admin.password_change`,
