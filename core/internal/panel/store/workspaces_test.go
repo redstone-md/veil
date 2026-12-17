@@ -195,7 +195,7 @@ func TestAdminGrants(t *testing.T) {
 	if err := s.CreateAdmin(ctx, "res", "password1", "", WorkspaceGrant{w.ID, authz.RoleOperator}); err != nil {
 		t.Fatal(err)
 	}
-	a, err := s.UpdateAdmin(ctx, "res", func(a *Admin) { a.Grants[0].Role = authz.RoleViewer })
+	a, err := s.UpdateAdmin(ctx, "res", PasswordlessGuard{}, func(a *Admin) { a.Grants[0].Role = authz.RoleViewer })
 	if err != nil || len(a.Grants) != 1 || a.Grants[0].Role != authz.RoleViewer {
 		t.Fatalf("update grant: %+v, %v", a, err)
 	}

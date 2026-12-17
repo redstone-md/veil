@@ -170,13 +170,18 @@ func (p *Panel) target(w http.ResponseWriter, r *http.Request) (store.Admin, boo
 }
 
 // adminWriteOK reports whether an admin change went through; otherwise it
-// has answered, 409 for one that would leave no owner.
+// has answered, 409 for one that would leave no owner, or, while password
+// sign-in is off, no owner who can sign in.
 func (p *Panel) adminWriteOK(w http.ResponseWriter, op string, err error) bool {
-	if errors.Is(err, store.ErrLastOwner) {
+	switch {
+	case errors.Is(err, store.ErrLastOwner):
 		writeError(w, http.StatusConflict, errLastOwner)
-		return false
+	case errors.Is(err, store.ErrNoOwnerSignIn):
+		writeError(w, http.StatusConflict, errNoOwnerSignIn)
+	default:
+		return p.storeOK(w, op, err)
 	}
-	return p.storeOK(w, op, err)
+	return false
 }
 
 func (p *Panel) handlePatchAdmin(w http.ResponseWriter, r *http.Request) {
@@ -210,7 +215,12 @@ func (p *Panel) handlePatchAdmin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	a, err := p.Store.UpdateAdmin(r.Context(), t.Username, func(a *store.Admin) {
+	guard, err := p.passwordlessGuard(r.Context())
+	if err != nil {
+		p.fail(w, "read sign-in settings", err)
+		return
+	}
+	a, err := p.Store.UpdateAdmin(r.Context(), t.Username, guard, func(a *store.Admin) {
 		if changing {
 			a.Role, a.Grants = newRole, grants
 		}
@@ -268,7 +278,12 @@ func (p *Panel) handleDeleteAdmin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !p.adminWriteOK(w, "delete admin", p.Store.DeleteAdmin(r.Context(), t.Username)) {
+	guard, err := p.passwordlessGuard(r.Context())
+	if err != nil {
+		p.fail(w, "read sign-in settings", err)
+		return
+	}
+	if !p.adminWriteOK(w, "delete admin", p.Store.DeleteAdmin(r.Context(), t.Username, guard)) {
 		return
 	}
 	auditDetail(r, "role", t.Role)

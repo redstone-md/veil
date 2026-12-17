@@ -36,7 +36,7 @@ func TestAdminCredentials(t *testing.T) {
 	if err := s.CreateAdmin(ctx, "ops", "pw4", authz.RoleOperator); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.UpdateAdmin(ctx, "ops", func(a *Admin) { a.Disabled = true }); err != nil {
+	if _, err := s.UpdateAdmin(ctx, "ops", PasswordlessGuard{}, func(a *Admin) { a.Disabled = true }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.VerifyAdmin(ctx, "ops", "pw4"); !errors.Is(err, ErrBadCredentials) {
@@ -56,13 +56,13 @@ func TestLastOwnerStays(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.UpdateAdmin(ctx, "co", func(a *Admin) { a.Role = authz.RoleAdmin }); err != nil {
+	if _, err := s.UpdateAdmin(ctx, "co", PasswordlessGuard{}, func(a *Admin) { a.Role = authz.RoleAdmin }); err != nil {
 		t.Fatalf("demote one of two owners: %v", err)
 	}
 	for what, err := range map[string]error{
-		"demote":  second(s.UpdateAdmin(ctx, "root", func(a *Admin) { a.Role = authz.RoleViewer })),
-		"disable": second(s.UpdateAdmin(ctx, "root", func(a *Admin) { a.Disabled = true })),
-		"delete":  s.DeleteAdmin(ctx, "root"),
+		"demote":  second(s.UpdateAdmin(ctx, "root", PasswordlessGuard{}, func(a *Admin) { a.Role = authz.RoleViewer })),
+		"disable": second(s.UpdateAdmin(ctx, "root", PasswordlessGuard{}, func(a *Admin) { a.Disabled = true })),
+		"delete":  s.DeleteAdmin(ctx, "root", PasswordlessGuard{}),
 	} {
 		if !errors.Is(err, ErrLastOwner) {
 			t.Errorf("%s the last owner: %v, want ErrLastOwner", what, err)

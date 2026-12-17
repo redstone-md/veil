@@ -247,6 +247,13 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   page, which the footer now opens. `auth.login` audit entries record
   the sign-in method.
 
+### Fixed
+
+- Panel: while password sign-in is off, demoting, disabling or deleting
+  the last owner with a passkey or linked OIDC account is refused with
+  `409 no_owner_sign_in`, as removing their last passkey already was, so
+  the change can no longer lock every admin out.
+
 ## [0.8.1] – 2026-12-09
 
 ### Fixed

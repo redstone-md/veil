@@ -57,10 +57,11 @@ func (s *Store) ListAdmins(ctx context.Context) ([]Admin, error) {
 
 // UpdateAdmin applies fn to the admin's role, workspace roles and disabled
 // flag and saves them. A change that leaves no enabled owner is
-// ErrLastOwner and is not saved, nor is one that breaks checkAccess
+// ErrLastOwner and is not saved, nor is one that leaves no owner who can
+// sign in under guard (ErrNoOwnerSignIn), nor one that breaks checkAccess
 // (ErrBadGrant); an unknown admin is ErrNotFound, an unknown workspace
 // ErrUnknownWorkspace.
-func (s *Store) UpdateAdmin(ctx context.Context, username string, fn func(*Admin)) (Admin, error) {
+func (s *Store) UpdateAdmin(ctx context.Context, username string, guard PasswordlessGuard, fn func(*Admin)) (Admin, error) {
 	var a Admin
 	err := s.inTx(ctx, func(tx *sqlTx) error {
 		var err error
@@ -83,7 +84,7 @@ func (s *Store) UpdateAdmin(ctx context.Context, username string, fn func(*Admin
 			return fmt.Errorf("panel store: update admin: %w", err)
 		}
 		if wasOwner && !isActiveOwner(a) {
-			return ensureOwnerLeft(ctx, tx)
+			return ownerLeft(ctx, tx, guard)
 		}
 		return nil
 	})
@@ -91,8 +92,9 @@ func (s *Store) UpdateAdmin(ctx context.Context, username string, fn func(*Admin
 }
 
 // DeleteAdmin removes the admin and, with it, the API tokens they made.
-// Removing the last enabled owner is ErrLastOwner.
-func (s *Store) DeleteAdmin(ctx context.Context, username string) error {
+// Removing the last enabled owner is ErrLastOwner, removing the last owner
+// who can sign in under guard ErrNoOwnerSignIn.
+func (s *Store) DeleteAdmin(ctx context.Context, username string, guard PasswordlessGuard) error {
 	return s.inTx(ctx, func(tx *sqlTx) error {
 		a, err := scanAdmin(tx.QueryRowContext(ctx, `SELECT `+adminCols+` FROM admins WHERE username = ?`, username))
 		if err != nil {
@@ -102,10 +104,21 @@ func (s *Store) DeleteAdmin(ctx context.Context, username string) error {
 			return fmt.Errorf("panel store: delete admin: %w", err)
 		}
 		if isActiveOwner(a) {
-			return ensureOwnerLeft(ctx, tx)
+			return ownerLeft(ctx, tx, guard)
 		}
 		return nil
 	})
+}
+
+// ownerLeft checks what an owner's removal, demotion or disabling must
+// keep: an enabled owner, and, while password sign-in is off, one who can
+// sign in without a password; otherwise everyone would be locked out but
+// for the break-glass command.
+func ownerLeft(ctx context.Context, tx *sqlTx, guard PasswordlessGuard) error {
+	if err := ensureOwnerLeft(ctx, tx); err != nil {
+		return err
+	}
+	return guard.check(ctx, tx)
 }
 
 func isActiveOwner(a Admin) bool { return a.Role == authz.RoleOwner && !a.Disabled }

@@ -111,13 +111,19 @@ func (p *Panel) createOIDCAdmin(w http.ResponseWriter, r *http.Request, issuer s
 
 // syncOIDCRole gives a linked admin the mapped role when role mapping is
 // set up and it differs, ending their other sessions, which hold the old
-// role. A change that would leave no owner keeps the current role.
+// role. A change that would leave no owner, or no owner who can sign in
+// without a password while password sign-in is off, keeps the current
+// role.
 func (p *Panel) syncOIDCRole(r *http.Request, a store.Admin, cfg oidcConfig, role authz.Role, grants []store.WorkspaceGrant) (store.Admin, error) {
 	if cfg.GroupsClaim == "" || len(cfg.RoleMap) == 0 || (a.Role == role && slices.Equal(a.Grants, grants)) {
 		return a, nil
 	}
-	updated, err := p.Store.UpdateAdmin(r.Context(), a.Username, func(x *store.Admin) { x.Role, x.Grants = role, grants })
-	if errors.Is(err, store.ErrLastOwner) {
+	guard, err := p.passwordlessGuard(r.Context())
+	if err != nil {
+		return a, err
+	}
+	updated, err := p.Store.UpdateAdmin(r.Context(), a.Username, guard, func(x *store.Admin) { x.Role, x.Grants = role, grants })
+	if errors.Is(err, store.ErrLastOwner) || errors.Is(err, store.ErrNoOwnerSignIn) {
 		return a, nil
 	}
 	if err != nil {

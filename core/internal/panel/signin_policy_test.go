@@ -3,6 +3,7 @@ package panel
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -148,5 +149,44 @@ func TestNewFactorNeedsRecentSignIn(t *testing.T) {
 	mustDecode(t, rec, http.StatusForbidden, &body)
 	if body["error"] != errReauth {
 		t.Fatalf("error %q", body["error"])
+	}
+}
+
+// While password sign-in is off, the last owner who can sign in otherwise
+// can be neither demoted, disabled nor removed.
+func TestPasswordlessOwnerStays(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	ctx := context.Background()
+	if err := f.p.Store.CreateAdmin(ctx, "co", "password1", authz.RoleOwner); err != nil {
+		t.Fatal(err)
+	}
+	pk := store.Passkey{Admin: "co", CredentialID: []byte{7}, Name: "key", Credential: []byte("{}")}
+	if _, err := f.p.Store.AddPasskey(ctx, pk, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.putSignIn(t, false, false); code != http.StatusOK {
+		t.Fatalf("passwords off: %d", code)
+	}
+	for what, rec := range map[string]*httptest.ResponseRecorder{
+		"demote":  f.call("PATCH", "/api/admins/co", map[string]any{"role": "admin"}),
+		"disable": f.call("PATCH", "/api/admins/co", map[string]any{"disabled": true}),
+		"delete":  f.call("DELETE", "/api/admins/co", nil),
+	} {
+		var body map[string]string
+		mustDecode(t, rec, http.StatusConflict, &body)
+		if body["error"] != errNoOwnerSignIn {
+			t.Errorf("%s: error %q, want %s", what, body["error"], errNoOwnerSignIn)
+		}
+	}
+	if a, err := f.p.Store.GetAdmin(ctx, "co"); err != nil || a.Role != authz.RoleOwner || a.Disabled {
+		t.Fatalf("owner changed: %+v %v", a, err)
+	}
+	pk.Admin, pk.CredentialID = "root", []byte{8}
+	if _, err := f.p.Store.AddPasskey(ctx, pk, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.call("PATCH", "/api/admins/co", map[string]any{"role": "admin"}); rec.Code != http.StatusOK {
+		t.Fatalf("demote with another owner's passkey: %d", rec.Code)
 	}
 }

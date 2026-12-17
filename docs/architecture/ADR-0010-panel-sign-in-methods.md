@@ -103,7 +103,8 @@ An account signs in as the admin it is linked to (issuer + subject); an
 admin links one from the Account page. Auto-create never attaches to an
 existing admin with the same name. With role rules, every sign-in sets
 the admin's access from the groups and a sign-in that matches no rule is
-refused; the last owner is never demoted this way. OIDC sessions are
+refused; the last owner, and while password sign-in is off the last
+owner with another way in, is never demoted this way. OIDC sessions are
 full sessions: the provider is trusted to run its own second factor, and
 the local two-step requirement applies to password sign-ins.
 
@@ -112,10 +113,12 @@ the local two-step requirement applies to password sign-ins.
 Owners can turn password sign-in off only while some owner can sign in
 another way: an owner with a passkey, or with a linked account at the
 enabled provider (`no_alternative_sign_in`). While it is off, removing
-an owner's last passkey or identity, or resetting their factors, is
-refused in the same transaction if it would leave no owner a way in.
-Changing owners' roles is not guarded; the break-glass commands cover
-it:
+an owner's last passkey or identity, resetting their factors, or
+demoting, disabling or deleting an owner is refused in the same
+transaction (`no_owner_sign_in`) if it would leave no enabled owner a
+way in. A role from OIDC group rules that would do so is not applied.
+Lost devices and a provider that stops working are what the break-glass
+commands cover:
 
 - `veil panel admin allow-password-login --db …` turns password sign-in
   back on;
