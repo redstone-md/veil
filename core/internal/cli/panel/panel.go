@@ -1,5 +1,5 @@
-// Package panel wires the `veil panel` subcommands: running the central panel
-// and managing its admin logins.
+// Package panel wires the `veil panel` subcommands: running the central panel,
+// managing its admin logins and moving its database to PostgreSQL.
 package panel
 
 import (
@@ -22,9 +22,10 @@ const passwordEnv = "VEIL_ADMIN_PASSWORD"
 func Command() *cli.Command {
 	return &cli.Command{
 		Name:  "panel",
-		Usage: "Run the central panel or manage its admin logins",
+		Usage: "Run the central panel, manage its admin logins or move its database",
 		Commands: []*cli.Command{
 			serveCmd(),
+			migrateDBCmd(),
 			{
 				Name:  "admin",
 				Usage: "Manage panel admin logins",
