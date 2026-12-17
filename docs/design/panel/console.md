@@ -126,9 +126,40 @@ New SPA paths must also be added to `spaRoutes` in `core/internal/panel/embed.go
 src/
   app/        shell, routes, mode, navigation, command palette
   domains/    access, audit, auth, backups, notifications, overview, usage, users, nodes, groups, workspaces — each with api.ts, pages and components/
-  shared/     api client and query keys, ui (vendored shadcn), components, lib, state
+  shared/     api client and query keys, ui (vendored shadcn), components, i18n, lib, state
+  locales/    the console's texts, one JSON file per namespace and language
   test/       test setup and render helpers
 ```
+
+## Languages
+
+The console speaks English and Russian through i18next and react-i18next.
+It picks the language saved in `localStorage` (`veil.language`), then the
+browser's; the switcher sits in the sidebar footer, on the sign-in page and
+under Account. `<html lang>` follows the choice. English ships in the main
+bundle; Russian loads as one chunk the first time it is picked.
+
+Texts live in `src/locales/<language>/<namespace>.json`, one namespace per
+domain (`users`, `nodes`, ...) plus `common`, `nav` and `errors` (API error
+codes). Dates, numbers, sizes and currencies go through
+`src/shared/lib/format.ts`, which formats them with `Intl` in the active
+language.
+
+To add a text, put its key in `en/<namespace>.json` and `ru/<namespace>.json`
+and read it with `useTranslation('<namespace>')` in a component or
+`i18n.t('<namespace>:<key>')` elsewhere. Counted texts take `{{count}}` and
+plural keys: `_one` and `_other` in English, `_one`, `_few`, `_many` and
+`_other` in Russian. Keys are typed from the English files, so a missing
+English key fails `vp check`; `locales.test.ts` fails when the languages'
+keys differ or a value is empty, and `untranslated.test.ts` when a component
+has capitalised text between tags or in a label attribute (its allow list
+holds product names and formats).
+
+To add a language, copy `src/locales/en` (with its `index.ts`) to
+`src/locales/<code>` and translate it, add the code to `LANGUAGES` in
+`src/shared/i18n/index.ts` with its `Intl` locale and let the loader there
+import the new folder, and add the language's own name to `LANGUAGE_NAMES`
+in `src/shared/components/language-menu.tsx`.
 
 ## Sources
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 
 // Every component's source, read as text when the test is built.
 const sources = import.meta.glob<string>(

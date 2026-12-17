@@ -205,6 +205,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - `veil panel admin allow-password-login` and `veil panel admin
   reset-2fa` restore access from the panel host when the other ways in
   are lost.
+- Panel console: English and Russian. The language follows the browser
+  until one is picked in the sidebar footer, on the sign-in page or under
+  Account; the choice is kept in the browser. Dates, numbers, sizes and
+  currencies follow the language, and Russian loads only when picked.
 
 ### Changed
 
