@@ -51,8 +51,10 @@ func (p *Panel) fleetRate(nodes []store.Node) (online int, bps float64) {
 }
 
 // RunSampler records the fleet's throughput every sampleInterval, for the
-// overview's live chart, and stores the fleet's and each node's rate once a
-// minute for the usage history, until ctx is done.
+// overview's live chart, and, while this replica leads, stores the fleet's
+// and each node's rate once a minute for the usage history, until ctx is
+// done. Every replica keeps its own chart, read from the shared node rows,
+// so the charts agree once a replica has run for the chart's length.
 func (p *Panel) RunSampler(ctx context.Context) {
 	ticker := time.NewTicker(sampleInterval)
 	defer ticker.Stop()
@@ -72,7 +74,7 @@ func (p *Panel) RunSampler(ctx context.Context) {
 			now := p.now()
 			_, bps := p.fleetRate(nodes)
 			p.rates.add(ratePoint{T: now.Unix(), Bps: bps})
-			if minute := now.Unix() / 60; minute != lastMinute {
+			if minute := now.Unix() / 60; minute != lastMinute && p.leading.Load() {
 				lastMinute = minute
 				p.storeRates(ctx, now, nodes, bps)
 			}

@@ -3,6 +3,7 @@ package panel
 import (
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/buildinfo"
@@ -30,6 +31,7 @@ type Panel struct {
 	Notifier *notify.Service
 
 	notifyOnce sync.Once
+	leading    atomic.Bool
 	logins     loginLimiter
 	verifies   verifySlots
 	pace       failurePace

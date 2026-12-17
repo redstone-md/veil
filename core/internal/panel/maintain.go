@@ -2,6 +2,7 @@ package panel
 
 import (
 	"context"
+	"sync"
 	"time"
 )
 
@@ -43,6 +44,18 @@ func (p *Panel) Maintain(ctx context.Context, now time.Time) error {
 	}
 	_, err = p.Store.PruneUsage(ctx, now)
 	return err
+}
+
+// runLeader runs the work only one replica may do, until ctx is done: the
+// maintenance, the notification dispatcher with its condition checks, and
+// the per-minute rate samples (see RunSampler).
+func (p *Panel) runLeader(ctx context.Context) {
+	p.leading.Store(true)
+	defer p.leading.Store(false)
+	var wg sync.WaitGroup
+	wg.Go(func() { p.RunMaintenance(ctx) })
+	wg.Go(func() { p.notifications().Run(ctx) })
+	wg.Wait()
 }
 
 // RunMaintenance runs Maintain immediately and then every minute until ctx is

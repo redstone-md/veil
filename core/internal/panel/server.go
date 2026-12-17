@@ -96,8 +96,9 @@ func (p *Panel) handlers(web fs.FS, split, publicMetrics bool) (public, ui http.
 	return cleanPathsOnly(routeByPrefix(spa, sync, api, metrics)), nil
 }
 
-// Serve runs the panel until ctx is done: the listeners, the maintenance,
-// the rate sampler and the notification dispatcher. It then drains in-flight requests for up to
+// Serve runs the panel until ctx is done: the listeners and the rate
+// sampler, and while this replica leads (see store.Store.Lead) the
+// maintenance and the notification dispatcher. It then drains in-flight requests for up to
 // shutdownTimeout.
 func (p *Panel) Serve(ctx context.Context, web fs.FS, o ServeOptions) error {
 	publicH, uiH := p.handlers(web, o.UIListen != "", o.PublicMetrics)
@@ -125,9 +126,8 @@ func (p *Panel) Serve(ctx context.Context, web fs.FS, o ServeOptions) error {
 		servers = append(servers, newHTTPServer(uiH))
 	}
 
-	go p.RunMaintenance(ctx)
+	go p.Store.Lead(ctx, p.logger(), p.runLeader)
 	go p.RunSampler(ctx)
-	go p.notifications().Run(ctx)
 
 	errs := make(chan error, len(servers))
 	for i, srv := range servers {
