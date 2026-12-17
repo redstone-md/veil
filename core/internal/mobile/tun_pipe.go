@@ -146,7 +146,10 @@ func attachDevice(dev device.Device, cli *client.Client, logger *slog.Logger) (*
 	}
 	p := &FDPipe{dev: once, stk: stk, cli: cli, logger: logger, done: make(chan struct{})}
 	p.wg.Add(1)
-	go p.logThroughput()
+	// The first sample is taken here, not in the goroutine: a goroutine
+	// that starts late would count traffic already sent as its baseline
+	// and never see a window with traffic in it.
+	go p.logThroughput(p.sample())
 	return p, nil
 }
 
