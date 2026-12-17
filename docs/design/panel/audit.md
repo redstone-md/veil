@@ -21,7 +21,10 @@ credentials (401) are not recorded: they cost nothing to send, so
 recording them would let anyone grow the table.
 
 Each entry has the time (unix seconds), actor, token, client address,
-action code, target (type, ID and label at the time) and a JSON detail.
+action code, target (type, ID and label at the time), a JSON detail and
+the workspace it concerns (empty for panel-wide changes such as nodes
+and settings; see ADR-0009). A workspace admin reads only the entries of
+their workspaces.
 Edits record `{"changes": {"field": {"from": …, "to": …}}}`; a user's
 note records only that it changed. Passwords, keys, join and API token
 secrets are never put in an entry: password routes record only whether a
@@ -84,7 +87,8 @@ records what every admin does.
 - `GET /api/audit/export?format=csv|json` with the same filters answers a
   file of up to 100 000 entries. CSV columns: `time` (RFC 3339), `actor`,
   `token_id`, `token_name`, `ip`, `action`, `target_type`, `target_id`,
-  `target_label`, `detail` (JSON).
+  `target_label`, `detail` (JSON), `workspace`.
+- Both take `workspace=<id>` to narrow to one workspace.
 
 ## Console
 

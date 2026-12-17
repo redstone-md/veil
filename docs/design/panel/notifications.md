@@ -152,6 +152,11 @@ an API change is audited, sending up to four at a time. A failed
 delivery is retried 1 minute, 5 minutes, 30 minutes, 2 hours and 12 hours
 later, then given up: six attempts. Order is not guaranteed.
 
+A channel created with a `workspace` (always the case when a workspace
+admin creates it) receives only events about that workspace's users;
+a channel without one receives every event of the panel. Events carry
+the workspace they concern.
+
 Disabling a channel, or removing an event type or chat from it, drops
 its pending deliveries that no longer apply. Every attempt goes into the
 channel's delivery log (`notify_attempts`: time, event, chat, status,
@@ -167,7 +172,7 @@ send panel data anywhere.
 | Route | |
 |---|---|
 | `GET /api/notifications/channels` | Channels with their last attempt |
-| `POST /api/notifications/channels` | `{kind: "webhook", name, url, events?, enabled?, allow_private?}` answers the channel with `secret`; `{kind: "telegram", name, chat_ids, bot_token, events?}` |
+| `POST /api/notifications/channels` | `{kind: "webhook", name, url, events?, enabled?, allow_private?, workspace?}` answers the channel with `secret`; `{kind: "telegram", name, chat_ids, bot_token, events?, workspace?}` |
 | `PATCH /api/notifications/channels/{id}` | Any of `name`, `url`, `chat_ids`, `events`, `enabled`, `allow_private`, `bot_token` |
 | `DELETE /api/notifications/channels/{id}` | |
 | `POST /api/notifications/channels/{id}/secret` | A new webhook secret, answered once |

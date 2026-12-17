@@ -11,6 +11,17 @@ The console served by `veil panel` at its UI address. Source: `core/internal/pan
 
 Waiting nodes (a join command no node has used yet) do not count. While the node list loads the console assumes fleet.
 
+### Workspaces
+
+Workspace controls appear only when `GET /api/me` lists more than one workspace for the caller, so a panel with only the built-in Default workspace looks as it did before. Then:
+
+- The sidebar header holds a switcher: All workspaces, or one. The choice is kept in local storage (`veil.workspace`), and the API client adds `?workspace=<id>` to every read, so every list, the overview and the usage charts narrow to it. Switching drops the cached answers and refetches. A stored workspace the caller no longer sees is dropped.
+- Under All, the users and groups tables gain a Workspace column.
+- Add user and New group ask for a workspace (starting on the filtered one); Add user and Edit offer only that workspace's groups, and the bulk Move to group offers only groups of the selected users' workspace. Import puts the rows in the filtered workspace.
+- The palette has a command per workspace to switch to it.
+
+An admin of one workspace sees its name under "Veil panel" and their role there in the footer, with no switcher; an admin of several gets the switcher over their own workspaces. Node profiles are hidden from workspace admins. See [ADR-0009](../../architecture/ADR-0009-panel-workspaces.md).
+
 ## Layout
 
 - **Sidebar**, two columns between a fixed header and footer: section icons (Overview, Users, Nodes, Settings, Organization), then the active section's pages. A red dot on the Nodes icon means a node is offline.
@@ -29,7 +40,8 @@ Waiting nodes (a join command no node has used yet) do not count. While the node
 | `/groups` | Groups (fleet only). |
 | `/settings` | Defaults for new users: group, device limit and traffic reset; how many days the audit log keeps entries; how many days hourly (7–90, default 30) and daily (30–3650, default 400) traffic history is kept. |
 | `/notifications` | Settings → Notifications (with `notifications:manage`): tabs Webhooks and Telegram list each channel with its destination, events, last delivery, Send test and a menu (delivery log sheet, edit, pause or resume, new signing secret, remove). The add and edit dialog takes a name, the URL and, for owners, Allow private network (webhooks) or the bot token and chats (Telegram), every event or events picked by domain, and Enabled; a new webhook's signing secret is shown once. The Warnings card sets the expiry warning days, quota warning percent and node offline minutes. See [notifications.md](notifications.md). |
-| `/admins` | Admins (with `admins:manage`): role, status, last sign-in. Add admin sets a password or gets a one-time one, shown once. The row menu changes the role, disables or enables sign-in, resets the password (a new one-time password) or removes the admin. Your own row and, without `owners:manage`, owners' rows have no menu. |
+| `/admins` | Admins (with `admins:manage`): access (a role, or "Operator in Acme" per workspace), status, last sign-in. Add admin sets a password or gets a one-time one, shown once. With several workspaces it chooses between the whole panel and roles in chosen workspaces (a workspace admin only the latter); the row menu's Change access edits that. The row menu also changes the panel-wide role, disables or enables sign-in, resets the password (a new one-time password) or removes the admin. Your own row and, without `owners:manage`, owners' rows have no menu. |
+| `/workspaces` | Organization → Workspaces (with `workspaces:manage`): each workspace's users, traffic this UTC month and groups against its limits, and its device cap per user. New workspace and Edit set the name and the four limits (empty is none); Delete works for an empty workspace other than Default. |
 | `/api-tokens` | API tokens (with `tokens:manage`): scopes, creator, last use and address, expiry, Revoke. New token takes a name, a role or a list of permissions within your own role, and an expiry; the token is shown once with a `curl` example. |
 | `/audit` | Audit log (with `audit:read`): time, actor, action, target, address. Filters by actor, action and UTC dates live in the address (`actor`, `action`, `target`, `from`, `to`); a row opens the entry and its changes in a sheet; Export (CSV or JSON) downloads the filtered log. See [audit.md](audit.md). |
 | `/roles` | The permission matrix from `GET /api/roles`, for everyone. |
@@ -63,7 +75,7 @@ New SPA paths must also be added to `spaRoutes` in `core/internal/panel/embed.go
 ```
 src/
   app/        shell, routes, mode, navigation, command palette
-  domains/    access, audit, auth, notifications, overview, usage, users, nodes, groups — each with api.ts, pages and components/
+  domains/    access, audit, auth, notifications, overview, usage, users, nodes, groups, workspaces — each with api.ts, pages and components/
   shared/     api client and query keys, ui (vendored shadcn), components, lib, state
   test/       test setup and render helpers
 ```

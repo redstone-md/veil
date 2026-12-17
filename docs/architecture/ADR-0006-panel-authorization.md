@@ -34,6 +34,7 @@ the API enforces it and the console reads it from `GET /api/roles`.
 | `audit:read` (read and export the audit log) | ✓ | ✓ | | | |
 | `metrics:read` (scrape `/metrics`) | ✓ | ✓ | | | |
 | `notifications:manage` (webhooks and Telegram) | ✓ | ✓ | | | |
+| `workspaces:manage` (create workspaces, set their limits, delete) | ✓ | ✓ | | | |
 
 Writing implies reading, and `users:write` implies `users:billing`.
 
@@ -108,8 +109,16 @@ design](../design/panel/notifications.md).
 
 ### Workspaces
 
-A grant is global for now. Workspaces (plan item 4) will give a grant a
-workspace next to its role; `principal` and `routeRules` stay the same.
+An admin holds either one of the roles above across the panel or roles
+in workspaces ([ADR-0009](ADR-0009-panel-workspaces.md)). A workspace
+role grants the role's permissions minus the panel-only ones
+(`nodes:write`, `nodes:manage`, `settings:write`, `metrics:read`,
+`owners:manage`, `workspaces:manage`), and only in that workspace. The
+route gate stays as above; lists narrow to the workspaces where the
+principal holds the permission, and routes on one user, group or
+channel check its workspace in one middleware. `routeRules` gains
+`object` (the kind named by `{id}`) and `panelOnly` (refused to
+workspace admins).
 
 ## Alternatives considered
 

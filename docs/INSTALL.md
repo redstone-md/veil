@@ -681,6 +681,37 @@ Nodes on an older release ignore profiles and commands; update them
 first. Restart and update are not offered on Windows. The details of
 the exchange are in [design/panel/sync.md](design/panel/sync.md).
 
+### Workspaces for resellers and teams
+
+One panel can serve several tenants. Each workspace has its own users,
+groups and admins; the nodes are shared, and a node can serve groups of
+several workspaces. A panel starts with one workspace, Default, which
+holds everything and stays out of sight.
+
+1. As an owner, open Organization → Workspaces and create a workspace,
+   for example "Acme". Set the limits it needs; an empty field is no
+   limit:
+   - **Users**: past it, new users are refused.
+   - **Traffic per month**: the workspace's users together, per UTC
+     month. Past it the workspace cannot add users; existing users keep
+     working within their own limits.
+   - **Devices per user**: caps each user's device limit.
+   - **Groups**: how many groups the workspace may have.
+2. Pick All workspaces → Acme in the sidebar, then create a group in
+   Acme under Users → Groups and add the nodes that should serve it on
+   the node's Groups field.
+3. Under Organization → Admins, add the reseller's admin with access
+   "Chosen workspaces" and a role in Acme (Admin lets them add their own
+   staff). They sign in to the same panel and see only Acme's users,
+   groups, usage, audit log and the nodes their groups use. They cannot
+   change nodes, panel settings or other workspaces.
+
+API tokens act for the admin who made them, so a reseller's token sees
+only their workspace. A panel-wide script can narrow any list with
+`?workspace=<id>` and create a user in a workspace with `"workspace"` in
+the body. The model and its limits are in
+[ADR-0009](architecture/ADR-0009-panel-workspaces.md).
+
 ### Troubleshooting
 
 - **`veil: user: --db path is required`** — pass `--db PATH` to the

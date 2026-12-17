@@ -143,6 +143,14 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - `veil panel migrate-db --from <sqlite file> --to <postgres URL>` copies
   a panel's database into an empty PostgreSQL database in one
   transaction and checks every table's row count.
+- Panel: workspaces for resellers and teams. Each workspace has its own
+  users, groups, admins, audit entries and notification channels, with
+  optional limits on users, monthly traffic, devices per user and
+  groups; nodes stay shared. Admins hold a panel-wide role or roles in
+  workspaces, and a workspace admin sees nothing outside them. New API:
+  `/api/workspaces` and the `workspaces:manage` permission. The console
+  shows workspace controls only once a second workspace exists. See
+  docs/INSTALL.md and ADR-0009.
 
 ### Changed
 
@@ -173,6 +181,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   instead of leaving them out of every count.
 - `veil update apply` prints one progress line for the download and its
   checks.
+- Panel: migration v13 (v2 on PostgreSQL) puts every existing user and
+  group in the built-in Default workspace. Audit entries record their
+  workspace (a new CSV column), and `GET /api/me` lists the caller's
+  workspaces.
 - Panel: sign-in sessions are kept in the database (migration v12), so a
   panel restart no longer signs admins out and every panel sharing a
   PostgreSQL database accepts them. Only a hash of the session token is
