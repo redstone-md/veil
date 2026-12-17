@@ -17,7 +17,7 @@ func TestAdminSessions(t *testing.T) {
 	}
 	now := time.Unix(1_800_000_000, 0)
 	open := func() string {
-		tok, err := s.OpenSession(ctx, "root", authz.RoleOwner, now, now.Add(time.Hour))
+		tok, err := s.OpenSession(ctx, "root", authz.RoleOwner, StageFull, now, now.Add(time.Hour))
 		if err != nil {
 			t.Fatal(err)
 		}

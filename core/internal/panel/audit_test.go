@@ -25,7 +25,7 @@ func (f *apiFixture) audit(t *testing.T, query string) auditPage {
 // Every route that changes state records an action, so a new route cannot
 // slip past the audit log, and the table names no route that is not served.
 func TestEveryWriteRouteIsAudited(t *testing.T) {
-	code := regexp.MustCompile(`^[a-z]+\.[a-z_]+$`)
+	code := regexp.MustCompile(`^[a-z]+\.[a-z0-9_]+$`)
 	served := map[string]bool{}
 	for _, rt := range (&Panel{}).apiRoutes() {
 		served[rt.pattern] = true

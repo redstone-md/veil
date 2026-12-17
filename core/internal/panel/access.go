@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
 	"github.com/redstone-md/veil/core/internal/panel/store"
@@ -24,8 +25,11 @@ type principal struct {
 	Grants map[string]authz.Set
 	// TokenID and TokenName are set when the request carried an API token.
 	TokenID, TokenName string
-	// session is the cookie token of a console request.
-	session string
+	// session is the cookie token of a console request; stage and
+	// signedInAt are its sign-in's (see store.AdminSession).
+	session    string
+	stage      store.SessionStage
+	signedInAt time.Time
 }
 
 // viaToken reports whether the request authenticated with an API token.
@@ -65,7 +69,7 @@ func (p *Panel) authenticate(r *http.Request) (principal, error) {
 		}
 	}
 	pr := newPrincipal(ss.Admin, ss.Role, grants, nil)
-	pr.session = token
+	pr.session, pr.stage, pr.signedInAt = token, ss.Stage, ss.CreatedAt
 	return pr, nil
 }
 
@@ -102,6 +106,9 @@ func allowed(pr principal, pattern string) bool {
 	case rule.consoleOnly && pr.viaToken():
 		return false
 	case rule.panelOnly && pr.scoped():
+		return false
+	case pr.stage == store.StageEnroll && !rule.enroll:
+		// The panel requires a second factor this admin has yet to set up.
 		return false
 	case rule.perm == "":
 		return true

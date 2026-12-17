@@ -96,7 +96,7 @@ func (p *Panel) apiRoutes() []apiRoute {
 		{"GET /api/notifications/events", p.handleEventTypes},
 		{"GET /api/notifications/settings", p.handleGetNotifySettings},
 		{"PUT /api/notifications/settings", p.handlePutNotifySettings},
-	}, p.backupRoutes()...)
+	}, append(p.backupRoutes(), p.signInRoutes()...)...)
 }
 
 // apiHandler serves the operator JSON API. Anything that is not a known

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"mime"
 	"net/http"
-	"time"
 
 	"github.com/redstone-md/veil/core/internal/panel/store"
 )
@@ -26,6 +25,11 @@ func (p *Panel) verifyPassword(ctx context.Context, username, password string) (
 	return p.Store.VerifyAdmin(ctx, username, password)
 }
 
+// handleLogin checks a password. With no second factor it opens a
+// session (204), or, when the panel requires a second factor, a session
+// that may only set one up (200 {"next":"enroll"}). With one it answers
+// 200 {"next":"2fa", ...} and a short-lived cookie for POST /api/auth/2fa
+// or a passkey (see mfa_login.go).
 func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Username string `json:"username"`
@@ -34,23 +38,20 @@ func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	// The global pace goes first, so an attempt it refuses spends nothing of
-	// its address's budget; one its address refuses returns the pace token.
-	ctx, keys, now := r.Context(), addrKeys(clientIP(r)), p.now()
-	turn, ok := p.pace.reserve(now)
+	ctx := r.Context()
+	a, ok := p.beginAttempt(w, r)
 	if !ok {
-		refuseLogin(w)
 		return
 	}
-	if !p.logins.take(keys, now) {
-		p.pace.refund()
-		refuseLogin(w)
+	settings, err := p.Store.GetAuthSettings(ctx)
+	if err != nil {
+		a.notAGuess()
+		p.fail(w, "read sign-in settings", err)
 		return
 	}
-	// Past the burst, wait for this attempt's turn; a client that gives up
-	// returns its token.
-	if !sleepCtx(ctx, turn) {
-		p.pace.refund()
+	if settings.PasswordLoginOff {
+		a.notAGuess()
+		writeError(w, http.StatusForbidden, errPasswordLoginOff)
 		return
 	}
 	admin, err := p.verifyPassword(ctx, req.Username, req.Password)
@@ -58,34 +59,41 @@ func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrBadCredentials):
 		auditTarget(r, "admin", req.Username, "")
 		auditEvent(r, actionLoginFailed)
-		p.stats.loginFailures.Add(1)
-		time.Sleep(failedLoginDelay)
-		w.WriteHeader(http.StatusUnauthorized)
+		a.failed(w, "")
 		return
 	case ctx.Err() != nil:
-		p.pace.refund()
+		a.notAGuess()
 		return
 	case err != nil:
-		// Not a guess, so it spends nothing of the pace.
-		p.pace.refund()
+		a.notAGuess()
 		p.fail(w, "verify admin", err)
 		return
 	}
-	p.pace.refund()
-	p.logins.clear(keys)
-	if err := p.Store.RecordAdminLogin(ctx, admin.Username, p.now()); err != nil {
-		p.fail(w, "record admin login", err)
-		return
-	}
-	token, err := p.openSession(ctx, admin.Username, admin.Role)
+	factors, err := p.Store.SecondFactorsOf(ctx, admin.Username)
 	if err != nil {
-		p.fail(w, "open session", err)
+		a.notAGuess()
+		p.fail(w, "read second factors", err)
 		return
 	}
-	auditActor(r, admin.Username)
-	auditTarget(r, "admin", admin.Username, "")
-	p.auditLoginWorkspace(r, admin)
-	setSessionCookie(w, r, token)
+	if factors.Any() {
+		// The address's budget is cleared only once the second factor
+		// passes, so a known password buys no extra code guesses.
+		a.notAGuess()
+		p.startSecondStep(w, r, admin, factors)
+		return
+	}
+	stage := store.StageFull
+	if settings.Require2FA {
+		stage = store.StageEnroll
+	}
+	a.succeeded()
+	if !p.completeSignIn(w, r, admin, methodPassword, stage) {
+		return
+	}
+	if stage == store.StageEnroll {
+		writeJSON(w, http.StatusOK, map[string]string{"next": "enroll"})
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

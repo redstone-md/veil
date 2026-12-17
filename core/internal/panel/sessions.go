@@ -13,15 +13,21 @@ import (
 const (
 	sessionCookie = "veil_panel"
 	sessionTTL    = 12 * time.Hour
+	// enrollTTL bounds a session that may only set up a second factor.
+	enrollTTL = 15 * time.Minute
 )
 
 // Sessions live in the store, so every panel replica sharing a PostgreSQL
 // database accepts a session any of them opened.
 
-// openSession starts a session for admin with role and returns its token.
-func (p *Panel) openSession(ctx context.Context, admin string, role authz.Role) (string, error) {
-	now := p.now()
-	return p.Store.OpenSession(ctx, admin, role, now, now.Add(sessionTTL))
+// openSession starts a session for admin with role at stage and returns
+// its token.
+func (p *Panel) openSession(ctx context.Context, admin string, role authz.Role, stage store.SessionStage) (string, error) {
+	now, ttl := p.now(), sessionTTL
+	if stage == store.StageEnroll {
+		ttl = enrollTTL
+	}
+	return p.Store.OpenSession(ctx, admin, role, stage, now, now.Add(ttl))
 }
 
 // sessionOf returns the live session of the request's cookie and its token.

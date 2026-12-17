@@ -11,28 +11,53 @@ import (
 // concerns the whole panel. object names the kind of thing the {id} path
 // value is: the route then also needs perm in that thing's workspace, and
 // a workspace admin gets 404 for one outside their workspaces (see
-// guardObject).
+// guardObject). enroll admits a session that may only set up a second
+// factor (see ADR-0010); every other route refuses one.
 type routeRule struct {
 	perm        authz.Permission
 	consoleOnly bool
 	panelOnly   bool
 	object      string
+	enroll      bool
 }
 
-// publicRoutes need no credentials.
+// publicRoutes need no credentials: the sign-in steps, each of which
+// proves who is signing in on its own, and the version.
 var publicRoutes = map[string]bool{
-	"POST /api/login":  true,
-	"GET /api/version": true,
+	"POST /api/login":              true,
+	"GET /api/version":             true,
+	"GET /api/auth/methods":        true,
+	"POST /api/auth/2fa":           true,
+	"POST /api/auth/passkey/begin": true,
+	"POST /api/auth/passkey":       true,
+	"POST /api/auth/oidc/start":    true,
+	// A redirect from the identity provider: a GET, so outside the JSON
+	// rule; the state it carries must match the cookie its start set.
+	"GET /api/auth/oidc/callback": true,
 }
 
 // routeRules is the permission table: every authenticated route and what it
 // requires. A route missing here is refused with 403 (TestEveryRouteHasARule
 // keeps the two lists in step).
 var routeRules = map[string]routeRule{
-	"POST /api/logout":      {consoleOnly: true},
-	"GET /api/me":           {},
+	"POST /api/logout":      {consoleOnly: true, enroll: true},
+	"GET /api/me":           {enroll: true},
 	"POST /api/me/password": {consoleOnly: true},
 	"GET /api/roles":        {},
+
+	"GET /api/me/2fa":                       {consoleOnly: true, enroll: true},
+	"POST /api/me/2fa/totp":                 {consoleOnly: true, enroll: true},
+	"POST /api/me/2fa/totp/confirm":         {consoleOnly: true, enroll: true},
+	"POST /api/me/2fa/totp/disable":         {consoleOnly: true},
+	"POST /api/me/2fa/recovery-codes":       {consoleOnly: true},
+	"POST /api/me/passkeys/begin":           {consoleOnly: true, enroll: true},
+	"POST /api/me/passkeys":                 {consoleOnly: true, enroll: true},
+	"DELETE /api/me/passkeys/{id}":          {consoleOnly: true},
+	"POST /api/me/oidc/link":                {consoleOnly: true},
+	"DELETE /api/me/oidc/{id}":              {consoleOnly: true},
+	"GET /api/auth/settings":                {perm: authz.OwnersManage, consoleOnly: true, panelOnly: true},
+	"PUT /api/auth/settings":                {perm: authz.OwnersManage, consoleOnly: true, panelOnly: true},
+	"POST /api/admins/{username}/2fa/reset": {perm: authz.OwnersManage, consoleOnly: true, panelOnly: true},
 
 	"GET /api/admins":                      {perm: authz.AdminsManage, consoleOnly: true}, // a workspace admin sees theirs
 	"POST /api/admins":                     {perm: authz.AdminsManage, consoleOnly: true},

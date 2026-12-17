@@ -27,6 +27,10 @@ type Panel struct {
 	PublicURL string
 	PinSHA256 string
 
+	// ConsoleURL is where operators open the console (see ConsoleURLFor);
+	// empty means PublicURL. Passkeys and OIDC sign-in are bound to it.
+	ConsoleURL string
+
 	// Notifier delivers webhooks and Telegram messages. When nil, the
 	// first use builds one; fields left unset are filled from the panel.
 	Notifier *notify.Service
@@ -35,6 +39,7 @@ type Panel struct {
 	// directory next to the SQLite database.
 	BackupDir string
 
+	oidc       oidcCache
 	notifyOnce sync.Once
 	backupOnce sync.Once
 	backup     *backup.Scheduler

@@ -1,0 +1,153 @@
+package panel
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/redstone-md/veil/core/internal/panel/authz"
+)
+
+// setupOIDC points the fixture at a fake provider with extra settings.
+func (f *apiFixture) setupOIDC(t *testing.T, idp *fakeIdP, extra map[string]any) {
+	t.Helper()
+	f.p.ConsoleURL = testConsole
+	cfg := map[string]any{
+		"enabled": true, "name": "Company SSO", "issuer": idp.srv.URL, "client_id": testClientID,
+		"client_secret": "s3cret", "scopes": []string{"email", "profile"},
+	}
+	for k, v := range extra {
+		cfg[k] = v
+	}
+	rec := f.call("PUT", "/api/auth/settings", map[string]any{"require_2fa": false, "password_login": true, "oidc": cfg})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("configure OIDC: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// oidcRun starts an OIDC sign-in (or, with a session cookie and link, a
+// link), lets the provider answer with claims, edits the callback query
+// with tamper, and returns the callback's answer.
+func (f *apiFixture) oidcRun(t *testing.T, idp *fakeIdP, claims map[string]any, tamper func(url.Values), session *http.Cookie) (string, *http.Cookie) {
+	t.Helper()
+	path := "/api/auth/oidc/start"
+	if session != nil {
+		path = "/api/me/oidc/link"
+	}
+	rec := f.request("POST", path, nil, session)
+	var start struct{ URL string }
+	mustDecode(t, rec, http.StatusOK, &start)
+	step := cookieFrom(rec, oidcCookie)
+	if step == nil || step.SameSite != http.SameSiteLaxMode || step.Path != oidcPath {
+		t.Fatalf("step cookie %+v", step)
+	}
+	q := idp.authorize(t, start.URL, claims)
+	if tamper != nil {
+		tamper(q)
+	}
+	rec = f.request("GET", "/api/auth/oidc/callback?"+q.Encode(), nil, step)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("callback: %d", rec.Code)
+	}
+	return rec.Body.String(), cookieFrom(rec, sessionCookie)
+}
+
+// A provider account linked from the account page signs in as that admin.
+func TestOIDCSignInAsLinkedAdmin(t *testing.T) {
+	idp := newFakeIdP(t)
+	f := newAPIFixture(t)
+	f.login(t)
+	f.setupOIDC(t, idp, nil)
+	if _, s := f.oidcRun(t, idp, nil, nil, nil); s != nil {
+		t.Fatal("an unlinked account signed in")
+	}
+	if page, _ := f.oidcRun(t, idp, nil, nil, f.cookie); !strings.Contains(page, "/account") {
+		t.Fatalf("link page %s", page)
+	}
+	page, session := f.oidcRun(t, idp, nil, nil, nil)
+	if session == nil || !strings.Contains(page, `url=/"`) {
+		t.Fatalf("linked sign-in: %s", page)
+	}
+	var me meView
+	mustDecode(t, f.request("GET", "/api/me", nil, session), http.StatusOK, &me)
+	if me.Username != "root" {
+		t.Fatalf("signed in as %q", me.Username)
+	}
+	if entries := f.audit(t, "action=auth.oidc_login"); len(entries.Items) != 1 {
+		t.Fatalf("oidc_login entries = %+v", entries.Items)
+	}
+}
+
+// What the callback refuses: a state or nonce that does not match, a
+// domain not allowed, an account not linked while auto-create is off.
+func TestOIDCRefusals(t *testing.T) {
+	idp := newFakeIdP(t)
+	f := newAPIFixture(t)
+	f.login(t)
+	f.setupOIDC(t, idp, map[string]any{"allowed_domains": []string{"Example.com"}})
+	ok := map[string]any{"email": "root@example.com"}
+	f.oidcRun(t, idp, ok, nil, f.cookie)
+	for _, c := range []struct {
+		name   string
+		claims map[string]any
+		tamper func(url.Values)
+		reason string
+	}{
+		{"state", ok, func(q url.Values) { q.Set("state", "forged") }, "oidc_state"},
+		{"nonce", map[string]any{"email": "root@example.com", "nonce": "other"}, nil, "oidc_nonce"},
+		{"domain", map[string]any{"email": "root@evil.example"}, nil, "oidc_domain"},
+		{"unverified", map[string]any{"email": "root@example.com", "email_verified": false}, nil, "oidc_domain"},
+		{"not linked", map[string]any{"email": "eve@example.com", "sub": "user-2"}, nil, "oidc_not_linked"},
+	} {
+		page, session := f.oidcRun(t, idp, c.claims, c.tamper, nil)
+		if session != nil || !strings.Contains(page, "error="+c.reason) {
+			t.Errorf("%s: page %s, session %v", c.name, page, session)
+		}
+	}
+	if _, session := f.oidcRun(t, idp, ok, nil, nil); session == nil {
+		t.Fatal("the linked account no longer signs in")
+	}
+	// A callback without the step's cookie is refused.
+	rec := f.request("GET", "/api/auth/oidc/callback?code=x&state=y", nil)
+	if !strings.Contains(rec.Body.String(), "error=oidc_expired") || cookieFrom(rec, sessionCookie) != nil {
+		t.Fatalf("callback without a cookie: %s", rec.Body)
+	}
+}
+
+// With auto-create on, a new account becomes an admin with the role its
+// groups map to; an account in no mapped group is refused.
+func TestOIDCAutoCreateMapsGroupsToRoles(t *testing.T) {
+	idp := newFakeIdP(t)
+	f := newAPIFixture(t)
+	f.login(t)
+	f.setupOIDC(t, idp, map[string]any{
+		"auto_create": true, "groups_claim": "groups",
+		"role_map": []map[string]any{{"group": "veil-ops", "role": "operator"}, {"group": "veil-admins", "role": "admin"}},
+	})
+	claims := map[string]any{"sub": "alice-1", "preferred_username": "alice", "groups": []string{"staff", "veil-ops"}}
+	if _, session := f.oidcRun(t, idp, claims, nil, nil); session == nil {
+		t.Fatal("auto-create refused")
+	}
+	a, err := f.p.Store.GetAdmin(context.Background(), "alice")
+	if err != nil || a.Role != authz.RoleOperator {
+		t.Fatalf("alice = %+v, %v", a, err)
+	}
+	claims["groups"] = []string{"veil-admins"}
+	if _, session := f.oidcRun(t, idp, claims, nil, nil); session == nil {
+		t.Fatal("second sign-in refused")
+	}
+	if a, _ := f.p.Store.GetAdmin(context.Background(), "alice"); a.Role != authz.RoleAdmin {
+		t.Fatalf("role after the groups changed: %s", a.Role)
+	}
+	page, session := f.oidcRun(t, idp, map[string]any{"sub": "bob-1", "preferred_username": "bob", "groups": []string{"staff"}}, nil, nil)
+	if session != nil || !strings.Contains(page, "error=oidc_no_role") {
+		t.Fatalf("unmapped account: %s", page)
+	}
+	// An account named like an existing admin is not linked to them.
+	page, session = f.oidcRun(t, idp, map[string]any{"sub": "x-1", "preferred_username": "root", "groups": []string{"veil-ops"}}, nil, nil)
+	if session != nil || !strings.Contains(page, "error=oidc_username_taken") {
+		t.Fatalf("taken name: %s", page)
+	}
+}

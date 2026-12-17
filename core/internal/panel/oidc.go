@@ -1,0 +1,253 @@
+package panel
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
+
+	"github.com/redstone-md/veil/core/internal/panel/authz"
+	"github.com/redstone-md/veil/core/internal/panel/store"
+)
+
+// oidcRoleMap gives the admins whose groups claim holds Group a role:
+// across the panel, or in Workspace.
+type oidcRoleMap struct {
+	Group     string     `json:"group"`
+	Role      authz.Role `json:"role"`
+	Workspace string     `json:"workspace,omitempty"`
+}
+
+// oidcConfig is the identity provider an owner set up in Settings, as the
+// store keeps it (store.AuthSettings.OIDC). The client secret is sealed
+// with the panel secret.
+type oidcConfig struct {
+	Enabled        bool          `json:"enabled"`
+	Name           string        `json:"name"`
+	Issuer         string        `json:"issuer"`
+	ClientID       string        `json:"client_id"`
+	SecretSealed   []byte        `json:"client_secret_sealed,omitempty"`
+	Scopes         []string      `json:"scopes"`
+	UsernameClaim  string        `json:"username_claim"`
+	AllowedDomains []string      `json:"allowed_domains"`
+	GroupsClaim    string        `json:"groups_claim"`
+	RoleMap        []oidcRoleMap `json:"role_map"`
+	AutoCreate     bool          `json:"auto_create"`
+}
+
+// signInSettings reads the sign-in settings and the identity provider.
+func (p *Panel) signInSettings(ctx context.Context) (store.AuthSettings, oidcConfig, error) {
+	a, err := p.Store.GetAuthSettings(ctx)
+	if err != nil {
+		return a, oidcConfig{}, err
+	}
+	var c oidcConfig
+	if len(a.OIDC) > 0 {
+		if err := json.Unmarshal(a.OIDC, &c); err != nil {
+			return a, oidcConfig{}, err
+		}
+	}
+	return a, c, nil
+}
+
+// passwordlessGuard is what changes to sign-in methods must keep now: an
+// owner who can sign in, while password sign-in is off.
+func (p *Panel) passwordlessGuard(ctx context.Context) (store.PasswordlessGuard, error) {
+	a, c, err := p.signInSettings(ctx)
+	if err != nil {
+		return store.PasswordlessGuard{}, err
+	}
+	g := store.PasswordlessGuard{Active: a.PasswordLoginOff}
+	if c.Enabled {
+		g.Issuer = c.Issuer
+	}
+	return g, nil
+}
+
+// oidcTimeout bounds each call to the identity provider.
+const oidcTimeout = 10 * time.Second
+
+var oidcHTTP = &http.Client{Timeout: oidcTimeout}
+
+// oidcClient is a configured provider: its discovered endpoints, the
+// OAuth 2 client and the ID token verifier.
+type oidcClient struct {
+	key      string
+	cfg      oidcConfig
+	oauth    oauth2.Config
+	verifier *oidc.IDTokenVerifier
+}
+
+// oidcCache keeps the client of the current configuration, so discovery
+// runs once per configuration and process rather than per sign-in.
+type oidcCache struct {
+	mu     sync.Mutex
+	client *oidcClient
+}
+
+// errOIDCOff: no identity provider is enabled.
+var errOIDCOff = errors.New("panel: OIDC sign-in is off")
+
+// oidcClient returns the client for the enabled provider, running
+// discovery when the configuration changed since the last call.
+func (p *Panel) oidcClient(ctx context.Context) (*oidcClient, error) {
+	_, cfg, err := p.signInSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !cfg.Enabled {
+		return nil, errOIDCOff
+	}
+	redirect := p.oidcRedirectURL()
+	raw, _ := json.Marshal(cfg)
+	sum := sha256.Sum256(append(raw, redirect...))
+	key := hex.EncodeToString(sum[:])
+	p.oidc.mu.Lock()
+	defer p.oidc.mu.Unlock()
+	if c := p.oidc.client; c != nil && c.key == key {
+		return c, nil
+	}
+	c, err := p.discoverOIDC(ctx, cfg, redirect)
+	if err != nil {
+		return nil, err
+	}
+	c.key = key
+	p.oidc.client = c
+	return c, nil
+}
+
+// discoverOIDC reads the provider's discovery document and builds its
+// client.
+func (p *Panel) discoverOIDC(ctx context.Context, cfg oidcConfig, redirect string) (*oidcClient, error) {
+	secret, err := Unseal(p.Secret, cfg.SecretSealed)
+	if len(cfg.SecretSealed) == 0 {
+		secret, err = nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(oidc.ClientContext(ctx, oidcHTTP), oidcTimeout)
+	defer cancel()
+	provider, err := oidc.NewProvider(ctx, cfg.Issuer)
+	if err != nil {
+		return nil, err
+	}
+	return &oidcClient{
+		cfg: cfg,
+		oauth: oauth2.Config{
+			ClientID: cfg.ClientID, ClientSecret: string(secret), Endpoint: provider.Endpoint(),
+			RedirectURL: redirect, Scopes: cfg.Scopes,
+		},
+		verifier: provider.VerifierContext(oidc.ClientContext(context.Background(), oidcHTTP),
+			&oidc.Config{ClientID: cfg.ClientID}),
+	}, nil
+}
+
+// oidcRedirectURL is where the provider sends the browser back to.
+func (p *Panel) oidcRedirectURL() string {
+	origin, _, err := p.consoleOrigin()
+	if err != nil {
+		return ""
+	}
+	return origin + "/api/auth/oidc/callback"
+}
+
+// issuerAllowed reports whether issuer may be used: https://, or http://
+// to this host for a provider on the same machine.
+func issuerAllowed(issuer string) bool {
+	u, err := url.Parse(issuer)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Scheme == "http" && (u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback()))
+}
+
+// oidcClaims is what the panel reads from an ID token.
+type oidcClaims struct {
+	Subject  string
+	Username string
+	Email    string
+	Verified *bool
+	Groups   []string
+}
+
+// readClaims picks the configured claims out of the token's claims.
+func readClaims(cfg oidcConfig, sub string, all map[string]any) oidcClaims {
+	c := oidcClaims{Subject: sub}
+	c.Email, _ = all["email"].(string)
+	if v, ok := all["email_verified"].(bool); ok {
+		c.Verified = &v
+	}
+	c.Username, _ = all[cfg.UsernameClaim].(string)
+	switch g := all[cfg.GroupsClaim].(type) {
+	case string:
+		c.Groups = []string{g}
+	case []any:
+		for _, v := range g {
+			if s, ok := v.(string); ok {
+				c.Groups = append(c.Groups, s)
+			}
+		}
+	}
+	return c
+}
+
+// domainAllowed reports whether the email may sign in: any, when no
+// domains are listed; else a listed domain whose address the provider
+// has not said is unverified.
+func domainAllowed(cfg oidcConfig, c oidcClaims) bool {
+	if len(cfg.AllowedDomains) == 0 {
+		return true
+	}
+	at := strings.LastIndexByte(c.Email, '@')
+	if at < 0 || (c.Verified != nil && !*c.Verified) {
+		return false
+	}
+	domain := strings.ToLower(c.Email[at+1:])
+	for _, d := range cfg.AllowedDomains {
+		if domain == d {
+			return true
+		}
+	}
+	return false
+}
+
+// mappedAccess is the role the groups claim maps to: the first panel-wide
+// role that matches, else the first matching role in each workspace.
+// mapped is false when role mapping is configured and nothing matched;
+// with no mapping configured it is true and the result empty.
+func mappedAccess(cfg oidcConfig, groups []string) (role authz.Role, grants []store.WorkspaceGrant, mapped bool) {
+	if cfg.GroupsClaim == "" || len(cfg.RoleMap) == 0 {
+		return "", nil, true
+	}
+	in := map[string]bool{}
+	for _, g := range groups {
+		in[g] = true
+	}
+	seen := map[string]bool{}
+	for _, m := range cfg.RoleMap {
+		switch {
+		case !in[m.Group]:
+		case m.Workspace == "":
+			return m.Role, nil, true
+		case !seen[m.Workspace]:
+			seen[m.Workspace] = true
+			grants = append(grants, store.WorkspaceGrant{Workspace: m.Workspace, Role: m.Role})
+		}
+	}
+	return "", grants, len(grants) > 0
+}

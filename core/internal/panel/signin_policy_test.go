@@ -1,0 +1,152 @@
+package panel
+
+import (
+	"context"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/pquerna/otp/totp"
+
+	"github.com/redstone-md/veil/core/internal/panel/authz"
+	"github.com/redstone-md/veil/core/internal/panel/store"
+)
+
+// putSignIn saves the sign-in policy with no identity provider and
+// returns the status.
+func (f *apiFixture) putSignIn(t *testing.T, require2FA, passwordLogin bool) int {
+	t.Helper()
+	rec := f.call("PUT", "/api/auth/settings", map[string]any{
+		"require_2fa": require2FA, "password_login": passwordLogin, "oidc": map[string]any{"enabled": false},
+	})
+	return rec.Code
+}
+
+// When the panel requires a second factor, an admin without one gets a
+// session that can only set one up; setting it up makes it a full session.
+func TestRequiredSecondFactorForcesEnrollment(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	if code := f.putSignIn(t, true, true); code != http.StatusConflict {
+		t.Fatalf("require 2FA without one of my own: %d, want 409", code)
+	}
+	f.enrollTOTP(t)
+	ops := f.signIn(t, "ops", authz.RoleOperator) // a full session from before the policy
+	if code := f.putSignIn(t, true, true); code != http.StatusOK {
+		t.Fatalf("require 2FA: %d", code)
+	}
+	if rec := f.request("GET", "/api/users", nil, ops); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("session without a second factor survived the policy: %d", rec.Code)
+	}
+
+	rec := f.request("POST", "/api/login", map[string]string{"username": "ops", "password": "password1"})
+	enroll := cookieFrom(rec, sessionCookie)
+	if rec.Code != http.StatusOK || enroll == nil {
+		t.Fatalf("password sign-in: %d", rec.Code)
+	}
+	if rec := f.request("GET", "/api/users", nil, enroll); rec.Code != http.StatusForbidden {
+		t.Fatalf("enrollment session read users: %d", rec.Code)
+	}
+	var me meView
+	mustDecode(t, f.request("GET", "/api/me", nil, enroll), http.StatusOK, &me)
+	if !me.EnrollmentRequired {
+		t.Fatal("me does not say enrollment is required")
+	}
+	var setup totpSetupView
+	mustDecode(t, f.request("POST", "/api/me/2fa/totp", nil, enroll), http.StatusOK, &setup)
+	code, _ := totp.GenerateCode(setup.Secret, f.now)
+	rec = f.request("POST", "/api/me/2fa/totp/confirm", map[string]string{"code": code}, enroll)
+	full := cookieFrom(rec, sessionCookie)
+	if rec.Code != http.StatusOK || full == nil {
+		t.Fatalf("confirm: %d", rec.Code)
+	}
+	if rec := f.request("GET", "/api/users", nil, full); rec.Code != http.StatusOK {
+		t.Fatalf("full session after enrolling: %d", rec.Code)
+	}
+	if rec := f.request("GET", "/api/me", nil, enroll); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("the enrollment session outlived enrolling: %d", rec.Code)
+	}
+	f.now = f.now.Add(totpPeriod * time.Second)
+	code, _ = totp.GenerateCode(setup.Secret, f.now)
+	if rec := f.request("POST", "/api/me/2fa/totp/disable", map[string]string{"password": "password1", "code": code}, full); rec.Code != http.StatusConflict {
+		t.Fatalf("the only second factor while the panel requires one: %d, want 409", rec.Code)
+	}
+}
+
+// Password sign-in can be turned off only once an owner can sign in
+// another way; then a password is refused before it is checked.
+func TestPasswordLoginOffNeedsAnotherWayIn(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	if code := f.putSignIn(t, false, false); code != http.StatusConflict {
+		t.Fatalf("passwords off with no other way in: %d, want 409", code)
+	}
+	pk := store.Passkey{Admin: "root", CredentialID: []byte{9}, Name: "key", Credential: []byte("{}")}
+	if _, err := f.p.Store.AddPasskey(context.Background(), pk, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.putSignIn(t, false, false); code != http.StatusOK {
+		t.Fatalf("passwords off: %d", code)
+	}
+	rec := f.request("POST", "/api/login", map[string]string{"username": "root", "password": "hunter2"})
+	if rec.Code != http.StatusForbidden || cookieFrom(rec, sessionCookie) != nil {
+		t.Fatalf("password sign-in while off: %d", rec.Code)
+	}
+	if err := f.p.Store.AllowPasswordLogin(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.cookie = nil
+	if rec := f.request("POST", "/api/login", map[string]string{"username": "root", "password": "hunter2"}); rec.Code != http.StatusOK {
+		t.Fatalf("after the break-glass: %d, want the second step", rec.Code)
+	}
+}
+
+// An owner resets another admin's second factors; an admin may not.
+func TestOwnerResetsTwoStepVerification(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	ctx := context.Background()
+	admin := f.signIn(t, "lead", authz.RoleAdmin)
+	if err := f.p.Store.CreateAdmin(ctx, "ops", "password1", authz.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.p.Store.StartTOTP(ctx, "ops", []byte("x"), f.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.p.Store.ConfirmTOTP(ctx, "ops", 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.request("POST", "/api/admins/ops/2fa/reset", nil, admin); rec.Code != http.StatusForbidden {
+		t.Fatalf("admin reset: %d, want 403", rec.Code)
+	}
+	var list []adminView
+	mustDecode(t, f.call("GET", "/api/admins", nil), http.StatusOK, &list)
+	for _, a := range list {
+		if a.Username == "ops" && !a.TOTP {
+			t.Fatal("the list does not show the admin's TOTP")
+		}
+	}
+	if rec := f.call("POST", "/api/admins/ops/2fa/reset", nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("owner reset: %d", rec.Code)
+	}
+	if fs, _ := f.p.Store.SecondFactorsOf(ctx, "ops"); fs.Any() {
+		t.Fatalf("factors left: %+v", fs)
+	}
+	if page := f.audit(t, "action=admin.2fa_reset"); len(page.Items) != 1 {
+		t.Fatalf("reset entries = %+v", page.Items)
+	}
+}
+
+// Adding a sign-in method needs a recent sign-in, so a session token
+// stolen later cannot add a way in.
+func TestNewFactorNeedsRecentSignIn(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	f.now = f.now.Add(recentSignIn + time.Minute)
+	rec := f.call("POST", "/api/me/2fa/totp", nil)
+	var body map[string]string
+	mustDecode(t, rec, http.StatusForbidden, &body)
+	if body["error"] != errReauth {
+		t.Fatalf("error %q", body["error"])
+	}
+}

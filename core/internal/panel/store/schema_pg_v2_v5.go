@@ -46,4 +46,54 @@ ALTER TABLE nodes ADD COLUMN currency TEXT NOT NULL DEFAULT '';
 ALTER TABLE nodes ADD COLUMN billing_day INTEGER;
 ALTER TABLE nodes ADD COLUMN notes TEXT NOT NULL DEFAULT '';
 `,
+	// v4 — sign-in methods, as SQLite v15 (ADR-0010).
+	`
+ALTER TABLE admin_sessions ADD COLUMN stage TEXT NOT NULL DEFAULT '';
+ALTER TABLE admin_sessions ADD COLUMN created_at BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE admins ADD COLUMN webauthn_handle BYTEA;
+CREATE UNIQUE INDEX idx_admins_webauthn_handle ON admins(webauthn_handle);
+CREATE TABLE admin_totp (
+    admin         TEXT    PRIMARY KEY REFERENCES admins(username) ON DELETE CASCADE,
+    secret_sealed BYTEA   NOT NULL,
+    enabled       BIGINT  NOT NULL DEFAULT 0,
+    last_step     BIGINT  NOT NULL DEFAULT 0,
+    created_at    BIGINT  NOT NULL
+);
+CREATE TABLE admin_recovery_codes (
+    admin     TEXT    NOT NULL REFERENCES admins(username) ON DELETE CASCADE,
+    code_hash BYTEA   NOT NULL,
+    used_at   BIGINT,
+    PRIMARY KEY (admin, code_hash)
+);
+CREATE TABLE admin_passkeys (
+    id            TEXT    PRIMARY KEY,
+    admin         TEXT    NOT NULL REFERENCES admins(username) ON DELETE CASCADE,
+    credential_id BYTEA   NOT NULL UNIQUE,
+    name          TEXT    NOT NULL,
+    credential    TEXT    NOT NULL,
+    created_at    BIGINT  NOT NULL,
+    last_used     BIGINT
+);
+CREATE INDEX idx_admin_passkeys_admin ON admin_passkeys(admin);
+CREATE TABLE admin_identities (
+    id         TEXT    PRIMARY KEY,
+    admin      TEXT    NOT NULL REFERENCES admins(username) ON DELETE CASCADE,
+    issuer     TEXT    NOT NULL,
+    subject    TEXT    NOT NULL,
+    email      TEXT    NOT NULL DEFAULT '',
+    created_at BIGINT  NOT NULL,
+    last_login BIGINT,
+    UNIQUE (issuer, subject)
+);
+CREATE INDEX idx_admin_identities_admin ON admin_identities(admin);
+CREATE TABLE auth_challenges (
+    token_hash BYTEA   PRIMARY KEY,
+    kind       TEXT    NOT NULL,
+    admin      TEXT    NOT NULL DEFAULT '',
+    data       TEXT    NOT NULL DEFAULT '',
+    attempts   BIGINT  NOT NULL DEFAULT 0,
+    expires_at BIGINT  NOT NULL
+);
+CREATE INDEX idx_auth_challenges_expires ON auth_challenges(expires_at);
+`,
 }

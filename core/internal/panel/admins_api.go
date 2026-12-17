@@ -33,10 +33,14 @@ type adminView struct {
 	Disabled   bool        `json:"disabled"`
 	CreatedAt  int64       `json:"created_at"`
 	LastLogin  *int64      `json:"last_login,omitempty"`
+	// TOTP and Passkeys are the admin's second factors, in the list.
+	TOTP     bool `json:"totp"`
+	Passkeys int  `json:"passkeys"`
 }
 
 func toAdminView(a store.Admin) adminView {
-	return adminView{a.Username, a.Role, toGrantViews(a.Grants), a.Disabled, a.CreatedAt.Unix(), unixPtr(a.LastLogin)}
+	return adminView{Username: a.Username, Role: a.Role, Workspaces: toGrantViews(a.Grants), Disabled: a.Disabled,
+		CreatedAt: a.CreatedAt.Unix(), LastLogin: unixPtr(a.LastLogin)}
 }
 
 // oneTimePassword returns a random password for an admin to sign in with
@@ -79,11 +83,18 @@ func (p *Panel) handleListAdmins(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "list admins", err)
 		return
 	}
+	factors, err := p.Store.SecondFactors(r.Context())
+	if err != nil {
+		p.fail(w, "list second factors", err)
+		return
+	}
 	pr := principalFrom(r.Context())
 	out := make([]adminView, 0, len(list))
 	for _, a := range list {
 		if adminVisible(pr, a) || a.Username == pr.Admin {
-			out = append(out, toAdminView(a))
+			v := toAdminView(a)
+			v.TOTP, v.Passkeys = factors[a.Username].TOTP, factors[a.Username].Passkeys
+			out = append(out, v)
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

@@ -15,7 +15,8 @@ import (
 var copyTables = []string{
 	"meta", "settings", "workspaces", "groups", "node_profiles", "admins", "admin_workspace_roles", "users", "tombstones",
 	"user_groups", "devices", "nodes", "node_groups", "node_usage", "node_commands", "join_tokens",
-	"admin_sessions", "api_tokens", "audit_log", "usage_hourly", "usage_daily", "rate_samples",
+	"admin_sessions", "admin_totp", "admin_recovery_codes", "admin_passkeys", "admin_identities",
+	"auth_challenges", "api_tokens", "audit_log", "usage_hourly", "usage_daily", "rate_samples",
 	"notify_channels", "notify_events", "notify_deliveries", "notify_attempts", "notify_marks",
 }
 

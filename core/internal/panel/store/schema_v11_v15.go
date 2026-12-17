@@ -1,7 +1,7 @@
 package store
 
 // migrationsV11toV15 add node profiles, node commands, stored admin
-// sessions and workspaces.
+// sessions, workspaces, node details and sign-in methods.
 var migrationsV11toV15 = []string{
 	// v11 — node profiles and remote node commands. A profile holds the
 	// node settings the panel manages (nodeprofile.Settings as JSON);
@@ -111,5 +111,64 @@ ALTER TABLE nodes ADD COLUMN monthly_cost_cents INTEGER;
 ALTER TABLE nodes ADD COLUMN currency TEXT NOT NULL DEFAULT '';
 ALTER TABLE nodes ADD COLUMN billing_day INTEGER;
 ALTER TABLE nodes ADD COLUMN notes TEXT NOT NULL DEFAULT '';
+`,
+	// v15 — sign-in methods (ADR-0010). A session has a stage: '' is a
+	// full session, 'enroll' one that may only set up a second factor;
+	// created_at dates the sign-in for changes that need a recent one.
+	// admins.webauthn_handle is the random WebAuthn user handle, made on
+	// the first passkey. admin_totp holds the sealed TOTP secret, pending
+	// until confirmed (enabled 0), and the last time step used, so a code
+	// is accepted once. Recovery codes and challenges store only SHA-256
+	// hashes. auth_challenges are the short-lived steps between requests
+	// of one sign-in: the password-passed step, WebAuthn ceremonies and
+	// OIDC redirects. admin_identities link OIDC subjects to admins.
+	`
+ALTER TABLE admin_sessions ADD COLUMN stage TEXT NOT NULL DEFAULT '';
+ALTER TABLE admin_sessions ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE admins ADD COLUMN webauthn_handle BLOB;
+CREATE UNIQUE INDEX idx_admins_webauthn_handle ON admins(webauthn_handle);
+CREATE TABLE admin_totp (
+    admin         TEXT    PRIMARY KEY REFERENCES admins(username) ON DELETE CASCADE,
+    secret_sealed BLOB    NOT NULL,
+    enabled       INTEGER NOT NULL DEFAULT 0,
+    last_step     INTEGER NOT NULL DEFAULT 0,
+    created_at    INTEGER NOT NULL
+);
+CREATE TABLE admin_recovery_codes (
+    admin     TEXT    NOT NULL REFERENCES admins(username) ON DELETE CASCADE,
+    code_hash BLOB    NOT NULL,
+    used_at   INTEGER,
+    PRIMARY KEY (admin, code_hash)
+);
+CREATE TABLE admin_passkeys (
+    id            TEXT    PRIMARY KEY,
+    admin         TEXT    NOT NULL REFERENCES admins(username) ON DELETE CASCADE,
+    credential_id BLOB    NOT NULL UNIQUE,
+    name          TEXT    NOT NULL,
+    credential    TEXT    NOT NULL,
+    created_at    INTEGER NOT NULL,
+    last_used     INTEGER
+);
+CREATE INDEX idx_admin_passkeys_admin ON admin_passkeys(admin);
+CREATE TABLE admin_identities (
+    id         TEXT    PRIMARY KEY,
+    admin      TEXT    NOT NULL REFERENCES admins(username) ON DELETE CASCADE,
+    issuer     TEXT    NOT NULL,
+    subject    TEXT    NOT NULL,
+    email      TEXT    NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    last_login INTEGER,
+    UNIQUE (issuer, subject)
+);
+CREATE INDEX idx_admin_identities_admin ON admin_identities(admin);
+CREATE TABLE auth_challenges (
+    token_hash BLOB    PRIMARY KEY,
+    kind       TEXT    NOT NULL,
+    admin      TEXT    NOT NULL DEFAULT '',
+    data       TEXT    NOT NULL DEFAULT '',
+    attempts   INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX idx_auth_challenges_expires ON auth_challenges(expires_at);
 `,
 }

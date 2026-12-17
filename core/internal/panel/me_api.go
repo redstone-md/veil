@@ -21,6 +21,9 @@ type meView struct {
 	// WorkspaceAdmin is set for an admin who holds roles in workspaces
 	// rather than across the panel.
 	WorkspaceAdmin bool `json:"workspace_admin"`
+	// EnrollmentRequired: the session may only set up a second factor,
+	// which the panel requires (see ADR-0010).
+	EnrollmentRequired bool `json:"enrollment_required"`
 }
 
 type meWorkspace struct {
@@ -40,7 +43,7 @@ type tokenRef struct {
 func (p *Panel) handleMe(w http.ResponseWriter, r *http.Request) {
 	pr := principalFrom(r.Context())
 	me := meView{Username: pr.Admin, Role: pr.Role, Permissions: pr.Perms.List(), WorkspaceAdmin: pr.scoped(),
-		Workspaces: []meWorkspace{}}
+		Workspaces: []meWorkspace{}, EnrollmentRequired: pr.stage == store.StageEnroll}
 	if pr.viaToken() {
 		me.Token = &tokenRef{pr.TokenID, pr.TokenName}
 	}

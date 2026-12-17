@@ -32,10 +32,10 @@ func Command() *cli.Command {
 			{
 				Name:  "admin",
 				Usage: "Manage panel admin logins",
-				Commands: []*cli.Command{
+				Commands: append([]*cli.Command{
 					adminCreateCmd(),
 					adminCmd("passwd", "Change an admin login's password", "New password: ", nil, setPassword),
-				},
+				}, breakGlassCmds()...),
 			},
 		},
 	}
