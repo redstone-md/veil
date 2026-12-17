@@ -84,6 +84,7 @@ func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	auditActor(r, admin.Username)
 	auditTarget(r, "admin", admin.Username, "")
+	p.auditLoginWorkspace(r, admin)
 	setSessionCookie(w, r, token)
 	w.WriteHeader(http.StatusNoContent)
 }

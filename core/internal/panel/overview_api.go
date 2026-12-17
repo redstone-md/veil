@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/redstone-md/veil/core/internal/panel/authz"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 	"github.com/redstone-md/veil/core/internal/users"
 )
@@ -115,8 +116,12 @@ type overviewView struct {
 	RateSeries     []ratePoint `json:"rate_series"`
 }
 
+// handleOverview answers the fleet's figures, or, for a workspace admin
+// or a ?workspace= filter, those of the workspaces' users and of the nodes
+// serving them, without the fleet's throughput chart.
 func (p *Panel) handleOverview(w http.ResponseWriter, r *http.Request) {
-	list, err := p.Store.ListUsers(r.Context())
+	sc := listScope(r, authz.OverviewRead)
+	list, err := p.Store.ListUsers(r.Context(), sc)
 	if err != nil {
 		p.fail(w, "list users", err)
 		return
@@ -124,17 +129,24 @@ func (p *Panel) handleOverview(w http.ResponseWriter, r *http.Request) {
 	// Waiting nodes count among all nodes, as the Nodes page lists them; they
 	// are never online.
 	nodes, waiting, err := p.allNodes(r.Context())
+	if err == nil && !sc.All() {
+		waiting = nil
+		nodes, err = p.nodesIn(r.Context(), sc, nodes)
+	}
 	if err != nil {
 		p.fail(w, "list nodes", err)
 		return
 	}
-	month, err := p.Store.MonthBytes(r.Context(), p.now())
+	month, err := p.monthBytesIn(r.Context(), sc)
 	if err != nil {
 		p.fail(w, "month bytes", err)
 		return
 	}
 	ov := overviewView{
-		UsersTotal: len(list), NodesTotal: len(nodes) + len(waiting), BytesUsedMonth: month, RateSeries: p.rates.snapshot(),
+		UsersTotal: len(list), NodesTotal: len(nodes) + len(waiting), BytesUsedMonth: month, RateSeries: []ratePoint{},
+	}
+	if sc.All() {
+		ov.RateSeries = p.rates.snapshot()
 	}
 	for _, u := range list {
 		switch u.Status {

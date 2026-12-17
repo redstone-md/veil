@@ -140,6 +140,7 @@ func (s *Service) enqueue(ctx context.Context, pending []pendingEvent, auditID i
 		}
 		out = append(out, store.OutboxEvent{
 			ID: p.event.ID, Type: p.event.Type, CreatedAt: p.event.CreatedAt, Payload: body, Once: p.once, Clears: p.clears,
+			Workspace: p.workspace,
 		})
 	}
 	_, err := s.Store.EnqueueEvents(ctx, out, auditID)
@@ -151,4 +152,7 @@ type pendingEvent struct {
 	event  Event
 	once   *store.Mark
 	clears *store.Mark
+	// workspace is the workspace of the user the event concerns, so the
+	// channels of other workspaces skip it.
+	workspace string
 }

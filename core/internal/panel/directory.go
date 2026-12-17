@@ -48,7 +48,7 @@ func nodeEntry(n store.Node, groupName string) (config.ClientNode, bool) {
 // connect through, in ID order; a node in several groups is in each list.
 // Groups without such nodes are left out.
 func (p *Panel) directory(ctx context.Context) (panelsync.Directory, error) {
-	groups, err := p.Store.ListGroups(ctx)
+	groups, err := p.Store.ListGroups(ctx, store.AllWorkspaces())
 	if err != nil {
 		return nil, err
 	}

@@ -87,8 +87,7 @@ func (s *Store) NotifyWatermark(ctx context.Context) (int64, error) {
 // oldest first.
 func (s *Store) AuditAfter(ctx context.Context, after int64, limit int) ([]AuditEntry, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, at, actor, token_id, token_name, ip, action, target_type, target_id, target_label, detail
-FROM audit_log WHERE id > ? ORDER BY id LIMIT ?`, after, limit)
+SELECT `+auditCols+` FROM audit_log WHERE id > ? ORDER BY id LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: audit after: %w", err)
 	}

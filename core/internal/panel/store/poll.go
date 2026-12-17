@@ -115,9 +115,10 @@ func applyUsage(ctx context.Context, tx *sqlTx, nodeID string, usage map[string]
 			used         int64
 			quota        sql.NullInt64
 			status, name string
+			workspace    string
 		)
-		err := tx.QueryRowContext(ctx, `SELECT used, quota, status, name FROM users WHERE id = ?`, userID).
-			Scan(&used, &quota, &status, &name)
+		err := tx.QueryRowContext(ctx, `SELECT used, quota, status, name, workspace_id FROM users WHERE id = ?`, userID).
+			Scan(&used, &quota, &status, &name, &workspace)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -138,6 +139,9 @@ ON CONFLICT(node_id, user_id, month) DO UPDATE SET bytes = `+satAddSQL("node_usa
 		if err := addHourly(ctx, tx, scopeUser, userID, now, n); err != nil {
 			return 0, nil, err
 		}
+		if err := addHourly(ctx, tx, scopeWorkspace, workspace, now, n); err != nil {
+			return 0, nil, err
+		}
 		total = satAdd(total, n)
 		if users.Status(status) == users.StatusActive && quota.Valid && used >= quota.Int64 {
 			rev, err := nextRevision(ctx, tx)
@@ -148,7 +152,7 @@ ON CONFLICT(node_id, user_id, month) DO UPDATE SET bytes = `+satAddSQL("node_usa
 				string(users.StatusQuotaExceeded), rev, userID); err != nil {
 				return 0, nil, fmt.Errorf("panel store: mark quota exceeded: %w", err)
 			}
-			if err := systemAudit(ctx, tx, now, "user.status_change", User{ID: userID, Name: name},
+			if err := systemAudit(ctx, tx, now, "user.status_change", User{ID: userID, Name: name, Workspace: workspace},
 				statusChange(users.StatusActive, users.StatusQuotaExceeded)); err != nil {
 				return 0, nil, err
 			}

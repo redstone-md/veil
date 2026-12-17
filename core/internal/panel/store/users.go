@@ -2,8 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -31,18 +29,22 @@ type User struct {
 	PeriodStart   time.Time     // start of the current usage period
 	PeriodEnd     *time.Time    // per-user reset time; nil for month and never
 	OnHoldDays    *int          // set while on hold: the expiry that starts at first connection
+	Workspace     string        // "" on CreateUser = DefaultWorkspace; never changes
 }
 
 const selectUserSQL = `SELECT id, name, pubkey_b64, privkey_sealed, created_at, expires_at,
     quota, used, last_seen, status, revision, device_limit,
-    note, tags, reset_strategy, period_start, period_end, on_hold_days FROM users`
+    note, tags, reset_strategy, period_start, period_end, on_hold_days, workspace_id FROM users`
 
 // CreateUser inserts u, assigning its ID, creation time and revision. An
 // empty Status becomes active, an empty ResetStrategy the panel default, and
-// a user without Groups joins the default group. The usage period starts at
+// an empty Workspace DefaultWorkspace. The usage period starts at
 // PeriodStart, or at creation when that is zero. A user with OnHoldDays is
-// on hold unless revoked. An unknown group is ErrNotFound; invalid metadata
-// is one of the errors CheckMeta returns.
+// on hold unless revoked. The user must fit its workspace's quotas (see
+// admitUser) and its groups must be the workspace's: a user without Groups
+// joins the workspace's default group (see workspaceDefaultGroup). An
+// unknown group is ErrNotFound, an unknown workspace ErrUnknownWorkspace;
+// invalid metadata is one of the errors CheckMeta returns.
 func (s *Store) CreateUser(ctx context.Context, u User) (User, error) {
 	id, err := users.NewID()
 	if err != nil {
@@ -53,6 +55,9 @@ func (s *Store) CreateUser(ctx context.Context, u User) (User, error) {
 	if u.Status == "" {
 		u.Status = users.StatusActive
 	}
+	if u.Workspace == "" {
+		u.Workspace = DefaultWorkspace
+	}
 	asked := u
 	err = s.inTx(ctx, func(tx *sqlTx) error {
 		u = asked
@@ -62,6 +67,9 @@ func (s *Store) CreateUser(ctx context.Context, u User) (User, error) {
 		}
 		if u.ResetStrategy == "" {
 			u.ResetStrategy = d.ResetStrategy
+		}
+		if err := admitUser(ctx, tx, &u, d.DeviceLimit, u.CreatedAt); err != nil {
+			return err
 		}
 		if err := CheckMeta(&u); err != nil {
 			return err
@@ -79,18 +87,23 @@ func (s *Store) CreateUser(ctx context.Context, u User) (User, error) {
 		}
 		_, err = tx.ExecContext(ctx, `
 INSERT INTO users (id, name, pubkey_b64, privkey_sealed, created_at, expires_at, quota, used, last_seen, status, revision, device_limit,
-                   note, tags, reset_strategy, period_start, period_end, on_hold_days)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                   note, tags, reset_strategy, period_start, period_end, on_hold_days, workspace_id)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			u.ID, u.Name, u.PubkeyB64, u.PrivkeySealed, u.CreatedAt.Unix(), unixOrNull(u.ExpiresAt),
 			u.Quota, u.Used, unixOrNull(u.LastSeen), string(u.Status), u.Revision, u.DeviceLimit,
-			u.Note, encodeTags(u.Tags), string(u.ResetStrategy), u.PeriodStart.Unix(), unixOrNull(u.PeriodEnd), u.OnHoldDays)
+			u.Note, encodeTags(u.Tags), string(u.ResetStrategy), u.PeriodStart.Unix(), unixOrNull(u.PeriodEnd), u.OnHoldDays,
+			u.Workspace)
 		if err := classifyUserErr(tx.d, err, u); err != nil {
 			return err
 		}
 		if len(u.Groups) == 0 {
-			u.Groups = []string{d.GroupID}
+			g, err := workspaceDefaultGroup(ctx, tx, u.Workspace, d.GroupID)
+			if err != nil {
+				return err
+			}
+			u.Groups = []string{g}
 		}
-		if err := insertUserGroups(ctx, tx, u.ID, u.Groups); err != nil {
+		if err := insertUserGroups(ctx, tx, u.ID, u.Workspace, u.Groups); err != nil {
 			return err
 		}
 		u.Groups, err = userGroups(ctx, tx, u.ID)
@@ -107,9 +120,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 // status written is settled at now (see SettleStatus), so fn states the
 // operator's intent, active or revoked, and a quota or expiry change takes
 // effect at once. Groups fn sets replace the user's, an unknown one being
-// ErrNotFound. A new ResetStrategy starts a new usage period at now, without
-// resetting Used. If fn returns an error, or the result fails CheckMeta,
-// nothing is written.
+// ErrNotFound, one of another workspace ErrGroupWorkspace. A new device
+// limit must keep within the workspace's cap (ErrQuotaDevices). A new
+// ResetStrategy starts a new usage period at now, without resetting Used.
+// If fn returns an error, or the result fails CheckMeta, nothing is written.
 func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn func(*User) error) (User, error) {
 	var out User
 	err := s.inTx(ctx, func(tx *sqlTx) error {
@@ -120,12 +134,22 @@ func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn fun
 		if u.Groups, err = userGroups(ctx, tx, id); err != nil {
 			return err
 		}
-		groups, strategy := slices.Clone(u.Groups), u.ResetStrategy
+		groups, strategy, workspace, limit := slices.Clone(u.Groups), u.ResetStrategy, u.Workspace, u.DeviceLimit
 		if err := fn(&u); err != nil {
 			return err
 		}
 		if err := CheckMeta(&u); err != nil {
 			return err
+		}
+		u.Workspace = workspace
+		if !sameLimit(limit, u.DeviceLimit) {
+			maxLimit, err := workspaceDeviceCap(ctx, tx, workspace)
+			if err != nil {
+				return err
+			}
+			if err := checkDeviceCap(u.DeviceLimit, maxLimit); err != nil {
+				return err
+			}
 		}
 		if u.ResetStrategy != strategy {
 			u.PeriodStart, u.PeriodEnd = u.ResetStrategy.period(now, now)
@@ -149,7 +173,7 @@ UPDATE users SET name = ?, pubkey_b64 = ?, privkey_sealed = ?, expires_at = ?, q
 			if _, err := tx.ExecContext(ctx, `DELETE FROM user_groups WHERE user_id = ?`, id); err != nil {
 				return fmt.Errorf("panel store: clear user groups: %w", err)
 			}
-			if err := insertUserGroups(ctx, tx, id, u.Groups); err != nil {
+			if err := insertUserGroups(ctx, tx, id, workspace, u.Groups); err != nil {
 				return err
 			}
 			if u.Groups, err = userGroups(ctx, tx, id); err != nil {
@@ -199,90 +223,8 @@ func (s *Store) GetUser(ctx context.Context, id string) (User, error) {
 	return u, nil
 }
 
-// ListUsers returns every user, oldest first.
-func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
-	return queryUsers(ctx, s.db, selectUserSQL+` ORDER BY created_at, id`)
-}
-
-func scanUser(r rowScanner) (User, error) {
-	var (
-		u                        User
-		created                  int64
-		expires, quota, lastSeen sql.NullInt64
-		limit, periodEnd, onHold sql.NullInt64
-		status, tags, strategy   string
-		periodStart              int64
-	)
-	err := r.Scan(&u.ID, &u.Name, &u.PubkeyB64, &u.PrivkeySealed, &created, &expires,
-		&quota, &u.Used, &lastSeen, &status, &u.Revision, &limit,
-		&u.Note, &tags, &strategy, &periodStart, &periodEnd, &onHold)
-	if errors.Is(err, sql.ErrNoRows) {
-		return User{}, ErrNotFound
-	}
-	if err != nil {
-		return User{}, fmt.Errorf("panel store: scan user: %w", err)
-	}
-	u.CreatedAt = time.Unix(created, 0)
-	u.ExpiresAt = timeOrNil(expires)
-	u.LastSeen = timeOrNil(lastSeen)
-	if quota.Valid {
-		u.Quota = &quota.Int64
-	}
-	u.Status = users.Status(status)
-	u.DeviceLimit = intOrNil(limit)
-	u.ResetStrategy = ResetStrategy(strategy)
-	u.PeriodStart = time.Unix(periodStart, 0)
-	u.PeriodEnd = timeOrNil(periodEnd)
-	u.OnHoldDays = intOrNil(onHold)
-	if u.Tags, err = decodeTags(tags); err != nil {
-		return User{}, err
-	}
-	return u, nil
-}
-
-// queryUsers runs a users query and loads each user's Groups.
-func queryUsers(ctx context.Context, q execer, query string, args ...any) ([]User, error) {
-	out, err := scanUsers(ctx, q, query, args...)
-	if err != nil || len(out) == 0 {
-		return out, err
-	}
-	groups, err := groupsByUser(ctx, q, "")
-	if err != nil {
-		return nil, err
-	}
-	for i := range out {
-		out[i].Groups = groups[out[i].ID]
-	}
-	return out, nil
-}
-
-func scanUsers(ctx context.Context, q execer, query string, args ...any) ([]User, error) {
-	rows, err := q.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("panel store: query users: %w", err)
-	}
-	defer rows.Close()
-	var out []User
-	for rows.Next() {
-		u, err := scanUser(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, u)
-	}
-	return out, rows.Err()
-}
-
-func classifyUserErr(d *dialect, err error, u User) error {
-	if err == nil {
-		return nil
-	}
-	switch {
-	case d.isUnique(err, "users.name"):
-		return fmt.Errorf("%w: %s", ErrDuplicateName, u.Name)
-	case d.isUnique(err, "users.pubkey_b64"):
-		return fmt.Errorf("%w: %s", ErrDuplicateKey, u.PubkeyB64)
-	default:
-		return fmt.Errorf("panel store: write user: %w", err)
-	}
+// ListUsers returns the users of the workspaces in sc, oldest first.
+func (s *Store) ListUsers(ctx context.Context, sc Scope) ([]User, error) {
+	where, args := sc.where("workspace_id")
+	return queryUsers(ctx, s.db, selectUserSQL+` WHERE `+where+` ORDER BY created_at, id`, args...)
 }

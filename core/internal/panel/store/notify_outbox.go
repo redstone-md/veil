@@ -34,6 +34,9 @@ type OutboxEvent struct {
 	Payload   []byte
 	Once      *Mark
 	Clears    *Mark
+	// Workspace is the workspace of the user the event concerns, "" for
+	// a node or the panel; channels of another workspace skip it.
+	Workspace string
 }
 
 // Delivery is one event due at one destination.
@@ -141,12 +144,12 @@ func enabledChannels(ctx context.Context, tx *sqlTx) ([]Channel, error) {
 }
 
 func insertEvent(ctx context.Context, tx *sqlTx, e OutboxEvent, channels []Channel) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO notify_events(id, type, created_at, payload) VALUES (?, ?, ?, ?)`,
-		e.ID, e.Type, e.CreatedAt.Unix(), string(e.Payload)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO notify_events(id, type, created_at, payload, workspace_id) VALUES (?, ?, ?, ?, ?)`,
+		e.ID, e.Type, e.CreatedAt.Unix(), string(e.Payload), nullIfEmpty(e.Workspace)); err != nil {
 		return fmt.Errorf("panel store: add event: %w", err)
 	}
 	for _, c := range channels {
-		if !c.Wants(e.Type) {
+		if !c.takes(e.Type, e.Workspace) {
 			continue
 		}
 		for _, target := range c.targets() {

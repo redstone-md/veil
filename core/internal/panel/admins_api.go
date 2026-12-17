@@ -27,15 +27,16 @@ const (
 var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$`)
 
 type adminView struct {
-	Username  string     `json:"username"`
-	Role      authz.Role `json:"role"`
-	Disabled  bool       `json:"disabled"`
-	CreatedAt int64      `json:"created_at"`
-	LastLogin *int64     `json:"last_login,omitempty"`
+	Username   string      `json:"username"`
+	Role       authz.Role  `json:"role"` // "" for a workspace admin
+	Workspaces []grantView `json:"workspaces"`
+	Disabled   bool        `json:"disabled"`
+	CreatedAt  int64       `json:"created_at"`
+	LastLogin  *int64      `json:"last_login,omitempty"`
 }
 
 func toAdminView(a store.Admin) adminView {
-	return adminView{a.Username, a.Role, a.Disabled, a.CreatedAt.Unix(), unixPtr(a.LastLogin)}
+	return adminView{a.Username, a.Role, toGrantViews(a.Grants), a.Disabled, a.CreatedAt.Unix(), unixPtr(a.LastLogin)}
 }
 
 // oneTimePassword returns a random password for an admin to sign in with
@@ -78,42 +79,44 @@ func (p *Panel) handleListAdmins(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "list admins", err)
 		return
 	}
+	pr := principalFrom(r.Context())
 	out := make([]adminView, 0, len(list))
 	for _, a := range list {
-		out = append(out, toAdminView(a))
+		if adminVisible(pr, a) || a.Username == pr.Admin {
+			out = append(out, toAdminView(a))
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (p *Panel) handleCreateAdmin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Username string     `json:"username"`
-		Password string     `json:"password"` // empty: generate a one-time password
-		Role     authz.Role `json:"role"`
+		Username   string      `json:"username"`
+		Password   string      `json:"password"`   // empty: generate a one-time password
+		Role       authz.Role  `json:"role"`       // a panel-wide role, or
+		Workspaces []grantView `json:"workspaces"` // roles in workspaces
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
-	switch {
-	case !usernamePattern.MatchString(req.Username):
+	if !usernamePattern.MatchString(req.Username) {
 		writeError(w, http.StatusBadRequest, errBadUsername)
 		return
-	case !req.Role.Valid():
-		writeError(w, http.StatusBadRequest, errBadRole)
-		return
-	case req.Role == authz.RoleOwner && !can(w, r, authz.OwnersManage):
+	}
+	grants, ok := p.checkAccess(w, r, &req.Role, req.Workspaces)
+	if !ok {
 		return
 	}
 	pw, generated, ok := p.passwordOrGenerated(w, req.Password)
 	if !ok {
 		return
 	}
-	err := p.Store.CreateAdmin(r.Context(), req.Username, pw, req.Role)
+	err := p.Store.CreateAdmin(r.Context(), req.Username, pw, req.Role, grants...)
 	if errors.Is(err, store.ErrDuplicateName) {
 		writeError(w, http.StatusConflict, errDuplicateAdmin)
 		return
 	}
-	if !p.storeOK(w, "create admin", err) {
+	if !p.adminAccessOK(w, "create admin", err) {
 		return
 	}
 	a, err := p.Store.GetAdmin(r.Context(), req.Username)
@@ -122,6 +125,7 @@ func (p *Panel) handleCreateAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 	auditTarget(r, "admin", a.Username, "")
 	auditDetail(r, "role", a.Role)
+	auditGrants(r, a.Grants)
 	auditDetail(r, "one_time_password", generated)
 	view := toAdminView(a)
 	ans := passwordAnswer{Admin: &view}
@@ -132,8 +136,9 @@ func (p *Panel) handleCreateAdmin(w http.ResponseWriter, r *http.Request) {
 }
 
 // target loads the admin a request names in its path and checks the caller
-// may act on them: not on themselves, and on an owner only with
-// owners:manage. Otherwise it has answered.
+// may act on them: not on themselves, on an owner only with owners:manage,
+// and, for a workspace admin, only on an admin they can see (404
+// otherwise). Otherwise it has answered.
 func (p *Panel) target(w http.ResponseWriter, r *http.Request) (store.Admin, bool) {
 	name := r.PathValue("username")
 	if name == principalFrom(r.Context()).Admin {
@@ -141,6 +146,9 @@ func (p *Panel) target(w http.ResponseWriter, r *http.Request) (store.Admin, boo
 		return store.Admin{}, false
 	}
 	a, err := p.Store.GetAdmin(r.Context(), name)
+	if err == nil && !adminVisible(principalFrom(r.Context()), a) {
+		err = store.ErrNotFound
+	}
 	if !p.storeOK(w, "get admin", err) {
 		return store.Admin{}, false
 	}
@@ -162,37 +170,51 @@ func (p *Panel) adminWriteOK(w http.ResponseWriter, op string, err error) bool {
 
 func (p *Panel) handlePatchAdmin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Role     *authz.Role `json:"role"`
-		Disabled *bool       `json:"disabled"`
+		Role       *authz.Role  `json:"role"`       // a panel-wide role, replacing workspace roles
+		Workspaces *[]grantView `json:"workspaces"` // workspace roles, replacing a panel-wide role
+		Disabled   *bool        `json:"disabled"`
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if req.Role != nil && !req.Role.Valid() {
-		writeError(w, http.StatusBadRequest, errBadRole)
-		return
-	}
-	if req.Role != nil && *req.Role == authz.RoleOwner && !can(w, r, authz.OwnersManage) {
-		return
+	var (
+		grants   []store.WorkspaceGrant
+		newRole  authz.Role
+		ok       bool
+		changing = req.Role != nil || req.Workspaces != nil
+	)
+	if changing {
+		if req.Role != nil {
+			newRole = *req.Role
+		}
+		var asked []grantView
+		if req.Workspaces != nil {
+			asked = *req.Workspaces
+		}
+		if grants, ok = p.checkAccess(w, r, &newRole, asked); !ok {
+			return
+		}
 	}
 	t, ok := p.target(w, r)
 	if !ok {
 		return
 	}
 	a, err := p.Store.UpdateAdmin(r.Context(), t.Username, func(a *store.Admin) {
-		if req.Role != nil {
-			a.Role = *req.Role
+		if changing {
+			a.Role, a.Grants = newRole, grants
 		}
 		if req.Disabled != nil {
 			a.Disabled = *req.Disabled
 		}
 	})
-	if !p.adminWriteOK(w, "update admin", err) {
+	if !p.adminAccessOK(w, "update admin", err) {
 		return
 	}
 	c := changes{}
 	c.add("role", t.Role, a.Role)
+	c.add("workspaces", toGrantViews(t.Grants), toGrantViews(a.Grants))
 	c.add("disabled", t.Disabled, a.Disabled)
+	auditGrants(r, a.Grants)
 	auditChanges(r, c)
 	// A session holds the role it signed in with, so any change ends them.
 	if !p.storeOK(w, "revoke sessions", p.Store.RevokeSessions(r.Context(), a.Username, "")) {

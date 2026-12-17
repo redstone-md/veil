@@ -72,10 +72,10 @@ func TestRollupAndPruneUsage(t *testing.T) {
 	if err != nil || len(series) != 3 || series[1].Bytes != 1000 || series[2].Bytes != 1000 {
 		t.Fatalf("daily series = %v, %v", series, err)
 	}
-	if n, err := s.PruneUsage(ctx, now); err != nil || n != 2 {
-		t.Fatalf("prune removed %d, %v; want the user's and the node's 40-day-old hour", n, err)
+	if n, err := s.PruneUsage(ctx, now); err != nil || n != 3 {
+		t.Fatalf("prune removed %d, %v; want the user's, the workspace's and the node's 40-day-old hour", n, err)
 	}
-	top, err := s.TopUsers(ctx, today.Add(-90*day), day, 5)
+	top, err := s.TopUsers(ctx, AllWorkspaces(), today.Add(-90*day), day, 5)
 	if err != nil || len(top) != 1 || top[0].Bytes != 3000 || top[0].Name != "u" {
 		t.Errorf("top users = %v, %v; want u with 3000 from daily and hourly", top, err)
 	}

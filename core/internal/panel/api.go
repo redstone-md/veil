@@ -44,6 +44,10 @@ func (p *Panel) apiRoutes() []apiRoute {
 		{"GET /api/tokens", p.handleListTokens},
 		{"POST /api/tokens", p.handleCreateToken},
 		{"DELETE /api/tokens/{id}", p.handleDeleteToken},
+		{"GET /api/workspaces", p.handleListWorkspaces},
+		{"POST /api/workspaces", p.handleCreateWorkspace},
+		{"PATCH /api/workspaces/{id}", p.handlePatchWorkspace},
+		{"DELETE /api/workspaces/{id}", p.handleDeleteWorkspace},
 		{"GET /api/overview", p.handleOverview},
 		{"GET /api/usage", p.handleUsage},
 		{"GET /api/usage/top", p.handleTopUsers},
@@ -96,7 +100,8 @@ func (p *Panel) apiRoutes() []apiRoute {
 // apiHandler serves the operator JSON API. Anything that is not a known
 // route and method answers 404 with an empty body. Every route but login and
 // version needs credentials (401 without), and then the permission its
-// entry in routeRules names (403 without); see ADR-0006. Successful writes,
+// entry in routeRules names (403 without), in the workspace of the object
+// the route names (see guardObject); see ADR-0006 and ADR-0009. Successful writes,
 // sign-ins and refusals go to the audit log (see serveAudited).
 //
 // CSRF: a console request (session cookie) that is a POST, PUT, PATCH or
@@ -109,7 +114,7 @@ func (p *Panel) apiRoutes() []apiRoute {
 func (p *Panel) apiHandler() http.Handler {
 	mux := http.NewServeMux()
 	for _, rt := range p.apiRoutes() {
-		mux.HandleFunc(rt.pattern, rt.handler)
+		mux.HandleFunc(rt.pattern, p.guardObject(rt.pattern, rt.handler))
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Answers carry user data and private-key links; errors too stay

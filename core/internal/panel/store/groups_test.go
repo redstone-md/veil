@@ -40,7 +40,7 @@ INSERT INTO nodes (id, name, created_at, secret_hash) VALUES ('n1', 'de-1', 1, x
 	}
 	defer s.Close()
 
-	groups, err := s.ListGroups(ctx)
+	groups, err := s.ListGroups(ctx, AllWorkspaces())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ INSERT INTO nodes (id, name, created_at, secret_hash) VALUES ('n1', 'de-1', 1, x
 		t.Fatalf("groups = %+v, want one Default", groups)
 	}
 	def := groups[0].ID
-	us, err := s.ListUsers(ctx)
+	us, err := s.ListUsers(ctx, AllWorkspaces())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestDeleteGroupWithNodesIsRefused(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
 	now := time.Now()
-	g, err := s.CreateGroup(ctx, "Germany", now)
+	g, err := s.CreateGroup(ctx, "Germany", "", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestDeleteGroupReleasesMembersAndWaitingNodes(t *testing.T) {
 	s := openStore(t)
 	now := time.Now()
 	def := defaultGroup(t, s)
-	g, err := s.CreateGroup(ctx, "Finland", now)
+	g, err := s.CreateGroup(ctx, "Finland", "", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestUpdateUserSetsGroups(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
 	u := mustUser(t, s, "alice", nil)
-	g, err := s.CreateGroup(ctx, "Finland", time.Now())
+	g, err := s.CreateGroup(ctx, "Finland", "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestSetNodeGroupsRequestsFullSync(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
 	n := mustJoin(t, s)
-	g, err := s.CreateGroup(ctx, "Finland", time.Now())
+	g, err := s.CreateGroup(ctx, "Finland", "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,11 +259,11 @@ func TestChangesServesEveryGroupOfTheNode(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
 	n := mustJoin(t, s)
-	fi, err := s.CreateGroup(ctx, "Finland", time.Now())
+	fi, err := s.CreateGroup(ctx, "Finland", "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	se, err := s.CreateGroup(ctx, "Sweden", time.Now())
+	se, err := s.CreateGroup(ctx, "Sweden", "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestFullSyncOwedUntilConfirmed(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
 	n := mustJoin(t, s)
-	fi, err := s.CreateGroup(ctx, "Finland", time.Now())
+	fi, err := s.CreateGroup(ctx, "Finland", "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestFullSyncOwedUntilConfirmed(t *testing.T) {
 func TestChangesFiltersByGroup(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
-	fi, err := s.CreateGroup(ctx, "Finland", time.Now())
+	fi, err := s.CreateGroup(ctx, "Finland", "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

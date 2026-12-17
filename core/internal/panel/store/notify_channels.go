@@ -39,6 +39,9 @@ type Channel struct {
 	Events       []string // event types; empty means every event
 	Enabled      bool
 	CreatedAt    time.Time
+	// Workspace limits the channel to the events of one workspace's users;
+	// "" takes every event. It is set when the channel is created.
+	Workspace string
 	// Last is the channel's latest delivery attempt, if any; set by
 	// ListChannels and GetChannel.
 	Last *Attempt
@@ -46,6 +49,12 @@ type Channel struct {
 
 // Wants reports whether the channel takes events of type typ.
 func (c Channel) Wants(typ string) bool { return len(c.Events) == 0 || slices.Contains(c.Events, typ) }
+
+// takes reports whether the channel takes events of type typ concerning
+// workspace ("" for events about nodes or the panel).
+func (c Channel) takes(typ, workspace string) bool {
+	return c.Wants(typ) && (c.Workspace == "" || c.Workspace == workspace)
+}
 
 // targets lists where one event goes on c: each chat of a Telegram channel,
 // or the webhook itself as "".
@@ -56,8 +65,8 @@ func (c Channel) targets() []string {
 	return []string{""}
 }
 
-const selectChannelSQL = `SELECT id, kind, name, url, chat_ids, secret_sealed, allow_private, events, enabled, created_at
-FROM notify_channels`
+const selectChannelSQL = `SELECT id, kind, name, url, chat_ids, secret_sealed, allow_private, events, enabled, created_at,
+    COALESCE(workspace_id, '') FROM notify_channels`
 
 func scanChannel(row rowScanner) (Channel, error) {
 	var (
@@ -66,7 +75,7 @@ func scanChannel(row rowScanner) (Channel, error) {
 		private, onOff int
 		created        int64
 	)
-	if err := row.Scan(&c.ID, &c.Kind, &c.Name, &c.URL, &chats, &c.SecretSealed, &private, &events, &onOff, &created); err != nil {
+	if err := row.Scan(&c.ID, &c.Kind, &c.Name, &c.URL, &chats, &c.SecretSealed, &private, &events, &onOff, &created, &c.Workspace); err != nil {
 		return Channel{}, err
 	}
 	if err := json.Unmarshal([]byte(chats), &c.ChatIDs); err != nil {
@@ -98,21 +107,26 @@ func writeChannel(ctx context.Context, q execer, c Channel, insert bool) error {
 	events, _ := json.Marshal(nonNil(c.Events))
 	query := `UPDATE notify_channels SET kind = ?, name = ?, url = ?, chat_ids = ?, secret_sealed = ?, allow_private = ?,
     events = ?, enabled = ?, created_at = ? WHERE id = ?`
+	args := []any{c.Kind, c.Name, c.URL, string(chats), c.SecretSealed,
+		boolInt(c.AllowPrivate), string(events), boolInt(c.Enabled), c.CreatedAt.Unix(), c.ID}
 	if insert {
-		query = `INSERT INTO notify_channels(kind, name, url, chat_ids, secret_sealed, allow_private, events, enabled, created_at, id)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		query = `INSERT INTO notify_channels(kind, name, url, chat_ids, secret_sealed, allow_private, events, enabled, created_at, id,
+    workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		args = append(args, nullIfEmpty(c.Workspace))
 	}
-	_, err := q.ExecContext(ctx, query, c.Kind, c.Name, c.URL, string(chats), c.SecretSealed,
-		boolInt(c.AllowPrivate), string(events), boolInt(c.Enabled), c.CreatedAt.Unix(), c.ID)
+	_, err := q.ExecContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("panel store: write channel: %w", err)
 	}
 	return nil
 }
 
-// ListChannels returns every channel with its latest attempt, oldest first.
-func (s *Store) ListChannels(ctx context.Context) ([]Channel, error) {
-	rows, err := s.db.QueryContext(ctx, selectChannelSQL+` ORDER BY created_at, id`)
+// ListChannels returns the channels of the workspaces in sc with their
+// latest attempt, oldest first. Only AllWorkspaces lists the channels of
+// the panel itself.
+func (s *Store) ListChannels(ctx context.Context, sc Scope) ([]Channel, error) {
+	where, args := sc.where("workspace_id")
+	rows, err := s.db.QueryContext(ctx, selectChannelSQL+` WHERE `+where+` ORDER BY created_at, id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: list channels: %w", err)
 	}

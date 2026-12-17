@@ -30,6 +30,10 @@ var auditActions = map[string]auditAction{
 	"POST /api/tokens":                     {"token.create", "token", ""},
 	"DELETE /api/tokens/{id}":              {"token.delete", "token", "id"},
 
+	"POST /api/workspaces":        {"workspace.create", "workspace", ""},
+	"PATCH /api/workspaces/{id}":  {"workspace.update", "workspace", "id"},
+	"DELETE /api/workspaces/{id}": {"workspace.delete", "workspace", "id"},
+
 	"POST /api/users":                         {"user.create", "user", ""},
 	"POST /api/users/import":                  {"users.import", "", ""},
 	"PATCH /api/users/{id}":                   {"user.update", "user", "id"},

@@ -53,12 +53,13 @@ type channelView struct {
 	CreatedAt    int64             `json:"created_at"`
 	Last         *attemptView      `json:"last,omitempty"`
 	Secret       string            `json:"secret,omitempty"`
+	Workspace    string            `json:"workspace,omitempty"` // absent: every event of the panel
 }
 
 func toChannelView(c store.Channel) channelView {
 	v := channelView{
 		ID: c.ID, Kind: c.Kind, Name: c.Name, URL: c.URL, ChatIDs: c.ChatIDs, AllowPrivate: c.AllowPrivate,
-		Events: c.Events, Enabled: c.Enabled, CreatedAt: c.CreatedAt.Unix(),
+		Events: c.Events, Enabled: c.Enabled, CreatedAt: c.CreatedAt.Unix(), Workspace: c.Workspace,
 	}
 	if v.Events == nil {
 		v.Events = []string{}
@@ -81,6 +82,9 @@ type channelBody struct {
 	Events       *[]string         `json:"events"`
 	Enabled      *bool             `json:"enabled"`
 	BotToken     *string           `json:"bot_token"`
+	// Workspace, on create, limits the channel to the events of one
+	// workspace's users; a workspace admin's channels always have one.
+	Workspace string `json:"workspace"`
 }
 
 // apply copies the body's fields onto c and records what changed.
@@ -135,7 +139,7 @@ func (p *Panel) writeChannelError(w http.ResponseWriter, op string, err error) {
 }
 
 func (p *Panel) handleListChannels(w http.ResponseWriter, r *http.Request) {
-	list, err := p.Store.ListChannels(r.Context())
+	list, err := p.Store.ListChannels(r.Context(), listScope(r, authz.NotificationsManage))
 	if err != nil {
 		p.fail(w, "list channels", err)
 		return
@@ -159,6 +163,13 @@ func (p *Panel) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := store.Channel{Kind: req.Kind, Enabled: true}
+	if req.Workspace != "" || principalFrom(r.Context()).scoped() {
+		ws, ok := p.newObjectWorkspace(w, r, req.Workspace, authz.NotificationsManage)
+		if !ok {
+			return
+		}
+		c.Workspace = ws
+	}
 	req.apply(&c, changes{})
 	if err := notify.Check(&c); err != nil {
 		p.writeChannelError(w, "create channel", err)

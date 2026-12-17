@@ -32,7 +32,7 @@ func TestPruneAuditFollowsRetention(t *testing.T) {
 	if n, err := s.PruneAudit(ctx, now); err != nil || n != 1 {
 		t.Fatalf("prune at 7 days: %d, %v; want 1", n, err)
 	}
-	left, err := s.ListAudit(ctx, AuditFilter{})
+	left, err := s.ListAudit(ctx, AuditFilter{Scope: AllWorkspaces()})
 	if err != nil || len(left) != 1 || !left[0].At.Equal(now.Add(-24*time.Hour)) {
 		t.Errorf("left = %+v, %v", left, err)
 	}
@@ -52,7 +52,7 @@ func TestPeriodResetIsAuditedAsSystem(t *testing.T) {
 	if _, err := s.Maintain(ctx, start.Add(24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.ListAudit(ctx, AuditFilter{Target: u.ID, Action: "user.period_reset"})
+	got, err := s.ListAudit(ctx, AuditFilter{Scope: AllWorkspaces(), Target: u.ID, Action: "user.period_reset"})
 	if err != nil || len(got) != 1 || got[0].Actor != SystemActor || got[0].TargetLabel != "daily" {
 		t.Errorf("entries = %+v, %v", got, err)
 	}

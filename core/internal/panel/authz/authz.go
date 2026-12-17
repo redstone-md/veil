@@ -3,8 +3,8 @@
 // what an API token may carry. It is the one place the matrix is defined;
 // the API enforces it per route and the console reads it from /api/roles.
 //
-// Grants are global for now. Workspaces will scope a role to a tenant; a
-// grant then gains a workspace next to its role, and nothing here changes.
+// A role is granted panel-wide, or in one workspace (a tenant); see
+// workspace.go and ADR-0009.
 package authz
 
 import (
@@ -39,13 +39,16 @@ const (
 	// NotificationsManage configures webhooks and Telegram notifications,
 	// whose secrets and bot tokens it handles.
 	NotificationsManage Permission = "notifications:manage"
+	// WorkspacesManage creates, renames and removes workspaces and sets
+	// their quotas. It is never granted inside a workspace.
+	WorkspacesManage Permission = "workspaces:manage"
 )
 
 // All is every permission, in the order the console lists them.
 var All = []Permission{
 	OverviewRead, UsersRead, UsersLinks, UsersBilling, UsersWrite, UsersDelete,
 	GroupsRead, GroupsWrite, NodesRead, NodesWrite, NodesManage, SettingsRead, SettingsWrite,
-	AdminsManage, OwnersManage, TokensManage, AuditRead, MetricsRead, NotificationsManage,
+	AdminsManage, OwnersManage, TokensManage, AuditRead, MetricsRead, NotificationsManage, WorkspacesManage,
 }
 
 // Valid reports whether p is a known permission.

@@ -91,7 +91,7 @@ func (p *Panel) handleUsage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id := ""
+	id, sc := "", listScope(r, authz.OverviewRead)
 	if scope != store.UsageFleet {
 		id = q.Get("id")
 		if !p.usageTargetExists(w, r, scope, id) {
@@ -99,7 +99,15 @@ func (p *Panel) handleUsage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	now := p.now()
-	series, err := p.Store.UsageSeries(r.Context(), scope, id, rg.since(now), now, rg.step)
+	var (
+		series []store.UsageBucket
+		err    error
+	)
+	if scope == store.UsageFleet && !sc.All() {
+		series, err = p.Store.WorkspaceUsageSeries(r.Context(), sc, rg.since(now), now, rg.step)
+	} else {
+		series, err = p.Store.UsageSeries(r.Context(), scope, id, rg.since(now), now, rg.step)
+	}
 	if err != nil {
 		p.fail(w, "usage series", err)
 		return
@@ -108,7 +116,7 @@ func (p *Panel) handleUsage(w http.ResponseWriter, r *http.Request) {
 	for _, b := range series {
 		v.TotalBytes += b.Bytes
 	}
-	if scope != store.UsageUser && rg.span <= store.RateRetention/2 {
+	if scope != store.UsageUser && sc.All() && rg.span <= store.RateRetention/2 {
 		if v.Rate, err = p.Store.RateSeries(r.Context(), id, now.Add(-rg.span)); err != nil {
 			p.fail(w, "rate series", err)
 			return
@@ -117,14 +125,23 @@ func (p *Panel) handleUsage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
-// usageTargetExists reports whether the node or user id exists; otherwise
-// it has answered 404.
+// usageTargetExists reports whether the node or user id exists and the
+// caller may read it; otherwise it has answered 404. A node's traffic is
+// every workspace's, so a workspace admin reads no node's; a user must be
+// in a workspace where the caller reads users.
 func (p *Panel) usageTargetExists(w http.ResponseWriter, r *http.Request, scope store.UsageScope, id string) bool {
-	var err error
+	pr := principalFrom(r.Context())
 	if scope == store.UsageNode {
-		_, err = p.Store.GetNode(r.Context(), id)
-	} else {
-		_, err = p.Store.GetUser(r.Context(), id)
+		if pr.scoped() {
+			w.WriteHeader(http.StatusNotFound)
+			return false
+		}
+		_, err := p.Store.GetNode(r.Context(), id)
+		return p.storeOK(w, "get usage target", err)
+	}
+	ws, err := p.Store.ObjectWorkspace(r.Context(), store.ObjectUser, id)
+	if err == nil && !pr.permsIn(ws).Has(authz.UsersRead) {
+		err = store.ErrNotFound
 	}
 	return p.storeOK(w, "get usage target", err)
 }
@@ -144,7 +161,7 @@ func (p *Panel) handleTopUsers(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 	now := p.now()
-	top, err := p.Store.TopUsers(r.Context(), rg.since(now), rg.step, limit)
+	top, err := p.Store.TopUsers(r.Context(), listScope(r, authz.UsersRead), rg.since(now), rg.step, limit)
 	if err != nil {
 		p.fail(w, "top users", err)
 		return

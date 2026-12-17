@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/redstone-md/veil/core/internal/panel/authz"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 	"github.com/redstone-md/veil/core/internal/panelsync"
 )
@@ -101,6 +102,10 @@ func (p *Panel) profileRevisions(ctx context.Context) map[string]int64 {
 
 func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	nodes, pending, err := p.allNodes(r.Context())
+	if sc := listScope(r, authz.NodesRead); err == nil && !sc.All() {
+		pending = nil // join commands are the panel's
+		nodes, err = p.nodesIn(r.Context(), sc, nodes)
+	}
 	if err != nil {
 		p.fail(w, "list nodes", err)
 		return

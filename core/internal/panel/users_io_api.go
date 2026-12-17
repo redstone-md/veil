@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/redstone-md/veil/core/internal/panel/authz"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 	"github.com/redstone-md/veil/core/internal/users"
 )
@@ -37,7 +38,7 @@ func (p *Panel) handleExportUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	list, err := p.Store.ListUsers(ctx)
+	list, err := p.Store.ListUsers(ctx, listScope(r, authz.UsersRead))
 	if err != nil {
 		p.fail(w, "list users", err)
 		return
@@ -63,9 +64,15 @@ func (p *Panel) handleExportUsers(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// groupNames maps group IDs to names.
+// groupNames maps the IDs of every group to their names.
 func (p *Panel) groupNames(ctx context.Context) (map[string]string, error) {
-	groups, err := p.Store.ListGroups(ctx)
+	return p.groupNamesIn(ctx, store.AllWorkspaces())
+}
+
+// groupNamesIn maps the IDs of the groups of the workspaces in sc to their
+// names.
+func (p *Panel) groupNamesIn(ctx context.Context, sc store.Scope) (map[string]string, error) {
+	groups, err := p.Store.ListGroups(ctx, sc)
 	if err != nil {
 		return nil, err
 	}
@@ -85,14 +92,16 @@ type importResult struct {
 }
 
 // handleImportUsers creates a user, with a fresh key pair, for each row of a
-// CSV or JSON file in the body ({"format", "data", "dry_run"}). Each row
-// stands alone: a bad row is reported and the others are still created. A
-// dry run checks every row and creates nothing.
+// CSV or JSON file in the body ({"format", "data", "dry_run", "workspace"})
+// in that workspace, whose groups the rows name. Each row stands alone: a
+// bad row, or one past the workspace's quota, is reported and the others
+// are still created. A dry run checks every row and creates nothing.
 func (p *Panel) handleImportUsers(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Format string `json:"format"`
-		Data   string `json:"data"`
-		DryRun bool   `json:"dry_run"`
+		Format    string `json:"format"`
+		Data      string `json:"data"`
+		DryRun    bool   `json:"dry_run"`
+		Workspace string `json:"workspace"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportBody)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -108,8 +117,12 @@ func (p *Panel) handleImportUsers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("at most %d users per import", maxImportRows))
 		return
 	}
+	ws, ok := p.newObjectWorkspace(w, r, req.Workspace, authz.UsersWrite)
+	if !ok {
+		return
+	}
 	ctx := r.Context()
-	ids, err := p.groupIDsByName(ctx)
+	ids, err := p.groupIDsByName(ctx, ws)
 	if err != nil {
 		p.fail(w, "list groups", err)
 		return
@@ -133,7 +146,7 @@ func (p *Panel) handleImportUsers(w http.ResponseWriter, r *http.Request) {
 		case taken[row.Name]:
 			res.Error = errDuplicateName
 		case !req.DryRun:
-			res.ID, res.Error = p.importUser(ctx, row, f)
+			res.ID, res.Error = p.importUser(ctx, ws, row, f)
 		}
 		if res.Error == "" {
 			taken[row.Name] = true
@@ -154,8 +167,8 @@ func (p *Panel) handleImportUsers(w http.ResponseWriter, r *http.Request) {
 
 // importUser creates one checked row's user and returns its ID, or an error
 // code when the store refuses it.
-func (p *Panel) importUser(ctx context.Context, row userRow, f userFields) (id, code string) {
-	u, err := p.createUser(ctx, row.Name, f)
+func (p *Panel) importUser(ctx context.Context, ws string, row userRow, f userFields) (id, code string) {
+	u, err := p.createUser(ctx, row.Name, ws, f)
 	if err == nil && row.Status == string(users.StatusRevoked) {
 		u, err = p.Store.UpdateUser(ctx, u.ID, p.now(), func(u *store.User) error {
 			u.Status = users.StatusRevoked
@@ -170,6 +183,9 @@ func (p *Panel) importUser(ctx context.Context, row userRow, f userFields) (id, 
 	case metaErrCode(err) != "":
 		return "", metaErrCode(err)
 	default:
+		if code, _ := quotaErrCode(err); code != "" {
+			return "", code
+		}
 		p.logger().Error("import user", "err", err)
 		return "", "internal_error"
 	}
@@ -210,9 +226,9 @@ func (row userRow) fields(groupIDs map[string]string) (userFields, string) {
 	return f, f.validate()
 }
 
-// groupIDsByName maps group names to IDs.
-func (p *Panel) groupIDsByName(ctx context.Context) (map[string]string, error) {
-	names, err := p.groupNames(ctx)
+// groupIDsByName maps the names of workspace ws's groups to their IDs.
+func (p *Panel) groupIDsByName(ctx context.Context, ws string) (map[string]string, error) {
+	names, err := p.groupNamesIn(ctx, store.InWorkspaces(ws))
 	if err != nil {
 		return nil, err
 	}
@@ -223,9 +239,10 @@ func (p *Panel) groupIDsByName(ctx context.Context) (map[string]string, error) {
 	return out, nil
 }
 
-// userNames is the set of names in use.
+// userNames is the set of names in use. Names are unique across the panel,
+// since nodes and links know users by name too.
 func (p *Panel) userNames(ctx context.Context) (map[string]bool, error) {
-	list, err := p.Store.ListUsers(ctx)
+	list, err := p.Store.ListUsers(ctx, store.AllWorkspaces())
 	if err != nil {
 		return nil, err
 	}

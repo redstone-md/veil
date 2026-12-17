@@ -33,6 +33,7 @@ type userView struct {
 	ResetStrategy store.ResetStrategy `json:"reset_strategy"`
 	NextResetAt   *int64              `json:"next_reset_at,omitempty"` // absent for a lifetime quota
 	OnHoldDays    *int                `json:"on_hold_days,omitempty"`  // set while on hold
+	Workspace     string              `json:"workspace"`
 }
 
 func unixPtr(t *time.Time) *int64 {
@@ -58,7 +59,7 @@ func toUserView(u store.User, usage []store.NodeBytes, devices int, now time.Tim
 		QuotaBytes: u.Quota, UsedBytes: u.Used, LastSeen: unixPtr(u.LastSeen),
 		Status: u.Status, UsageByNode: usage, Groups: u.Groups, DeviceLimit: u.DeviceLimit, Devices: devices,
 		Note: u.Note, Tags: u.Tags, ResetStrategy: u.ResetStrategy, NextResetAt: unixPtr(store.NextReset(u, now)),
-		OnHoldDays: u.OnHoldDays,
+		OnHoldDays: u.OnHoldDays, Workspace: u.Workspace,
 	}
 }
 
@@ -83,7 +84,7 @@ func (p *Panel) writeUser(w http.ResponseWriter, r *http.Request, status int, u 
 }
 
 func (p *Panel) handleListUsers(w http.ResponseWriter, r *http.Request) {
-	list, err := p.Store.ListUsers(r.Context())
+	list, err := p.Store.ListUsers(r.Context(), listScope(r, authz.UsersRead))
 	if err != nil {
 		p.fail(w, "list users", err)
 		return
@@ -121,7 +122,8 @@ func (p *Panel) newKeyPair() (pubB64 string, privSealed []byte, err error) {
 
 func (p *Panel) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name string `json:"name"`
+		Name      string `json:"name"`
+		Workspace string `json:"workspace"` // "" = the caller's only workspace, or the default one
 		userFields
 	}
 	if !readJSON(w, r, &req) {
@@ -131,10 +133,11 @@ func (p *Panel) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "name is required")
 		return
 	}
-	if !p.checkUserFields(w, r.Context(), req.userFields) {
+	ws, ok := p.newObjectWorkspace(w, r, req.Workspace, authz.UsersWrite)
+	if !ok || !p.checkUserFields(w, r.Context(), ws, req.userFields) {
 		return
 	}
-	u, err := p.createUser(r.Context(), req.Name, req.userFields)
+	u, err := p.createUser(r.Context(), req.Name, ws, req.userFields)
 	if p.userWriteOK(w, "create user", err) {
 		auditTarget(r, "user", u.ID, u.Name)
 		auditChanges(r, userChanges(store.User{}, u))
@@ -142,14 +145,14 @@ func (p *Panel) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// createUser stores a new user called name with a fresh key pair and the
-// given settings, which the caller has checked.
-func (p *Panel) createUser(ctx context.Context, name string, f userFields) (store.User, error) {
+// createUser stores a new user called name in workspace ws with a fresh key
+// pair and the given settings, which the caller has checked.
+func (p *Panel) createUser(ctx context.Context, name, ws string, f userFields) (store.User, error) {
 	pub, sealed, err := p.newKeyPair()
 	if err != nil {
 		return store.User{}, err
 	}
-	u := store.User{Name: name, PubkeyB64: pub, PrivkeySealed: sealed}
+	u := store.User{Name: name, PubkeyB64: pub, PrivkeySealed: sealed, Workspace: ws}
 	f.apply(&u)
 	// Settled as an edit is: a user created past expiry or at quota is not
 	// admitted until maintenance runs.
@@ -180,7 +183,8 @@ func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 	if beyondBilling && !can(w, r, authz.UsersWrite) {
 		return
 	}
-	if !p.checkUserFields(w, r.Context(), req.userFields) {
+	ws, _ := objectWorkspace(r.Context())
+	if !p.checkUserFields(w, r.Context(), ws, req.userFields) {
 		return
 	}
 	var before store.User

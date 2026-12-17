@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
 )
@@ -12,12 +13,24 @@ import (
 // enabled owner, who alone can manage the other owners.
 var ErrLastOwner = errors.New("panel store: the last owner cannot be removed, disabled or demoted")
 
-// GetAdmin returns the admin called username, or ErrNotFound.
+// GetAdmin returns the admin called username with their workspace roles,
+// or ErrNotFound.
 func (s *Store) GetAdmin(ctx context.Context, username string) (Admin, error) {
-	return scanAdmin(s.db.QueryRowContext(ctx, `SELECT `+adminCols+` FROM admins WHERE username = ?`, username))
+	return getAdmin(ctx, s.db, username)
 }
 
-// ListAdmins returns every admin, oldest first.
+func getAdmin(ctx context.Context, q execer, username string) (Admin, error) {
+	a, err := scanAdmin(q.QueryRowContext(ctx, `SELECT `+adminCols+` FROM admins WHERE username = ?`, username))
+	if err != nil {
+		return Admin{}, err
+	}
+	grants, err := grantsByAdmin(ctx, q, ` WHERE admin = ?`, username)
+	a.Grants = grants[username]
+	return a, err
+}
+
+// ListAdmins returns every admin with their workspace roles, oldest
+// first.
 func (s *Store) ListAdmins(ctx context.Context) ([]Admin, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+adminCols+` FROM admins ORDER BY created_at, username`)
 	if err != nil {
@@ -32,21 +45,39 @@ func (s *Store) ListAdmins(ctx context.Context) ([]Admin, error) {
 		}
 		out = append(out, a)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("panel store: list admins: %w", err)
+	}
+	grants, err := grantsByAdmin(ctx, s.db, "")
+	for i := range out {
+		out[i].Grants = grants[out[i].Username]
+	}
+	return out, err
 }
 
-// UpdateAdmin applies fn to the admin's role and disabled flag and saves
-// them. A change that leaves no enabled owner is ErrLastOwner and is not
-// saved; an unknown admin is ErrNotFound.
+// UpdateAdmin applies fn to the admin's role, workspace roles and disabled
+// flag and saves them. A change that leaves no enabled owner is
+// ErrLastOwner and is not saved, nor is one that breaks checkAccess
+// (ErrBadGrant); an unknown admin is ErrNotFound, an unknown workspace
+// ErrUnknownWorkspace.
 func (s *Store) UpdateAdmin(ctx context.Context, username string, fn func(*Admin)) (Admin, error) {
 	var a Admin
 	err := s.inTx(ctx, func(tx *sqlTx) error {
 		var err error
-		if a, err = scanAdmin(tx.QueryRowContext(ctx, `SELECT `+adminCols+` FROM admins WHERE username = ?`, username)); err != nil {
+		if a, err = getAdmin(ctx, tx, username); err != nil {
 			return err
 		}
-		wasOwner := isActiveOwner(a)
+		wasOwner, grants := isActiveOwner(a), slices.Clone(a.Grants)
 		fn(&a)
+		a.Username = username
+		if err := checkAccess(&a); err != nil {
+			return err
+		}
+		if !slices.Equal(grants, a.Grants) {
+			if err := writeGrants(ctx, tx, username, a.Grants); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE admins SET role = ?, disabled = ? WHERE username = ?`,
 			string(a.Role), a.Disabled, username); err != nil {
 			return fmt.Errorf("panel store: update admin: %w", err)

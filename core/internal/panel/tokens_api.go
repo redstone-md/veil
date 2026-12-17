@@ -39,8 +39,10 @@ func toTokenView(t store.APIToken) tokenView {
 	}
 }
 
+// handleListTokens answers every token, or for a workspace admin the
+// tokens of the admins they can see, their own included.
 func (p *Panel) handleListTokens(w http.ResponseWriter, r *http.Request) {
-	list, err := p.Store.ListAPITokens(r.Context())
+	list, err := p.tokensVisible(r)
 	if err != nil {
 		p.fail(w, "list api tokens", err)
 		return
@@ -52,15 +54,40 @@ func (p *Panel) handleListTokens(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// tokensVisible lists the tokens the caller may see and revoke.
+func (p *Panel) tokensVisible(r *http.Request) ([]store.APIToken, error) {
+	list, err := p.Store.ListAPITokens(r.Context())
+	pr := principalFrom(r.Context())
+	if err != nil || !pr.scoped() {
+		return list, err
+	}
+	admins, err := p.visibleAdmins(r.Context(), pr)
+	if err != nil {
+		return nil, err
+	}
+	out := list[:0]
+	for _, t := range list {
+		if admins[t.CreatedBy] {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
 // tokenScopes turns a request's scopes or role into the permissions a
 // token gets, or returns an error code. A role stands for its permissions
-// that tokens may hold.
-func tokenScopes(scopes []authz.Permission, role authz.Role) (authz.Set, string) {
+// that tokens may hold: for a workspace admin, those it grants in a
+// workspace.
+func tokenScopes(scopes []authz.Permission, role authz.Role, inWorkspace bool) (authz.Set, string) {
 	if role != "" {
-		if !role.Valid() || len(scopes) > 0 {
+		perms := role.Permissions()
+		if inWorkspace {
+			perms = role.WorkspacePermissions()
+		}
+		if !role.Valid() || len(scopes) > 0 || len(perms) == 0 {
 			return nil, errBadScopes
 		}
-		for perm := range role.Permissions() {
+		for perm := range perms {
 			if perm.TokenGrantable() {
 				scopes = append(scopes, perm)
 			}
@@ -93,12 +120,12 @@ func (p *Panel) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errBadTokenName)
 		return
 	}
-	scopes, code := tokenScopes(req.Scopes, req.Role)
+	pr := principalFrom(r.Context())
+	scopes, code := tokenScopes(req.Scopes, req.Role, pr.scoped())
 	if code != "" {
 		writeError(w, http.StatusBadRequest, code)
 		return
 	}
-	pr := principalFrom(r.Context())
 	if !pr.Perms.Covers(scopes) {
 		writeError(w, http.StatusForbidden, errScopeAbove)
 		return
@@ -125,13 +152,22 @@ func (p *Panel) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 
 func (p *Panel) handleDeleteToken(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if list, err := p.Store.ListAPITokens(r.Context()); err == nil {
-		for _, t := range list {
-			if t.ID == id {
-				auditTarget(r, "token", t.ID, t.Name)
-				auditDetail(r, "created_by", t.CreatedBy)
-			}
+	list, err := p.tokensVisible(r)
+	if err != nil {
+		p.fail(w, "list api tokens", err)
+		return
+	}
+	found := false
+	for _, t := range list {
+		if t.ID == id {
+			found = true
+			auditTarget(r, "token", t.ID, t.Name)
+			auditDetail(r, "created_by", t.CreatedBy)
 		}
+	}
+	if !found {
+		w.WriteHeader(http.StatusNotFound)
+		return
 	}
 	if p.storeOK(w, "delete api token", p.Store.DeleteAPIToken(r.Context(), id)) {
 		w.WriteHeader(http.StatusNoContent)

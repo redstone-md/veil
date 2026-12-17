@@ -11,9 +11,23 @@ import (
 
 type meView struct {
 	Username    string             `json:"username"`
-	Role        authz.Role         `json:"role"`
+	Role        authz.Role         `json:"role"` // "" for a workspace admin
 	Permissions []authz.Permission `json:"permissions"`
 	Token       *tokenRef          `json:"token,omitempty"` // set when called with an API token
+	// Workspaces are the ones the caller works in: every workspace for a
+	// panel-wide admin, else theirs with their role there. The console
+	// shows workspace controls only when there are several.
+	Workspaces []meWorkspace `json:"workspaces"`
+	// WorkspaceAdmin is set for an admin who holds roles in workspaces
+	// rather than across the panel.
+	WorkspaceAdmin bool `json:"workspace_admin"`
+}
+
+type meWorkspace struct {
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Role        authz.Role         `json:"role,omitempty"`
+	Permissions []authz.Permission `json:"permissions,omitempty"`
 }
 
 type tokenRef struct {
@@ -25,9 +39,33 @@ type tokenRef struct {
 // hides what the permissions do not cover.
 func (p *Panel) handleMe(w http.ResponseWriter, r *http.Request) {
 	pr := principalFrom(r.Context())
-	me := meView{Username: pr.Admin, Role: pr.Role, Permissions: pr.Perms.List()}
+	me := meView{Username: pr.Admin, Role: pr.Role, Permissions: pr.Perms.List(), WorkspaceAdmin: pr.scoped(),
+		Workspaces: []meWorkspace{}}
 	if pr.viaToken() {
 		me.Token = &tokenRef{pr.TokenID, pr.TokenName}
+	}
+	list, err := p.Store.ListWorkspaces(r.Context(), pr.visible(), p.now())
+	if err != nil {
+		p.fail(w, "list workspaces", err)
+		return
+	}
+	roles := map[string]authz.Role{}
+	if pr.scoped() {
+		grants, err := p.Store.AdminGrants(r.Context(), pr.Admin)
+		if err != nil {
+			p.fail(w, "admin grants", err)
+			return
+		}
+		for _, g := range grants {
+			roles[g.Workspace] = g.Role
+		}
+	}
+	for _, ws := range list {
+		v := meWorkspace{ID: ws.ID, Name: ws.Name, Role: roles[ws.ID]}
+		if pr.scoped() {
+			v.Permissions = pr.permsIn(ws.ID).List()
+		}
+		me.Workspaces = append(me.Workspaces, v)
 	}
 	writeJSON(w, http.StatusOK, me)
 }
@@ -88,7 +126,11 @@ func (p *Panel) handleRoles(w http.ResponseWriter, _ *http.Request) {
 			grantable = append(grantable, perm)
 		}
 	}
+	inWorkspace := make([]roleView, 0, len(authz.WorkspaceRoles))
+	for _, role := range authz.WorkspaceRoles {
+		inWorkspace = append(inWorkspace, roleView{role, role.WorkspacePermissions().List()})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"permissions": authz.All, "roles": roles, "token_permissions": grantable,
+		"permissions": authz.All, "roles": roles, "token_permissions": grantable, "workspace_roles": inWorkspace,
 	})
 }

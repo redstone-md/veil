@@ -22,15 +22,15 @@ func (s *Service) CheckConditions(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	list, err := s.Store.ListUsers(ctx)
+	list, err := s.Store.ListUsers(ctx, store.AllWorkspaces())
 	if err != nil {
 		return err
 	}
 	var pending []pendingEvent
-	add := func(typ string, data any, once, clears *store.Mark) error {
+	add := func(typ, workspace string, data any, once, clears *store.Mark) error {
 		ev, err := newEvent(typ, now, data)
 		if err == nil {
-			pending = append(pending, pendingEvent{event: ev, once: once, clears: clears})
+			pending = append(pending, pendingEvent{event: ev, once: once, clears: clears, workspace: workspace})
 		}
 		return err
 	}
@@ -40,13 +40,13 @@ func (s *Service) CheckConditions(ctx context.Context) error {
 		}
 		if left, ok := expiring(u, now, set.ExpiryDays); ok {
 			mark := &store.Mark{Kind: UserExpiring, Subject: u.ID, Mark: strconv.FormatInt(u.ExpiresAt.Unix(), 10)}
-			if err := add(UserExpiring, ExpiringData{describeUser(u), left}, mark, nil); err != nil {
+			if err := add(UserExpiring, u.Workspace, ExpiringData{describeUser(u), left}, mark, nil); err != nil {
 				return err
 			}
 		}
 		if pct, ok := nearQuota(u, set.QuotaPercent); ok {
 			mark := &store.Mark{Kind: UserQuotaWarning, Subject: u.ID, Mark: periodMark(u, now)}
-			if err := add(UserQuotaWarning, QuotaWarningData{describeUser(u), pct}, mark, nil); err != nil {
+			if err := add(UserQuotaWarning, u.Workspace, QuotaWarningData{describeUser(u), pct}, mark, nil); err != nil {
 				return err
 			}
 		}
@@ -68,16 +68,16 @@ func (s *Service) CheckConditions(ctx context.Context) error {
 		mark := &store.Mark{Kind: NodeOffline, Subject: n.ID}
 		switch down := now.Sub(*n.LastPoll) > threshold; {
 		case down && !offline[n.ID]:
-			err = add(NodeOffline, data, mark, nil)
+			err = add(NodeOffline, "", data, mark, nil)
 		case !down && offline[n.ID]:
-			err = add(NodeOnline, data, nil, mark)
+			err = add(NodeOnline, "", data, nil, mark)
 		}
 		if err != nil {
 			return err
 		}
 		if data.Version != "" && Older(data.Version, s.PanelVersion) {
 			mark := &store.Mark{Kind: NodeOutdated, Subject: n.ID, Mark: data.Version}
-			if err := add(NodeOutdated, OutdatedData{data, s.PanelVersion}, mark, nil); err != nil {
+			if err := add(NodeOutdated, "", OutdatedData{data, s.PanelVersion}, mark, nil); err != nil {
 				return err
 			}
 		}

@@ -100,7 +100,7 @@ func (s *Service) fromAudit(ctx context.Context, e store.AuditEntry) ([]pendingE
 	if err != nil {
 		return nil, err
 	}
-	return []pendingEvent{{event: ev}}, nil
+	return []pendingEvent{{event: ev, workspace: e.Workspace}}, nil
 }
 
 // userData describes the user an entry names as they are now, or by the

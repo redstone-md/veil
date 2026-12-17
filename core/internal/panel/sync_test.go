@@ -250,7 +250,7 @@ func TestSyncWrongMethodAndBadJoinBodyAreEmpty404(t *testing.T) {
 // addGroup creates a group and returns its ID.
 func (f *syncFixture) addGroup(t *testing.T, name string) string {
 	t.Helper()
-	g, err := f.p.Store.CreateGroup(context.Background(), name, time.Now())
+	g, err := f.p.Store.CreateGroup(context.Background(), name, "", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

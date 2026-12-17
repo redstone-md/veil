@@ -39,6 +39,7 @@ type AuditEntry struct {
 	TargetID    string
 	TargetLabel string
 	Detail      json.RawMessage
+	Workspace   string // the workspace the entry concerns; "" for the panel itself
 }
 
 // AuditFilter selects audit entries. Zero fields match everything.
@@ -50,6 +51,10 @@ type AuditFilter struct {
 	Until  *time.Time
 	Before int64 // cursor: only entries with a smaller ID
 	Limit  int   // 1..MaxAuditPage; anything else means MaxAuditPage
+	// Scope is the workspaces whose entries are listed. Unlike the other
+	// fields its zero value matches nothing; AllWorkspaces adds the
+	// entries that concern the panel itself.
+	Scope Scope
 }
 
 // AddAudit appends e to the audit log.
@@ -63,9 +68,10 @@ func addAudit(ctx context.Context, q execer, e AuditEntry) error {
 		detail = "{}"
 	}
 	_, err := q.ExecContext(ctx, `
-INSERT INTO audit_log(at, actor, token_id, token_name, ip, action, target_type, target_id, target_label, detail)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		e.At.Unix(), e.Actor, e.TokenID, e.TokenName, e.IP, e.Action, e.TargetType, e.TargetID, e.TargetLabel, detail)
+INSERT INTO audit_log(at, actor, token_id, token_name, ip, action, target_type, target_id, target_label, detail, workspace_id)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.At.Unix(), e.Actor, e.TokenID, e.TokenName, e.IP, e.Action, e.TargetType, e.TargetID, e.TargetLabel, detail,
+		nullIfEmpty(e.Workspace))
 	if err != nil {
 		return fmt.Errorf("panel store: add audit entry: %w", err)
 	}
@@ -80,15 +86,14 @@ func systemAudit(ctx context.Context, tx *sqlTx, now time.Time, action string, u
 	}
 	return addAudit(ctx, tx, AuditEntry{
 		At: now, Actor: SystemActor, Action: action, TargetType: "user", TargetID: u.ID, TargetLabel: u.Name, Detail: b,
+		Workspace: u.Workspace,
 	})
 }
 
 // ListAudit returns the entries f selects, newest first.
 func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, error) {
-	var (
-		where []string
-		args  []any
-	)
+	scope, args := f.Scope.where("workspace_id")
+	where := []string{scope}
 	if f.Actor != "" {
 		where, args = append(where, `(actor = ? OR token_id = ?)`), append(args, f.Actor, f.Actor)
 	}
@@ -112,10 +117,7 @@ func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, err
 	if f.Limit < 1 || f.Limit > MaxAuditPage {
 		f.Limit = MaxAuditPage
 	}
-	query := `SELECT id, at, actor, token_id, token_name, ip, action, target_type, target_id, target_label, detail FROM audit_log`
-	if len(where) > 0 {
-		query += ` WHERE ` + strings.Join(where, ` AND `)
-	}
+	query := `SELECT ` + auditCols + ` FROM audit_log WHERE ` + strings.Join(where, ` AND `)
 	rows, err := s.db.QueryContext(ctx, query+` ORDER BY id DESC LIMIT `+strconv.Itoa(f.Limit), args...)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: list audit: %w", err)
@@ -124,8 +126,11 @@ func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, err
 	return scanAuditRows(rows)
 }
 
-// scanAuditRows reads audit entries from rows that select the columns of
-// audit_log in table order.
+// auditCols are the columns scanAuditRows reads.
+const auditCols = `id, at, actor, token_id, token_name, ip, action, target_type, target_id, target_label, detail,
+    COALESCE(workspace_id, '')`
+
+// scanAuditRows reads audit entries from rows that select auditCols.
 func scanAuditRows(rows *sql.Rows) ([]AuditEntry, error) {
 	var out []AuditEntry
 	for rows.Next() {
@@ -135,7 +140,7 @@ func scanAuditRows(rows *sql.Rows) ([]AuditEntry, error) {
 			detail string
 		)
 		if err := rows.Scan(&e.ID, &at, &e.Actor, &e.TokenID, &e.TokenName, &e.IP, &e.Action,
-			&e.TargetType, &e.TargetID, &e.TargetLabel, &detail); err != nil {
+			&e.TargetType, &e.TargetID, &e.TargetLabel, &detail, &e.Workspace); err != nil {
 			return nil, fmt.Errorf("panel store: scan audit entry: %w", err)
 		}
 		e.At, e.Detail = time.Unix(at, 0), json.RawMessage(detail)
@@ -177,4 +182,12 @@ func auditRetention(ctx context.Context, q execer) (int, error) {
 // statusChange is the detail of a status the panel changed on its own.
 func statusChange(from, to users.Status) map[string]any {
 	return map[string]any{"changes": map[string]any{"status": map[string]any{"from": from, "to": to}}}
+}
+
+// nullIfEmpty stores "" as NULL, for optional references.
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }

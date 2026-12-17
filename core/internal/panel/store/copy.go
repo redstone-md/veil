@@ -12,7 +12,7 @@ import (
 // whose foreign keys name them. Copy refuses a source with a table missing
 // here, so a new table cannot be left behind silently.
 var copyTables = []string{
-	"meta", "settings", "groups", "node_profiles", "admins", "users", "tombstones",
+	"meta", "settings", "workspaces", "groups", "node_profiles", "admins", "admin_workspace_roles", "users", "tombstones",
 	"user_groups", "devices", "nodes", "node_groups", "node_usage", "node_commands", "join_tokens",
 	"admin_sessions", "api_tokens", "audit_log", "usage_hourly", "usage_daily", "rate_samples",
 	"notify_channels", "notify_events", "notify_deliveries", "notify_attempts", "notify_marks",

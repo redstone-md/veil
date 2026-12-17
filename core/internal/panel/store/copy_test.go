@@ -50,7 +50,7 @@ func TestCopyMovesEverything(t *testing.T) {
 	for _, c := range counts {
 		rows[c.Table] = c.Rows
 	}
-	if rows["users"] != 1 || rows["nodes"] != 1 || rows["admins"] != 1 || rows["usage_hourly"] != 2 || rows["groups"] != 1 {
+	if rows["users"] != 1 || rows["nodes"] != 1 || rows["admins"] != 1 || rows["usage_hourly"] != 3 || rows["groups"] != 1 {
 		t.Fatalf("copied rows %v", rows)
 	}
 	if got, err := dst.GetUser(ctx, u.ID); err != nil || got.Used != 4096 || string(got.PrivkeySealed) != "sealed-alice" {

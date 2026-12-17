@@ -69,13 +69,29 @@ func (s *Store) bucketArgs(ctx context.Context, step time.Duration, since int64)
 // buckets of step (an hour or a day) from since until now. since is aligned
 // down to the step; every bucket is listed, empty ones with 0 bytes.
 func (s *Store) UsageSeries(ctx context.Context, scope UsageScope, id string, since, now time.Time, step time.Duration) ([]UsageBucket, error) {
+	return s.usageSeries(ctx, since, now, step, func(args []any) (string, []any) { return scopeFilter(scope, id, args) })
+}
+
+// WorkspaceUsageSeries is UsageSeries for the bytes of the workspaces in
+// sc together: what their users moved, including users since removed.
+func (s *Store) WorkspaceUsageSeries(ctx context.Context, sc Scope, since, now time.Time, step time.Duration) ([]UsageBucket, error) {
+	return s.usageSeries(ctx, since, now, step, func(args []any) (string, []any) {
+		where, ids := sc.where("id")
+		return `scope = 'w' AND ` + where, append(args, ids...)
+	})
+}
+
+// usageSeries runs a series query; filter appends its WHERE clause over
+// bucketSource's rows and its arguments.
+func (s *Store) usageSeries(ctx context.Context, since, now time.Time, step time.Duration,
+	filter func(args []any) (string, []any)) ([]UsageBucket, error) {
 	secs := int64(step / time.Second)
 	from := since.Unix() - since.Unix()%secs
 	args, err := s.bucketArgs(ctx, step, from)
 	if err != nil {
 		return nil, err
 	}
-	where, args := scopeFilter(scope, id, args)
+	where, args := filter(args)
 	rows, err := s.db.QueryContext(ctx, `SELECT t - t % ?, SUM(bytes) FROM (`+bucketSource(step)+`) b WHERE `+where+
 		` GROUP BY 1`, append([]any{secs}, args...)...)
 	if err != nil {
@@ -113,18 +129,21 @@ func scopeFilter(scope UsageScope, id string, args []any) (string, []any) {
 	}
 }
 
-// TopUsers returns up to limit existing users with the most bytes since
-// since, at step resolution (see UsageSeries), most first.
-func (s *Store) TopUsers(ctx context.Context, since time.Time, step time.Duration, limit int) ([]UserUsage, error) {
+// TopUsers returns up to limit existing users of the workspaces in sc with
+// the most bytes since since, at step resolution (see UsageSeries), most
+// first.
+func (s *Store) TopUsers(ctx context.Context, sc Scope, since time.Time, step time.Duration, limit int) ([]UserUsage, error) {
 	secs := int64(step / time.Second)
 	args, err := s.bucketArgs(ctx, step, since.Unix()-since.Unix()%secs)
 	if err != nil {
 		return nil, err
 	}
+	where, ids := sc.where("u.workspace_id")
 	rows, err := s.db.QueryContext(ctx, `
 SELECT b.id, u.name, SUM(b.bytes) AS total FROM (`+bucketSource(step)+`) b
 JOIN users u ON u.id = b.id
-WHERE b.scope = 'u' GROUP BY b.id, u.name HAVING SUM(b.bytes) > 0 ORDER BY total DESC, u.name LIMIT ?`, append(args, limit)...)
+WHERE b.scope = 'u' AND `+where+` GROUP BY b.id, u.name HAVING SUM(b.bytes) > 0 ORDER BY total DESC, u.name LIMIT ?`,
+		append(append(args, ids...), limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: top users: %w", err)
 	}

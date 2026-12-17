@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/redstone-md/veil/core/internal/panel/authz"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
@@ -27,18 +28,19 @@ type auditTargetView struct {
 }
 
 type auditView struct {
-	ID     int64            `json:"id"`
-	At     int64            `json:"at"`
-	Actor  string           `json:"actor"`
-	Token  *tokenRef        `json:"token,omitempty"`
-	IP     string           `json:"ip"`
-	Action string           `json:"action"`
-	Target *auditTargetView `json:"target,omitempty"`
-	Detail json.RawMessage  `json:"detail"`
+	ID        int64            `json:"id"`
+	At        int64            `json:"at"`
+	Actor     string           `json:"actor"`
+	Token     *tokenRef        `json:"token,omitempty"`
+	IP        string           `json:"ip"`
+	Action    string           `json:"action"`
+	Target    *auditTargetView `json:"target,omitempty"`
+	Detail    json.RawMessage  `json:"detail"`
+	Workspace string           `json:"workspace,omitempty"` // absent for the panel itself
 }
 
 func toAuditView(e store.AuditEntry) auditView {
-	v := auditView{ID: e.ID, At: e.At.Unix(), Actor: e.Actor, IP: e.IP, Action: e.Action, Detail: e.Detail}
+	v := auditView{ID: e.ID, At: e.At.Unix(), Actor: e.Actor, IP: e.IP, Action: e.Action, Detail: e.Detail, Workspace: e.Workspace}
 	if e.TokenID != "" {
 		v.Token = &tokenRef{e.TokenID, e.TokenName}
 	}
@@ -90,6 +92,7 @@ func (p *Panel) handleListAudit(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	f.Scope = listScope(r, authz.AuditRead)
 	entries, err := p.Store.ListAudit(r.Context(), f)
 	if err != nil {
 		p.fail(w, "list audit", err)
@@ -110,7 +113,7 @@ func (p *Panel) handleListAudit(w http.ResponseWriter, r *http.Request) {
 }
 
 var auditCSVColumns = []string{
-	"time", "actor", "token_id", "token_name", "ip", "action", "target_type", "target_id", "target_label", "detail",
+	"time", "actor", "token_id", "token_name", "ip", "action", "target_type", "target_id", "target_label", "detail", "workspace",
 }
 
 // handleExportAudit answers every entry the filters select, newest first,
@@ -130,6 +133,7 @@ func (p *Panel) handleExportAudit(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	f.Scope = listScope(r, authz.AuditRead)
 	var all []store.AuditEntry
 	for f.Limit = store.MaxAuditPage; len(all) < maxAuditExport; {
 		page, err := p.Store.ListAudit(r.Context(), f)
@@ -159,7 +163,7 @@ func (p *Panel) handleExportAudit(w http.ResponseWriter, r *http.Request) {
 	for _, e := range all {
 		_ = cw.Write([]string{
 			e.At.UTC().Format(time.RFC3339), e.Actor, e.TokenID, e.TokenName, e.IP, e.Action,
-			e.TargetType, e.TargetID, csvSafe(e.TargetLabel), string(e.Detail),
+			e.TargetType, e.TargetID, csvSafe(e.TargetLabel), string(e.Detail), e.Workspace,
 		})
 	}
 	if cw.Flush(); cw.Error() != nil {

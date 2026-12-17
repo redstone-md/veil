@@ -36,6 +36,8 @@ type auditRecord struct {
 	// security event such as a failed sign-in.
 	action string
 	skip   bool
+	// workspace is the workspace the request concerned, "" for the panel.
+	workspace string
 }
 
 type auditKey struct{}
@@ -64,6 +66,10 @@ func auditDetail(r *http.Request, key string, value any) {
 	}
 	rec.detail[key] = value
 }
+
+// auditWorkspace records the workspace the request concerns, so that
+// workspace's admins see the entry and its events reach its channels.
+func auditWorkspace(r *http.Request, ws string) { auditOf(r).workspace = ws }
 
 // auditEvent records action for this request whatever its status.
 func auditEvent(r *http.Request, action string) { auditOf(r).action = action }
@@ -100,7 +106,7 @@ func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 // event a handler named. A request whose client went away, and so got no
 // answer, is not recorded.
 func (p *Panel) serveAudited(h http.Handler, w http.ResponseWriter, r *http.Request, pattern string, pr principal) {
-	rec := &auditRecord{actor: pr.Admin, tokenID: pr.TokenID, tokenName: pr.TokenName}
+	rec := &auditRecord{actor: pr.Admin, tokenID: pr.TokenID, tokenName: pr.TokenName, workspace: pr.home()}
 	sw := &statusWriter{ResponseWriter: w}
 	r = r.WithContext(context.WithValue(r.Context(), auditKey{}, rec))
 	h.ServeHTTP(sw, r)
@@ -125,7 +131,7 @@ func (p *Panel) serveAudited(h http.Handler, w http.ResponseWriter, r *http.Requ
 // auditDenied records a request apiHandler refused before any handler ran.
 func (p *Panel) auditDenied(r *http.Request, pr principal, pattern string) {
 	rec := &auditRecord{actor: pr.Admin, tokenID: pr.TokenID, tokenName: pr.TokenName,
-		detail: map[string]any{"route": pattern}}
+		detail: map[string]any{"route": pattern}, workspace: pr.home()}
 	p.writeAudit(r, rec, actionAccessDenied)
 }
 
@@ -136,6 +142,7 @@ func (p *Panel) writeAudit(r *http.Request, rec *auditRecord, action string) {
 		At: p.now(), Actor: rec.actor, TokenID: rec.tokenID, TokenName: rec.tokenName, IP: clientIP(r),
 		Action: action, TargetType: rec.targetType, TargetID: truncateRunes(rec.targetID, maxAuditLabel),
 		TargetLabel: truncateRunes(rec.targetLabel, maxAuditLabel), Detail: encodeDetail(rec.detail),
+		Workspace: rec.workspace,
 	}
 	// The request's context ends with the answer; the entry must not.
 	if err := p.Store.AddAudit(context.WithoutCancel(r.Context()), e); err != nil {

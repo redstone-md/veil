@@ -98,21 +98,26 @@ func metaErrCode(err error) string {
 }
 
 // checkUserFields answers 400 and returns false when f is invalid or names
-// an unknown group.
-func (p *Panel) checkUserFields(w http.ResponseWriter, ctx context.Context, f userFields) bool {
+// a group that is not in workspace ws, the user's. A user whose workspace
+// is unknown yet (an edit of a missing user) is checked against no groups.
+func (p *Panel) checkUserFields(w http.ResponseWriter, ctx context.Context, ws string, f userFields) bool {
 	if code := f.validate(); code != "" {
 		writeError(w, http.StatusBadRequest, code)
 		return false
 	}
-	return p.checkGroupsAndLimit(w, ctx, f.Groups, f.DeviceLimit)
+	return p.checkGroupsAndLimit(w, ctx, store.InWorkspaces(ws), f.Groups, f.DeviceLimit)
 }
 
 // userWriteOK reports whether a user write succeeded; otherwise it has
-// answered: 409 for a taken name, 400 for invalid settings, 404 for an
-// unknown user, 500 for anything else.
+// answered: 409 for a taken name or a workspace quota reached, 400 for
+// invalid settings, 404 for an unknown user, 500 for anything else.
 func (p *Panel) userWriteOK(w http.ResponseWriter, op string, err error) bool {
 	if errors.Is(err, store.ErrDuplicateName) {
 		writeError(w, http.StatusConflict, "a user with this name already exists")
+		return false
+	}
+	if code, status := quotaErrCode(err); code != "" {
+		writeError(w, status, code)
 		return false
 	}
 	if code := metaErrCode(err); code != "" {

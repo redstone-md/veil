@@ -9,9 +9,12 @@ import (
 )
 
 // Usage history scopes as stored in usage_hourly and usage_daily.
+// A workspace's bytes are written with each user's, so they outlive the
+// users it removes and deleting users cannot reset its monthly quota.
 const (
-	scopeUser = "u"
-	scopeNode = "n"
+	scopeUser      = "u"
+	scopeNode      = "n"
+	scopeWorkspace = "w"
 )
 
 // Usage history retention bounds, in days. Hourly buckets must cover the

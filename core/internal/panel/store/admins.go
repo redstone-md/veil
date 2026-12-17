@@ -16,10 +16,13 @@ import (
 // MinPasswordLength is the shortest admin password the panel accepts.
 const MinPasswordLength = 8
 
-// Admin is a panel login. Its password hash never leaves the store.
+// Admin is a panel login. Its password hash never leaves the store. An
+// admin holds a panel-wide Role, or, with Role "", the workspace roles in
+// Grants (loaded by GetAdmin, ListAdmins and UpdateAdmin).
 type Admin struct {
 	Username  string
 	Role      authz.Role
+	Grants    []WorkspaceGrant
 	Disabled  bool
 	CreatedAt time.Time
 	LastLogin *time.Time
@@ -34,23 +37,30 @@ func (s *Store) HasAdmin(ctx context.Context) (bool, error) {
 	return ok, nil
 }
 
-// CreateAdmin adds an admin login with role. An existing username is
-// ErrDuplicateName.
-func (s *Store) CreateAdmin(ctx context.Context, username, password string, role authz.Role) error {
+// CreateAdmin adds an admin login with a panel-wide role, or with role ""
+// and workspace roles in grants (ErrBadGrant otherwise). An existing
+// username is ErrDuplicateName, an unknown workspace ErrUnknownWorkspace.
+func (s *Store) CreateAdmin(ctx context.Context, username, password string, role authz.Role, grants ...WorkspaceGrant) error {
+	a := Admin{Role: role, Grants: grants}
+	if err := checkAccess(&a); err != nil {
+		return err
+	}
 	hash, err := hashPassword(password)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO admins(username, password_hash, created_at, role) VALUES (?, ?, ?, ?)`,
-		username, hash, time.Now().Unix(), string(role))
-	if err != nil {
-		if s.db.d.isUnique(err, "admins.username") {
-			return fmt.Errorf("%w: %s", ErrDuplicateName, username)
+	return s.inTx(ctx, func(tx *sqlTx) error {
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO admins(username, password_hash, created_at, role) VALUES (?, ?, ?, ?)`,
+			username, hash, time.Now().Unix(), string(role))
+		if err != nil {
+			if tx.d.isUnique(err, "admins.username") {
+				return fmt.Errorf("%w: %s", ErrDuplicateName, username)
+			}
+			return fmt.Errorf("panel store: insert admin: %w", err)
 		}
-		return fmt.Errorf("panel store: insert admin: %w", err)
-	}
-	return nil
+		return writeGrants(ctx, tx, username, a.Grants)
+	})
 }
 
 // SetAdminPassword replaces an existing admin's password.
