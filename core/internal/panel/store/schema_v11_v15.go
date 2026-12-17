@@ -1,6 +1,7 @@
 package store
 
-// migrationsV11toV15 add node profiles and node commands.
+// migrationsV11toV15 add node profiles, node commands and stored admin
+// sessions.
 var migrationsV11toV15 = []string{
 	// v11 — node profiles and remote node commands. A profile holds the
 	// node settings the panel manages (nodeprofile.Settings as JSON);
@@ -37,5 +38,20 @@ CREATE TABLE node_commands (
 CREATE INDEX idx_node_commands_node ON node_commands(node_id, created_at);
 CREATE UNIQUE INDEX idx_node_commands_in_flight ON node_commands(node_id, kind)
     WHERE status IN ('queued', 'delivered');
+`,
+	// v12 — admin sessions in the database instead of panel memory, so
+	// every panel replica sharing a PostgreSQL database accepts a session
+	// any of them opened, and a restart signs nobody out. Only the SHA-256
+	// of the cookie token is stored. The role is fixed for the session's
+	// life.
+	`
+CREATE TABLE admin_sessions (
+    token_hash BLOB    PRIMARY KEY,
+    admin      TEXT    NOT NULL REFERENCES admins(username) ON DELETE CASCADE,
+    role       TEXT    NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX idx_admin_sessions_admin ON admin_sessions(admin);
+CREATE INDEX idx_admin_sessions_expires ON admin_sessions(expires_at);
 `,
 }

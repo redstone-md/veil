@@ -195,7 +195,9 @@ func (p *Panel) handlePatchAdmin(w http.ResponseWriter, r *http.Request) {
 	c.add("disabled", t.Disabled, a.Disabled)
 	auditChanges(r, c)
 	// A session holds the role it signed in with, so any change ends them.
-	p.sessions.revoke(a.Username, "")
+	if !p.storeOK(w, "revoke sessions", p.Store.RevokeSessions(r.Context(), a.Username, "")) {
+		return
+	}
 	writeJSON(w, http.StatusOK, toAdminView(a))
 }
 
@@ -217,7 +219,9 @@ func (p *Panel) handleResetAdminPassword(w http.ResponseWriter, r *http.Request)
 	if !p.storeOK(w, "set admin password", p.Store.SetAdminPassword(r.Context(), t.Username, pw)) {
 		return
 	}
-	p.sessions.revoke(t.Username, "")
+	if !p.storeOK(w, "revoke sessions", p.Store.RevokeSessions(r.Context(), t.Username, "")) {
+		return
+	}
 	auditDetail(r, "one_time_password", generated)
 	var ans passwordAnswer
 	if generated {
@@ -235,6 +239,8 @@ func (p *Panel) handleDeleteAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auditDetail(r, "role", t.Role)
-	p.sessions.revoke(t.Username, "")
+	if !p.storeOK(w, "revoke sessions", p.Store.RevokeSessions(r.Context(), t.Username, "")) {
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }

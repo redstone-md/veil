@@ -6,12 +6,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/panel/store"
+	"github.com/redstone-md/veil/core/internal/panel/store/storetest"
 	"github.com/redstone-md/veil/core/internal/panelsync"
 )
 
@@ -27,11 +27,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	f := &fixture{t: t, ctx: context.Background(), st: st, now: time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)}
 	f.svc = &Service{
 		Store: st, Open: func(b []byte) ([]byte, error) { return b, nil }, Now: func() time.Time { return f.now },

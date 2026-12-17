@@ -32,15 +32,20 @@ func (s *Store) CreateJoinToken(ctx context.Context, name, groupID string, ttl t
 	if err != nil {
 		return "", err
 	}
-	res, err := s.db.ExecContext(ctx, `
-INSERT INTO join_tokens(id, secret_hash, name, created_at, expires_at, group_id)
-SELECT ?, ?, ?, ?, ?, id FROM groups WHERE id = ?`,
-		joinTokenPrefix+id, hash, name, now.Unix(), now.Add(ttl).Unix(), groupID)
+	err = s.inTx(ctx, func(tx *sqlTx) error {
+		if err := requireGroup(ctx, tx, groupID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `
+INSERT INTO join_tokens(id, secret_hash, name, created_at, expires_at, group_id) VALUES (?, ?, ?, ?, ?, ?)`,
+			joinTokenPrefix+id, hash, name, now.Unix(), now.Add(ttl).Unix(), groupID)
+		if err != nil {
+			return fmt.Errorf("panel store: create join token: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return "", fmt.Errorf("panel store: create join token: %w", err)
-	}
-	if err := notFoundIfZero(res); err != nil {
-		return "", fmt.Errorf("%w: group %s", err, groupID)
+		return "", err
 	}
 	return secret, nil
 }
@@ -116,7 +121,7 @@ func (s *Store) RedeemJoinToken(ctx context.Context, secret string, now time.Tim
 		node       Node
 		nodeSecret string
 	)
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx *sqlTx) error {
 		want := hashSecret(secret)
 		var (
 			hash    []byte
@@ -157,10 +162,18 @@ func (s *Store) RedeemJoinToken(ctx context.Context, secret string, now time.Tim
 		if err := insertNodeGroups(ctx, tx, id, []string{groupID}); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE join_tokens SET used_at = ?, node_id = ? WHERE secret_hash = ?`,
-			now.Unix(), id, want); err != nil {
+		// used_at IS NULL holds even if another replica redeemed the token
+		// since the read: then nothing is marked and this redemption fails.
+		res, err := tx.ExecContext(ctx,
+			`UPDATE join_tokens SET used_at = ?, node_id = ? WHERE secret_hash = ? AND used_at IS NULL`,
+			now.Unix(), id, want)
+		if err != nil {
 			return fmt.Errorf("panel store: mark join token used: %w", err)
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return fmt.Errorf("panel store: mark join token used: %w", err)
+		} else if n == 0 {
+			return ErrTokenUsed
 		}
 		node = Node{ID: id, Name: name, CreatedAt: time.Unix(now.Unix(), 0), GroupIDs: []string{groupID}}
 		return nil

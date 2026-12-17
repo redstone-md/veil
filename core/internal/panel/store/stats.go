@@ -40,15 +40,15 @@ func (s *Store) MonthBytes(ctx context.Context, now time.Time) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	var n int64
-	err = s.db.QueryRowContext(ctx, `SELECT MAX(
-    (SELECT COALESCE(SUM(bytes), 0) FROM (`+bucketSource(day)+`) WHERE scope = 'n'),
-    (SELECT COALESCE(SUM(bytes), 0) FROM node_usage WHERE month = ?))`,
-		append(args, now.Format("2006-01"))...).Scan(&n)
+	var history, counters int64
+	err = s.db.QueryRowContext(ctx, `SELECT
+    (SELECT COALESCE(SUM(bytes), 0) FROM (`+bucketSource(day)+`) b WHERE scope = 'n'),
+    (SELECT COALESCE(SUM(bytes), 0) FROM node_usage WHERE month = ?)`,
+		append(args, now.Format("2006-01"))...).Scan(&history, &counters)
 	if err != nil {
 		return 0, fmt.Errorf("panel store: month bytes: %w", err)
 	}
-	return n, nil
+	return max(history, counters), nil
 }
 
 // BytesTotal returns every byte the panel has recorded since its history

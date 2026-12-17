@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -30,7 +29,7 @@ func (s *Store) CreateGroup(ctx context.Context, name string, now time.Time) (Gr
 	}
 	g := Group{ID: groupIDPrefix + hex.EncodeToString(b[:]), Name: name, CreatedAt: now.Unix()}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO groups(id, name, created_at) VALUES (?, ?, ?)`, g.ID, g.Name, g.CreatedAt)
-	if err := classifyGroupErr(err, name); err != nil {
+	if err := classifyGroupErr(s.db.d, err, name); err != nil {
 		return Group{}, err
 	}
 	return g, nil
@@ -39,7 +38,7 @@ func (s *Store) CreateGroup(ctx context.Context, name string, now time.Time) (Gr
 // RenameGroup changes a group's name. A taken name is ErrDuplicateName.
 func (s *Store) RenameGroup(ctx context.Context, id, name string) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE groups SET name = ? WHERE id = ?`, name, id)
-	if err := classifyGroupErr(err, name); err != nil {
+	if err := classifyGroupErr(s.db.d, err, name); err != nil {
 		return err
 	}
 	return notFoundIfZero(res)
@@ -50,7 +49,7 @@ func (s *Store) RenameGroup(ctx context.Context, id, name string) error {
 // at a new revision each, and join tokens not yet redeemed for it are
 // deleted, so their commands stop working.
 func (s *Store) DeleteGroup(ctx context.Context, id string) error {
-	return s.inTx(ctx, func(tx *sql.Tx) error {
+	return s.inTx(ctx, func(tx *sqlTx) error {
 		if err := requireGroup(ctx, tx, id); err != nil {
 			return err
 		}
@@ -128,7 +127,7 @@ func (s *Store) SetNodeGroups(ctx context.Context, nodeID string, groupIDs []str
 	if len(groupIDs) == 0 {
 		return ErrNoGroups
 	}
-	return s.inTx(ctx, func(tx *sql.Tx) error {
+	return s.inTx(ctx, func(tx *sqlTx) error {
 		current, err := nodeGroups(ctx, tx, nodeID)
 		if err != nil {
 			return err
@@ -192,13 +191,13 @@ func requireGroup(ctx context.Context, q execer, id string) error {
 }
 
 // insertUserGroups adds the user to each group; a repeated ID is added once.
-func insertUserGroups(ctx context.Context, tx *sql.Tx, userID string, groupIDs []string) error {
+func insertUserGroups(ctx context.Context, tx *sqlTx, userID string, groupIDs []string) error {
 	for _, id := range groupIDs {
 		if err := requireGroup(ctx, tx, id); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT OR IGNORE INTO user_groups(user_id, group_id) VALUES (?, ?)`, userID, id); err != nil {
+			`INSERT INTO user_groups(user_id, group_id) VALUES (?, ?) ON CONFLICT DO NOTHING`, userID, id); err != nil {
 			return fmt.Errorf("panel store: add user group: %w", err)
 		}
 	}
@@ -206,13 +205,13 @@ func insertUserGroups(ctx context.Context, tx *sql.Tx, userID string, groupIDs [
 }
 
 // insertNodeGroups adds the node to each group; a repeated ID is added once.
-func insertNodeGroups(ctx context.Context, tx *sql.Tx, nodeID string, groupIDs []string) error {
+func insertNodeGroups(ctx context.Context, tx *sqlTx, nodeID string, groupIDs []string) error {
 	for _, id := range groupIDs {
 		if err := requireGroup(ctx, tx, id); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT OR IGNORE INTO node_groups(node_id, group_id) VALUES (?, ?)`, nodeID, id); err != nil {
+			`INSERT INTO node_groups(node_id, group_id) VALUES (?, ?) ON CONFLICT DO NOTHING`, nodeID, id); err != nil {
 			return fmt.Errorf("panel store: add node group: %w", err)
 		}
 	}
@@ -265,7 +264,7 @@ ORDER BY g.created_at, g.id`, args...)
 
 // bumpUserRevision gives an existing user the next revision, so nodes pick
 // up a change stored outside the users row. An unknown user is ErrNotFound.
-func bumpUserRevision(ctx context.Context, tx *sql.Tx, userID string) error {
+func bumpUserRevision(ctx context.Context, tx *sqlTx, userID string) error {
 	rev, err := nextRevision(ctx, tx)
 	if err != nil {
 		return err
@@ -277,11 +276,11 @@ func bumpUserRevision(ctx context.Context, tx *sql.Tx, userID string) error {
 	return notFoundIfZero(res)
 }
 
-func classifyGroupErr(err error, name string) error {
+func classifyGroupErr(d *dialect, err error, name string) error {
 	switch {
 	case err == nil:
 		return nil
-	case strings.Contains(err.Error(), "groups.name"):
+	case d.isUnique(err, "groups.name"):
 		return fmt.Errorf("%w: %s", ErrDuplicateName, name)
 	default:
 		return fmt.Errorf("panel store: write group: %w", err)

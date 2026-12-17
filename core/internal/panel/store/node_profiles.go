@@ -48,7 +48,7 @@ func (s *Store) CreateNodeProfile(ctx context.Context, name string, settings nod
 		Revision: 1, CreatedAt: now.Unix(), UpdatedAt: now.Unix()}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO node_profiles(id, name, settings, revision, created_at, updated_at)
         VALUES (?, ?, ?, 1, ?, ?)`, p.ID, name, string(raw), p.CreatedAt, p.UpdatedAt)
-	if err := classifyProfileErr(err, name); err != nil {
+	if err := classifyProfileErr(s.db.d, err, name); err != nil {
 		return NodeProfile{}, err
 	}
 	return p, nil
@@ -58,7 +58,7 @@ func (s *Store) CreateNodeProfile(ctx context.Context, name string, settings nod
 // given; new settings that differ take the next revision. An unknown ID is
 // ErrNotFound, a taken name ErrDuplicateName.
 func (s *Store) UpdateNodeProfile(ctx context.Context, id string, name *string, settings *nodeprofile.Settings, now time.Time) (NodeProfile, error) {
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx *sqlTx) error {
 		cur, err := getNodeProfile(ctx, tx, id)
 		if err != nil {
 			return err
@@ -79,7 +79,7 @@ func (s *Store) UpdateNodeProfile(ctx context.Context, id string, name *string, 
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE node_profiles SET name = ?, settings = ?, revision = ?, updated_at = ? WHERE id = ?`,
 			cur.Name, raw, cur.Revision, now.Unix(), id)
-		return classifyProfileErr(err, cur.Name)
+		return classifyProfileErr(tx.d, err, cur.Name)
 	})
 	if err != nil {
 		return NodeProfile{}, err
@@ -90,7 +90,7 @@ func (s *Store) UpdateNodeProfile(ctx context.Context, id string, name *string, 
 // DeleteNodeProfile removes a profile no node is assigned; one in use is
 // ErrProfileInUse.
 func (s *Store) DeleteNodeProfile(ctx context.Context, id string) error {
-	return s.inTx(ctx, func(tx *sql.Tx) error {
+	return s.inTx(ctx, func(tx *sqlTx) error {
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM nodes WHERE profile_id = ?`, id).Scan(&n); err != nil {
 			return fmt.Errorf("panel store: count profile nodes: %w", err)
@@ -112,7 +112,7 @@ func (s *Store) GetNodeProfile(ctx context.Context, id string) (NodeProfile, err
 }
 
 const selectProfileSQL = `SELECT id, name, settings, revision, created_at, updated_at,
-    (SELECT COALESCE(group_concat(n.id), '') FROM nodes n WHERE n.profile_id = node_profiles.id) FROM node_profiles`
+    (SELECT COALESCE(string_agg(n.id, ',' ORDER BY n.id), '') FROM nodes n WHERE n.profile_id = node_profiles.id) FROM node_profiles`
 
 func getNodeProfile(ctx context.Context, q execer, id string) (NodeProfile, error) {
 	return scanNodeProfile(q.QueryRowContext(ctx, selectProfileSQL+` WHERE id = ?`, id))
@@ -159,7 +159,7 @@ func scanNodeProfile(r rowScanner) (NodeProfile, error) {
 // SetNodeProfile assigns profileID to a node, "" for none. An unknown node
 // or profile is ErrNotFound.
 func (s *Store) SetNodeProfile(ctx context.Context, nodeID, profileID string) error {
-	return s.inTx(ctx, func(tx *sql.Tx) error {
+	return s.inTx(ctx, func(tx *sqlTx) error {
 		var ref any
 		if profileID != "" {
 			if _, err := getNodeProfile(ctx, tx, profileID); err != nil {
@@ -193,11 +193,11 @@ func (s *Store) NodeProfileFor(ctx context.Context, nodeID string) (*panelsync.P
 	return &panelsync.Profile{ID: p.ID, Revision: p.Revision, Settings: p.Settings}, nil
 }
 
-func classifyProfileErr(err error, name string) error {
+func classifyProfileErr(d *dialect, err error, name string) error {
 	switch {
 	case err == nil:
 		return nil
-	case strings.Contains(err.Error(), "node_profiles.name"):
+	case d.isUnique(err, "node_profiles.name"):
 		return fmt.Errorf("%w: %s", ErrDuplicateName, name)
 	default:
 		return fmt.Errorf("panel store: write profile: %w", err)

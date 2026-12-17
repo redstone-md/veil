@@ -51,7 +51,7 @@ func (p *Panel) authenticate(r *http.Request) (principal, error) {
 	if !ok {
 		return principal{}, errNoCredentials
 	}
-	return principal{Admin: ss.admin, Role: ss.role, Perms: ss.role.Permissions(), session: token}, nil
+	return principal{Admin: ss.Admin, Role: ss.Role, Perms: ss.Role.Permissions(), session: token}, nil
 }
 
 // authenticateToken checks an API token. Its permissions are its scopes

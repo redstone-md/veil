@@ -51,7 +51,7 @@ func bucketSource(step time.Duration) string {
 	}
 	return `SELECT scope, id, day AS t, bytes FROM usage_daily WHERE day >= ? AND day < ?
 UNION ALL
-SELECT scope, id, hour - hour % 86400 AS t, bytes FROM usage_hourly WHERE hour >= MAX(?, ?)`
+SELECT scope, id, hour - hour % 86400 AS t, bytes FROM usage_hourly WHERE hour >= ?`
 }
 
 func (s *Store) bucketArgs(ctx context.Context, step time.Duration, since int64) ([]any, error) {
@@ -62,7 +62,7 @@ func (s *Store) bucketArgs(ctx context.Context, step time.Duration, since int64)
 	if err != nil {
 		return nil, err
 	}
-	return []any{since, wm, since, wm}, nil
+	return []any{since, wm, max(since, wm)}, nil
 }
 
 // UsageSeries returns the bytes of scope (and id, for a node or a user) in
@@ -76,7 +76,7 @@ func (s *Store) UsageSeries(ctx context.Context, scope UsageScope, id string, si
 		return nil, err
 	}
 	where, args := scopeFilter(scope, id, args)
-	rows, err := s.db.QueryContext(ctx, `SELECT t - t % ?, SUM(bytes) FROM (`+bucketSource(step)+`) WHERE `+where+
+	rows, err := s.db.QueryContext(ctx, `SELECT t - t % ?, SUM(bytes) FROM (`+bucketSource(step)+`) b WHERE `+where+
 		` GROUP BY 1`, append([]any{secs}, args...)...)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: usage series: %w", err)
@@ -124,7 +124,7 @@ func (s *Store) TopUsers(ctx context.Context, since time.Time, step time.Duratio
 	rows, err := s.db.QueryContext(ctx, `
 SELECT b.id, u.name, SUM(b.bytes) AS total FROM (`+bucketSource(step)+`) b
 JOIN users u ON u.id = b.id
-WHERE b.scope = 'u' GROUP BY b.id HAVING total > 0 ORDER BY total DESC, u.name LIMIT ?`, append(args, limit)...)
+WHERE b.scope = 'u' GROUP BY b.id, u.name HAVING SUM(b.bytes) > 0 ORDER BY total DESC, u.name LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: top users: %w", err)
 	}

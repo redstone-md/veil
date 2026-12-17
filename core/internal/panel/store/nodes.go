@@ -42,9 +42,8 @@ type Node struct {
 // --- nodes and joining ---
 
 const selectNodeSQL = `SELECT id, name, created_at, last_poll, last_seq, info, remote_addr, rate_bps, used_month,
-    (SELECT COALESCE(group_concat(group_id), '') FROM (
-        SELECT ng.group_id FROM node_groups ng JOIN groups g ON g.id = ng.group_id
-        WHERE ng.node_id = nodes.id ORDER BY g.created_at, g.id)),
+    (SELECT COALESCE(string_agg(ng.group_id, ',' ORDER BY g.created_at, g.id), '')
+        FROM node_groups ng JOIN groups g ON g.id = ng.group_id WHERE ng.node_id = nodes.id),
     full_sync_rev, COALESCE(profile_id, ''), profile_status FROM nodes`
 
 // newSecret returns a random 32-byte secret as base64url (no padding) along

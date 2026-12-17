@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 
@@ -41,7 +40,7 @@ func (s *Store) ListAdmins(ctx context.Context) ([]Admin, error) {
 // saved; an unknown admin is ErrNotFound.
 func (s *Store) UpdateAdmin(ctx context.Context, username string, fn func(*Admin)) (Admin, error) {
 	var a Admin
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx *sqlTx) error {
 		var err error
 		if a, err = scanAdmin(tx.QueryRowContext(ctx, `SELECT `+adminCols+` FROM admins WHERE username = ?`, username)); err != nil {
 			return err
@@ -63,7 +62,7 @@ func (s *Store) UpdateAdmin(ctx context.Context, username string, fn func(*Admin
 // DeleteAdmin removes the admin and, with it, the API tokens they made.
 // Removing the last enabled owner is ErrLastOwner.
 func (s *Store) DeleteAdmin(ctx context.Context, username string) error {
-	return s.inTx(ctx, func(tx *sql.Tx) error {
+	return s.inTx(ctx, func(tx *sqlTx) error {
 		a, err := scanAdmin(tx.QueryRowContext(ctx, `SELECT `+adminCols+` FROM admins WHERE username = ?`, username))
 		if err != nil {
 			return err
@@ -82,7 +81,7 @@ func isActiveOwner(a Admin) bool { return a.Role == authz.RoleOwner && !a.Disabl
 
 // ensureOwnerLeft returns ErrLastOwner when no enabled owner remains, which
 // rolls back the transaction it runs in.
-func ensureOwnerLeft(ctx context.Context, tx *sql.Tx) error {
+func ensureOwnerLeft(ctx context.Context, tx *sqlTx) error {
 	var ok bool
 	err := tx.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM admins WHERE role = ? AND disabled = 0)`, string(authz.RoleOwner)).Scan(&ok)

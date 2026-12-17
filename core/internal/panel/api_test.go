@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/panel/store"
+	"github.com/redstone-md/veil/core/internal/panel/store/storetest"
 	"github.com/redstone-md/veil/core/internal/panelsync"
 	"github.com/redstone-md/veil/core/internal/sharelink"
 	"github.com/redstone-md/veil/core/internal/users"
@@ -34,11 +34,7 @@ type apiFixture struct {
 
 func newAPIFixture(t *testing.T) *apiFixture {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
+	s := storetest.Open(t)
 	if err := s.CreateAdmin(context.Background(), "root", "hunter2", "owner"); err != nil {
 		t.Fatal(err)
 	}

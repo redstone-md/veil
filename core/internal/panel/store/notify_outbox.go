@@ -70,7 +70,7 @@ func (a Attempt) OK() bool { return a.Error == "" && a.StatusCode >= 200 && a.St
 // mark says it was already announced is skipped.
 func (s *Store) EnqueueEvents(ctx context.Context, events []OutboxEvent, auditID int64) (int, error) {
 	stored := 0
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx *sqlTx) error {
 		stored = 0
 		channels, err := enabledChannels(ctx, tx)
 		if err != nil {
@@ -101,7 +101,7 @@ func (s *Store) EnqueueEvents(ctx context.Context, events []OutboxEvent, auditID
 }
 
 // applyMarks sets or clears e's mark and reports whether e is to be stored.
-func applyMarks(ctx context.Context, tx *sql.Tx, e OutboxEvent) (bool, error) {
+func applyMarks(ctx context.Context, tx *sqlTx, e OutboxEvent) (bool, error) {
 	var (
 		res sql.Result
 		err error
@@ -123,7 +123,7 @@ ON CONFLICT DO NOTHING`, e.Once.Kind, e.Once.Subject, e.Once.Mark, e.CreatedAt.U
 	return n > 0, err
 }
 
-func enabledChannels(ctx context.Context, tx *sql.Tx) ([]Channel, error) {
+func enabledChannels(ctx context.Context, tx *sqlTx) ([]Channel, error) {
 	rows, err := tx.QueryContext(ctx, selectChannelSQL+` WHERE enabled = 1`)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: enabled channels: %w", err)
@@ -140,7 +140,7 @@ func enabledChannels(ctx context.Context, tx *sql.Tx) ([]Channel, error) {
 	return out, rows.Err()
 }
 
-func insertEvent(ctx context.Context, tx *sql.Tx, e OutboxEvent, channels []Channel) error {
+func insertEvent(ctx context.Context, tx *sqlTx, e OutboxEvent, channels []Channel) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO notify_events(id, type, created_at, payload) VALUES (?, ?, ?, ?)`,
 		e.ID, e.Type, e.CreatedAt.Unix(), string(e.Payload)); err != nil {
 		return fmt.Errorf("panel store: add event: %w", err)
@@ -201,7 +201,7 @@ WHERE d.next_at IS NOT NULL AND d.next_at <= ? ORDER BY d.next_at, d.id LIMIT ?`
 // when a succeeded, else "failed"). A delivery the channel no longer has
 // is left alone.
 func (s *Store) RecordAttempt(ctx context.Context, a Attempt, deliveryID int64, next *time.Time) error {
-	return s.inTx(ctx, func(tx *sql.Tx) error {
+	return s.inTx(ctx, func(tx *sqlTx) error {
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO notify_attempts(channel_id, event_id, event_type, target, at, status_code, error, duration_ms)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, a.ChannelID, a.EventID, a.EventType, a.Target, a.At.Unix(), a.StatusCode, a.Error,

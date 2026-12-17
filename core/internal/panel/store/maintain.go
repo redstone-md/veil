@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"time"
 
@@ -46,7 +45,7 @@ type Maintenance struct {
 // nothing.
 func (s *Store) Maintain(ctx context.Context, now time.Time) (Maintenance, error) {
 	var m Maintenance
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx *sqlTx) error {
 		var err error
 		m, err = maintainTx(ctx, tx, now)
 		return err
@@ -54,7 +53,7 @@ func (s *Store) Maintain(ctx context.Context, now time.Time) (Maintenance, error
 	return m, err
 }
 
-func storedPeriod(ctx context.Context, tx *sql.Tx) (int64, error) {
+func storedPeriod(ctx context.Context, tx *sqlTx) (int64, error) {
 	var stored int64
 	if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'period'`).Scan(&stored); err != nil {
 		return 0, fmt.Errorf("panel store: read period: %w", err)
@@ -66,7 +65,7 @@ func storedPeriod(ctx context.Context, tx *sql.Tx) (int64, error) {
 // than the stored period. RecordPoll calls it first, so usage reported after
 // midnight UTC counts in the new month instead of being added to the old
 // month's total and zeroed with it at the next tick.
-func rollIfNewMonth(ctx context.Context, tx *sql.Tx, now time.Time) error {
+func rollIfNewMonth(ctx context.Context, tx *sqlTx, now time.Time) error {
 	stored, err := storedPeriod(ctx, tx)
 	if err != nil || stored == 0 || periodOf(now) <= stored {
 		return err
@@ -75,7 +74,7 @@ func rollIfNewMonth(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	return err
 }
 
-func maintainTx(ctx context.Context, tx *sql.Tx, now time.Time) (Maintenance, error) {
+func maintainTx(ctx context.Context, tx *sqlTx, now time.Time) (Maintenance, error) {
 	var m Maintenance
 	stored, err := storedPeriod(ctx, tx)
 	if err != nil {

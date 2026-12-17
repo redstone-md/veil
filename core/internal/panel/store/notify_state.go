@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
@@ -132,7 +131,8 @@ func (s *Store) MarkedSubjects(ctx context.Context, kind string) (map[string]boo
 // many rows it removed.
 func (s *Store) PruneNotify(ctx context.Context, now time.Time) (int64, error) {
 	var removed int64
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx *sqlTx) error {
+		removed = 0
 		for _, del := range []struct {
 			sql  string
 			args []any

@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -12,7 +11,7 @@ import (
 // period (day, week or rolling_30) ended at or before now: Used goes to zero,
 // the status is settled and the user gets a new revision, so nodes see the
 // reset. It returns those users' IDs.
-func rollDuePeriods(ctx context.Context, tx *sql.Tx, now time.Time) ([]string, error) {
+func rollDuePeriods(ctx context.Context, tx *sqlTx, now time.Time) ([]string, error) {
 	due, err := scanUsers(ctx, tx, selectUserSQL+` WHERE period_end IS NOT NULL AND period_end <= ? ORDER BY created_at, id`, now.Unix())
 	if err != nil {
 		return nil, err
@@ -54,7 +53,7 @@ func (s *Store) ResetUsage(ctx context.Context, id string, now time.Time) (User,
 // ExpiresAt becomes now plus their on-hold days, the hold is cleared and the
 // status settled, at a new revision. Users not on hold, and unknown IDs, are
 // left alone. It returns the users activated.
-func activateOnHold(ctx context.Context, tx *sql.Tx, ids []string, now time.Time) ([]string, error) {
+func activateOnHold(ctx context.Context, tx *sqlTx, ids []string, now time.Time) ([]string, error) {
 	var activated []string
 	for _, id := range ids {
 		u, err := scanUser(tx.QueryRowContext(ctx, selectUserSQL+` WHERE id = ? AND on_hold_days IS NOT NULL`, id))

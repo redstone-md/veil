@@ -30,7 +30,6 @@ type Panel struct {
 	Notifier *notify.Service
 
 	notifyOnce sync.Once
-	sessions   sessions
 	logins     loginLimiter
 	verifies   verifySlots
 	pace       failurePace

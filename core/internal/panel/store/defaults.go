@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
@@ -49,7 +48,9 @@ func (s *Store) SetDefaults(ctx context.Context, d Defaults) error {
 		!inRange(d.UsageDailyDays, MinUsageDailyDays, MaxUsageDailyDays) {
 		return ErrBadRetention
 	}
-	return s.inTx(ctx, func(tx *sql.Tx) error {
+	asked := d
+	return s.inTx(ctx, func(tx *sqlTx) error {
+		d := asked
 		if err := requireGroup(ctx, tx, d.GroupID); err != nil {
 			return err
 		}
@@ -84,7 +85,7 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 
 // bumpDefaultLimitUsers gives every user who follows the default device
 // limit the next revision.
-func bumpDefaultLimitUsers(ctx context.Context, tx *sql.Tx) error {
+func bumpDefaultLimitUsers(ctx context.Context, tx *sqlTx) error {
 	rev, err := nextRevision(ctx, tx)
 	if err != nil {
 		return err

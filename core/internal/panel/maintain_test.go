@@ -2,11 +2,11 @@ package panel
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/panel/store"
+	"github.com/redstone-md/veil/core/internal/panel/store/storetest"
 	"github.com/redstone-md/veil/core/internal/panelsync"
 	"github.com/redstone-md/veil/core/internal/users"
 )
@@ -18,11 +18,7 @@ var (
 
 func newMaintainPanel(t *testing.T) *Panel {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
+	s := storetest.Open(t)
 	return &Panel{Store: s, Secret: []byte("test-secret")}
 }
 

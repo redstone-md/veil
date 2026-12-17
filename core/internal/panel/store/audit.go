@@ -73,7 +73,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 }
 
 // systemAudit records a change the panel made on its own to a user.
-func systemAudit(ctx context.Context, tx *sql.Tx, now time.Time, action string, u User, detail map[string]any) error {
+func systemAudit(ctx context.Context, tx *sqlTx, now time.Time, action string, u User, detail map[string]any) error {
 	b, err := json.Marshal(detail)
 	if err != nil {
 		return fmt.Errorf("panel store: encode audit detail: %w", err)

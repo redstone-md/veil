@@ -1,6 +1,6 @@
-// Package store is the panel's SQLite database: users (with sealed private
-// keys), nodes, groups, devices, join tokens, per-node usage, admin
-// logins and API tokens.
+// Package store is the panel's database, SQLite or PostgreSQL: users (with
+// sealed private keys), nodes, groups, devices, join tokens, per-node
+// usage, admin logins, sessions and API tokens.
 //
 // Every user change takes the next value of one global revision counter, so
 // a node that remembers the last revision it applied can ask for exactly
@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/redstone-md/veil/core/internal/pgdb"
 	"github.com/redstone-md/veil/core/internal/sqlitedb"
 )
 
@@ -37,26 +38,45 @@ var (
 
 // Store is the panel database handle.
 type Store struct {
-	db *sql.DB
+	db *sqlDB
 }
 
-// Open opens (or creates) the panel database at path, migrating it to the
-// latest schema. The database holds sealed user keys and the admin password
-// hash, so a missing parent directory is created root-only (0700) and the
-// database files are made owner-only (0600) whatever their mode was.
-func Open(path string) (*Store, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+// openTimeout bounds connecting to PostgreSQL and migrating it.
+const openTimeout = time.Minute
+
+// Open opens the panel database named by dsn, migrating it to the latest
+// schema: a postgres:// or postgresql:// URL is a PostgreSQL database that
+// several panel replicas may share, anything else the path of a SQLite file.
+//
+// A SQLite file holds sealed user keys and the admin password hash, so a
+// missing parent directory is created root-only (0700) and the database
+// files are made owner-only (0600) whatever their mode was.
+func Open(dsn string) (*Store, error) {
+	if pgdb.IsURL(dsn) {
+		ctx, cancel := context.WithTimeout(context.Background(), openTimeout)
+		defer cancel()
+		db, err := pgdb.Open(ctx, dsn, pgMigrations)
+		if err != nil {
+			return nil, fmt.Errorf("panel store: %w", err)
+		}
+		return &Store{db: &sqlDB{raw: db, d: postgresDialect}}, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dsn), 0o700); err != nil {
 		return nil, fmt.Errorf("panel store: %w", err)
 	}
-	if err := restrictDBFiles(path); err != nil {
+	if err := restrictDBFiles(dsn); err != nil {
 		return nil, fmt.Errorf("panel store: %w", err)
 	}
-	db, err := sqlitedb.Open(path, migrations)
+	db, err := sqlitedb.Open(dsn, migrations)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: %w", err)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: &sqlDB{raw: db, d: sqliteDialect}}, nil
 }
+
+// Postgres reports whether the store is on PostgreSQL, where several panel
+// replicas may share it.
+func (s *Store) Postgres() bool { return s.db.d == postgresDialect }
 
 // restrictDBFiles creates the database file owner-only when it is missing
 // and sets an existing one, with its -wal and -shm files, to 0600. SQLite
@@ -79,31 +99,7 @@ func restrictDBFiles(path string) error {
 }
 
 // Close closes the underlying database handle.
-func (s *Store) Close() error { return s.db.Close() }
-
-// execer is the part of *sql.DB and *sql.Tx the helpers need.
-type execer interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
-// inTx runs fn in a write transaction (BEGIN IMMEDIATE) and commits it when
-// fn returns nil.
-func (s *Store) inTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("panel store: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := fn(tx); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("panel store: commit: %w", err)
-	}
-	return nil
-}
+func (s *Store) Close() error { return s.db.raw.Close() }
 
 func currentRevision(ctx context.Context, q execer) (int64, error) {
 	var rev int64
@@ -115,7 +111,7 @@ func currentRevision(ctx context.Context, q execer) (int64, error) {
 
 // nextRevision increments and returns the global revision. Call it inside the
 // transaction that writes the change it numbers.
-func nextRevision(ctx context.Context, tx *sql.Tx) (int64, error) {
+func nextRevision(ctx context.Context, tx *sqlTx) (int64, error) {
 	var rev int64
 	err := tx.QueryRowContext(ctx, `UPDATE meta SET value = value + 1 WHERE key = 'revision' RETURNING value`).Scan(&rev)
 	if err != nil {

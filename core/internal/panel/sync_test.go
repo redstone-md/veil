@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/panel/store"
+	"github.com/redstone-md/veil/core/internal/panel/store/storetest"
 	"github.com/redstone-md/veil/core/internal/panelsync"
 	"github.com/redstone-md/veil/core/internal/users"
 )
@@ -36,11 +36,7 @@ func defaultGroup(t *testing.T, s *store.Store) string {
 
 func newSyncFixture(t *testing.T) *syncFixture {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
+	s := storetest.Open(t)
 	p := &Panel{Store: s, Secret: []byte("test-secret")}
 	f := &syncFixture{p: p, h: p.syncHandler()}
 

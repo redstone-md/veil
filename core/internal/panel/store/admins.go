@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -46,7 +45,7 @@ func (s *Store) CreateAdmin(ctx context.Context, username, password string, role
 		`INSERT INTO admins(username, password_hash, created_at, role) VALUES (?, ?, ?, ?)`,
 		username, hash, time.Now().Unix(), string(role))
 	if err != nil {
-		if strings.Contains(err.Error(), "admins.username") {
+		if s.db.d.isUnique(err, "admins.username") {
 			return fmt.Errorf("%w: %s", ErrDuplicateName, username)
 		}
 		return fmt.Errorf("panel store: insert admin: %w", err)

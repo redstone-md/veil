@@ -11,6 +11,7 @@ import (
 
 	"github.com/redstone-md/veil/core/internal/panel"
 	"github.com/redstone-md/veil/core/internal/panel/store"
+	"github.com/redstone-md/veil/core/internal/pgdb"
 )
 
 // Config is what running a panel takes, from `veil panel serve` flags or the
@@ -54,6 +55,24 @@ func ConfigFrom(cmd *cli.Command, prefix string) Config {
 	}
 }
 
+// stateFile is a file in the directory that holds the panel's local state
+// (the ACME cache): next to a SQLite database, else next to the secret.
+func (c Config) stateFile() string {
+	if pgdb.IsURL(c.DB) {
+		return c.Secret
+	}
+	return c.DB
+}
+
+// displayDB is the database as it may be logged: a PostgreSQL URL without
+// its password.
+func (c Config) displayDB() string {
+	if pgdb.IsURL(c.DB) {
+		return pgdb.Redact(c.DB)
+	}
+	return c.DB
+}
+
 // Runtime is an opened panel, ready to serve.
 type Runtime struct {
 	Panel *panel.Panel
@@ -75,7 +94,7 @@ func Open(ctx context.Context, c Config) (*Runtime, error) {
 	}
 	tlsCfg, pin, err := panel.LoadTLS(panel.TLSOptions{
 		PublicURL:  c.PublicURL,
-		DBPath:     c.DB,
+		DBPath:     c.stateFile(),
 		SecretPath: c.Secret,
 		ACMEEmail:  c.ACMEEmail,
 		CertFile:   c.TLSCert,
@@ -96,7 +115,7 @@ func Open(ctx context.Context, c Config) (*Runtime, error) {
 		return nil, err
 	} else if !ok {
 		slog.Warn("the panel has no admin login yet; create one to sign in",
-			"command", "veil panel admin create --db "+c.DB+" --username admin")
+			"command", "veil panel admin create --db "+c.displayDB()+" --username admin")
 	}
 	if c.UIListen != "" && !loopbackListen(c.UIListen) {
 		slog.Warn("the UI listen address is not a loopback address: the web interface, the admin password and users' links travel as plain HTTP to anyone who can reach it",

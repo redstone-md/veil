@@ -44,7 +44,8 @@ func (s *Store) RecordPoll(ctx context.Context, nodeID string, req panelsync.Pol
 	if err != nil {
 		return nil, fmt.Errorf("panel store: encode node info: %w", err)
 	}
-	err = s.inTx(ctx, func(tx *sql.Tx) error {
+	err = s.inTx(ctx, func(tx *sqlTx) error {
+		exceeded = nil
 		if err := rollIfNewMonth(ctx, tx, now); err != nil {
 			return err
 		}
@@ -103,7 +104,7 @@ UPDATE nodes SET last_seq = ?, used_month = ?, rate_bps = ?,
 // applyUsage adds one batch to the users, node_usage and usage history
 // tables and marks users at or over quota as exceeded. It returns the bytes applied and those
 // users.
-func applyUsage(ctx context.Context, tx *sql.Tx, nodeID string, usage map[string]int64, now time.Time) (total int64, exceeded []string, err error) {
+func applyUsage(ctx context.Context, tx *sqlTx, nodeID string, usage map[string]int64, now time.Time) (total int64, exceeded []string, err error) {
 	month := now.UTC().Format("2006-01")
 	for _, userID := range slices.Sorted(maps.Keys(usage)) {
 		n := usage[userID]
@@ -130,8 +131,8 @@ func applyUsage(ctx context.Context, tx *sql.Tx, nodeID string, usage map[string
 		}
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO node_usage(node_id, user_id, month, bytes) VALUES (?, ?, ?, ?)
-ON CONFLICT(node_id, user_id, month) DO UPDATE SET bytes = MIN(bytes, ? - excluded.bytes) + excluded.bytes`,
-			nodeID, userID, month, n, int64(math.MaxInt64)); err != nil {
+ON CONFLICT(node_id, user_id, month) DO UPDATE SET bytes = `+satAddSQL("node_usage.bytes", "excluded.bytes"),
+			nodeID, userID, month, n, int64(math.MaxInt64), int64(math.MaxInt64)); err != nil {
 			return 0, nil, fmt.Errorf("panel store: add node usage: %w", err)
 		}
 		if err := addHourly(ctx, tx, scopeUser, userID, now, n); err != nil {
@@ -158,6 +159,13 @@ ON CONFLICT(node_id, user_id, month) DO UPDATE SET bytes = MIN(bytes, ? - exclud
 		return 0, nil, err
 	}
 	return total, exceeded, nil
+}
+
+// satAddSQL is satAdd in SQL for two column expressions, taking
+// math.MaxInt64 twice as arguments. Portable: SQLite has no LEAST and
+// PostgreSQL no two-argument MIN.
+func satAddSQL(a, b string) string {
+	return `CASE WHEN ` + a + ` > ? - ` + b + ` THEN ? ELSE ` + a + ` + ` + b + ` END`
 }
 
 // satAdd adds two non-negative counters, capping at math.MaxInt64.

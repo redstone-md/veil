@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/panelsync"
@@ -63,7 +62,7 @@ func (s *Store) QueueCommand(ctx context.Context, nodeID, kind string, lines int
 	}
 	c := NodeCommand{ID: "cmd-" + hex.EncodeToString(b[:]), NodeID: nodeID, Kind: kind, Lines: lines,
 		Status: CommandQueued, CreatedBy: by, CreatedAt: now.Unix()}
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx *sqlTx) error {
 		if err := expireCommands(ctx, tx, now); err != nil {
 			return err
 		}
@@ -75,7 +74,7 @@ func (s *Store) QueueCommand(ctx context.Context, nodeID, kind string, lines int
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO node_commands(id, node_id, kind, lines, status, created_by, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)`, c.ID, nodeID, kind, lines, CommandQueued, by, c.CreatedAt)
-		if err != nil && strings.Contains(err.Error(), "UNIQUE") {
+		if tx.d.isUnique(err, "") {
 			return ErrCommandInFlight
 		}
 		if err != nil {
@@ -87,7 +86,7 @@ func (s *Store) QueueCommand(ctx context.Context, nodeID, kind string, lines int
 }
 
 // expireCommands ends the commands that waited too long for their node.
-func expireCommands(ctx context.Context, tx *sql.Tx, now time.Time) error {
+func expireCommands(ctx context.Context, tx *sqlTx, now time.Time) error {
 	_, err := tx.ExecContext(ctx, `UPDATE node_commands SET status = ?, finished_at = ?
         WHERE (status = ? AND created_at <= ?) OR (status = ? AND delivered_at <= ?)`,
 		CommandExpired, now.Unix(),
@@ -103,7 +102,8 @@ func expireCommands(ctx context.Context, tx *sql.Tx, now time.Time) error {
 // them delivered: each is sent once.
 func (s *Store) TakeCommands(ctx context.Context, nodeID string, now time.Time) ([]panelsync.Command, error) {
 	var out []panelsync.Command
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx *sqlTx) error {
+		out = nil
 		if err := expireCommands(ctx, tx, now); err != nil {
 			return err
 		}
@@ -140,7 +140,8 @@ func (s *Store) TakeCommands(ctx context.Context, nodeID string, now time.Time) 
 // It returns the commands the results finished.
 func (s *Store) RecordNodeControl(ctx context.Context, nodeID string, status *panelsync.ProfileStatus, results []panelsync.CommandResult, now time.Time) ([]NodeCommand, error) {
 	var done []NodeCommand
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx *sqlTx) error {
+		done = nil
 		if status != nil {
 			raw, err := json.Marshal(status)
 			if err != nil {
@@ -182,7 +183,7 @@ func truncate(s string, n int) string {
 
 // ListCommands returns a node's newest commands, at most limit.
 func (s *Store) ListCommands(ctx context.Context, nodeID string, limit int, now time.Time) ([]NodeCommand, error) {
-	if err := s.inTx(ctx, func(tx *sql.Tx) error { return expireCommands(ctx, tx, now) }); err != nil {
+	if err := s.inTx(ctx, func(tx *sqlTx) error { return expireCommands(ctx, tx, now) }); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, selectCommandSQL+` WHERE node_id = ? ORDER BY created_at DESC, id LIMIT ?`, nodeID, limit)
@@ -203,7 +204,7 @@ func (s *Store) ListCommands(ctx context.Context, nodeID string, limit int, now 
 
 // GetCommand returns one command of a node; anything else is ErrNotFound.
 func (s *Store) GetCommand(ctx context.Context, nodeID, id string, now time.Time) (NodeCommand, error) {
-	if err := s.inTx(ctx, func(tx *sql.Tx) error { return expireCommands(ctx, tx, now) }); err != nil {
+	if err := s.inTx(ctx, func(tx *sqlTx) error { return expireCommands(ctx, tx, now) }); err != nil {
 		return NodeCommand{}, err
 	}
 	return scanCommand(s.db.QueryRowContext(ctx, selectCommandSQL+` WHERE node_id = ? AND id = ?`, nodeID, id))

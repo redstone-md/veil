@@ -35,11 +35,11 @@ func hourStart(t time.Time) int64 { return t.Unix() - t.Unix()%3600 }
 func dayStart(t time.Time) int64  { return t.Unix() - t.Unix()%86400 }
 
 // addHourly adds n bytes to the hourly bucket of (scope, id) that holds now.
-func addHourly(ctx context.Context, tx *sql.Tx, scope, id string, now time.Time, n int64) error {
+func addHourly(ctx context.Context, tx *sqlTx, scope, id string, now time.Time, n int64) error {
 	_, err := tx.ExecContext(ctx, `
 INSERT INTO usage_hourly(scope, id, hour, bytes) VALUES (?, ?, ?, ?)
-ON CONFLICT(scope, id, hour) DO UPDATE SET bytes = MIN(bytes, ? - excluded.bytes) + excluded.bytes`,
-		scope, id, hourStart(now), n, int64(math.MaxInt64))
+ON CONFLICT(scope, id, hour) DO UPDATE SET bytes = `+satAddSQL("usage_hourly.bytes", "excluded.bytes"),
+		scope, id, hourStart(now), n, int64(math.MaxInt64), int64(math.MaxInt64))
 	if err != nil {
 		return fmt.Errorf("panel store: add hourly usage: %w", err)
 	}
@@ -48,15 +48,15 @@ ON CONFLICT(scope, id, hour) DO UPDATE SET bytes = MIN(bytes, ? - excluded.bytes
 
 // addNodeTotals adds a poll batch's bytes to the node's hourly bucket and to
 // the panel's all-time counter.
-func addNodeTotals(ctx context.Context, tx *sql.Tx, nodeID string, now time.Time, total int64) error {
+func addNodeTotals(ctx context.Context, tx *sqlTx, nodeID string, now time.Time, total int64) error {
 	if total <= 0 {
 		return nil
 	}
 	if err := addHourly(ctx, tx, scopeNode, nodeID, now, total); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE meta SET value = MIN(value, ? - ?) + ? WHERE key = 'bytes_total'`,
-		int64(math.MaxInt64), total, total)
+	_, err := tx.ExecContext(ctx, `UPDATE meta SET value = CASE WHEN value > ? THEN ? ELSE value + ? END
+WHERE key = 'bytes_total'`, int64(math.MaxInt64)-total, int64(math.MaxInt64), total)
 	if err != nil {
 		return fmt.Errorf("panel store: add bytes total: %w", err)
 	}
@@ -68,7 +68,7 @@ func addNodeTotals(ctx context.Context, tx *sql.Tx, nodeID string, now time.Time
 // in the same minute replaces the first.
 func (s *Store) RecordRates(ctx context.Context, at time.Time, fleet float64, nodes map[string]float64) error {
 	minute := at.Unix() - at.Unix()%60
-	return s.inTx(ctx, func(tx *sql.Tx) error {
+	return s.inTx(ctx, func(tx *sqlTx) error {
 		put := func(id string, bps float64) error {
 			_, err := tx.ExecContext(ctx, `
 INSERT INTO rate_samples(node_id, at, bps) VALUES (?, ?, ?)
@@ -96,7 +96,7 @@ ON CONFLICT(node_id, at) DO UPDATE SET bps = excluded.bps`, id, minute, bps)
 // current hour, so a summed day does not change.
 func (s *Store) RollupUsage(ctx context.Context, now time.Time) (int64, error) {
 	var wm int64
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx *sqlTx) error {
 		var err error
 		wm, err = rolledDay(ctx, tx)
 		if err != nil {
@@ -144,7 +144,8 @@ func rolledDay(ctx context.Context, q execer) (int64, error) {
 // removed. Hourly buckets of a day not yet rolled up stay.
 func (s *Store) PruneUsage(ctx context.Context, now time.Time) (int64, error) {
 	var removed int64
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx *sqlTx) error {
+		removed = 0
 		hourly, err := intSetting(ctx, tx, "usage_hourly_retention_days", DefaultUsageHourlyDays)
 		if err != nil {
 			return err

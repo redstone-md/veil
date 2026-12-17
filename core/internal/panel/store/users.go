@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/users"
@@ -54,7 +53,9 @@ func (s *Store) CreateUser(ctx context.Context, u User) (User, error) {
 	if u.Status == "" {
 		u.Status = users.StatusActive
 	}
-	err = s.inTx(ctx, func(tx *sql.Tx) error {
+	asked := u
+	err = s.inTx(ctx, func(tx *sqlTx) error {
+		u = asked
 		d, err := getDefaults(ctx, tx)
 		if err != nil {
 			return err
@@ -83,7 +84,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			u.ID, u.Name, u.PubkeyB64, u.PrivkeySealed, u.CreatedAt.Unix(), unixOrNull(u.ExpiresAt),
 			u.Quota, u.Used, unixOrNull(u.LastSeen), string(u.Status), u.Revision, u.DeviceLimit,
 			u.Note, encodeTags(u.Tags), string(u.ResetStrategy), u.PeriodStart.Unix(), unixOrNull(u.PeriodEnd), u.OnHoldDays)
-		if err := classifyUserErr(err, u); err != nil {
+		if err := classifyUserErr(tx.d, err, u); err != nil {
 			return err
 		}
 		if len(u.Groups) == 0 {
@@ -111,7 +112,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 // nothing is written.
 func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn func(*User) error) (User, error) {
 	var out User
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx *sqlTx) error {
 		u, err := scanUser(tx.QueryRowContext(ctx, selectUserSQL+` WHERE id = ?`, id))
 		if err != nil {
 			return err
@@ -141,7 +142,7 @@ UPDATE users SET name = ?, pubkey_b64 = ?, privkey_sealed = ?, expires_at = ?, q
 			u.Name, u.PubkeyB64, u.PrivkeySealed, unixOrNull(u.ExpiresAt), u.Quota,
 			u.Used, unixOrNull(u.LastSeen), string(u.Status), u.Revision, u.DeviceLimit,
 			u.Note, encodeTags(u.Tags), string(u.ResetStrategy), u.PeriodStart.Unix(), unixOrNull(u.PeriodEnd), u.OnHoldDays, id)
-		if err := classifyUserErr(err, u); err != nil {
+		if err := classifyUserErr(tx.d, err, u); err != nil {
 			return err
 		}
 		if !slices.Equal(u.Groups, groups) {
@@ -163,7 +164,7 @@ UPDATE users SET name = ?, pubkey_b64 = ?, privkey_sealed = ?, expires_at = ?, q
 
 // DeleteUser removes the user and records a tombstone at a new revision.
 func (s *Store) DeleteUser(ctx context.Context, id string) error {
-	return s.inTx(ctx, func(tx *sql.Tx) error {
+	return s.inTx(ctx, func(tx *sqlTx) error {
 		res, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
 		if err != nil {
 			return fmt.Errorf("panel store: delete user: %w", err)
@@ -175,7 +176,8 @@ func (s *Store) DeleteUser(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO tombstones(id, revision) VALUES (?, ?)`, id, rev); err != nil {
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO tombstones(id, revision) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET revision = excluded.revision`, id, rev); err != nil {
 			return fmt.Errorf("panel store: tombstone: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM node_usage WHERE user_id = ?`, id); err != nil {
@@ -271,15 +273,14 @@ func scanUsers(ctx context.Context, q execer, query string, args ...any) ([]User
 	return out, rows.Err()
 }
 
-func classifyUserErr(err error, u User) error {
+func classifyUserErr(d *dialect, err error, u User) error {
 	if err == nil {
 		return nil
 	}
-	msg := err.Error()
 	switch {
-	case strings.Contains(msg, "users.name"):
+	case d.isUnique(err, "users.name"):
 		return fmt.Errorf("%w: %s", ErrDuplicateName, u.Name)
-	case strings.Contains(msg, "users.pubkey_b64"):
+	case d.isUnique(err, "users.pubkey_b64"):
 		return fmt.Errorf("%w: %s", ErrDuplicateKey, u.PubkeyB64)
 	default:
 		return fmt.Errorf("panel store: write user: %w", err)

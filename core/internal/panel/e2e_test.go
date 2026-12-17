@@ -20,7 +20,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/auth"
 	"github.com/redstone-md/veil/core/internal/crypto"
 	"github.com/redstone-md/veil/core/internal/nodesync"
-	"github.com/redstone-md/veil/core/internal/panel/store"
+	"github.com/redstone-md/veil/core/internal/panel/store/storetest"
 	"github.com/redstone-md/veil/core/internal/panelsync"
 	"github.com/redstone-md/veil/core/internal/session"
 	"github.com/redstone-md/veil/core/internal/users"
@@ -34,11 +34,7 @@ func TestPanelAndNodeEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	const gb, tenMB = int64(1) << 30, int64(10) << 20
 
-	ps, err := store.Open(filepath.Join(t.TempDir(), "panel.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ps.Close() })
+	ps := storetest.Open(t)
 	if err := ps.CreateAdmin(ctx, "root", "hunter2", "owner"); err != nil {
 		t.Fatal(err)
 	}

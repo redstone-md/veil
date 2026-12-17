@@ -16,16 +16,6 @@ import (
 	"github.com/redstone-md/veil/core/internal/users"
 )
 
-func openStore(t *testing.T) *Store {
-	t.Helper()
-	s, err := Open(filepath.Join(t.TempDir(), "panel.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
-	return s
-}
-
 func TestOpenCreatesMissingDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state", "veil")
 	s, err := Open(filepath.Join(dir, "panel.db"))
@@ -68,49 +58,6 @@ func TestOpenRestrictsDatabaseFiles(t *testing.T) {
 			t.Errorf("%s mode %v, want 0600", filepath.Base(p), fi.Mode().Perm())
 		}
 	}
-}
-
-func mustUser(t *testing.T, s *Store, name string, quota *int64) User {
-	t.Helper()
-	u, err := s.CreateUser(context.Background(), User{
-		Name: name, PubkeyB64: "pk-" + name, PrivkeySealed: []byte("sealed-" + name), Quota: quota,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return u
-}
-
-func mustJoin(t *testing.T, s *Store) Node {
-	t.Helper()
-	ctx := context.Background()
-	secret, err := s.CreateJoinToken(ctx, "n1", defaultGroup(t, s), time.Hour, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	n, _, err := s.RedeemJoinToken(ctx, secret, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return n
-}
-
-// defaultGroup is the group new users and nodes join unless told otherwise.
-func defaultGroup(t *testing.T, s *Store) string {
-	t.Helper()
-	d, err := s.GetDefaults(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return d.GroupID
-}
-
-func ids(us []User) []string {
-	var out []string
-	for _, u := range us {
-		out = append(out, u.ID)
-	}
-	return out
 }
 
 func TestChangesSinceRevision(t *testing.T) {
@@ -266,7 +213,7 @@ func TestRecordPollCountsEachSeqOnce(t *testing.T) {
 	check(150)
 
 	var perNode int64
-	err := s.db.QueryRow(`SELECT SUM(bytes) FROM node_usage WHERE node_id = ? AND month = ?`,
+	err := s.db.QueryRowContext(context.Background(), `SELECT SUM(bytes) FROM node_usage WHERE node_id = ? AND month = ?`,
 		n.ID, now.UTC().Format("2006-01")).Scan(&perNode)
 	if err != nil || perNode != 150 {
 		t.Fatalf("node_usage = %d, %v", perNode, err)
@@ -516,7 +463,7 @@ func TestSecretsAreStoredHashed(t *testing.T) {
 	for _, q := range []string{`SELECT COUNT(*) FROM join_tokens WHERE CAST(secret_hash AS TEXT) = ?`, `SELECT COUNT(*) FROM nodes WHERE CAST(secret_hash AS TEXT) = ?`} {
 		for _, plain := range []string{secret, nodeSecret} {
 			var n int
-			if err := s.db.QueryRow(q, plain).Scan(&n); err != nil || n != 0 {
+			if err := s.db.QueryRowContext(context.Background(), q, plain).Scan(&n); err != nil || n != 0 {
 				t.Fatalf("plaintext secret found: %d, %v", n, err)
 			}
 		}
@@ -535,7 +482,7 @@ func TestDeleteNodeRemovesUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	var rows int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM node_usage`).Scan(&rows); err != nil || rows != 0 {
+	if err := s.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM node_usage`).Scan(&rows); err != nil || rows != 0 {
 		t.Fatalf("node_usage rows = %d, %v", rows, err)
 	}
 	if err := s.DeleteNode(ctx, n.ID); !errors.Is(err, ErrNotFound) {
@@ -620,7 +567,7 @@ func TestRecordPollSaturatesAtMaxInt64(t *testing.T) {
 	nodes, _ := s.ListNodes(ctx)
 	got, _ := s.GetUser(ctx, u.ID)
 	var perNode int64
-	if err := s.db.QueryRow(`SELECT bytes FROM node_usage`).Scan(&perNode); err != nil {
+	if err := s.db.QueryRowContext(context.Background(), `SELECT bytes FROM node_usage`).Scan(&perNode); err != nil {
 		t.Fatal(err)
 	}
 	for name, v := range map[string]int64{"user": got.Used, "node": nodes[0].UsedMonth, "node_usage": perNode} {

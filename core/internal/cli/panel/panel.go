@@ -37,8 +37,17 @@ func Command() *cli.Command {
 	}
 }
 
+// dbEnv names the database from the environment, which keeps a
+// PostgreSQL password out of the process list.
+const dbEnv = "VEIL_PANEL_DB"
+
 func dbFlag(name string) cli.Flag {
-	return &cli.StringFlag{Name: name, Usage: "Path to the panel database", Value: "/var/lib/veil/panel.db"}
+	return &cli.StringFlag{
+		Name:    name,
+		Usage:   "Panel database: a SQLite file path, or a postgres:// URL that several panels share",
+		Value:   "/var/lib/veil/panel.db",
+		Sources: cli.EnvVars(dbEnv),
+	}
 }
 
 func serveCmd() *cli.Command {

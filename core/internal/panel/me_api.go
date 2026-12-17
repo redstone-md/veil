@@ -64,7 +64,9 @@ func (p *Panel) handleChangeOwnPassword(w http.ResponseWriter, r *http.Request) 
 	if !p.storeOK(w, "set admin password", p.Store.SetAdminPassword(r.Context(), pr.Admin, req.New)) {
 		return
 	}
-	p.sessions.revoke(pr.Admin, pr.session)
+	if !p.storeOK(w, "revoke sessions", p.Store.RevokeSessions(r.Context(), pr.Admin, pr.session)) {
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

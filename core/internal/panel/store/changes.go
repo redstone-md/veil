@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 )
 
@@ -14,7 +13,8 @@ import (
 // is a no-op there). since == 0 means a full sync: every user of the groups
 // and no deletions. An unknown node has no groups.
 func (s *Store) Changes(ctx context.Context, since int64, nodeID string) (changed []User, deleted []string, revision int64, err error) {
-	err = s.inTx(ctx, func(tx *sql.Tx) error {
+	err = s.inTx(ctx, func(tx *sqlTx) error {
+		changed, deleted = nil, nil
 		var err error
 		if revision, err = currentRevision(ctx, tx); err != nil {
 			return err

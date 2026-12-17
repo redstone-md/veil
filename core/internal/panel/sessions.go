@@ -1,13 +1,13 @@
 package panel
 
 import (
-	"crypto/rand"
-	"encoding/base64"
+	"context"
+	"errors"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
+	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
 const (
@@ -15,77 +15,30 @@ const (
 	sessionTTL    = 12 * time.Hour
 )
 
-// adminSession is one signed-in admin. The role is fixed for the session's life:
-// changing an admin's role, disabling or removing them ends their sessions.
-type adminSession struct {
-	admin   string
-	role    authz.Role
-	expires time.Time
-}
+// Sessions live in the store, so every panel replica sharing a PostgreSQL
+// database accepts a session any of them opened.
 
-// sessions are the signed-in admins, held in memory: a panel restart signs
-// everyone out, which is acceptable for a console of a few admins. The zero
-// value is ready to use.
-type sessions struct {
-	mu      sync.Mutex
-	byToken map[string]adminSession
-}
-
-// open starts a session for admin with role, valid until now+sessionTTL,
-// and returns its token.
-func (s *sessions) open(admin string, role authz.Role, now time.Time) (string, error) {
-	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	token := base64.RawURLEncoding.EncodeToString(b[:])
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.byToken == nil {
-		s.byToken = make(map[string]adminSession)
-	}
-	for t, ss := range s.byToken { // drop stale sessions so the map cannot grow forever
-		if !now.Before(ss.expires) {
-			delete(s.byToken, t)
-		}
-	}
-	s.byToken[token] = adminSession{admin: admin, role: role, expires: now.Add(sessionTTL)}
-	return token, nil
-}
-
-// get returns the live session token names.
-func (s *sessions) get(token string, now time.Time) (adminSession, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ss, ok := s.byToken[token]
-	return ss, ok && now.Before(ss.expires)
-}
-
-func (s *sessions) close(token string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.byToken, token)
-}
-
-// revoke ends every session of admin except the one whose token is keep.
-func (s *sessions) revoke(admin, keep string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for t, ss := range s.byToken {
-		if ss.admin == admin && t != keep {
-			delete(s.byToken, t)
-		}
-	}
+// openSession starts a session for admin with role and returns its token.
+func (p *Panel) openSession(ctx context.Context, admin string, role authz.Role) (string, error) {
+	now := p.now()
+	return p.Store.OpenSession(ctx, admin, role, now, now.Add(sessionTTL))
 }
 
 // sessionOf returns the live session of the request's cookie and its token.
-func (p *Panel) sessionOf(r *http.Request) (adminSession, string, bool) {
+// A store failure counts as no session and is logged.
+func (p *Panel) sessionOf(r *http.Request) (store.AdminSession, string, bool) {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
-		return adminSession{}, "", false
+		return store.AdminSession{}, "", false
 	}
-	ss, ok := p.sessions.get(c.Value, p.now())
-	return ss, c.Value, ok
+	ss, err := p.Store.Session(r.Context(), c.Value, p.now())
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) && r.Context().Err() == nil {
+			p.logger().Error("look up admin session", "err", err)
+		}
+		return store.AdminSession{}, "", false
+	}
+	return ss, c.Value, true
 }
 
 func (p *Panel) hasSession(r *http.Request) bool {

@@ -77,7 +77,7 @@ func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "record admin login", err)
 		return
 	}
-	token, err := p.sessions.open(admin.Username, admin.Role, p.now())
+	token, err := p.openSession(ctx, admin.Username, admin.Role)
 	if err != nil {
 		p.fail(w, "open session", err)
 		return
@@ -90,7 +90,10 @@ func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (p *Panel) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
-		p.sessions.close(c.Value)
+		if err := p.Store.CloseSession(r.Context(), c.Value); err != nil {
+			p.fail(w, "close session", err)
+			return
+		}
 	}
 	auditTarget(r, "admin", principalFrom(r.Context()).Admin, "")
 	setSessionCookie(w, r, "")

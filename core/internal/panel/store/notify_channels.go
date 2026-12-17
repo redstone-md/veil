@@ -165,7 +165,7 @@ func getChannel(ctx context.Context, q execer, id string) (Channel, error) {
 // ErrNotFound; an error from edit is returned as is.
 func (s *Store) UpdateChannel(ctx context.Context, id string, edit func(*Channel) error) (Channel, error) {
 	var out Channel
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, func(tx *sqlTx) error {
 		c, err := getChannel(ctx, tx, id)
 		if err != nil {
 			return err
@@ -189,7 +189,7 @@ func (s *Store) UpdateChannel(ctx context.Context, id string, edit func(*Channel
 // dropStale stops the pending deliveries of c that it would no longer make:
 // all of them when it is disabled, else those to a removed chat or of an
 // event type it no longer takes.
-func dropStale(ctx context.Context, tx *sql.Tx, c Channel) error {
+func dropStale(ctx context.Context, tx *sqlTx, c Channel) error {
 	rows, err := tx.QueryContext(ctx, `
 SELECT d.id, d.target, e.type FROM notify_deliveries d JOIN notify_events e ON e.id = d.event_id
 WHERE d.channel_id = ? AND d.next_at IS NOT NULL`, c.ID)
