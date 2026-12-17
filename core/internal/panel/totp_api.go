@@ -121,19 +121,21 @@ func (p *Panel) handleDisableTOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, pr := r.Context(), principalFrom(r.Context())
 	auditTarget(r, "admin", pr.Admin, "")
-	if !p.checkOwnPassword(w, r, req.Password) {
+	a, ok := p.ownAttempt(w, r)
+	if !ok || !p.checkOwnPassword(w, r, a, req.Password) {
 		return
 	}
 	method, err := p.checkCode(ctx, pr.Admin, req.Code)
 	if err != nil {
+		a.notAGuess()
 		p.fail(w, "check code", err)
 		return
 	}
 	if method == "" {
-		time.Sleep(failedLoginDelay)
-		writeError(w, http.StatusBadRequest, errWrongCode)
+		a.refused(w, errWrongCode)
 		return
 	}
+	a.succeeded()
 	f, err := p.Store.SecondFactorsOf(ctx, pr.Admin)
 	if err != nil {
 		p.fail(w, "read second factors", err)
@@ -149,29 +151,36 @@ func (p *Panel) handleDisableTOTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleRenewRecoveryCodes is POST /api/me/2fa/recovery-codes: a current
-// TOTP code replaces every recovery code with ten new ones, shown once.
+// TOTP code from a recent sign-in replaces every recovery code with ten
+// new ones, shown once.
 func (p *Panel) handleRenewRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Code string `json:"code"`
 	}
-	if !readJSON(w, r, &req) {
+	if !readJSON(w, r, &req) || !p.recent(w, r) {
 		return
 	}
 	ctx, pr := r.Context(), principalFrom(r.Context())
 	auditTarget(r, "admin", pr.Admin, "")
-	ok, err := p.checkTOTP(ctx, pr.Admin, req.Code)
+	a, ok := p.ownAttempt(w, r)
+	if !ok {
+		return
+	}
+	valid, err := p.checkTOTP(ctx, pr.Admin, req.Code)
 	switch {
 	case errors.Is(err, errNoTOTP):
+		a.notAGuess()
 		writeError(w, http.StatusConflict, errNoTOTPPending)
 		return
 	case err != nil:
+		a.notAGuess()
 		p.fail(w, "check code", err)
 		return
-	case !ok:
-		time.Sleep(failedLoginDelay)
-		writeError(w, http.StatusBadRequest, errWrongCode)
+	case !valid:
+		a.refused(w, errWrongCode)
 		return
 	}
+	a.succeeded()
 	codes, err := newRecoveryCodes()
 	if err != nil {
 		p.fail(w, "generate recovery codes", err)
@@ -202,18 +211,19 @@ func (p *Panel) factorMayGo(w http.ResponseWriter, r *http.Request, othersLeft b
 	return true
 }
 
-// checkOwnPassword checks the caller's password; otherwise it has
-// answered 400 wrong_password, at the pace of a failed sign-in.
-func (p *Panel) checkOwnPassword(w http.ResponseWriter, r *http.Request, password string) bool {
+// checkOwnPassword checks the caller's password as attempt a; otherwise
+// it has answered 400 wrong_password, at the pace of a failed sign-in.
+func (p *Panel) checkOwnPassword(w http.ResponseWriter, r *http.Request, a *attempt, password string) bool {
 	_, err := p.verifyPassword(r.Context(), principalFrom(r.Context()).Admin, password)
 	switch {
 	case errors.Is(err, store.ErrBadCredentials):
-		time.Sleep(failedLoginDelay)
-		writeError(w, http.StatusBadRequest, errWrongPassword)
+		a.refused(w, errWrongPassword)
 		return false
 	case r.Context().Err() != nil:
+		a.notAGuess()
 		return false
 	case err != nil:
+		a.notAGuess()
 		p.fail(w, "verify admin", err)
 		return false
 	}

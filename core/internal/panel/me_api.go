@@ -3,7 +3,6 @@ package panel
 import (
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
 	"github.com/redstone-md/veil/core/internal/panel/store"
@@ -89,19 +88,26 @@ func (p *Panel) handleChangeOwnPassword(w http.ResponseWriter, r *http.Request) 
 	}
 	pr := principalFrom(r.Context())
 	auditTarget(r, "admin", pr.Admin, "")
-	_, err := p.verifyPassword(r.Context(), pr.Admin, req.Current)
-	switch {
-	case errors.Is(err, store.ErrBadCredentials):
-		auditEvent(r, "admin.password_change_failed")
-		time.Sleep(failedLoginDelay) // the same pace as a failed sign-in
-		writeError(w, http.StatusBadRequest, errWrongPassword)
+	a, ok := p.ownAttempt(w, r)
+	if !ok {
 		return
+	}
+	_, err := p.verifyPassword(r.Context(), pr.Admin, req.Current)
+	if errors.Is(err, store.ErrBadCredentials) {
+		auditEvent(r, "admin.password_change_failed")
+		a.refused(w, errWrongPassword)
+		return
+	}
+	switch {
 	case r.Context().Err() != nil:
+		a.notAGuess()
 		return
 	case err != nil:
+		a.notAGuess()
 		p.fail(w, "verify admin", err)
 		return
 	}
+	a.succeeded()
 	if !p.storeOK(w, "set admin password", p.Store.SetAdminPassword(r.Context(), pr.Admin, req.New)) {
 		return
 	}

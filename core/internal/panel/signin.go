@@ -83,6 +83,22 @@ func (a *attempt) failed(w http.ResponseWriter, code string) {
 	writeError(w, http.StatusUnauthorized, code)
 }
 
+// refused answers a wrong password or code given to change the caller's
+// own sign-in (400 with code) after the failed-sign-in delay. The attempt
+// keeps its pace token and buckets, as a failed sign-in does.
+func (a *attempt) refused(w http.ResponseWriter, code string) {
+	time.Sleep(failedLoginDelay)
+	writeError(w, http.StatusBadRequest, code)
+}
+
+// ownAttempt begins a guess at the caller's own password or code, under
+// the sign-in limits and the caller's per-admin bucket, so a stolen
+// session cannot guess them faster than a sign-in could; otherwise it has
+// answered.
+func (p *Panel) ownAttempt(w http.ResponseWriter, r *http.Request) (*attempt, bool) {
+	return p.beginAttempt(w, r, adminKey(principalFrom(r.Context()).Admin))
+}
+
 // adminKey is the bucket of second-factor guesses at one admin, from any
 // address: someone who has the password gets as few code guesses as one
 // address gets password guesses.

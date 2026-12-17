@@ -104,3 +104,28 @@ func TestDisableTOTPNeedsPasswordAndCode(t *testing.T) {
 	}
 	f.login(t) // one step again
 }
+
+// Codes given to change one's own sign-in take the sign-in limits, so a
+// stolen session cannot guess them; renewing recovery codes also needs a
+// recent sign-in.
+func TestOwnCodeGuessesAreLimited(t *testing.T) {
+	noDelay(t)
+	f := newAPIFixture(t)
+	f.login(t)
+	secret, _ := f.enrollTOTP(t)
+	last := 0
+	for range loginAttemptsPerIP + 1 {
+		last = f.call("POST", "/api/me/2fa/recovery-codes", map[string]string{"code": "000000"}).Code
+	}
+	if last != http.StatusTooManyRequests {
+		t.Fatalf("guess past the limit: %d, want 429", last)
+	}
+	f.p.logins = loginLimiter{}
+	f.now = f.now.Add(recentSignIn + time.Minute)
+	rec := f.call("POST", "/api/me/2fa/recovery-codes", map[string]string{"code": f.totpCode(t, secret)})
+	var body map[string]string
+	mustDecode(t, rec, http.StatusForbidden, &body)
+	if body["error"] != errReauth {
+		t.Fatalf("old session: %q", body["error"])
+	}
+}
