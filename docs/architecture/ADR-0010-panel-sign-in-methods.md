@@ -86,8 +86,8 @@ current code.
 
 Owners configure one provider under Settings → Sign-in: issuer, client
 ID and secret, extra scopes, username claim (default
-`preferred_username`), allowed email domains (a verified email is then
-required), a groups claim with rules mapping groups to a panel role or a
+`preferred_username`), allowed email domains (the ID token must then carry
+`email_verified: true`), a groups claim with rules mapping groups to a panel role or a
 workspace role, and whether unknown accounts become admins
 (off by default; new admins are viewers unless a rule matches).
 

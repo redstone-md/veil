@@ -260,6 +260,21 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   the last owner with a passkey or linked OIDC account is refused with
   `409 no_owner_sign_in`, as removing their last passkey already was, so
   the change can no longer lock every admin out.
+- Panel SSO: an ID token without `email_verified: true` is refused when
+  email domains are restricted; an issuer configured with a trailing slash
+  is kept as written, so discovery matches it; group rules for several
+  workspaces no longer revoke the admin's other sessions on every sign-in.
+- Panel: disabling TOTP, renewing recovery codes and changing one's own
+  password count wrong passwords and codes against the sign-in limits;
+  renewing recovery codes also needs a sign-in in the last 15 minutes.
+- Panel: a session that still has to enroll a second factor can no
+  longer scrape `/metrics`.
+- Panel: a node command's error output cut to its size limit stays valid
+  UTF-8, so PostgreSQL stores it.
+- Panel: a CSV export writes a text cell starting with `=`, `+`, `-`, `@`,
+  a tab or `'` behind a `'`, so a spreadsheet does not run it as a formula;
+  import removes the quote. An import dry run checks names only against
+  the workspaces the caller can see.
 
 ## [0.8.1] – 2026-12-09
 
