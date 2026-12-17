@@ -8,10 +8,17 @@ import { mockApi, renderApp } from '@/test/render';
 import { LoginPage } from './login-page';
 
 const server = mockApi();
-beforeEach(() => useUi.setState({ signedIn: false }));
+beforeEach(() => {
+  useUi.setState({ signedIn: false });
+  server.use(
+    http.get('/api/auth/methods', () =>
+      HttpResponse.json({ password: true, passkey: false, oidc: { name: 'Keycloak' } }),
+    ),
+  );
+});
 
 function signIn(password: string) {
-  renderApp(<LoginPage />);
+  renderApp(<LoginPage />, '/login');
   fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'admin' } });
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: password } });
   fireEvent.submit(screen.getByRole('button', { name: 'Sign in' }));
@@ -36,5 +43,41 @@ describe('LoginPage', () => {
     signIn('nope');
     expect((await screen.findByRole('alert')).textContent).toBe('Wrong username or password');
     expect(useUi.getState().signedIn).toBe(false);
+  });
+
+  it('asks for the code after the password and signs in only once it is right', async () => {
+    const codes: unknown[] = [];
+    server.use(
+      http.post('/api/login', () => HttpResponse.json({ next: '2fa', totp: true, passkey: false })),
+      http.post('/api/auth/2fa', async ({ request }) => {
+        const body = (await request.json()) as { code: string };
+        codes.push(body.code);
+        return body.code === '123456'
+          ? new HttpResponse(null, { status: 204 })
+          : HttpResponse.json({ error: 'wrong_code' }, { status: 401 });
+      }),
+    );
+    signIn('hunter2');
+    const code = await screen.findByLabelText('Code');
+    expect(useUi.getState().signedIn).toBe(false);
+
+    fireEvent.change(code, { target: { value: '000000' } });
+    fireEvent.submit(screen.getByRole('button', { name: 'Continue' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'That code is wrong or was already used.',
+    );
+
+    fireEvent.change(code, { target: { value: '123456' } });
+    fireEvent.submit(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(useUi.getState().signedIn).toBe(true));
+    expect(codes).toEqual(['000000', '123456']);
+  });
+
+  it('offers the OIDC provider and explains a failed return', async () => {
+    renderApp(<LoginPage />, '/login?error=oidc_domain');
+    expect(await screen.findByRole('button', { name: 'Sign in with Keycloak' })).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Your email address is not verified or not in an allowed domain.',
+    );
   });
 });

@@ -10,6 +10,18 @@ export const ACTION_FAMILIES: { family: string; label: string; actions: Record<s
         'auth.login': 'Signed in',
         'auth.login_failed': 'Failed sign-in',
         'auth.logout': 'Signed out',
+        'auth.2fa_failed': 'Wrong two-step code',
+        'auth.oidc_login': 'Signed in with SSO',
+        'auth.oidc_failed': 'Failed SSO sign-in',
+        'auth.2fa_started': 'Started authenticator setup',
+        'auth.2fa_enabled': 'Turned on authenticator app',
+        'auth.2fa_disabled': 'Turned off authenticator app',
+        'auth.recovery_codes_renewed': 'Made new recovery codes',
+        'auth.passkey_added': 'Added passkey',
+        'auth.passkey_removed': 'Removed passkey',
+        'auth.oidc_linked': 'Linked SSO account',
+        'auth.oidc_unlinked': 'Unlinked SSO account',
+        'auth.settings_update': 'Changed sign-in settings',
       },
     },
     {
@@ -87,6 +99,7 @@ export const ACTION_FAMILIES: { family: string; label: string; actions: Record<s
         'admin.update': 'Changed admin',
         'admin.delete': 'Removed admin',
         'admin.reset_password': 'Reset admin password',
+        'admin.2fa_reset': 'Reset admin two-step verification',
         'admin.password_change': 'Changed own password',
         'admin.password_change_failed': 'Wrong current password',
       },
@@ -129,6 +142,9 @@ const ACTION_LABEL = new Map(ACTION_FAMILIES.flatMap((f) => Object.entries(f.act
 /** Security events: worth a second look when scanning the log. */
 export const ALERT_ACTIONS = new Set([
   'auth.login_failed',
+  'auth.2fa_failed',
+  'auth.oidc_failed',
+  'admin.2fa_reset',
   'access.denied',
   'admin.password_change_failed',
 ]);

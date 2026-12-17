@@ -40,6 +40,8 @@ export type Me = {
   workspaces: MeWorkspace[];
   /** Set for an admin who holds roles in workspaces rather than across the panel. */
   workspace_admin: boolean;
+  /** Set for a session that may only add a second factor, which the panel requires. */
+  enrollment_required?: boolean;
 };
 
 export type MeWorkspace = { id: string; name: string; role?: Role; permissions?: Permission[] };
@@ -55,6 +57,9 @@ export type Admin = {
   disabled: boolean;
   created_at: number;
   last_login?: number;
+  /** Whether an authenticator app is set up, and how many passkeys the admin has. */
+  totp: boolean;
+  passkeys: number;
 };
 
 /** An omitted password makes the server generate a one-time one. */

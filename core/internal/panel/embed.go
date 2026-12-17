@@ -26,7 +26,7 @@ func WebAssets() fs.FS {
 var spaRoutes = map[string]bool{
 	"/": true, "/users": true, "/nodes": true, "/groups": true, "/settings": true,
 	"/admins": true, "/api-tokens": true, "/audit": true, "/roles": true, "/notifications": true, "/node-profiles": true,
-	"/workspaces": true, "/account": true,
+	"/workspaces": true, "/account": true, "/sign-in": true,
 	loginPage: true,
 }
 

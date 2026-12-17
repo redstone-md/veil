@@ -3,6 +3,8 @@ import { toast } from 'sonner';
 import { useUi } from '@/shared/state/ui';
 import { useWorkspaceFilter } from '@/shared/state/workspace';
 
+import { SIGN_IN_REASONS } from './signin-reasons';
+
 /** The panel's words for the error codes the API answers with; other errors come as text. */
 const REASONS = new Map([
   [
@@ -76,6 +78,7 @@ const REASONS = new Map([
   ['bad_backup_setting', 'Back up every 1 to 720 hours and keep 1 to 365 snapshots.'],
   ['backups_unavailable', 'This panel stores its data in PostgreSQL. Back it up with pg_dump.'],
   ['low_disk_space', 'The backup directory is short of free space. Free some, then try again.'],
+  ...SIGN_IN_REASONS,
 ]);
 
 /** The toast that says a request was outside the admin's role; one at a time. */

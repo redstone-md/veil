@@ -19,7 +19,9 @@ import {
   DropdownMenuTrigger,
 } from '@/shared/ui/dropdown-menu';
 
-import { useDeleteAdmin, usePatchAdmin, useResetAdminPassword } from '../api';
+import { useResetAdmin2fa } from '@/domains/account/api';
+
+import { useCan, useDeleteAdmin, usePatchAdmin, useResetAdminPassword } from '../api';
 import { ROLE_LABEL } from '../labels';
 import { AccessDialog } from './access-dialog';
 import { useAccessChoice } from './access-fields';
@@ -34,8 +36,11 @@ export function AdminActions({ admin }: { admin: Admin }) {
   const patch = usePatchAdmin();
   const reset = useResetAdminPassword();
   const remove = useDeleteAdmin();
+  const reset2fa = useResetAdmin2fa();
+  const can = useCan();
+  const hasFactor = admin.totp || admin.passkeys > 0;
   const { scoped, choice } = useAccessChoice();
-  const [confirm, setConfirm] = useState<'reset' | 'delete' | null>(null);
+  const [confirm, setConfirm] = useState<'reset' | 'reset-2fa' | 'delete' | null>(null);
   const [editing, setEditing] = useState(false);
   const [password, setPassword] = useState<string | null>(null);
   const name = admin.username;
@@ -86,6 +91,11 @@ export function AdminActions({ admin }: { admin: Admin }) {
             {admin.disabled ? 'Enable sign-in' : 'Disable sign-in'}
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => setConfirm('reset')}>Reset password</DropdownMenuItem>
+          {hasFactor && can('owners:manage') && (
+            <DropdownMenuItem onSelect={() => setConfirm('reset-2fa')}>
+              Reset two-step verification
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onSelect={() => setConfirm('delete')}>
             Remove
@@ -102,6 +112,19 @@ export function AdminActions({ admin }: { admin: Admin }) {
         onConfirm={() =>
           reset.mutate(name, {
             onSuccess: (res) => setPassword(res.password ?? null),
+            onError: failed,
+          })
+        }
+      />
+      <Confirm
+        open={confirm === 'reset-2fa'}
+        onOpenChange={(o) => !o && setConfirm(null)}
+        title={`Reset ${name}'s two-step verification?`}
+        description="Their authenticator app, recovery codes and passkeys stop working and they are signed out. Their password stays. Do this when they lost their phone or keys."
+        action="Reset"
+        onConfirm={() =>
+          reset2fa.mutate(name, {
+            onSuccess: () => toast.success(`${name} can set up two-step verification again`),
             onError: failed,
           })
         }

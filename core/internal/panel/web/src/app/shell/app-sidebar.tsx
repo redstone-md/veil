@@ -1,9 +1,7 @@
-import { KeyRound, LogOut } from 'lucide-react';
-import { useState } from 'react';
+import { LogOut, UserRound } from 'lucide-react';
 import { NavLink as RouterLink, useLocation, useNavigate } from 'react-router';
 
 import { useMe } from '@/domains/access/api';
-import { ChangePasswordDialog } from '@/domains/access/components/change-password-dialog';
 import { ROLE_LABEL } from '@/domains/access/labels';
 import { useLogout } from '@/domains/auth/api';
 import { useVersion } from '@/domains/overview/api';
@@ -120,7 +118,6 @@ export function AppSidebar() {
   const version = useVersion().data?.version;
   const logout = useLogout();
   const me = useMe().data;
-  const [changing, setChanging] = useState(false);
 
   return (
     <Sidebar collapsible="offcanvas">
@@ -147,21 +144,19 @@ export function AppSidebar() {
         </div>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Change password"
-              onClick={() => setChanging(true)}
-            >
-              <KeyRound className="size-4" />
+            <Button variant="ghost" size="icon" aria-label="Account" asChild>
+              <RouterLink to="/account">
+                <UserRound className="size-4" />
+              </RouterLink>
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="top">Change password</TooltipContent>
+          <TooltipContent side="top">
+            Account: password, two-step verification, passkeys
+          </TooltipContent>
         </Tooltip>
         <Button variant="ghost" size="icon" aria-label="Sign out" onClick={() => logout.mutate()}>
           <LogOut className="size-4" />
         </Button>
-        <ChangePasswordDialog open={changing} onOpenChange={setChanging} />
       </SidebarFooter>
     </Sidebar>
   );

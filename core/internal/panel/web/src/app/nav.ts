@@ -99,6 +99,8 @@ export function buildNav(
       links: [
         { label: 'Defaults', to: '/settings' },
         ...(can('notifications:manage') ? [{ label: 'Notifications', to: '/notifications' }] : []),
+        ...(can('owners:manage') && !workspaceAdmin ? [{ label: 'Sign-in', to: '/sign-in' }] : []),
+        { label: 'Your account', to: '/account' },
       ],
     },
     {

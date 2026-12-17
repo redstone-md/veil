@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { useWorkspaceChrome } from '@/domains/workspaces/api';
+import type { Admin } from '@/shared/api/types';
 import { PageTitle } from '@/shared/components/page-title';
 import { useClock } from '@/shared/lib/clock';
 import { formatAgo, formatDate } from '@/shared/lib/format';
@@ -12,6 +13,16 @@ import { useAdmins, useCan, useMe } from './api';
 import { AdminActions } from './components/admin-actions';
 import { NewAdminDialog } from './components/new-admin-dialog';
 import { accessLabel } from './labels';
+
+/** Which second factors an admin has; the panel never shows more than that. */
+function TwoStepBadge({ admin }: { admin: Admin }) {
+  const parts = [
+    admin.totp && 'App',
+    admin.passkeys > 0 && (admin.passkeys === 1 ? '1 passkey' : `${admin.passkeys} passkeys`),
+  ].filter(Boolean);
+  if (parts.length === 0) return <span className="text-muted-foreground">Off</span>;
+  return <Badge variant="secondary">{parts.join(' · ')}</Badge>;
+}
 
 /** Who can sign in to the panel, with which role. */
 export function AdminsPage() {
@@ -43,6 +54,7 @@ export function AdminsPage() {
               <TableHead className="pl-4">Admin</TableHead>
               <TableHead>Access</TableHead>
               <TableHead>Status</TableHead>
+              <TableHead>Two-step</TableHead>
               <TableHead>Last sign-in</TableHead>
               <TableHead>Added</TableHead>
               <TableHead className="pr-4" />
@@ -69,6 +81,9 @@ export function AdminsPage() {
                   </TableCell>
                   <TableCell className={a.disabled ? 'text-muted-foreground' : undefined}>
                     {a.disabled ? 'Disabled' : 'Active'}
+                  </TableCell>
+                  <TableCell>
+                    <TwoStepBadge admin={a} />
                   </TableCell>
                   <TableCell className="text-muted-foreground">
                     {a.last_login ? formatAgo(a.last_login, now) : 'Never'}

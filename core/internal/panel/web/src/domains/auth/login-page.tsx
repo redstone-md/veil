@@ -1,12 +1,17 @@
-import { ApiError } from '@/shared/api/client';
+import { KeyRound, LogIn } from 'lucide-react';
+import { useState } from 'react';
+import { useSearchParams } from 'react-router';
+
+import { ApiError, reason } from '@/shared/api/client';
 import { VeilMark } from '@/shared/components/veil-mark';
 import { text } from '@/shared/lib/form';
 import { Button } from '@/shared/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card';
-import { Field, FieldError, FieldGroup, FieldLabel } from '@/shared/ui/field';
+import { Field, FieldError, FieldGroup, FieldLabel, FieldSeparator } from '@/shared/ui/field';
 import { Input } from '@/shared/ui/input';
 
-import { useLogin } from './api';
+import { useLogin, useOidcSignIn, usePasskeySignIn, useSignInMethods } from './api';
+import { SecondStep, type SecondStepFactors } from './second-step';
 
 function errorText(error: Error): string {
   return error instanceof ApiError && error.status === 401
@@ -14,9 +19,9 @@ function errorText(error: Error): string {
     : error.message;
 }
 
-/** The only page a signed-out browser sees. */
+/** The only page a signed-out browser sees: a password, a passkey or the OIDC provider. */
 export function LoginPage() {
-  const login = useLogin();
+  const [factors, setFactors] = useState<SecondStepFactors | null>(null);
   return (
     <main className="grid min-h-svh place-items-center bg-background p-6">
       <div className="flex w-full max-w-sm flex-col gap-6">
@@ -25,28 +30,70 @@ export function LoginPage() {
           Veil
         </div>
         <Card>
-          <CardHeader>
-            <CardTitle className="text-xl">Sign in</CardTitle>
-            <CardDescription>
+          {factors ? (
+            <SecondStep factors={factors} onRestart={() => setFactors(null)} />
+          ) : (
+            <FirstStep onSecondStep={setFactors} />
+          )}
+        </Card>
+      </div>
+    </main>
+  );
+}
+
+function FirstStep({ onSecondStep }: { onSecondStep: (f: SecondStepFactors) => void }) {
+  const methods = useSignInMethods().data;
+  const login = useLogin();
+  const passkey = usePasskeySignIn();
+  const oidc = useOidcSignIn();
+  const [params] = useSearchParams();
+  // An OIDC sign-in that failed comes back with its reason in the URL.
+  const returned = params.get('error');
+  const password = methods?.password ?? true;
+  const others = methods && (methods.passkey || methods.oidc);
+  const other = passkey.error ?? oidc.error;
+  const error = login.error
+    ? errorText(login.error)
+    : (other?.message ?? (returned && reason(returned)));
+
+  return (
+    <>
+      <CardHeader>
+        <CardTitle className="text-xl">Sign in</CardTitle>
+        <CardDescription>
+          {password ? (
+            <>
               Use the admin account made with{' '}
               <code className="font-mono text-xs">veil panel admin create</code>.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
+            </>
+          ) : (
+            'Password sign-in is turned off on this panel.'
+          )}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <FieldGroup>
+          {password && (
             <form
               onSubmit={(event) => {
                 event.preventDefault();
                 const data = new FormData(event.currentTarget);
-                login.mutate({
-                  username: text(data, 'username'),
-                  password: text(data, 'password'),
-                });
+                login.mutate(
+                  { username: text(data, 'username'), password: text(data, 'password') },
+                  { onSuccess: (answer) => answer?.next === '2fa' && onSecondStep(answer) },
+                );
               }}
             >
               <FieldGroup>
                 <Field>
                   <FieldLabel htmlFor="username">Username</FieldLabel>
-                  <Input id="username" name="username" autoComplete="username" autoFocus required />
+                  <Input
+                    id="username"
+                    name="username"
+                    autoComplete="username webauthn"
+                    autoFocus
+                    required
+                  />
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="password">Password</FieldLabel>
@@ -58,15 +105,28 @@ export function LoginPage() {
                     required
                   />
                 </Field>
-                {login.error && <FieldError role="alert">{errorText(login.error)}</FieldError>}
                 <Button type="submit" disabled={login.isPending}>
                   {login.isPending ? 'Signing in' : 'Sign in'}
                 </Button>
               </FieldGroup>
             </form>
-          </CardContent>
-        </Card>
-      </div>
-    </main>
+          )}
+          {password && others && <FieldSeparator>or</FieldSeparator>}
+          {methods?.passkey && (
+            <Button variant="outline" disabled={passkey.isPending} onClick={() => passkey.mutate()}>
+              <KeyRound />
+              Sign in with a passkey
+            </Button>
+          )}
+          {methods?.oidc && (
+            <Button variant="outline" disabled={oidc.isPending} onClick={() => oidc.mutate()}>
+              <LogIn />
+              Sign in with {methods.oidc.name}
+            </Button>
+          )}
+          {error && <FieldError role="alert">{error}</FieldError>}
+        </FieldGroup>
+      </CardContent>
+    </>
   );
 }

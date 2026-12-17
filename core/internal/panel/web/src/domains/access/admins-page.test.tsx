@@ -15,6 +15,8 @@ const ROOT: Admin = {
   workspaces: [],
   disabled: false,
   created_at: 0,
+  totp: false,
+  passkeys: 0,
 };
 
 describe('AdminsPage', () => {

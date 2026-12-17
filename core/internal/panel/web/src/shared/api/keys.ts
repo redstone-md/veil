@@ -20,6 +20,8 @@ export const KEYS = {
   workspaces: ['workspaces'],
   billing: ['node-billing'],
   backups: ['backups'],
+  signIn: ['my-sign-in'],
+  signInSettings: ['sign-in-settings'],
 } as const satisfies Record<string, QueryKey>;
 
 /** Polling of the live figures on the overview. */

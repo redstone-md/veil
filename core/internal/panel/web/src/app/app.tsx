@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { lazy } from 'react';
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 
 import { useMe } from '@/domains/access/api';
@@ -49,6 +49,15 @@ const NotificationsPage = lazy(() =>
 const WorkspacesPage = lazy(() =>
   import('@/domains/workspaces/workspaces-page').then((m) => ({ default: m.WorkspacesPage })),
 );
+const AccountPage = lazy(() =>
+  import('@/domains/account/account-page').then((m) => ({ default: m.AccountPage })),
+);
+const SignInSettingsPage = lazy(() =>
+  import('@/domains/account/signin-settings-page').then((m) => ({ default: m.SignInSettingsPage })),
+);
+const EnrollPage = lazy(() =>
+  import('@/domains/account/enroll-page').then((m) => ({ default: m.EnrollPage })),
+);
 const RolesPage = lazy(() =>
   import('@/domains/access/roles-page').then((m) => ({ default: m.RolesPage })),
 );
@@ -65,10 +74,27 @@ function FleetOnly({ children }: { children: React.ReactNode }) {
   return useMode() === 'fleet' ? children : <Navigate to="/users" replace />;
 }
 
-/** The signed-out state wins over the route: Login is the only thing rendered then. */
+/**
+ * The signed-out state wins over the route: Login is the only thing rendered
+ * then. A session that must first add a second factor sees only that page.
+ */
 function Gate() {
   const signedIn = useUi((s) => s.signedIn);
   if (!signedIn) return <LoginPage />;
+  return <SignedIn />;
+}
+
+function SignedIn() {
+  const me = useMe();
+  // The shell's requests would be refused while enrollment is pending, so wait for /api/me.
+  if (me.isPending) return null;
+  if (me.data?.enrollment_required) {
+    return (
+      <Suspense fallback={null}>
+        <EnrollPage />
+      </Suspense>
+    );
+  }
   return (
     <Routes>
       <Route element={<AppShell />}>
@@ -133,6 +159,15 @@ function Gate() {
           }
         />
         <Route path="roles" element={<RolesPage />} />
+        <Route path="account" element={<AccountPage />} />
+        <Route
+          path="sign-in"
+          element={
+            <Allowed perm="owners:manage">
+              <SignInSettingsPage />
+            </Allowed>
+          }
+        />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

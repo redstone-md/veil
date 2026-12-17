@@ -1,0 +1,107 @@
+import { useQuery } from '@tanstack/react-query';
+
+import { addPasskey } from '@/domains/auth/passkey';
+import { api, json } from '@/shared/api/client';
+import { KEYS } from '@/shared/api/keys';
+import type {
+  MySignIn,
+  Passkey,
+  RecoveryCodes,
+  SignInSettings,
+  TotpSetup,
+} from '@/shared/api/types';
+import { useWrite } from '@/shared/api/use-write';
+
+const post = <T>(path: string, body: unknown = {}) =>
+  api<T>(path, { method: 'POST', ...json(body) });
+
+// Finishing an enrollment turns the session into a full one, so /api/me changes too.
+const MINE = [KEYS.signIn, KEYS.me] as const;
+
+/** The signed-in admin's own sign-in methods. */
+export function useMySignIn() {
+  return useQuery({ queryKey: KEYS.signIn, queryFn: () => api<MySignIn>('/api/me/2fa') });
+}
+
+/** A new authenticator app secret; it only counts once a code confirms it. */
+export function useStartTotp() {
+  return useWrite(() => post<TotpSetup>('/api/me/2fa/totp'), []);
+}
+
+/**
+ * Leaves /api/me alone: an enrollment session that this turns into a full
+ * one would swap the page before the recovery codes are read. The dialog
+ * refreshes it when it closes.
+ */
+export function useConfirmTotp() {
+  return useWrite(
+    (code: string) => post<RecoveryCodes>('/api/me/2fa/totp/confirm', { code }),
+    [KEYS.signIn],
+  );
+}
+
+export function useDisableTotp() {
+  return useWrite(
+    (body: { password: string; code: string }) => post<void>('/api/me/2fa/totp/disable', body),
+    MINE,
+  );
+}
+
+export function useRenewRecoveryCodes() {
+  return useWrite(
+    (code: string) => post<RecoveryCodes>('/api/me/2fa/recovery-codes', { code }),
+    MINE,
+  );
+}
+
+export function useAddPasskey() {
+  return useWrite((name: string) => addPasskey<Passkey>(name), MINE);
+}
+
+export function useRemovePasskey() {
+  return useWrite(
+    (id: string) => api<void>(`/api/me/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    MINE,
+  );
+}
+
+/** Leaves for the OIDC provider; the callback links the account and returns to /account. */
+export function useLinkOidc() {
+  return useWrite(
+    () => post<{ url: string }>('/api/me/oidc/link'),
+    [],
+    ({ url }) => window.location.assign(url),
+  );
+}
+
+export function useUnlinkOidc() {
+  return useWrite(
+    (id: string) => api<void>(`/api/me/oidc/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    MINE,
+  );
+}
+
+/** The panel's sign-in settings; owners only. */
+export function useSignInSettings(enabled = true) {
+  return useQuery({
+    queryKey: KEYS.signInSettings,
+    queryFn: () => api<SignInSettings>('/api/auth/settings'),
+    enabled,
+  });
+}
+
+export function useSaveSignInSettings() {
+  return useWrite(
+    (body: SignInSettings) =>
+      api<SignInSettings>('/api/auth/settings', { method: 'PUT', ...json(body) }),
+    [KEYS.signInSettings, KEYS.signIn, ['auth-methods']],
+  );
+}
+
+/** Removes another admin's authenticator app and passkeys; owners only. */
+export function useResetAdmin2fa() {
+  return useWrite(
+    (username: string) => post<void>(`/api/admins/${encodeURIComponent(username)}/2fa/reset`),
+    [KEYS.admins],
+  );
+}
