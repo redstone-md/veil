@@ -40,6 +40,7 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
   'metrics:read': 'Prometheus metrics',
   'notifications:manage': 'Notifications: webhooks, Telegram',
   'workspaces:manage': 'Workspaces: create, set limits, delete',
+  'backups:manage': 'Backups: schedule, download, delete',
 };
 
 /**

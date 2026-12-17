@@ -18,7 +18,7 @@ export function fromEvents(events: string[]): EventChoice {
   return events.length === 0 ? { kind: 'all' } : { kind: 'some', types: events };
 }
 
-const DOMAINS: EventDomain[] = ['user', 'node', 'admin'];
+const DOMAINS: EventDomain[] = ['user', 'node', 'admin', 'panel'];
 
 /** Picks a channel's events, grouped by what they are about. */
 export function EventPicker({

@@ -25,7 +25,8 @@ export type Permission =
   | 'audit:read'
   | 'metrics:read'
   | 'notifications:manage'
-  | 'workspaces:manage';
+  | 'workspaces:manage'
+  | 'backups:manage';
 
 /** Who is signed in and what they may do. */
 export type Me = {

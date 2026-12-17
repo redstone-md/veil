@@ -112,6 +112,16 @@ export const ACTION_FAMILIES: { family: string; label: string; actions: Record<s
       label: 'Notification settings',
       actions: { 'notifications.settings_update': 'Changed notification thresholds' },
     },
+    {
+      family: 'backup',
+      label: 'Backups',
+      actions: {
+        'backup.create': 'Took a snapshot',
+        'backup.download': 'Downloaded a snapshot',
+        'backup.delete': 'Deleted a snapshot',
+        'backup.settings_update': 'Changed the backup schedule',
+      },
+    },
   ];
 
 const ACTION_LABEL = new Map(ACTION_FAMILIES.flatMap((f) => Object.entries(f.actions)));

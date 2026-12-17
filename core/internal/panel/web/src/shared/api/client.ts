@@ -73,6 +73,9 @@ const REASONS = new Map([
   ['invalid_traffic', 'The cap must be above zero and the alert between 1 and 100 %.'],
   ['invalid_cost', 'The cost cannot be negative and needs a currency.'],
   ['text_too_long', 'Region and provider take up to 64 characters, notes up to 2000.'],
+  ['bad_backup_setting', 'Back up every 1 to 720 hours and keep 1 to 365 snapshots.'],
+  ['backups_unavailable', 'This panel stores its data in PostgreSQL. Back it up with pg_dump.'],
+  ['low_disk_space', 'The backup directory is short of free space. Free some, then try again.'],
 ]);
 
 /** The toast that says a request was outside the admin's role; one at a time. */

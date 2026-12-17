@@ -42,7 +42,7 @@ export type ChannelBody = {
   bot_token?: string;
 };
 
-export type EventDomain = 'user' | 'node' | 'admin';
+export type EventDomain = 'user' | 'node' | 'admin' | 'panel';
 
 /** GET /api/notifications/events: what a channel can subscribe to. */
 export type EventType = { type: string; domain: EventDomain };

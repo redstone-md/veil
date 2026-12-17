@@ -30,6 +30,7 @@ const ALL: Permission[] = [
   'metrics:read',
   'notifications:manage',
   'workspaces:manage',
+  'backups:manage',
 ];
 
 /** A small install: everything in the built-in workspace. */

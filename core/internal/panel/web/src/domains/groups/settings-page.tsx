@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { useMode } from '@/app/mode';
 import { useCan } from '@/domains/access/api';
 import { RetentionCard } from '@/domains/audit/components/retention-card';
+import { BackupsCard } from '@/domains/backups/components/backups-card';
 import { UsageRetentionCard } from '@/domains/usage/components/usage-retention-card';
 import { RESET_STRATEGIES } from '@/domains/users/components/user-form';
 import type { ResetStrategy } from '@/shared/api/types';
@@ -24,7 +25,8 @@ export function SettingsPage() {
   const defaults = useDefaults().data;
   const groups = useGroups().data ?? [];
   const save = useSetDefaults();
-  const canSave = useCan()('settings:write');
+  const can = useCan();
+  const canSave = can('settings:write');
 
   return (
     <div className="grid gap-4 p-4 md:p-6">
@@ -123,6 +125,7 @@ export function SettingsPage() {
       )}
       {defaults && <RetentionCard defaults={defaults} canSave={canSave} />}
       {defaults && <UsageRetentionCard defaults={defaults} canSave={canSave} />}
+      {can('backups:manage') && <BackupsCard />}
     </div>
   );
 }

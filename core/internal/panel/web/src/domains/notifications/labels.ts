@@ -18,6 +18,7 @@ export const EVENT_LABEL: Record<string, string> = {
   'node.traffic_cap_reached': 'Node reached its traffic cap',
   'node.renewal_due': 'Node renews soon',
   'admin.login_failed': 'Repeated failed sign-ins',
+  'backup.failed': 'Backup failed',
   test: 'Test',
 };
 
@@ -25,6 +26,7 @@ export const DOMAIN_LABEL: Record<EventDomain, string> = {
   user: 'Users',
   node: 'Nodes',
   admin: 'Security',
+  panel: 'Panel',
 };
 
 export function eventLabel(type: string): string {
