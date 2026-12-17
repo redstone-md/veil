@@ -32,7 +32,7 @@ func TestRequiredSecondFactorForcesEnrollment(t *testing.T) {
 		t.Fatalf("require 2FA without one of my own: %d, want 409", code)
 	}
 	f.enrollTOTP(t)
-	ops := f.signIn(t, "ops", authz.RoleOperator) // a full session from before the policy
+	ops := f.signIn(t, "ops", authz.RoleAdmin) // a full session from before the policy
 	if code := f.putSignIn(t, true, true); code != http.StatusOK {
 		t.Fatalf("require 2FA: %d", code)
 	}
@@ -47,6 +47,13 @@ func TestRequiredSecondFactorForcesEnrollment(t *testing.T) {
 	}
 	if rec := f.request("GET", "/api/users", nil, enroll); rec.Code != http.StatusForbidden {
 		t.Fatalf("enrollment session read users: %d", rec.Code)
+	}
+	scrape := httptest.NewRequest("GET", metricsPath, nil)
+	scrape.AddCookie(enroll)
+	scraped := httptest.NewRecorder()
+	f.p.metricsHandler().ServeHTTP(scraped, scrape)
+	if scraped.Code != http.StatusForbidden {
+		t.Fatalf("enrollment session scraped metrics: %d", scraped.Code)
 	}
 	var me meView
 	mustDecode(t, f.request("GET", "/api/me", nil, enroll), http.StatusOK, &me)
