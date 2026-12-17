@@ -39,6 +39,8 @@ var (
 // Store is the panel database handle.
 type Store struct {
 	db *sqlDB
+	// path is the SQLite file, "" on PostgreSQL.
+	path string
 }
 
 // openTimeout bounds connecting to PostgreSQL and migrating it.
@@ -71,7 +73,7 @@ func Open(dsn string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("panel store: %w", err)
 	}
-	return &Store{db: &sqlDB{raw: db, d: sqliteDialect}}, nil
+	return &Store{db: &sqlDB{raw: db, d: sqliteDialect}, path: dsn}, nil
 }
 
 // Postgres reports whether the store is on PostgreSQL, where several panel

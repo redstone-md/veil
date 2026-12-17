@@ -5,6 +5,7 @@ go 1.27
 toolchain go1.27.4
 
 require (
+	filippo.io/age v1.4.0
 	github.com/boombuler/barcode v1.1.1
 	github.com/caddyserver/certmagic v0.25.3
 	github.com/coder/websocket v1.8.14
@@ -34,6 +35,7 @@ require (
 )
 
 require (
+	filippo.io/hpke v0.4.0 // indirect
 	github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/blang/semver v3.5.1+incompatible // indirect

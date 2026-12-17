@@ -37,6 +37,7 @@ const (
 	NodeTrafficCapReached = "node.traffic_cap_reached"
 	NodeRenewalDue        = "node.renewal_due"
 	LoginFailed           = "admin.login_failed" // LoginFailedData
+	BackupFailed          = "backup.failed"      // BackupFailedData
 	// Test is sent by "Send test" and is not in Types: a channel cannot
 	// filter it out.
 	Test = "test" // TestData
@@ -45,7 +46,7 @@ const (
 // EventType describes one event type for the console.
 type EventType struct {
 	Type   string `json:"type"`
-	Domain string `json:"domain"` // user, node or admin
+	Domain string `json:"domain"` // user, node, admin or panel
 }
 
 // Types lists every event a channel can subscribe to, grouped by domain in
@@ -56,6 +57,7 @@ var Types = []EventType{
 	{NodeJoined, "node"}, {NodeOffline, "node"}, {NodeOnline, "node"}, {NodeOutdated, "node"}, {NodeActionFailed, "node"},
 	{NodeTrafficAlert, "node"}, {NodeTrafficCapReached, "node"}, {NodeRenewalDue, "node"},
 	{LoginFailed, "admin"},
+	{BackupFailed, "panel"},
 }
 
 // KnownType reports whether t is an event type a channel can subscribe to.
@@ -140,6 +142,12 @@ type LoginFailedData struct {
 	Failures      int    `json:"failures"`
 	WindowMinutes int    `json:"window_minutes"`
 	Username      string `json:"username"` // the name tried last
+}
+
+// BackupFailedData is a scheduled snapshot of the panel that failed.
+type BackupFailedData struct {
+	Dir   string `json:"dir"`
+	Error string `json:"error"`
 }
 
 // TestData is the body of a test event.

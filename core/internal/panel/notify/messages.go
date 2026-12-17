@@ -28,6 +28,7 @@ var messages = map[string]string{
 	NodeTrafficCapReached: `Node {{.name}} reached its traffic cap of {{bytes .cap_bytes}}; clients are not offered it until the period resets.`,
 	NodeRenewalDue:        `Node {{.name}} renews in {{days .days_left}}, on {{.renews_on}}.`,
 	LoginFailed:           `{{.failures}} failed sign-ins from {{.ip}} within {{.window_minutes}} minutes, the last as "{{.username}}".`,
+	BackupFailed:          `The panel backup into {{.dir}} failed: {{.error}}`,
 	Test:                  `{{.message}}`,
 }
 

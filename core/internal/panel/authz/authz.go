@@ -42,6 +42,10 @@ const (
 	// WorkspacesManage creates, renames and removes workspaces and sets
 	// their quotas. It is never granted inside a workspace.
 	WorkspacesManage Permission = "workspaces:manage"
+	// BackupsManage schedules, takes, downloads and deletes snapshots of
+	// the whole panel database, sealed keys and password hashes included.
+	// Only owners hold it, never in a workspace, and no token can.
+	BackupsManage Permission = "backups:manage"
 )
 
 // All is every permission, in the order the console lists them.
@@ -49,6 +53,7 @@ var All = []Permission{
 	OverviewRead, UsersRead, UsersLinks, UsersBilling, UsersWrite, UsersDelete,
 	GroupsRead, GroupsWrite, NodesRead, NodesWrite, NodesManage, SettingsRead, SettingsWrite,
 	AdminsManage, OwnersManage, TokensManage, AuditRead, MetricsRead, NotificationsManage, WorkspacesManage,
+	BackupsManage,
 }
 
 // Valid reports whether p is a known permission.
@@ -58,9 +63,9 @@ func (p Permission) Valid() bool { return slices.Contains(All, p) }
 // and tokens stays with people signed in to the console, so a leaked token
 // can never mint more access or lock its owners out; so do notification
 // channels, which hold signing secrets and bot tokens and can send panel
-// events anywhere.
+// events anywhere, and backups, which carry the whole database.
 func (p Permission) TokenGrantable() bool {
-	return p != AdminsManage && p != OwnersManage && p != TokensManage && p != NotificationsManage
+	return p != AdminsManage && p != OwnersManage && p != TokensManage && p != NotificationsManage && p != BackupsManage
 }
 
 // implies lists what a permission brings along: writing something means

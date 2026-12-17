@@ -147,6 +147,20 @@ func (s *Service) enqueue(ctx context.Context, pending []pendingEvent, auditID i
 	return err
 }
 
+// Announce queues an event about the whole panel, such as BackupFailed,
+// for the channels without a workspace, and wakes the dispatcher.
+func (s *Service) Announce(ctx context.Context, typ string, data any) error {
+	ev, err := newEvent(typ, s.now(), data)
+	if err != nil {
+		return err
+	}
+	if err := s.enqueue(ctx, []pendingEvent{{event: ev}}, 0); err != nil {
+		return err
+	}
+	s.Wake()
+	return nil
+}
+
 // pendingEvent is an event about to be enqueued, with its marks.
 type pendingEvent struct {
 	event  Event

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/buildinfo"
+	"github.com/redstone-md/veil/core/internal/panel/backup"
 	"github.com/redstone-md/veil/core/internal/panel/notify"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 )
@@ -30,7 +31,13 @@ type Panel struct {
 	// first use builds one; fields left unset are filled from the panel.
 	Notifier *notify.Service
 
+	// BackupDir is where scheduled snapshots go; empty means a backups
+	// directory next to the SQLite database.
+	BackupDir string
+
 	notifyOnce sync.Once
+	backupOnce sync.Once
+	backup     *backup.Scheduler
 	leading    atomic.Bool
 	logins     loginLimiter
 	verifies   verifySlots

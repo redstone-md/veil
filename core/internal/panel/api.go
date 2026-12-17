@@ -29,7 +29,7 @@ type apiRoute struct {
 
 // apiRoutes lists every operator API endpoint.
 func (p *Panel) apiRoutes() []apiRoute {
-	return []apiRoute{
+	return append([]apiRoute{
 		{"POST /api/login", p.handleLogin},
 		{"POST /api/logout", p.handleLogout},
 		{"GET /api/version", p.handleVersion},
@@ -96,7 +96,7 @@ func (p *Panel) apiRoutes() []apiRoute {
 		{"GET /api/notifications/events", p.handleEventTypes},
 		{"GET /api/notifications/settings", p.handleGetNotifySettings},
 		{"PUT /api/notifications/settings", p.handlePutNotifySettings},
-	}
+	}, p.backupRoutes()...)
 }
 
 // apiHandler serves the operator JSON API. Anything that is not a known

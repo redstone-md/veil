@@ -97,4 +97,10 @@ var routeRules = map[string]routeRule{
 	"GET /api/notifications/events":                 {perm: authz.NotificationsManage, consoleOnly: true},
 	"GET /api/notifications/settings":               {perm: authz.NotificationsManage, consoleOnly: true, panelOnly: true},
 	"PUT /api/notifications/settings":               {perm: authz.NotificationsManage, consoleOnly: true, panelOnly: true},
+
+	"GET /api/backups":           {perm: authz.BackupsManage, consoleOnly: true, panelOnly: true},
+	"PUT /api/backups/settings":  {perm: authz.BackupsManage, consoleOnly: true, panelOnly: true},
+	"POST /api/backups":          {perm: authz.BackupsManage, consoleOnly: true, panelOnly: true},
+	"GET /api/backups/{name}":    {perm: authz.BackupsManage, consoleOnly: true, panelOnly: true},
+	"DELETE /api/backups/{name}": {perm: authz.BackupsManage, consoleOnly: true, panelOnly: true},
 }

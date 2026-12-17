@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -50,7 +51,13 @@ func Copy(ctx context.Context, src, dst *Store) ([]TableCount, error) {
 			return nil, fmt.Errorf("panel store: copy does not know table %s", t)
 		}
 	}
-	rtx, err := src.db.raw.BeginTx(ctx, nil)
+	// A PostgreSQL source may be live (a backup): read every table in one
+	// snapshot. A SQLite read transaction is one already.
+	var opts *sql.TxOptions
+	if src.Postgres() {
+		opts = &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
+	}
+	rtx, err := src.db.raw.BeginTx(ctx, opts)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: begin source: %w", err)
 	}
@@ -73,7 +80,7 @@ func Copy(ctx context.Context, src, dst *Store) ([]TableCount, error) {
 			}
 		}
 		for _, t := range copyTables {
-			n, err := copyTable(ctx, read, tx, dst, t)
+			n, err := copyTable(ctx, read, tx, src, dst, t)
 			if err != nil {
 				return err
 			}
@@ -93,15 +100,26 @@ func Copy(ctx context.Context, src, dst *Store) ([]TableCount, error) {
 }
 
 // copyTable copies one table's rows in batches and checks the target ends
-// with as many rows as the source has.
-func copyTable(ctx context.Context, from, to *sqlTx, dst *Store, table string) (int64, error) {
-	cols, err := dst.columns(ctx, to, table)
+// with as many rows as the source has. Only the columns both databases
+// have are copied: a SQLite panel keeps columns it can no longer drop
+// (nodes.group_id), which PostgreSQL never had.
+func copyTable(ctx context.Context, from, to *sqlTx, src, dst *Store, table string) (int64, error) {
+	all, err := dst.columns(ctx, to, table)
 	if err != nil {
 		return 0, err
 	}
-	names := make([]string, len(cols))
-	for i, c := range cols {
-		names[i] = c.name
+	have, err := src.columns(ctx, from, table)
+	if err != nil {
+		return 0, err
+	}
+	var (
+		cols  []column
+		names []string
+	)
+	for _, c := range all {
+		if slices.ContainsFunc(have, func(h column) bool { return h.name == c.name }) {
+			cols, names = append(cols, c), append(names, c.name)
+		}
 	}
 	rows, err := from.QueryContext(ctx, `SELECT `+strings.Join(names, ", ")+` FROM `+table)
 	if err != nil {

@@ -47,14 +47,15 @@ func (p *Panel) Maintain(ctx context.Context, now time.Time) error {
 }
 
 // runLeader runs the work only one replica may do, until ctx is done: the
-// maintenance, the notification dispatcher with its condition checks, and
-// the per-minute rate samples (see RunSampler).
+// maintenance, the notification dispatcher with its condition checks,
+// scheduled backups, and the per-minute rate samples (see RunSampler).
 func (p *Panel) runLeader(ctx context.Context) {
 	p.leading.Store(true)
 	defer p.leading.Store(false)
 	var wg sync.WaitGroup
 	wg.Go(func() { p.RunMaintenance(ctx) })
 	wg.Go(func() { p.notifications().Run(ctx) })
+	wg.Go(func() { p.backups().Run(ctx) })
 	wg.Wait()
 }
 

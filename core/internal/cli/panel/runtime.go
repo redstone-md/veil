@@ -18,6 +18,7 @@ import (
 // `--panel-*` flags of `veil serve --panel`.
 type Config struct {
 	DB, Secret, Listen, UIListen string
+	BackupDir                    string
 	PublicURL                    string
 	ACMEEmail, TLSCert, TLSKey   string
 	PublicMetrics                bool
@@ -35,6 +36,7 @@ func Flags(prefix, listen string) []cli.Flag {
 		&cli.StringFlag{Name: prefix + "tls-cert", Usage: "TLS certificate file (with the TLS key)"},
 		&cli.StringFlag{Name: prefix + "tls-key", Usage: "TLS private key file (with the TLS certificate)"},
 		&cli.StringFlag{Name: prefix + "ui-listen", Usage: "Serve the API and web UI only on this plain-HTTP address, e.g. 127.0.0.1:8080"},
+		&cli.StringFlag{Name: prefix + "backup-dir", Usage: "Directory for scheduled snapshots of a SQLite panel (default: backups/ next to the database)"},
 		&cli.BoolFlag{Name: prefix + "public-metrics", Usage: "With --" + prefix + "ui-listen, also serve /metrics on the public address (a metrics:read token is still required)"},
 	}
 }
@@ -46,6 +48,7 @@ func ConfigFrom(cmd *cli.Command, prefix string) Config {
 		Secret:    cmd.String(prefix + "secret"),
 		Listen:    cmd.String(prefix + "listen"),
 		UIListen:  cmd.String(prefix + "ui-listen"),
+		BackupDir: cmd.String(prefix + "backup-dir"),
 		PublicURL: cmd.String(prefix + "public-url"),
 		ACMEEmail: cmd.String(prefix + "acme-email"),
 		TLSCert:   cmd.String(prefix + "tls-cert"),
@@ -122,7 +125,7 @@ func Open(ctx context.Context, c Config) (*Runtime, error) {
 			"ui_listen", c.UIListen, "hint", "use 127.0.0.1:8080 and an SSH forward or a tailnet")
 	}
 	return &Runtime{
-		Panel: &panel.Panel{Store: s, Secret: secret, PublicURL: c.PublicURL, PinSHA256: pin},
+		Panel: &panel.Panel{Store: s, Secret: secret, PublicURL: c.PublicURL, PinSHA256: pin, BackupDir: c.BackupDir},
 		Store: s,
 		opts:  panel.ServeOptions{Listen: c.Listen, UIListen: c.UIListen, TLS: tlsCfg, PublicMetrics: c.PublicMetrics},
 	}, nil
