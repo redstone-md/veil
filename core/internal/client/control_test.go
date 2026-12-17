@@ -513,11 +513,16 @@ func TestRemoveOwnDeviceStopsTheClient(t *testing.T) {
 		if err := r.c.RemoveDevice(t.Context(), "d2"); err == nil {
 			t.Error("a removal whose session ends unanswered succeeded for another device")
 		}
+		// The client may still hold the session the node just ended; the
+		// next removal has to go over the one that replaces it.
+		nextEvent(events, EventDisconnected)
+		nextEvent(events, EventConnected)
 		r.waitSession()
 		drained(events)
 		own := session.DeviceID("android-id-1", static.Public)
 		if err := r.c.RemoveDevice(t.Context(), hex.EncodeToString(own[:])); err != nil {
 			t.Errorf("removing its own device: %v", err)
+			r.cancel() // the client keeps running, so stop it here
 		}
 		if err := <-r.done; err != nil {
 			t.Errorf("the client stopped with %v, want nil", err)

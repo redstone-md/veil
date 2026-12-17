@@ -260,6 +260,9 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   the last owner with a passkey or linked OIDC account is refused with
   `409 no_owner_sign_in`, as removing their last passkey already was, so
   the change can no longer lock every admin out.
+- Client: removing its own device no longer fails, and the client no
+  longer reconnects to take the slot back, when the node ends the session
+  before the request's write returns.
 - Panel SSO: an ID token without `email_verified: true` is refused when
   email domains are restricted; an issuer configured with a trailing slash
   is kept as written, so discovery matches it; group rules for several

@@ -239,8 +239,10 @@ func (c *Client) call(ctx context.Context, req request, out any) error {
 	if err != nil {
 		return err
 	}
+	// The node may read the request and end the stream before Write
+	// returns, so a failed write is no proof the request went unread.
 	if _, err := st.Write(append(body, '\n')); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrNoAnswer, err)
 	}
 	line, err := bufio.NewReader(st).ReadBytes('\n')
 	if err != nil && len(line) == 0 {
