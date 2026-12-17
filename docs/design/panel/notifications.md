@@ -26,14 +26,15 @@ Notifications; nothing lives in YAML. Code: `core/internal/panel/notify`
 | `node.traffic_cap_reached` | A node's raw traffic in its cap period reaches its cap; clients stop getting it until the period resets; once per node and cap period | node + traffic |
 | `node.renewal_due` | A node with a renewal day renews within 7 days; once per node and renewal date | node + `renews_on` (YYYY-MM-DD), `days_left`, `provider`, `monthly_cost`, `currency` |
 | `admin.login_failed` | 5 failed sign-ins from one address within 15 minutes; at most once per address and hour | `ip`, `failures`, `window_minutes`, `username` |
+| `backup.failed` | A scheduled snapshot of the panel database failed; at most once per attempt, and attempts after a failure are an hour apart | `dir`, `error` |
 | `test` | "Send test" in the console; always delivered | `message` |
 
 User data: `id`, `name`, `status`, `expires_at`, `quota` and `used`
 (bytes in the current period), each present when known. Node data: `id`,
 `name`, `version`, `last_poll_at`. Traffic data: `cap_bytes`,
 `used_bytes`, `percent`, `period_start`. Times are RFC 3339 in UTC. Node
-events concern the panel, so only channels without a workspace receive
-them.
+and backup events concern the panel, so only channels without a workspace
+receive them.
 
 The first seven `user.*` and `node.joined` come from the audit log: the
 dispatcher reads entries past a watermark (`meta.notify_audit_id`) and

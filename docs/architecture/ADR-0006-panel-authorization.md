@@ -35,6 +35,7 @@ the API enforces it and the console reads it from `GET /api/roles`.
 | `metrics:read` (scrape `/metrics`) | ✓ | ✓ | | | |
 | `notifications:manage` (webhooks and Telegram) | ✓ | ✓ | | | |
 | `workspaces:manage` (create workspaces, set their limits, delete) | ✓ | ✓ | | | |
+| `backups:manage` (schedule, take, download and delete database snapshots) | ✓ | | | | |
 
 Writing implies reading, and `users:write` implies `users:billing`.
 
@@ -102,6 +103,10 @@ a user.
 `notifications:manage` configures webhooks and Telegram channels. A
 channel holds a signing secret or a bot token and can send panel events
 to any address, so tokens cannot hold it and its routes are console-only.
+`backups:manage` hands out the whole database (sealed keys, password
+hashes), so only owners hold it, never in a workspace; tokens cannot hold
+it and its routes are console-only and panel-only.
+
 Letting a webhook reach private networks is finer still: only an owner
 may turn it on or change the URL of a webhook that has it, checked in the
 handler. Details are in [the notifications
@@ -113,7 +118,7 @@ An admin holds either one of the roles above across the panel or roles
 in workspaces ([ADR-0009](ADR-0009-panel-workspaces.md)). A workspace
 role grants the role's permissions minus the panel-only ones
 (`nodes:write`, `nodes:manage`, `settings:write`, `metrics:read`,
-`owners:manage`, `workspaces:manage`), and only in that workspace. The
+`owners:manage`, `workspaces:manage`, `backups:manage`), and only in that workspace. The
 route gate stays as above; lists narrow to the workspaces where the
 principal holds the permission, and routes on one user, group or
 channel check its workspace in one middleware. `routeRules` gains

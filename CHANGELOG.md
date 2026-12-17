@@ -164,6 +164,23 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   currency, cost per TB served this month, renewals within 7 days).
   Workspace admins see no costs. API: `PUT /api/nodes/{id}/details`
   (`nodes:manage`), `GET /api/nodes/billing`.
+- Panel backups. A SQLite panel snapshots its database daily into
+  `backups/` next to it (`--backup-dir`) and keeps the newest 7, with no
+  setup: a consistent copy taken while it runs, as
+  `veil-panel-<UTC time>.tar.gz`, skipped when the disk is short of
+  space. Owners set the schedule (on or off, every 6 hours to weekly,
+  1-365 kept), take a snapshot now, download or delete one under
+  Settings → Backups (`/api/backups`, new permission `backups:manage`:
+  owners only, never for API tokens). A failed scheduled snapshot sends
+  the new `backup.failed` notification. Snapshots never hold
+  `panel.key`. On PostgreSQL the schedule is off; use `pg_dump`.
+- `veil panel backup --out FILE` writes a snapshot of a running panel,
+  on SQLite or PostgreSQL (as a SQLite copy), optionally with the key
+  (`--include-key`, with a warning) and encrypted with a passphrase
+  (`--encrypt`, age). `veil panel restore --from FILE` checks a snapshot
+  (schema version, integrity) and replaces a stopped panel's database,
+  keeping the old one as `.bak` (`--force` to replace an existing one).
+  See docs/INSTALL.md.
 - Client directory entries carry the node's `Country` when the panel
   has one; it is left out otherwise, so existing directories, digests
   and links are unchanged. A client names the optional node fields it

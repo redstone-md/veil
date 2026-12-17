@@ -620,24 +620,88 @@ than pasting their entries, or the server refuses to start.
 
 ### Backups
 
-Back up the entire `/var/lib/veil/` directory. It contains:
+#### What the panel backs up on its own
+
+A panel on SQLite (the default, including `veil serve --panel`) takes a
+snapshot of `panel.db` once a day and keeps the newest 7, with no
+setup. Snapshots go to `backups/` next to the database
+(`/var/lib/veil/backups/`), or to `--backup-dir` (`--panel-backup-dir`
+under `veil serve --panel`). Each one is
+`veil-panel-<UTC time>.tar.gz`: a consistent copy of the database
+taken while the panel runs, with a manifest (schema version, panel
+version, time). A snapshot is written to a temporary file and renamed
+when complete, and is skipped when the disk lacks room for it.
+
+An owner changes the schedule (on or off, every 6 hours to weekly, how
+many to keep), takes a snapshot at once, downloads or deletes one under
+Settings → Backups. A failed scheduled snapshot is logged, shown on that
+card and sent as the `backup.failed` notification; the panel tries again
+an hour later.
+
+A panel on PostgreSQL takes no snapshots of its own and logs so at
+start. Back the database up with `pg_dump`, or with
+`veil panel backup --db postgres://... --out panel.tar.gz`, which writes
+the same archive holding a SQLite copy (see restoring below).
+
+#### What to copy off the host
+
+Snapshots on the panel's own disk do not survive the loss of that disk.
+Copy them elsewhere regularly (rsync, restic, your provider's object
+storage), together with these files, which no snapshot holds:
+
+- `panel.key` — the key that seals users' private keys in the
+  database. **Without it a restored panel cannot issue links for its
+  users.** Copy it once, somewhere other than the snapshots.
+- `panel-tls.key` — with a self-signed certificate: nodes pin its key
+  and refuse a panel that presents another.
+
+A one-off snapshot can carry the key, for moving a panel to a new host:
+
+```bash
+veil panel backup --db /var/lib/veil/panel.db --out panel-move.tar.gz.age \
+  --encrypt --include-key
+```
+
+`--include-key` prints a warning: anyone holding that file can unseal
+every user key. `--encrypt` protects the archive with a passphrase
+(prompted twice, or `VEIL_BACKUP_PASSPHRASE`; at least 12 characters)
+using [age](https://age-encryption.org), so `age -d` also opens it.
+
+On a node, back up `/var/lib/veil/`:
 
 - `server.key` — the long-term Noise XK static keypair. **Lose
   this and every client must update its `server_static_key_b64`.**
-- `users.db` — the SQLite user store.
-- `users.db-wal`, `users.db-shm` — SQLite WAL companions; back up
-  alongside the main file.
+- `users.db` with `users.db-wal` and `users.db-shm` — the SQLite user
+  store of a node without a panel.
 - `panel.json` — on a joined node, its credential for the panel.
 - `node-state.json` — beside `panel.json`: the node profile the panel
   assigned, whether the node drains, and command results the panel has
   not read yet. The node rebuilds it from the panel if it is lost.
 
-On the panel host, back up `panel.db` (or, on PostgreSQL, a `pg_dump`
-of the database) together with `panel.key`: the
-key decrypts the users' private keys in the database, and without it
-the panel cannot issue links for the users it has. With a self-signed
-certificate keep `panel-tls.key` too, because nodes pin it and refuse
-a panel that presents another key.
+#### Restoring the panel
+
+```bash
+systemctl stop veil-panel          # or veil, for veil serve --panel
+veil panel restore --db /var/lib/veil/panel.db \
+  --from /var/lib/veil/backups/veil-panel-20261216T031500Z.tar.gz --force
+systemctl start veil-panel
+```
+
+`restore` refuses while a running panel holds the database. It checks
+the snapshot first (format, schema version, `PRAGMA integrity_check`),
+then keeps the replaced database as `panel.db.<time>.bak` and moves the
+snapshot into place. `--force` is needed to replace an existing
+database; on a new host without one it is not. A snapshot from a newer
+release is refused until veil is updated; one from an older release is
+migrated when the panel starts. An encrypted snapshot asks for its
+passphrase. A snapshot holding the key writes it to `--secret`
+(`/var/lib/veil/panel.key`) when no key is there; a different key there
+is replaced only with `--force` and kept as `.bak`. Otherwise put the
+`panel.key` the snapshot was taken with in place before starting.
+
+To restore into PostgreSQL, restore into a SQLite file, then copy it
+with `veil panel migrate-db --from that-file --to postgres://...` into
+an empty database.
 
 ### Updating
 
