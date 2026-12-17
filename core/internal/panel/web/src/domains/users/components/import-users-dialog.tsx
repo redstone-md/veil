@@ -1,6 +1,8 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import { formatNumber } from '@/shared/lib/format';
 import { reason } from '@/shared/api/client';
 import type { ImportReport } from '@/shared/api/types';
 import { Button } from '@/shared/ui/button';
@@ -32,6 +34,7 @@ function formatOf(name: string, data: string): UserFileFormat {
  * be imported and why the others will not, before anything is created.
  */
 export function ImportUsersDialog({ open, onOpenChange }: Props) {
+  const { t } = useTranslation(['users', 'common']);
   const importUsers = useImportUsers();
   const [loaded, setLoaded] = useState<Loaded>();
 
@@ -59,13 +62,11 @@ export function ImportUsersDialog({ open, onOpenChange }: Props) {
     <Dialog open={open} onOpenChange={(next) => !next && close()}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Import users</DialogTitle>
-          <DialogDescription>
-            Each row becomes a new user with a new key. Groups are matched by name.
-          </DialogDescription>
+          <DialogTitle>{t('import.title')}</DialogTitle>
+          <DialogDescription>{t('import.description')}</DialogDescription>
         </DialogHeader>
         <Field>
-          <FieldLabel htmlFor="import-file">CSV or JSON file</FieldLabel>
+          <FieldLabel htmlFor="import-file">{t('import.file')}</FieldLabel>
           <Input
             id="import-file"
             type="file"
@@ -75,20 +76,21 @@ export function ImportUsersDialog({ open, onOpenChange }: Props) {
               if (file) void check(file);
             }}
           />
-          <FieldDescription>Use the columns of an export. Only name is required.</FieldDescription>
+          <FieldDescription>{t('import.fileHint')}</FieldDescription>
         </Field>
         {loaded && (
           <div className="grid gap-2 text-sm" aria-live="polite">
-            <p>
-              <span className="font-medium tabular-nums">{ready}</span> of{' '}
-              <span className="tabular-nums">{rows.length}</span> users ready to import
+            <p className="tabular-nums">
+              {t('import.ready', { ready: formatNumber(ready), count: rows.length })}
             </p>
             {failed.length > 0 && (
               <ul className="grid max-h-48 gap-1 overflow-y-auto rounded-md border p-2 text-xs">
                 {failed.map((r) => (
                   <li key={r.row} className="flex gap-2">
-                    <span className="text-muted-foreground tabular-nums">Row {r.row}</span>
-                    <span className="font-mono">{r.name || 'No name'}</span>
+                    <span className="text-muted-foreground tabular-nums">
+                      {t('import.row', { row: r.row })}
+                    </span>
+                    <span className="font-mono">{r.name || t('import.noName')}</span>
                     <span className="ml-auto text-right text-destructive">
                       {reason(r.error ?? '')}
                     </span>
@@ -101,7 +103,7 @@ export function ImportUsersDialog({ open, onOpenChange }: Props) {
         {importUsers.error && <FieldError role="alert">{importUsers.error.message}</FieldError>}
         <DialogFooter>
           <Button variant="outline" onClick={close}>
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button
             disabled={!loaded || ready === 0 || importUsers.isPending}
@@ -111,14 +113,14 @@ export function ImportUsersDialog({ open, onOpenChange }: Props) {
                 { format: loaded.format, data: loaded.data, dry_run: false },
                 {
                   onSuccess: (report) => {
-                    toast.success(`Imported ${report.created} users`);
+                    toast.success(t('import.imported', { count: report.created }));
                     close();
                   },
                 },
               )
             }
           >
-            {ready > 0 ? `Import ${ready} ${ready === 1 ? 'user' : 'users'}` : 'Import'}
+            {ready > 0 ? t('import.submit', { count: ready }) : t('page.import')}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -44,6 +45,7 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
   // Users join only groups of their own workspace, so only groups of the
   // one workspace every selected user is in are offered.
   const groups = all.filter((g) => selected.every((u) => u.workspace === g.workspace));
+  const { t } = useTranslation(['users', 'common']);
   const patch = usePatchUsers();
   const remove = useDeleteUsers();
   const resetUsage = useResetUsage();
@@ -57,7 +59,7 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
   const apply = (label: string, patches: Parameters<typeof patch.mutate>[0]) =>
     patch.mutate(patches, {
       onSuccess: () => {
-        toast.success(`${label}: ${n} users`);
+        toast.success(t('bulk.done', { label, count: n }));
         onDone();
       },
       onError: (e) => toast.error(e.message),
@@ -66,10 +68,12 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
   return (
     <div
       role="toolbar"
-      aria-label="Selected users"
+      aria-label={t('bulk.toolbar')}
       className="flex flex-wrap items-center gap-2 rounded-md border border-primary/60 bg-primary/10 px-3 py-2"
     >
-      <span className="mr-1 text-sm font-medium tabular-nums">{n} selected</span>
+      <span className="mr-1 text-sm font-medium tabular-nums">
+        {t('bulk.selected', { count: n })}
+      </span>
       {billing && (
         <>
           <Button
@@ -78,12 +82,12 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
             disabled={busy}
             onClick={() =>
               apply(
-                'Extended by 30 days',
+                t('bulk.extended'),
                 selected.map((u) => extendPatch(u, now)),
               )
             }
           >
-            Extend 30 days
+            {t('bulk.extend')}
           </Button>
         </>
       )}
@@ -91,17 +95,17 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button size="sm" variant="outline" disabled={busy}>
-              Move to group
+              {t('bulk.move')}
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent>
-            <DropdownMenuLabel>Only this group</DropdownMenuLabel>
+            <DropdownMenuLabel>{t('bulk.onlyGroup')}</DropdownMenuLabel>
             {groups.map((g) => (
               <DropdownMenuItem
                 key={g.id}
                 onSelect={() =>
                   apply(
-                    `Moved to ${g.name}`,
+                    t('bulk.moved', { group: g.name }),
                     selected.map((u) => ({ id: u.id, groups: [g.id] })),
                   )
                 }
@@ -117,7 +121,7 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
           <Popover>
             <PopoverTrigger asChild>
               <Button size="sm" variant="outline" disabled={busy}>
-                Add tag
+                {t('bulk.addTag')}
               </Button>
             </PopoverTrigger>
             <PopoverContent className="w-64">
@@ -125,24 +129,24 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
                 className="flex gap-2"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const t = tag.trim();
-                  if (!t) return;
+                  const name = tag.trim();
+                  if (!name) return;
                   apply(
-                    `Tagged ${t}`,
-                    selected.map((u) => ({ id: u.id, tags: withTag(u, t) })),
+                    t('bulk.tagged', { tag: name }),
+                    selected.map((u) => ({ id: u.id, tags: withTag(u, name) })),
                   );
                   setTag('');
                 }}
               >
                 <Input
-                  aria-label="Tag"
+                  aria-label={t('page.tag')}
                   value={tag}
                   maxLength={32}
                   onChange={(e) => setTag(e.target.value)}
                   autoFocus
                 />
                 <Button type="submit" size="sm">
-                  Add
+                  {t('bulk.add')}
                 </Button>
               </form>
             </PopoverContent>
@@ -154,18 +158,18 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
           <Confirm
             trigger={
               <Button size="sm" variant="outline" disabled={busy}>
-                Reset traffic
+                {t('bulk.reset')}
               </Button>
             }
-            title={`Reset traffic of ${n} users?`}
-            description="Their traffic goes back to zero and a new period starts now."
-            action="Reset traffic"
+            title={t('bulk.resetTitle', { count: n })}
+            description={t('bulk.resetDescription')}
+            action={t('bulk.reset')}
             onConfirm={() =>
               resetUsage.mutate(
                 selected.map((u) => u.id),
                 {
                   onSuccess: () => {
-                    toast.success(`Traffic reset: ${n} users`);
+                    toast.success(t('bulk.done', { label: t('bulk.resetDone'), count: n }));
                     onDone();
                   },
                   onError: (e) => toast.error(e.message),
@@ -183,12 +187,12 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
             disabled={busy}
             onClick={() =>
               apply(
-                'Enabled',
+                t('bulk.enabled'),
                 selected.map((u) => ({ id: u.id, status: 'active' as const })),
               )
             }
           >
-            Enable
+            {t('bulk.enable')}
           </Button>
           <Button
             size="sm"
@@ -196,12 +200,12 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
             disabled={busy}
             onClick={() =>
               apply(
-                'Disabled',
+                t('bulk.disabled'),
                 selected.map((u) => ({ id: u.id, status: 'revoked' as const })),
               )
             }
           >
-            Disable
+            {t('bulk.disable')}
           </Button>
         </>
       )}
@@ -210,18 +214,18 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
           <Confirm
             trigger={
               <Button size="sm" variant="outline" className="text-destructive" disabled={busy}>
-                Delete
+                {t('common:delete')}
               </Button>
             }
-            title={`Delete ${n} users?`}
-            description="Their links stop working at once. This cannot be undone."
-            action="Delete"
+            title={t('bulk.deleteTitle', { count: n })}
+            description={t('bulk.deleteDescription')}
+            action={t('common:delete')}
             onConfirm={() =>
               remove.mutate(
                 selected.map((u) => u.id),
                 {
                   onSuccess: () => {
-                    toast.success(`Deleted ${n} users`);
+                    toast.success(t('bulk.done', { label: t('bulk.deleted'), count: n }));
                     onDone();
                   },
                   onError: (e) => toast.error(e.message),
@@ -232,7 +236,7 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
         </>
       )}
       <Button size="sm" variant="ghost" className="ml-auto" onClick={onDone}>
-        Clear
+        {t('bulk.clear')}
       </Button>
     </div>
   );

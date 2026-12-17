@@ -1,6 +1,8 @@
+import { useTranslation } from 'react-i18next';
 import { flexRender, type Table as TableModel } from '@tanstack/react-table';
 
 import type { User } from '@/shared/api/types';
+import { formatNumber } from '@/shared/lib/format';
 import { cn } from '@/shared/lib/utils';
 import { Button } from '@/shared/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table';
@@ -15,6 +17,7 @@ export function UsersTable({
   openId?: string;
   onOpen: (id: string) => void;
 }) {
+  const { t } = useTranslation(['users', 'common']);
   const rows = table.getRowModel().rows;
   const { pageIndex, pageSize } = table.getState().pagination;
   const total = table.getFilteredRowModel().rows.length;
@@ -44,7 +47,7 @@ export function UsersTable({
                   colSpan={table.getAllColumns().length}
                   className="h-32 text-center text-muted-foreground"
                 >
-                  No users match these filters.
+                  {t('table.empty')}
                 </TableCell>
               </TableRow>
             ) : (
@@ -74,7 +77,11 @@ export function UsersTable({
       </div>
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <span className="tabular-nums">
-          {first}–{Math.min(total, (pageIndex + 1) * pageSize)} of {total.toLocaleString('en-US')}
+          {t('table.range', {
+            first: formatNumber(first),
+            last: formatNumber(Math.min(total, (pageIndex + 1) * pageSize)),
+            total: formatNumber(total),
+          })}
         </span>
         <Button
           variant="outline"
@@ -83,7 +90,7 @@ export function UsersTable({
           disabled={!table.getCanPreviousPage()}
           onClick={() => table.previousPage()}
         >
-          Previous
+          {t('table.previous')}
         </Button>
         <Button
           variant="outline"
@@ -91,7 +98,7 @@ export function UsersTable({
           disabled={!table.getCanNextPage()}
           onClick={() => table.nextPage()}
         >
-          Next
+          {t('common:next')}
         </Button>
       </div>
     </div>

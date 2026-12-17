@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 
+import { decimalMark } from '@/shared/lib/format';
 import { cn } from '@/shared/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card';
 
@@ -35,6 +36,7 @@ export function KpiCard({ label, value, decimals = 0, unit, foot, live }: Props)
             to={value}
             decimals={decimals}
             separator=" "
+            decimal={decimalMark()}
             mode="roll"
             trigger="load"
             duration={0.8}

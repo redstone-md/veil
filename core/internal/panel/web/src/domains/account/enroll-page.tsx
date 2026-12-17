@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { KeyRound, Smartphone } from 'lucide-react';
 import { useState } from 'react';
 
@@ -17,6 +18,7 @@ import { TotpSetupDialog } from './components/totp-setup-dialog';
 export function EnrollPage() {
   const mine = useMySignIn().data;
   const logout = useLogout();
+  const { t } = useTranslation('account');
   const [dialog, setDialog] = useState<'totp' | 'passkey' | null>(null);
 
   return (
@@ -28,24 +30,22 @@ export function EnrollPage() {
         </div>
         <Card>
           <CardHeader>
-            <CardTitle className="text-xl">Set up two-step verification</CardTitle>
-            <CardDescription>
-              This panel requires a second step after your password. Add one to continue.
-            </CardDescription>
+            <CardTitle className="text-xl">{t('enroll.title')}</CardTitle>
+            <CardDescription>{t('enroll.description')}</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-3">
             <Button onClick={() => setDialog('totp')}>
               <Smartphone />
-              Use an authenticator app
+              {t('enroll.app')}
             </Button>
             {mine?.passkeys_available && (
               <Button variant="outline" onClick={() => setDialog('passkey')}>
                 <KeyRound />
-                Add a passkey
+                {t('enroll.passkey')}
               </Button>
             )}
             <Button variant="link" onClick={() => logout.mutate()}>
-              Sign out
+              {t('enroll.signOut')}
             </Button>
           </CardContent>
         </Card>

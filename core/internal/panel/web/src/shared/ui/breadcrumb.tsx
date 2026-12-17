@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { i18n } from '@/shared/i18n';
 import { cn } from '@/shared/lib/utils';
 import { Slot } from 'radix-ui';
 import { ChevronRightIcon, MoreHorizontalIcon } from 'lucide-react';
@@ -87,7 +88,7 @@ function BreadcrumbEllipsis({ className, ...props }: React.ComponentProps<'span'
       {...props}
     >
       <MoreHorizontalIcon />
-      <span className="sr-only">More</span>
+      <span className="sr-only">{i18n.t('common:more')}</span>
     </span>
   );
 }

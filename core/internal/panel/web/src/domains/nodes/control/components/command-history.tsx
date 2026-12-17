@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useClock } from '@/shared/lib/clock';
 import { formatAgo } from '@/shared/lib/format';
 import { cn } from '@/shared/lib/utils';
@@ -6,35 +7,36 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table';
 
 import { useCommands } from '../api';
-import { COMMAND_LABEL, COMMAND_STATUS_LABEL, COMMAND_STATUS_TONE } from '../labels';
+import { commandLabel, commandStatusLabel, COMMAND_STATUS_TONE } from '../labels';
 
 /** The node's latest commands and what became of them. */
 export function CommandHistory({ nodeId }: { nodeId: string }) {
+  const { t } = useTranslation('nodes', { keyPrefix: 'command' });
   const commands = useCommands(nodeId).data;
-  const now = useClock((t) => Math.floor(t / 10) * 10);
+  const now = useClock((s) => Math.floor(s / 10) * 10);
   if (!commands?.length) return null;
   return (
     <Card className="gap-2">
       <CardHeader>
-        <CardTitle>Commands</CardTitle>
+        <CardTitle>{t('history')}</CardTitle>
       </CardHeader>
       <CardContent className="px-0">
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="pl-6">Command</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>By</TableHead>
-              <TableHead className="pr-6 text-right">Sent</TableHead>
+              <TableHead className="pl-6">{t('command')}</TableHead>
+              <TableHead>{t('statusCol')}</TableHead>
+              <TableHead>{t('by')}</TableHead>
+              <TableHead className="pr-6 text-right">{t('sent')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {commands.map((c) => (
               <TableRow key={c.id}>
-                <TableCell className="pl-6">{COMMAND_LABEL[c.kind]}</TableCell>
+                <TableCell className="pl-6">{commandLabel(c.kind)}</TableCell>
                 <TableCell className="max-w-72">
                   <Badge variant="outline" className={cn(COMMAND_STATUS_TONE[c.status])}>
-                    {COMMAND_STATUS_LABEL[c.status]}
+                    {commandStatusLabel(c.status)}
                   </Badge>
                   {c.error && (
                     <p className="mt-1 truncate text-xs text-destructive" title={c.error}>

@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -15,14 +16,13 @@ export function LinkedAccountsCard({ mine, name }: { mine: MySignIn; name: strin
   const link = useLinkOidc();
   const unlink = useUnlinkOidc();
   const [removing, setRemoving] = useState<Identity | null>(null);
+  const { t } = useTranslation('account');
 
   return (
     <Card className="max-w-xl">
       <CardHeader>
         <CardTitle>{name}</CardTitle>
-        <CardDescription>
-          A linked account signs in as you with “Sign in with {name}”.
-        </CardDescription>
+        <CardDescription>{t('linked.description', { name })}</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-3">
         {mine.identities.length > 0 && (
@@ -32,11 +32,11 @@ export function LinkedAccountsCard({ mine, name }: { mine: MySignIn; name: strin
                 <div className="grid min-w-0 flex-1 leading-tight">
                   <span className="truncate text-sm">{i.email || i.issuer}</span>
                   <span className="truncate text-xs text-muted-foreground">
-                    Linked {formatDate(i.created_at)} · {i.issuer}
+                    {t('linked.when', { date: formatDate(i.created_at), issuer: i.issuer })}
                   </span>
                 </div>
                 <Button variant="ghost" size="sm" onClick={() => setRemoving(i)}>
-                  Unlink
+                  {t('linked.unlink')}
                 </Button>
               </li>
             ))}
@@ -49,7 +49,7 @@ export function LinkedAccountsCard({ mine, name }: { mine: MySignIn; name: strin
             disabled={link.isPending}
             onClick={() => link.mutate()}
           >
-            Link your {name} account
+            {t('linked.link', { name })}
           </Button>
         )}
         {link.error && <FieldError role="alert">{link.error.message}</FieldError>}
@@ -57,13 +57,13 @@ export function LinkedAccountsCard({ mine, name }: { mine: MySignIn; name: strin
       <Confirm
         open={removing !== null}
         onOpenChange={(o) => !o && setRemoving(null)}
-        title="Unlink this account?"
-        description={`It can no longer sign in as you with ${name}.`}
-        action="Unlink"
+        title={t('linked.unlinkTitle')}
+        description={t('linked.unlinkText', { name })}
+        action={t('linked.unlink')}
         onConfirm={() =>
           removing &&
           unlink.mutate(removing.id, {
-            onSuccess: () => toast.success('Account unlinked'),
+            onSuccess: () => toast.success(t('linked.unlinked')),
             onError: (e) => toast.error(e.message),
           })
         }

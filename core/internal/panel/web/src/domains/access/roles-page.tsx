@@ -1,23 +1,25 @@
 import { Check } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import { PageTitle } from '@/shared/components/page-title';
 import { Skeleton } from '@/shared/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table';
 
 import { useMe, useRoles } from './api';
-import { PERMISSION_LABEL, ROLE_LABEL, ROLE_SUMMARY } from './labels';
+import { permissionName, roleName, roleSummary } from './labels';
 
 /** The built-in roles and what each may do, as the API enforces it. */
 export function RolesPage() {
   const matrix = useRoles().data;
   const myRole = useMe().data?.role;
+  const { t } = useTranslation('access', { keyPrefix: 'roles' });
 
   return (
     <div className="grid gap-4 p-4 md:p-6">
       <PageTitle
-        title="Roles"
+        title={t('title')}
         count={matrix ? String(matrix.roles.length) : undefined}
-        summary="Built-in roles. An admin has one; an API token gets a role or some of its permissions."
+        summary={t('summary')}
       />
       {!matrix ? (
         <Skeleton className="h-96" />
@@ -26,12 +28,12 @@ export function RolesPage() {
           <Table>
             <TableHeader className="bg-muted">
               <TableRow>
-                <TableHead className="pl-4">Permission</TableHead>
+                <TableHead className="pl-4">{t('permission')}</TableHead>
                 {matrix.roles.map((r) => (
-                  <TableHead key={r.role} className="text-center" title={ROLE_SUMMARY[r.role]}>
-                    {ROLE_LABEL[r.role]}
+                  <TableHead key={r.role} className="text-center" title={roleSummary(r.role)}>
+                    {roleName(r.role)}
                     {r.role === myRole && (
-                      <span className="block text-xs font-normal text-primary">you</span>
+                      <span className="block text-xs font-normal text-primary">{t('you')}</span>
                     )}
                   </TableHead>
                 ))}
@@ -42,16 +44,19 @@ export function RolesPage() {
                 <TableRow key={p}>
                   <TableCell className="pl-4">
                     <div className="grid">
-                      <span>{PERMISSION_LABEL[p]}</span>
+                      <span>{permissionName(p)}</span>
                       <code className="font-mono text-xs text-muted-foreground">{p}</code>
                     </div>
                   </TableCell>
                   {matrix.roles.map((r) => (
                     <TableCell key={r.role} className="text-center">
                       {r.permissions.includes(p) ? (
-                        <Check aria-label="Allowed" className="mx-auto size-4 text-emerald-400" />
+                        <Check
+                          aria-label={t('allowed')}
+                          className="mx-auto size-4 text-emerald-400"
+                        />
                       ) : (
-                        <span aria-label="Not allowed" className="text-muted-foreground">
+                        <span aria-label={t('notAllowed')} className="text-muted-foreground">
                           —
                         </span>
                       )}
@@ -63,10 +68,7 @@ export function RolesPage() {
           </Table>
         </div>
       )}
-      <p className="text-xs text-muted-foreground">
-        Roles apply to the whole panel. Admins, owners and API tokens are managed at the console
-        only; a token cannot hold those permissions.
-      </p>
+      <p className="text-xs text-muted-foreground">{t('footnote')}</p>
     </div>
   );
 }

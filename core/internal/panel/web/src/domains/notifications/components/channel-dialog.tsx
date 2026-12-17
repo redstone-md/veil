@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -54,6 +55,7 @@ export function ChannelDialog({ kind, channel, open, onOpenChange }: Props) {
   const [enabled, setEnabled] = useState(channel?.enabled ?? true);
   const [allowPrivate, setAllowPrivate] = useState(channel?.allow_private ?? false);
   const [secret, setSecret] = useState<string | null>(null);
+  const { t } = useTranslation(['notifications', 'common']);
   const write = channel ? patch : create;
   const webhook = kind === 'webhook';
   const close = () => {
@@ -81,7 +83,7 @@ export function ChannelDialog({ kind, channel, open, onOpenChange }: Props) {
         { id: channel.id, ...body },
         {
           onSuccess: () => {
-            toast.success(`${body.name} saved`);
+            toast.success(t('dialog.saved', { name: body.name }));
             close();
           },
         },
@@ -94,7 +96,7 @@ export function ChannelDialog({ kind, channel, open, onOpenChange }: Props) {
         onSuccess: (res) => {
           if (res.secret) setSecret(res.secret);
           else {
-            toast.success(`${res.name} added`);
+            toast.success(t('dialog.added', { name: res.name }));
             close();
           }
         },
@@ -102,24 +104,19 @@ export function ChannelDialog({ kind, channel, open, onOpenChange }: Props) {
     );
   };
 
-  const noun = webhook ? 'webhook' : 'Telegram channel';
   return (
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{channel ? `Edit ${channel.name}` : `Add ${noun}`}</DialogTitle>
-          <DialogDescription>
-            {webhook
-              ? 'The panel POSTs each event as signed JSON to this address.'
-              : 'A bot posts each event as a message to these chats. Add the bot to each chat first.'}
-          </DialogDescription>
+          <DialogTitle>
+            {channel ? t('dialog.editTitle', { name: channel.name }) : t(`dialog.add.${kind}`)}
+          </DialogTitle>
+          <DialogDescription>{t(`dialog.about.${kind}`)}</DialogDescription>
         </DialogHeader>
         {secret ? (
           <div className="grid gap-2">
-            <SecretOnce title="Signing secret" secret={secret} />
-            <p className="text-sm text-muted-foreground">
-              Check each request's Veil-Signature against it; the notifications guide shows how.
-            </p>
+            <SecretOnce title={t('actions.secret')} secret={secret} />
+            <p className="text-sm text-muted-foreground">{t('dialog.secretHint')}</p>
           </div>
         ) : (
           <form
@@ -131,7 +128,7 @@ export function ChannelDialog({ kind, channel, open, onOpenChange }: Props) {
           >
             <FieldGroup>
               <Field>
-                <FieldLabel htmlFor="channel-name">Name</FieldLabel>
+                <FieldLabel htmlFor="channel-name">{t('dialog.name')}</FieldLabel>
                 <Input
                   id="channel-name"
                   name="name"
@@ -163,32 +160,27 @@ export function ChannelDialog({ kind, channel, open, onOpenChange }: Props) {
                       disabled={!owner}
                     />
                     <FieldContent>
-                      <FieldLabel htmlFor="channel-private">Allow private network</FieldLabel>
-                      <FieldDescription>
-                        Lets this webhook use http:// and reach loopback and private addresses.
-                        Owners only.
-                      </FieldDescription>
+                      <FieldLabel htmlFor="channel-private">{t('dialog.private')}</FieldLabel>
+                      <FieldDescription>{t('dialog.privateHint')}</FieldDescription>
                     </FieldContent>
                   </Field>
                 </>
               ) : (
                 <>
                   <Field>
-                    <FieldLabel htmlFor="channel-token">Bot token</FieldLabel>
+                    <FieldLabel htmlFor="channel-token">{t('dialog.token')}</FieldLabel>
                     <Input
                       id="channel-token"
                       name="bot_token"
                       type="password"
                       autoComplete="off"
                       required={!channel}
-                      placeholder={channel ? 'Unchanged' : '123456:ABC…'}
+                      placeholder={channel ? t('dialog.unchanged') : '123456:ABC…'}
                     />
-                    <FieldDescription>
-                      From @BotFather. Stored encrypted, never shown again.
-                    </FieldDescription>
+                    <FieldDescription>{t('dialog.tokenHint')}</FieldDescription>
                   </Field>
                   <Field>
-                    <FieldLabel htmlFor="channel-chats">Chats</FieldLabel>
+                    <FieldLabel htmlFor="channel-chats">{t('dialog.chats')}</FieldLabel>
                     <Textarea
                       id="channel-chats"
                       name="chat_ids"
@@ -196,16 +188,14 @@ export function ChannelDialog({ kind, channel, open, onOpenChange }: Props) {
                       rows={2}
                       defaultValue={channel?.chat_ids?.join('\n')}
                     />
-                    <FieldDescription>
-                      Chat IDs (negative for groups) or @channel names, one per line.
-                    </FieldDescription>
+                    <FieldDescription>{t('dialog.chatsHint')}</FieldDescription>
                   </Field>
                 </>
               )}
               <EventPicker value={events} onChange={setEvents} />
               <Field orientation="horizontal">
                 <Switch id="channel-enabled" checked={enabled} onCheckedChange={setEnabled} />
-                <FieldLabel htmlFor="channel-enabled">Enabled</FieldLabel>
+                <FieldLabel htmlFor="channel-enabled">{t('dialog.enabled')}</FieldLabel>
               </Field>
             </FieldGroup>
           </form>
@@ -213,18 +203,18 @@ export function ChannelDialog({ kind, channel, open, onOpenChange }: Props) {
         {write.error && <FieldError role="alert">{write.error.message}</FieldError>}
         <DialogFooter>
           {secret ? (
-            <Button onClick={close}>Done</Button>
+            <Button onClick={close}>{t('common:done')}</Button>
           ) : (
             <>
               <Button variant="outline" onClick={close}>
-                Cancel
+                {t('common:cancel')}
               </Button>
               <Button
                 type="submit"
                 form="channel-form"
                 disabled={write.isPending || (events.kind === 'some' && events.types.length === 0)}
               >
-                {channel ? 'Save' : `Add ${noun}`}
+                {channel ? t('common:save') : t(`dialog.add.${kind}`)}
               </Button>
             </>
           )}

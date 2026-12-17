@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -20,9 +21,10 @@ import { RecoveryCodes } from './recovery-codes';
 type Props = { open: boolean; onOpenChange: (open: boolean) => void };
 
 function CodeField() {
+  const { t } = useTranslation('account');
   return (
     <Field>
-      <FieldLabel htmlFor="totp-current">Code from the app</FieldLabel>
+      <FieldLabel htmlFor="totp-current">{t('totp.code')}</FieldLabel>
       <Input
         id="totp-current"
         name="code"
@@ -38,12 +40,13 @@ function CodeField() {
 export function DisableTotpDialog({ open, onOpenChange }: Props) {
   const disable = useDisableTotp();
   const close = () => (onOpenChange(false), disable.reset());
+  const { t } = useTranslation(['account', 'common']);
   return (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
-          <DialogTitle>Turn off the authenticator app</DialogTitle>
-          <DialogDescription>Your recovery codes stop working too.</DialogDescription>
+          <DialogTitle>{t('totp.disableTitle')}</DialogTitle>
+          <DialogDescription>{t('totp.disableText')}</DialogDescription>
         </DialogHeader>
         <form
           id="totp-disable"
@@ -52,13 +55,13 @@ export function DisableTotpDialog({ open, onOpenChange }: Props) {
             const data = new FormData(e.currentTarget);
             disable.mutate(
               { password: text(data, 'password'), code: text(data, 'code') },
-              { onSuccess: () => (toast.success('Authenticator app turned off'), close()) },
+              { onSuccess: () => (toast.success(t('totp.disabled')), close()) },
             );
           }}
         >
           <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="totp-password">Password</FieldLabel>
+              <FieldLabel htmlFor="totp-password">{t('page.password')}</FieldLabel>
               <Input
                 id="totp-password"
                 name="password"
@@ -74,7 +77,7 @@ export function DisableTotpDialog({ open, onOpenChange }: Props) {
         {disable.error && <FieldError role="alert">{disable.error.message}</FieldError>}
         <DialogFooter>
           <Button variant="outline" onClick={close}>
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button
             type="submit"
@@ -82,7 +85,7 @@ export function DisableTotpDialog({ open, onOpenChange }: Props) {
             variant="destructive"
             disabled={disable.isPending}
           >
-            Turn off
+            {t('twoStep.turnOff')}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -95,12 +98,13 @@ export function RenewCodesDialog({ open, onOpenChange }: Props) {
   const renew = useRenewRecoveryCodes();
   const [codes, setCodes] = useState<string[] | null>(null);
   const close = () => (onOpenChange(false), setCodes(null), renew.reset());
+  const { t } = useTranslation(['account', 'common']);
   return (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>New recovery codes</DialogTitle>
-          <DialogDescription>Your old recovery codes stop working.</DialogDescription>
+          <DialogTitle>{t('twoStep.newCodes')}</DialogTitle>
+          <DialogDescription>{t('totp.renewText')}</DialogDescription>
         </DialogHeader>
         {codes ? (
           <RecoveryCodes codes={codes} />
@@ -120,14 +124,14 @@ export function RenewCodesDialog({ open, onOpenChange }: Props) {
         {renew.error && <FieldError role="alert">{renew.error.message}</FieldError>}
         <DialogFooter>
           {codes ? (
-            <Button onClick={close}>Done</Button>
+            <Button onClick={close}>{t('common:done')}</Button>
           ) : (
             <>
               <Button variant="outline" onClick={close}>
-                Cancel
+                {t('common:cancel')}
               </Button>
               <Button type="submit" form="totp-renew" disabled={renew.isPending}>
-                Make new codes
+                {t('totp.renew')}
               </Button>
             </>
           )}

@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -8,7 +9,7 @@ import type { Group, User } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { UsageBar } from '@/shared/components/usage-bar';
 import { UserStatusLabel } from '@/shared/components/user-status';
-import { formatBytes, formatDate } from '@/shared/lib/format';
+import { formatBytes, formatDate, formatNumber } from '@/shared/lib/format';
 import { Button } from '@/shared/ui/button';
 import { Separator } from '@/shared/ui/separator';
 import {
@@ -20,10 +21,10 @@ import {
   SheetTitle,
 } from '@/shared/ui/sheet';
 
+import { resetStrategyLabel } from '../labels';
 import { useDeleteUsers, usePatchUser, useResetKey, useResetUsage } from '../api';
 import { EditUserDialog } from './edit-user-dialog';
 import { TagBadges } from './tag-badges';
-import { RESET_STRATEGIES } from './user-form';
 import { UserDevices } from './user-devices';
 import { UserLink } from './user-link';
 
@@ -46,6 +47,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 /** One user: their link, use, limits and devices, with the actions on them. */
 export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
+  const { t } = useTranslation(['users', 'common']);
   const [editing, setEditing] = useState(false);
   const patch = usePatchUser();
   const reset = useResetKey();
@@ -66,7 +68,7 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
               <SheetTitle className="font-mono">{user.name}</SheetTitle>
               <SheetDescription className="flex items-center gap-2">
                 <UserStatusLabel status={user.status} />
-                <span>· created {formatDate(user.created_at)}</span>
+                <span>· {t('sheet.created', { date: formatDate(user.created_at) })}</span>
               </SheetDescription>
             </SheetHeader>
             <div className="grid flex-1 content-start gap-6 overflow-y-auto p-4">
@@ -76,12 +78,12 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
                   <Separator />
                 </>
               )}
-              <Section title="Traffic">
+              <Section title={t('col.traffic')}>
                 <UsageBar used={user.used_bytes} limit={user.quota_bytes} />
                 <p className="text-xs text-muted-foreground">
                   {user.next_reset_at
-                    ? `Resets ${formatDate(user.next_reset_at)}`
-                    : 'Never resets: a lifetime limit'}
+                    ? t('sheet.resetsOn', { date: formatDate(user.next_reset_at) })
+                    : t('sheet.neverResets')}
                 </p>
                 {fleet && user.usage_by_node.length > 0 && (
                   <ul className="grid gap-1 text-xs">
@@ -96,33 +98,37 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
                   </ul>
                 )}
               </Section>
-              <Section title="Limits">
+              <Section title={t('sheet.limits')}>
                 <dl className="grid gap-2 text-sm">
                   {[
-                    ['Traffic', user.quota_bytes ? formatBytes(user.quota_bytes) : 'No limit'],
                     [
-                      'Resets',
-                      RESET_STRATEGIES.find((r) => r.value === user.reset_strategy)?.label ??
-                        user.reset_strategy,
+                      t('col.traffic'),
+                      user.quota_bytes ? formatBytes(user.quota_bytes) : t('common:noLimit'),
                     ],
+                    [t('sheet.resets'), resetStrategyLabel(user.reset_strategy)],
                     [
-                      'Expires',
+                      t('col.expires'),
                       user.on_hold_days !== undefined
-                        ? `${user.on_hold_days} days after first connection`
+                        ? t('sheet.holdDays', { count: user.on_hold_days })
                         : user.expires_at
                           ? formatDate(user.expires_at)
-                          : 'Never',
+                          : t('col.never'),
                     ],
                     [
-                      'Devices',
+                      t('col.devices'),
                       user.device_limit === null
-                        ? 'Panel default'
+                        ? t('form.panelDefault')
                         : user.device_limit === 0
-                          ? 'Unlimited'
-                          : String(user.device_limit),
+                          ? t('form.unlimited')
+                          : formatNumber(user.device_limit),
                     ],
                     ...(fleet
-                      ? [['Groups', user.groups.map((g) => groupName.get(g) ?? g).join(', ')]]
+                      ? [
+                          [
+                            t('form.groups'),
+                            user.groups.map((g) => groupName.get(g) ?? g).join(', '),
+                          ],
+                        ]
                       : []),
                   ].map(([k, v]) => (
                     <div key={k} className="flex justify-between gap-4">
@@ -133,17 +139,17 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
                 </dl>
               </Section>
               {(user.tags.length > 0 || user.note) && (
-                <Section title="Notes">
+                <Section title={t('sheet.notes')}>
                   {user.tags.length > 0 && <TagBadges tags={user.tags} />}
                   {user.note && (
                     <p className="text-sm whitespace-pre-wrap text-muted-foreground">{user.note}</p>
                   )}
                 </Section>
               )}
-              <Section title="Traffic history">
+              <Section title={t('sheet.history')}>
                 <UserUsageHistory userId={user.id} />
               </Section>
-              <Section title="Devices">
+              <Section title={t('col.devices')}>
                 <UserDevices
                   userId={user.id}
                   nodeNames={nodeNames}
@@ -151,7 +157,7 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
                 />
               </Section>
               {can('audit:read') && (
-                <Section title="Recent activity">
+                <Section title={t('sheet.activity')}>
                   <RecentActivity target={user.id} />
                 </Section>
               )}
@@ -160,28 +166,28 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
               {can('users:write') && (
                 <>
                   <Button variant="outline" onClick={() => setEditing(true)}>
-                    Edit
+                    {t('common:edit')}
                   </Button>
                   <Confirm
-                    trigger={<Button variant="outline">Reset key</Button>}
-                    title="Reset this user's key?"
-                    description="The old link stops working. Send the user the new one."
-                    action="Reset key"
+                    trigger={<Button variant="outline">{t('sheet.resetKey')}</Button>}
+                    title={t('sheet.resetKeyTitle')}
+                    description={t('sheet.resetKeyDescription')}
+                    action={t('sheet.resetKey')}
                     onConfirm={() =>
-                      reset.mutate(user.id, { onSuccess: () => toast.success('New key made') })
+                      reset.mutate(user.id, { onSuccess: () => toast.success(t('sheet.newKey')) })
                     }
                   />
                 </>
               )}
               {can('users:billing') && (
                 <Confirm
-                  trigger={<Button variant="outline">Reset traffic</Button>}
-                  title="Reset this user's traffic?"
-                  description="Their traffic goes back to zero and a new period starts now."
-                  action="Reset traffic"
+                  trigger={<Button variant="outline">{t('bulk.reset')}</Button>}
+                  title={t('sheet.resetTrafficTitle')}
+                  description={t('bulk.resetDescription')}
+                  action={t('bulk.reset')}
                   onConfirm={() =>
                     resetUsage.mutate([user.id], {
-                      onSuccess: () => toast.success('Traffic reset'),
+                      onSuccess: () => toast.success(t('bulk.resetDone')),
                     })
                   }
                 />
@@ -197,19 +203,19 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
                     })
                   }
                 >
-                  {user.status === 'revoked' ? 'Enable' : 'Disable'}
+                  {user.status === 'revoked' ? t('bulk.enable') : t('bulk.disable')}
                 </Button>
               )}
               {can('users:delete') && (
                 <Confirm
                   trigger={
                     <Button variant="outline" className="ml-auto text-destructive">
-                      Delete
+                      {t('common:delete')}
                     </Button>
                   }
-                  title={`Delete ${user.name}?`}
-                  description="Their link stops working at once. This cannot be undone."
-                  action="Delete"
+                  title={t('sheet.deleteTitle', { name: user.name })}
+                  description={t('sheet.deleteDescription')}
+                  action={t('common:delete')}
                   onConfirm={() => remove.mutate([user.id], { onSuccess: onClose })}
                 />
               )}

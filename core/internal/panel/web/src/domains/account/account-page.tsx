@@ -1,9 +1,11 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { useMe } from '@/domains/access/api';
 import { ChangePasswordDialog } from '@/domains/access/components/change-password-dialog';
 import { reason } from '@/shared/api/client';
+import { LanguageSelect } from '@/shared/components/language-menu';
 import { PageTitle } from '@/shared/components/page-title';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
 import { Button } from '@/shared/ui/button';
@@ -23,12 +25,13 @@ export function AccountPage() {
   // Linking an OIDC account comes back here, with the reason when it failed.
   const [params] = useSearchParams();
   const returned = params.get('error');
+  const { t } = useTranslation(['account', 'common']);
 
   return (
     <div className="grid gap-4 p-4 md:p-6">
       <PageTitle
-        title="Account"
-        summary={`How ${me?.username ?? 'you'} signs in. Changes here need a sign-in within the last 15 minutes.`}
+        title={t('page.title')}
+        summary={t('page.summary', { name: me?.username ?? '…' })}
       />
       {returned && (
         <Alert variant="destructive" className="max-w-xl">
@@ -37,13 +40,22 @@ export function AccountPage() {
       )}
       <Card className="max-w-xl">
         <CardHeader>
-          <CardTitle>Password</CardTitle>
-          <CardDescription>Changing it signs out your other browser sessions.</CardDescription>
+          <CardTitle>{t('page.password')}</CardTitle>
+          <CardDescription>{t('page.passwordHint')}</CardDescription>
         </CardHeader>
         <CardContent>
           <Button variant="outline" onClick={() => setChanging(true)}>
-            Change password
+            {t('page.changePassword')}
           </Button>
+        </CardContent>
+      </Card>
+      <Card className="max-w-xl">
+        <CardHeader>
+          <CardTitle>{t('page.language')}</CardTitle>
+          <CardDescription>{t('page.languageHint')}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <LanguageSelect id="account-language" />
         </CardContent>
       </Card>
       {!mine ? (

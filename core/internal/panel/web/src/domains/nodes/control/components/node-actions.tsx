@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { ChevronDown } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -15,32 +16,19 @@ import {
 
 import { useQueueCommand } from '../api';
 import type { CommandKind } from '../types';
+import { commandLabel } from '../labels';
 
-/** What each confirmed command does to the node, for its dialog. */
-const CONFIRM: Partial<Record<CommandKind, { title: string; body: string; action: string }>> = {
-  restart: {
-    title: 'Restart',
-    body: 'The node restarts its process at its next poll. Every session on it ends and clients reconnect within seconds.',
-    action: 'Restart',
-  },
-  update: {
-    title: 'Update',
-    body: 'The node installs the latest release, checks its checksum and restarts. Sessions end during the restart.',
-    action: 'Update',
-  },
-  drain: {
-    title: 'Drain',
-    body: 'The node stops accepting new connections and leaves the links clients pick nodes from. Sessions in progress carry on.',
-    action: 'Drain',
-  },
-};
+/** The commands that ask first; each has its own words under command.confirm. */
+const CONFIRMED = ['restart', 'update', 'drain'] as const;
+type Confirmed = (typeof CONFIRMED)[number];
 
 type Props = { node: JoinedNode; fleet: boolean; onLogs: () => void };
 
 /** The node's Actions menu: restart, update, drain or undrain, and its log. */
 export function NodeActions({ node, fleet, onLogs }: Props) {
+  const { t } = useTranslation('nodes', { keyPrefix: 'command' });
   const queue = useQueueCommand();
-  const [confirm, setConfirm] = useState<CommandKind | null>(null);
+  const [confirm, setConfirm] = useState<Confirmed | null>(null);
   const caps = node.info?.capabilities ?? [];
   const can = (c: NodeCapability) => caps.includes(c);
   const draining = node.info?.draining ?? false;
@@ -49,56 +37,54 @@ export function NodeActions({ node, fleet, onLogs }: Props) {
     queue.mutate(
       { id: node.id, kind },
       {
-        onSuccess: () => toast.success(`${node.name}: ${kind} sent, it runs at the next poll`),
+        onSuccess: () =>
+          toast.success(t('queued', { name: node.name, command: commandLabel(kind) })),
         onError: (e) => toast.error(e.message),
       },
     );
 
-  const step = confirm ? CONFIRM[confirm] : undefined;
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="outline">
-            Actions
+            {t('actions')}
             <ChevronDown />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem disabled={!can('logs')} onSelect={onLogs}>
-            View logs
+            {t('viewLogs')}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem disabled={!can('restart')} onSelect={() => setConfirm('restart')}>
-            Restart
+            {commandLabel('restart')}
           </DropdownMenuItem>
           <DropdownMenuItem disabled={!can('update')} onSelect={() => setConfirm('update')}>
-            Update to the latest release
+            {t('updateLatest')}
           </DropdownMenuItem>
           {fleet &&
             (draining ? (
               <DropdownMenuItem disabled={!can('drain')} onSelect={() => send('undrain')}>
-                Undrain
+                {commandLabel('undrain')}
               </DropdownMenuItem>
             ) : (
               <DropdownMenuItem disabled={!can('drain')} onSelect={() => setConfirm('drain')}>
-                Drain
+                {commandLabel('drain')}
               </DropdownMenuItem>
             ))}
           {caps.length === 0 && (
-            <p className="max-w-56 px-2 py-1.5 text-xs text-muted-foreground">
-              This node runs an older release. Update it by hand to manage it from here.
-            </p>
+            <p className="max-w-56 px-2 py-1.5 text-xs text-muted-foreground">{t('older')}</p>
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      {step && confirm && (
+      {confirm && (
         <Confirm
           open
           onOpenChange={(open) => !open && setConfirm(null)}
-          title={`${step.title} ${node.name}?`}
-          description={step.body}
-          action={step.action}
+          title={t('confirmTitle', { command: commandLabel(confirm), name: node.name })}
+          description={t(`confirm.${confirm}`)}
+          action={commandLabel(confirm)}
           onConfirm={() => {
             send(confirm);
             setConfirm(null);

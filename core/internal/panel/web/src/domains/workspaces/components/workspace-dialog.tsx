@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import type { Workspace, WorkspaceQuota } from '@/shared/api/types';
@@ -15,7 +16,7 @@ import {
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/shared/ui/field';
 import { Input } from '@/shared/ui/input';
 
-import { useCreateWorkspace, usePatchWorkspace } from '../api';
+import { useCreateWorkspace, usePatchWorkspace, workspaceName } from '../api';
 
 const COUNT = String.raw`\d{1,7}`;
 
@@ -32,22 +33,25 @@ function readQuota(data: FormData): WorkspaceQuota {
   };
 }
 
-type LimitProps = { name: string; label: string; note: string; value: string; pattern: string };
+type LimitName = 'max_users' | 'max_traffic' | 'max_device_limit' | 'max_groups';
 
-function Limit({ name, label, note, value, pattern }: LimitProps) {
+type LimitProps = { name: LimitName; value: string; pattern: string };
+
+function Limit({ name, value, pattern }: LimitProps) {
   const id = `workspace-${name}`;
+  const { t } = useTranslation(['workspaces', 'common']);
   return (
     <Field>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <FieldLabel htmlFor={id}>{t(`limit.${name}.label`)}</FieldLabel>
       <Input
         id={id}
         name={name}
         inputMode="decimal"
         pattern={pattern}
-        placeholder="No limit"
+        placeholder={t('common:noLimit')}
         defaultValue={value}
       />
-      <FieldDescription>{note}</FieldDescription>
+      <FieldDescription>{t(`limit.${name}.note`)}</FieldDescription>
     </Field>
   );
 }
@@ -60,13 +64,16 @@ export function WorkspaceDialog({ workspace, open, onOpenChange }: Props) {
   const patch = usePatchWorkspace();
   const write = workspace ? patch : create;
   const q = workspace?.quota;
+  const { t } = useTranslation(['workspaces', 'common']);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{workspace ? `Edit ${workspace.name}` : 'New workspace'}</DialogTitle>
-          <DialogDescription>Leave a limit empty for none.</DialogDescription>
+          <DialogTitle>
+            {workspace ? t('editTitle', { name: workspaceName(workspace) }) : t('new')}
+          </DialogTitle>
+          <DialogDescription>{t('limitsHint')}</DialogDescription>
         </DialogHeader>
         <form
           id="workspace"
@@ -76,7 +83,7 @@ export function WorkspaceDialog({ workspace, open, onOpenChange }: Props) {
             const body = { name: text(data, 'name').trim(), quota: readQuota(data) };
             const done = {
               onSuccess: () => (
-                toast.success(workspace ? 'Saved' : `${body.name} created`),
+                toast.success(workspace ? t('saved') : t('createdToast', { name: body.name })),
                 onOpenChange(false)
               ),
             };
@@ -86,7 +93,7 @@ export function WorkspaceDialog({ workspace, open, onOpenChange }: Props) {
         >
           <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="workspace-name">Name</FieldLabel>
+              <FieldLabel htmlFor="workspace-name">{t('name')}</FieldLabel>
               <Input
                 id="workspace-name"
                 name="name"
@@ -97,44 +104,28 @@ export function WorkspaceDialog({ workspace, open, onOpenChange }: Props) {
               />
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Limit
-                name="max_users"
-                label="Users"
-                note="New users are refused past it."
-                value={shown(q?.max_users ?? null)}
-                pattern={COUNT}
-              />
+              <Limit name="max_users" value={shown(q?.max_users ?? null)} pattern={COUNT} />
               <Limit
                 name="max_traffic"
-                label="Traffic per month, GB"
-                note="Past it, no new users; existing ones keep working."
                 value={q?.max_traffic_bytes ? gigabytesOf(q.max_traffic_bytes) : ''}
                 pattern={GB_PATTERN}
               />
               <Limit
                 name="max_device_limit"
-                label="Devices per user"
-                note="Caps each user's device limit."
                 value={shown(q?.max_device_limit ?? null)}
                 pattern={COUNT}
               />
-              <Limit
-                name="max_groups"
-                label="Groups"
-                note="Users join only this workspace's groups."
-                value={shown(q?.max_groups ?? null)}
-                pattern={COUNT}
-              />
+              <Limit name="max_groups" value={shown(q?.max_groups ?? null)} pattern={COUNT} />
             </div>
           </FieldGroup>
         </form>
         {write.error && <FieldError role="alert">{write.error.message}</FieldError>}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button type="submit" form="workspace" disabled={write.isPending}>
-            {workspace ? 'Save' : 'Create'}
+            {workspace ? t('common:save') : t('create')}
           </Button>
         </DialogFooter>
       </DialogContent>

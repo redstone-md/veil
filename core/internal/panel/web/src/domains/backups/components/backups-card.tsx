@@ -1,3 +1,4 @@
+import { Trans, useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import { Confirm } from '@/shared/components/confirm';
@@ -15,6 +16,7 @@ import { ScheduleForm } from './schedule-form';
 
 function SnapshotRow({ file }: { file: BackupFile }) {
   const remove = useDeleteBackup();
+  const { t } = useTranslation(['backups', 'common']);
   return (
     <TableRow>
       <TableCell className="pl-4">
@@ -30,21 +32,21 @@ function SnapshotRow({ file }: { file: BackupFile }) {
         <div className="flex justify-end gap-2">
           <Button asChild variant="outline" size="sm">
             <a href={backupPath(file.name)} download={file.name}>
-              Download
+              {t('download')}
             </a>
           </Button>
           <Confirm
             trigger={
               <Button variant="outline" size="sm" className="text-destructive">
-                Delete
+                {t('common:delete')}
               </Button>
             }
-            title="Delete this snapshot?"
-            description={`${file.name} is removed from the server. Copies you downloaded stay.`}
-            action="Delete"
+            title={t('deleteTitle')}
+            description={t('deleteText', { name: file.name })}
+            action={t('common:delete')}
             onConfirm={() =>
               remove.mutate(file.name, {
-                onSuccess: () => toast.success('Snapshot deleted'),
+                onSuccess: () => toast.success(t('deleted')),
                 onError: (e) => toast.error(e.message),
               })
             }
@@ -58,19 +60,17 @@ function SnapshotRow({ file }: { file: BackupFile }) {
 /** Settings → Backups: the snapshot schedule and the snapshots on disk. Owners only. */
 export function BackupsCard() {
   const backups = useBackups().data;
-  const now = useClock((t) => Math.floor(t / 60) * 60);
+  const now = useClock((s) => Math.floor(s / 60) * 60);
   const backUp = useBackUpNow();
+  const { t } = useTranslation('backups');
 
   if (!backups) return <Skeleton className="h-56 max-w-3xl" />;
   if (!backups.available) {
     return (
       <Card className="max-w-3xl">
         <CardHeader>
-          <CardTitle>Backups</CardTitle>
-          <CardDescription>
-            This panel stores its data in PostgreSQL, so it takes no snapshots of its own. Back the
-            database up with pg_dump, or run “veil panel backup” for a SQLite copy.
-          </CardDescription>
+          <CardTitle>{t('title')}</CardTitle>
+          <CardDescription>{t('postgres')}</CardDescription>
         </CardHeader>
       </Card>
     );
@@ -78,10 +78,14 @@ export function BackupsCard() {
   return (
     <Card className="max-w-3xl">
       <CardHeader>
-        <CardTitle>Backups</CardTitle>
+        <CardTitle>{t('title')}</CardTitle>
         <CardDescription>
-          Snapshots of the panel database go to <span className="font-mono">{backups.dir}</span>.
-          They do not hold panel.key: copy it off this server once, and the snapshots regularly.
+          <Trans
+            t={t}
+            i18nKey="where"
+            values={{ dir: backups.dir }}
+            components={{ code: <span className="font-mono" /> }}
+          />
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-6">
@@ -89,34 +93,34 @@ export function BackupsCard() {
         {backups.last_error && backups.last_attempt_at && (
           <Alert variant="destructive">
             <AlertTitle>
-              The last backup failed {formatAgo(backups.last_attempt_at, now)}
+              {t('lastFailed', { when: formatAgo(backups.last_attempt_at, now) })}
             </AlertTitle>
             <AlertDescription>{backups.last_error}</AlertDescription>
           </Alert>
         )}
         <div className="grid gap-2">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="font-medium">Snapshots</h3>
+            <h3 className="font-medium">{t('snapshots')}</h3>
             <Button
               variant="outline"
               size="sm"
               disabled={backUp.isPending}
               onClick={() =>
                 backUp.mutate(undefined, {
-                  onSuccess: (f) => toast.success(`Snapshot written: ${formatBytes(f.size)}`),
+                  onSuccess: (f) => toast.success(t('written', { size: formatBytes(f.size) })),
                   onError: (e) => toast.error(e.message),
                 })
               }
             >
-              {backUp.isPending ? 'Backing up…' : 'Back up now'}
+              {backUp.isPending ? t('backingUp') : t('backUpNow')}
             </Button>
           </div>
           <div className="overflow-hidden rounded-md border">
             <Table>
               <TableHeader className="bg-muted">
                 <TableRow>
-                  <TableHead className="pl-4">Taken</TableHead>
-                  <TableHead className="text-right">Size</TableHead>
+                  <TableHead className="pl-4">{t('taken')}</TableHead>
+                  <TableHead className="text-right">{t('size')}</TableHead>
                   <TableHead className="pr-4" />
                 </TableRow>
               </TableHeader>
@@ -124,7 +128,7 @@ export function BackupsCard() {
                 {backups.snapshots.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={3} className="py-8 text-center text-muted-foreground">
-                      No snapshots yet.
+                      {t('empty')}
                     </TableCell>
                   </TableRow>
                 )}

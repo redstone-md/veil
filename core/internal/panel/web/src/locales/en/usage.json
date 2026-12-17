@@ -1,0 +1,40 @@
+{
+  "traffic": "Traffic",
+  "range": {
+    "24h": "24 h",
+    "7d": "7 days",
+    "30d": "30 days",
+    "90d": "90 days",
+    "365d": "1 year"
+  },
+  "span": {
+    "24h": "Last 24 hours, per hour",
+    "7d": "Last 7 days, per hour",
+    "30d": "Last 30 days, per day",
+    "90d": "Last 90 days, per day",
+    "365d": "Last year, per day"
+  },
+  "top": {
+    "title": "Top users",
+    "range": "Top users range",
+    "empty": "No traffic in this range."
+  },
+  "history": {
+    "title": "Traffic history",
+    "range": "History range",
+    "loading": "Loading history.",
+    "user": "{{total}} over the last 30 days, per day (UTC)"
+  },
+  "retention": {
+    "description": "Hourly buckets add up into daily ones when a UTC day ends. Older buckets are deleted within a minute of passing the limit.",
+    "saved": "Traffic history retention saved",
+    "usage_hourly_retention_days": {
+      "label": "Keep hourly traffic for (days)",
+      "hint": "7 to 90 days. The default is 30. Charts up to 7 days use it."
+    },
+    "usage_daily_retention_days": {
+      "label": "Keep daily traffic for (days)",
+      "hint": "30 to 3650 days. The default is 400. Charts of 30 days and more use it."
+    }
+  }
+}

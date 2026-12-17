@@ -1,3 +1,4 @@
+import { i18n } from '@/shared/i18n';
 import type {
   PublicKeyCredentialCreationOptionsJSON,
   PublicKeyCredentialRequestOptionsJSON,
@@ -7,11 +8,16 @@ import { api, json } from '@/shared/api/client';
 import type { Ceremony } from '@/shared/api/types';
 
 /** The browser's errors in the panel's words; the WebAuthn names are the stable part. */
-const BROWSER_ERRORS: Record<string, string> = {
-  NotAllowedError: 'The passkey prompt was closed or timed out.',
-  InvalidStateError: 'That passkey is already added to your account.',
-  SecurityError: 'The browser refused: passkeys need https:// or localhost.',
-};
+const BROWSER_ERRORS = {
+  NotAllowedError: 'auth:passkeyError.closed',
+  InvalidStateError: 'auth:passkeyError.exists',
+  SecurityError: 'auth:passkeyError.insecure',
+} as const;
+
+function browserError(name: string): string {
+  const key = name in BROWSER_ERRORS ? BROWSER_ERRORS[name as keyof typeof BROWSER_ERRORS] : null;
+  return i18n.t(key ?? 'auth:passkeyError.other');
+}
 
 /**
  * Runs a ceremony: `begin` stores its challenge on the server and returns
@@ -30,7 +36,7 @@ async function ceremony<T>(
     credential = await ask(started.options.publicKey);
   } catch (error) {
     const name = error instanceof Error ? error.name : '';
-    throw new Error(BROWSER_ERRORS[name] ?? 'The passkey could not be used.', { cause: error });
+    throw new Error(browserError(name), { cause: error });
   }
   return api<T>(finish, {
     method: 'POST',

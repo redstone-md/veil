@@ -11,6 +11,8 @@ import { useCan, useMe } from '@/domains/access/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
 import { useUsers } from '@/domains/users/api';
 import type { Permission } from '@/shared/api/types';
+import { i18n } from '@/shared/i18n';
+import { formatNumber } from '@/shared/lib/format';
 
 import { type Mode, useMode } from './mode';
 
@@ -34,7 +36,7 @@ export type NavCategory = {
 };
 
 function count(n: number | undefined): string | undefined {
-  return n === undefined ? undefined : n.toLocaleString('en-US');
+  return n === undefined ? undefined : formatNumber(n);
 }
 
 /**
@@ -52,67 +54,72 @@ export function buildNav(
   workspaceAdmin = false,
 ): NavCategory[] {
   const fleet = mode === 'fleet';
-  const downBadge = down > 0 ? `${down} down` : count(nodes);
+  const t = i18n.getFixedT(null, 'nav');
+  const downBadge = down > 0 ? t('badge.down', { count: down }) : count(nodes);
   return [
     {
       id: 'overview',
-      label: 'Overview',
+      label: t('overview'),
       icon: LayoutDashboard,
-      links: [{ label: 'Dashboard', to: '/' }],
+      links: [{ label: t('dashboard'), to: '/' }],
     },
     {
       id: 'users',
-      label: 'Users',
+      label: t('users'),
       icon: Users,
       links: [
-        { label: 'All users', to: '/users', badge: count(users) },
-        ...(fleet ? [{ label: 'Groups', to: '/groups' }] : []),
+        { label: t('allUsers'), to: '/users', badge: count(users) },
+        ...(fleet ? [{ label: t('groups'), to: '/groups' }] : []),
       ],
     },
     {
       id: 'nodes',
-      label: fleet ? 'Nodes' : 'Server',
+      label: fleet ? t('nodes') : t('server'),
       icon: Server,
       alert: down > 0 ? 'bad' : undefined,
       links: [
         fleet
           ? {
-              label: 'All nodes',
+              label: t('allNodes'),
               to: '/nodes',
               badge: downBadge,
               tone: down > 0 ? 'bad' : undefined,
             }
           : {
-              label: 'Status',
+              label: t('status'),
               to: '/nodes',
               tone: down > 0 ? 'bad' : undefined,
-              badge: down > 0 ? 'down' : undefined,
+              badge: down > 0 ? t('badge.serverDown') : undefined,
             },
         // Node profiles are panel infrastructure; a workspace admin only sees nodes.
-        ...(fleet && !workspaceAdmin ? [{ label: 'Profiles', to: '/node-profiles' }] : []),
+        ...(fleet && !workspaceAdmin ? [{ label: t('profiles'), to: '/node-profiles' }] : []),
       ],
     },
     {
       id: 'settings',
-      label: 'Settings',
+      label: t('settings'),
       icon: Settings,
       links: [
-        { label: 'Defaults', to: '/settings' },
-        ...(can('notifications:manage') ? [{ label: 'Notifications', to: '/notifications' }] : []),
-        ...(can('owners:manage') && !workspaceAdmin ? [{ label: 'Sign-in', to: '/sign-in' }] : []),
-        { label: 'Your account', to: '/account' },
+        { label: t('defaults'), to: '/settings' },
+        ...(can('notifications:manage')
+          ? [{ label: t('notifications'), to: '/notifications' }]
+          : []),
+        ...(can('owners:manage') && !workspaceAdmin
+          ? [{ label: t('signIn'), to: '/sign-in' }]
+          : []),
+        { label: t('account'), to: '/account' },
       ],
     },
     {
       id: 'organization',
-      label: 'Organization',
+      label: t('organization'),
       icon: ShieldCheck,
       links: [
-        ...(can('admins:manage') ? [{ label: 'Admins', to: '/admins' }] : []),
-        ...(can('workspaces:manage') ? [{ label: 'Workspaces', to: '/workspaces' }] : []),
-        ...(can('tokens:manage') ? [{ label: 'API tokens', to: '/api-tokens' }] : []),
-        ...(can('audit:read') ? [{ label: 'Audit log', to: '/audit' }] : []),
-        { label: 'Roles', to: '/roles' },
+        ...(can('admins:manage') ? [{ label: t('admins'), to: '/admins' }] : []),
+        ...(can('workspaces:manage') ? [{ label: t('workspaces'), to: '/workspaces' }] : []),
+        ...(can('tokens:manage') ? [{ label: t('apiTokens'), to: '/api-tokens' }] : []),
+        ...(can('audit:read') ? [{ label: t('audit'), to: '/audit' }] : []),
+        { label: t('roles'), to: '/roles' },
       ],
     },
   ];

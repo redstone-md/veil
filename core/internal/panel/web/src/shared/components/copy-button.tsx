@@ -1,4 +1,5 @@
 import { Check, Copy } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 
 import { Button } from '@/shared/ui/button';
@@ -8,13 +9,14 @@ const SHOWN_MS = 1500;
 /** Copies text to the clipboard and says so for a moment. */
 export function CopyButton({
   text,
-  label = 'Copy',
+  label,
   className,
 }: {
   text: string;
   label?: string;
   className?: string;
 }) {
+  const { t } = useTranslation();
   const [done, setDone] = useState(false);
   return (
     <Button
@@ -29,7 +31,7 @@ export function CopyButton({
       }}
     >
       {done ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-      {done ? 'Copied' : label}
+      {done ? t('copied') : (label ?? t('copy'))}
     </Button>
   );
 }

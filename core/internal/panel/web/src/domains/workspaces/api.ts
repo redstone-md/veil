@@ -1,3 +1,4 @@
+import { i18n } from '@/shared/i18n';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
@@ -46,6 +47,14 @@ export function useDeleteWorkspace() {
   return useWrite((id: string) => api<void>(path(id), { method: 'DELETE' }), AFFECTED);
 }
 
+/** The built-in workspace, which every install has. */
+export const DEFAULT_WORKSPACE = 'default';
+
+/** A workspace's name as shown: the built-in one's stock name follows the console's language. */
+export function workspaceName(w: { id: string; name: string }): string {
+  return w.id === DEFAULT_WORKSPACE && w.name === 'Default' ? i18n.t('workspaces:default') : w.name;
+}
+
 export type WorkspaceChrome = {
   /** Whether the console shows workspace controls: only with more than one workspace. */
   shown: boolean;
@@ -67,7 +76,7 @@ export function useWorkspaceChrome(): WorkspaceChrome {
   const list = useMe().data?.workspaces;
   const stored = useWorkspaceFilter((s) => s.workspace);
   return useMemo(() => {
-    const workspaces = list ?? [];
+    const workspaces = (list ?? []).map((w) => ({ ...w, name: workspaceName(w) }));
     const shown = workspaces.length > 1;
     const current = shown && workspaces.some((w) => w.id === stored) ? stored : '';
     const names = new Map(workspaces.map((w) => [w.id, w.name]));

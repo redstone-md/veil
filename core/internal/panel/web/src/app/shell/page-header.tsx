@@ -1,4 +1,5 @@
 import { Plus, Search } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router';
 
 import { useCan } from '@/domains/access/api';
@@ -26,6 +27,7 @@ export function PageHeader() {
   const here = locate(nav, pathname);
   const open = useUi((s) => s.open);
   const can = useCan();
+  const { t } = useTranslation('nav');
   const quickAdd = mode === 'fleet' ? can('nodes:write') : can('users:write');
 
   return (
@@ -39,7 +41,7 @@ export function PageHeader() {
           )}
           {here && <BreadcrumbSeparator className="hidden sm:block" />}
           <BreadcrumbItem>
-            <BreadcrumbPage>{here?.link.label ?? 'Veil panel'}</BreadcrumbPage>
+            <BreadcrumbPage>{here?.link.label ?? t('panelName')}</BreadcrumbPage>
           </BreadcrumbItem>
         </BreadcrumbList>
       </Breadcrumb>
@@ -50,7 +52,7 @@ export function PageHeader() {
           onClick={() => open('palette')}
         >
           <Search className="size-4" />
-          Search or run a command
+          {t('searchOrRun')}
           <KbdGroup className="ml-auto">
             <Kbd>⌘</Kbd>
             <Kbd>K</Kbd>
@@ -60,7 +62,7 @@ export function PageHeader() {
           variant="outline"
           size="icon"
           className="md:hidden"
-          aria-label="Search"
+          aria-label={t('search')}
           onClick={() => open('palette')}
         >
           <Search className="size-4" />
@@ -68,7 +70,7 @@ export function PageHeader() {
         {quickAdd && (
           <Button onClick={() => open(mode === 'fleet' ? 'add-node' : 'add-user')}>
             <Plus className="size-4" />
-            {mode === 'fleet' ? 'Add node' : 'Add user'}
+            {mode === 'fleet' ? t('addNode') : t('addUser')}
           </Button>
         )}
       </div>

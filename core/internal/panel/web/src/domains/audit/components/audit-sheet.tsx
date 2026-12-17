@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
 import type { AuditEntry } from '@/shared/api/types';
@@ -13,7 +14,9 @@ import {
   SheetTitle,
 } from '@/shared/ui/sheet';
 
-import { actionLabel, actorLabel } from '../labels';
+import { i18n } from '@/shared/i18n';
+
+import { actionLabel, actorLabel, targetType } from '../labels';
 
 type Change = { from: unknown; to: unknown } | true;
 
@@ -47,7 +50,7 @@ function Changes({ changes }: { changes: Record<string, Change> }) {
         <li key={field} className="grid gap-0.5">
           <span className="font-mono text-xs text-muted-foreground">{field}</span>
           {c === true ? (
-            <span>Changed</span>
+            <span>{i18n.t('audit:sheet.changed')}</span>
           ) : (
             <span className="break-all">
               {show(c.from)} <span className="text-muted-foreground">→</span> {show(c.to)}
@@ -60,21 +63,23 @@ function Changes({ changes }: { changes: Record<string, Change> }) {
 }
 
 function entryFacts(e: AuditEntry): Fact[] {
+  const t = i18n.getFixedT(null, 'audit');
   const rows: Fact[] = [
-    ['Time', `${formatDate(e.at)}, ${formatClock(e.at)}`],
-    ['Actor', actorLabel(e)],
+    [t('sheet.time'), `${formatDate(e.at)}, ${formatClock(e.at)}`],
+    [t('col.actor'), actorLabel(e)],
   ];
-  if (e.token) rows.push(['Token ID', e.token.id, true]);
-  rows.push(['Address', e.ip || '—', true]);
+  if (e.token) rows.push([t('sheet.tokenId'), e.token.id, true]);
+  rows.push([t('col.address'), e.ip || '—', true]);
   if (e.target) {
-    rows.push(['Target', `${e.target.type} ${e.target.label ?? ''}`.trim()]);
-    if (e.target.id) rows.push(['Target ID', e.target.id, true]);
+    rows.push([t('col.target'), `${targetType(e.target.type)} ${e.target.label ?? ''}`.trim()]);
+    if (e.target.id) rows.push([t('sheet.targetId'), e.target.id, true]);
   }
   return rows;
 }
 
 /** One audit entry in full: who, when, from where, and what changed. */
 export function AuditSheet({ entry, onClose }: { entry?: AuditEntry; onClose: () => void }) {
+  const { t } = useTranslation('audit');
   const { changes, ...rest } = (entry?.detail ?? {}) as { changes?: Record<string, Change> };
   return (
     <Sheet open={entry !== undefined} onOpenChange={(next) => !next && onClose()}>
@@ -89,13 +94,13 @@ export function AuditSheet({ entry, onClose }: { entry?: AuditEntry; onClose: ()
               <Facts rows={entryFacts(entry)} />
               {changes && (
                 <section className="grid gap-3">
-                  <h3 className="text-sm font-medium">Changes</h3>
+                  <h3 className="text-sm font-medium">{t('sheet.changes')}</h3>
                   <Changes changes={changes} />
                 </section>
               )}
               {Object.keys(rest).length > 0 && (
                 <section className="grid gap-3">
-                  <h3 className="text-sm font-medium">Details</h3>
+                  <h3 className="text-sm font-medium">{t('sheet.details')}</h3>
                   <Facts rows={Object.entries(rest).map(([k, v]) => [k, show(v)])} />
                 </section>
               )}
@@ -107,7 +112,7 @@ export function AuditSheet({ entry, onClose }: { entry?: AuditEntry; onClose: ()
                     to={`/audit?target=${encodeURIComponent(entry.target.id)}`}
                     onClick={onClose}
                   >
-                    All entries for this {entry.target.type}
+                    {t('sheet.allFor', { type: targetType(entry.target.type) })}
                   </Link>
                 </Button>
               </SheetFooter>

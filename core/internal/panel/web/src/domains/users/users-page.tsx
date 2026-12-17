@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import {
   getCoreRowModel,
   getPaginationRowModel,
@@ -16,6 +17,7 @@ import { isJoined, useNodes } from '@/domains/nodes/api';
 import { useWorkspaceChrome } from '@/domains/workspaces/api';
 import { PageTitle } from '@/shared/components/page-title';
 import { useClock } from '@/shared/lib/clock';
+import { formatNumber } from '@/shared/lib/format';
 import { useUi } from '@/shared/state/ui';
 import { Button } from '@/shared/ui/button';
 import {
@@ -51,7 +53,8 @@ export function UsersPage() {
   const users = useUsers().data;
   const groupList = useGroups().data;
   const nodeList = useNodes().data;
-  const now = useClock((t) => Math.floor(t / 60) * 60);
+  const now = useClock((s) => Math.floor(s / 60) * 60);
+  const { t } = useTranslation('users');
   const open = useUi((s) => s.open);
   const [selection, setSelection] = useState<RowSelectionState>({});
   const [importing, setImporting] = useState(false);
@@ -106,15 +109,15 @@ export function UsersPage() {
   return (
     <div className="grid gap-4 p-4 md:p-6">
       <PageTitle
-        title="Users"
-        count={users ? users.length.toLocaleString('en-US') : undefined}
+        title={t('page.title')}
+        count={users ? formatNumber(users.length) : undefined}
         actions={
           <>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline">
                   <Download />
-                  Export
+                  {t('page.export')}
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
@@ -134,9 +137,9 @@ export function UsersPage() {
               <>
                 <Button variant="outline" onClick={() => setImporting(true)}>
                   <Upload />
-                  Import
+                  {t('page.import')}
                 </Button>
-                <Button onClick={() => open('add-user')}>Add user</Button>
+                <Button onClick={() => open('add-user')}>{t('page.add')}</Button>
               </>
             )}
           </>
@@ -146,8 +149,8 @@ export function UsersPage() {
         <div className="relative w-full sm:w-72">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            aria-label="Search users"
-            placeholder="Name, ID, tag or note"
+            aria-label={t('page.search')}
+            placeholder={t('page.searchPlaceholder')}
             value={query}
             onChange={(e) => set('q', e.target.value)}
             className="pl-8"
@@ -161,18 +164,18 @@ export function UsersPage() {
           onValueChange={(v) => set('status', v || 'all')}
         >
           {STATUS_FILTERS.map((f) => (
-            <ToggleGroupItem key={f.value} value={f.value}>
-              {f.label}
+            <ToggleGroupItem key={f} value={f}>
+              {t(`filter.${f}`)}
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
         {fleet && groups.length > 0 && (
           <Select value={group} onValueChange={(v) => set('group', v)}>
-            <SelectTrigger size="sm" aria-label="Group" className="w-40">
+            <SelectTrigger size="sm" aria-label={t('page.group')} className="w-40">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All groups</SelectItem>
+              <SelectItem value="all">{t('page.allGroups')}</SelectItem>
               {groups.map((g) => (
                 <SelectItem key={g.id} value={g.id}>
                   {g.name}
@@ -183,14 +186,14 @@ export function UsersPage() {
         )}
         {tags.length > 0 && (
           <Select value={tag} onValueChange={(v) => set('tag', v)}>
-            <SelectTrigger size="sm" aria-label="Tag" className="w-40">
+            <SelectTrigger size="sm" aria-label={t('page.tag')} className="w-40">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All tags</SelectItem>
-              {tags.map((t) => (
-                <SelectItem key={t} value={t}>
-                  {t}
+              <SelectItem value="all">{t('page.allTags')}</SelectItem>
+              {tags.map((tag) => (
+                <SelectItem key={tag} value={tag}>
+                  {tag}
                 </SelectItem>
               ))}
             </SelectContent>

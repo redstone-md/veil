@@ -1,4 +1,6 @@
+import { useTranslation } from 'react-i18next';
 import type { Node } from '@/shared/api/types';
+import { intlLocale } from '@/shared/i18n';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 
 import { countryName, flag } from './countries';
@@ -11,7 +13,7 @@ export function countriesOf(nodes: Node[]): string[] {
   const codes = new Set(
     nodes.flatMap((n) => (n.state !== 'waiting' && n.country ? [n.country] : [])),
   );
-  return [...codes].sort((a, b) => countryName(a).localeCompare(countryName(b)));
+  return [...codes].sort((a, b) => countryName(a).localeCompare(countryName(b), intlLocale()));
 }
 
 /** Whether a node passes the country filter. */
@@ -29,15 +31,16 @@ export function CountryFilter({
   value: string;
   onValueChange: (country: string) => void;
 }) {
+  const { t } = useTranslation('nodes');
   const countries = countriesOf(nodes);
   if (countries.length === 0) return null;
   return (
     <Select value={value} onValueChange={onValueChange}>
-      <SelectTrigger aria-label="Filter by country" size="sm" className="w-full">
+      <SelectTrigger aria-label={t('country.filter')} size="sm" className="w-full">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value={ANY_COUNTRY}>Every country</SelectItem>
+        <SelectItem value={ANY_COUNTRY}>{t('country.any')}</SelectItem>
         {countries.map((c) => (
           <SelectItem key={c} value={c}>
             {flag(c)} {countryName(c)}

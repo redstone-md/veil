@@ -1,5 +1,8 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
+
+import { i18n } from '@/shared/i18n';
 
 import { COUNT_PATTERN, parseCount } from '@/shared/lib/limits';
 import { Button } from '@/shared/ui/button';
@@ -12,16 +15,13 @@ import { useSetBackupSettings } from '../api';
 import type { BackupSettings } from '../types';
 
 /** The intervals offered, in hours; a value set through the API shows as well. */
-const INTERVALS = [
-  { hours: 6, label: 'Every 6 hours' },
-  { hours: 12, label: 'Every 12 hours' },
-  { hours: 24, label: 'Daily' },
-  { hours: 48, label: 'Every 2 days' },
-  { hours: 168, label: 'Weekly' },
-];
+const INTERVALS = [6, 12, 24, 48, 168];
 
 function intervalLabel(hours: number): string {
-  return INTERVALS.find((i) => i.hours === hours)?.label ?? `Every ${hours} hours`;
+  if (hours === 24) return i18n.t('backups:interval.daily');
+  if (hours === 168) return i18n.t('backups:interval.weekly');
+  if (hours % 24 === 0) return i18n.t('backups:interval.days', { count: hours / 24 });
+  return i18n.t('backups:interval.hours', { count: hours });
 }
 
 /** Whether scheduled snapshots run, how often, and how many are kept. */
@@ -30,12 +30,10 @@ export function ScheduleForm({ settings }: { settings: BackupSettings }) {
   const [enabled, setEnabled] = useState(settings.enabled);
   const [hours, setHours] = useState(String(settings.interval_hours));
   const [keep, setKeep] = useState(String(settings.keep));
-  const options = INTERVALS.some((i) => i.hours === settings.interval_hours)
+  const { t } = useTranslation(['backups', 'common']);
+  const options = INTERVALS.includes(settings.interval_hours)
     ? INTERVALS
-    : [
-        ...INTERVALS,
-        { hours: settings.interval_hours, label: intervalLabel(settings.interval_hours) },
-      ];
+    : [...INTERVALS, settings.interval_hours];
 
   return (
     <form
@@ -45,32 +43,32 @@ export function ScheduleForm({ settings }: { settings: BackupSettings }) {
         if (count === undefined) return;
         save.mutate(
           { enabled, interval_hours: Number(hours), keep: count },
-          { onSuccess: () => toast.success('Backup schedule saved') },
+          { onSuccess: () => toast.success(t('scheduleSaved')) },
         );
       }}
     >
       <FieldGroup>
         <Field orientation="horizontal">
           <Switch id="backup-enabled" checked={enabled} onCheckedChange={setEnabled} />
-          <FieldLabel htmlFor="backup-enabled">Take snapshots on a schedule</FieldLabel>
+          <FieldLabel htmlFor="backup-enabled">{t('schedule')}</FieldLabel>
         </Field>
         <Field>
-          <FieldLabel>How often</FieldLabel>
+          <FieldLabel>{t('howOften')}</FieldLabel>
           <Select value={hours} onValueChange={setHours} disabled={!enabled}>
-            <SelectTrigger className="w-full sm:w-56" aria-label="How often">
+            <SelectTrigger className="w-full sm:w-56" aria-label={t('howOften')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {options.map((i) => (
-                <SelectItem key={i.hours} value={String(i.hours)}>
-                  {i.label}
+              {options.map((h) => (
+                <SelectItem key={h} value={String(h)}>
+                  {intervalLabel(h)}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
         </Field>
         <Field>
-          <FieldLabel htmlFor="backup-keep">Snapshots to keep</FieldLabel>
+          <FieldLabel htmlFor="backup-keep">{t('keep')}</FieldLabel>
           <Input
             id="backup-keep"
             inputMode="numeric"
@@ -80,13 +78,11 @@ export function ScheduleForm({ settings }: { settings: BackupSettings }) {
             onChange={(e) => setKeep(e.target.value)}
             className="w-40"
           />
-          <FieldDescription>
-            1 to 365. Older snapshots are deleted after each new one.
-          </FieldDescription>
+          <FieldDescription>{t('keepHint')}</FieldDescription>
         </Field>
         {save.error && <FieldError role="alert">{save.error.message}</FieldError>}
         <Button type="submit" className="w-fit" disabled={save.isPending}>
-          Save
+          {t('common:save')}
         </Button>
       </FieldGroup>
     </form>

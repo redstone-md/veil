@@ -1,10 +1,12 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import type { ApiToken } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { PageTitle } from '@/shared/components/page-title';
 import { useClock } from '@/shared/lib/clock';
+import { i18n } from '@/shared/i18n';
 import { expiryNote, formatAgo, formatDate } from '@/shared/lib/format';
 import { cn } from '@/shared/lib/utils';
 import { Badge } from '@/shared/ui/badge';
@@ -36,7 +38,7 @@ function Scopes({ scopes }: { scopes: ApiToken['scopes'] }) {
 }
 
 function Expiry({ at, now }: { at?: number; now: number }) {
-  if (!at) return <span className="text-muted-foreground">Never</span>;
+  if (!at) return <span className="text-muted-foreground">{i18n.t('common:never')}</span>;
   const note = expiryNote(at, now);
   return (
     <span
@@ -45,7 +47,7 @@ function Expiry({ at, now }: { at?: number; now: number }) {
         note?.tone === 'warn' && 'text-chart-3',
       )}
     >
-      {note && at <= now ? 'Expired' : formatDate(at)}
+      {note && at <= now ? i18n.t('common:status.expired') : formatDate(at)}
     </span>
   );
 }
@@ -54,26 +56,27 @@ function Expiry({ at, now }: { at?: number; now: number }) {
 export function TokensPage() {
   const tokens = useTokens().data ?? [];
   const revoke = useRevokeToken();
-  const now = useClock((t) => Math.floor(t / 60) * 60);
+  const now = useClock((s) => Math.floor(s / 60) * 60);
   const [adding, setAdding] = useState(false);
+  const { t } = useTranslation('access', { keyPrefix: 'tokens' });
 
   return (
     <div className="grid gap-4 p-4 md:p-6">
       <PageTitle
-        title="API tokens"
+        title={t('title')}
         count={String(tokens.length)}
-        summary="Programs send a token as “Authorization: Bearer …”. It acts for the admin who made it, within that admin's role."
-        actions={<Button onClick={() => setAdding(true)}>New token</Button>}
+        summary={t('summary')}
+        actions={<Button onClick={() => setAdding(true)}>{t('new')}</Button>}
       />
       <div className="overflow-hidden rounded-md border">
         <Table>
           <TableHeader className="bg-muted">
             <TableRow>
-              <TableHead className="pl-4">Token</TableHead>
-              <TableHead>Scopes</TableHead>
-              <TableHead>Created by</TableHead>
-              <TableHead>Last used</TableHead>
-              <TableHead>Expires</TableHead>
+              <TableHead className="pl-4">{t('col.token')}</TableHead>
+              <TableHead>{t('col.scopes')}</TableHead>
+              <TableHead>{t('col.createdBy')}</TableHead>
+              <TableHead>{t('col.lastUsed')}</TableHead>
+              <TableHead>{t('col.expires')}</TableHead>
               <TableHead className="pr-4" />
             </TableRow>
           </TableHeader>
@@ -81,48 +84,48 @@ export function TokensPage() {
             {tokens.length === 0 && (
               <TableRow>
                 <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
-                  No tokens yet. Create one for each program, so each can be revoked alone.
+                  {t('empty')}
                 </TableCell>
               </TableRow>
             )}
-            {tokens.map((t) => (
-              <TableRow key={t.id}>
+            {tokens.map((token) => (
+              <TableRow key={token.id}>
                 <TableCell className="pl-4">
                   <div className="grid">
-                    <span>{t.name}</span>
-                    <span className="font-mono text-xs text-muted-foreground">{t.prefix}…</span>
+                    <span>{token.name}</span>
+                    <span className="font-mono text-xs text-muted-foreground">{token.prefix}…</span>
                   </div>
                 </TableCell>
                 <TableCell>
-                  <Scopes scopes={t.scopes} />
+                  <Scopes scopes={token.scopes} />
                 </TableCell>
-                <TableCell className="font-mono">{t.created_by}</TableCell>
+                <TableCell className="font-mono">{token.created_by}</TableCell>
                 <TableCell className="text-muted-foreground">
-                  {t.last_used_at ? (
+                  {token.last_used_at ? (
                     <div className="grid">
-                      <span>{formatAgo(t.last_used_at, now)}</span>
-                      <span className="font-mono text-xs">{t.last_used_ip}</span>
+                      <span>{formatAgo(token.last_used_at, now)}</span>
+                      <span className="font-mono text-xs">{token.last_used_ip}</span>
                     </div>
                   ) : (
-                    'Never'
+                    t('never')
                   )}
                 </TableCell>
                 <TableCell>
-                  <Expiry at={t.expires_at} now={now} />
+                  <Expiry at={token.expires_at} now={now} />
                 </TableCell>
                 <TableCell className="pr-4 text-right">
                   <Confirm
                     trigger={
                       <Button variant="outline" size="sm" className="text-destructive">
-                        Revoke
+                        {t('revoke')}
                       </Button>
                     }
-                    title={`Revoke ${t.name}?`}
-                    description="Programs using this token get 401 from the next request."
-                    action="Revoke"
+                    title={t('revokeTitle', { name: token.name })}
+                    description={t('revokeText')}
+                    action={t('revoke')}
                     onConfirm={() =>
-                      revoke.mutate(t.id, {
-                        onSuccess: () => toast.success(`${t.name} revoked`),
+                      revoke.mutate(token.id, {
+                        onSuccess: () => toast.success(t('revoked', { name: token.name })),
                         onError: (e) => toast.error(e.message),
                       })
                     }

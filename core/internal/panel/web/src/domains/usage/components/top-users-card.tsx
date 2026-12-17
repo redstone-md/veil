@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
@@ -12,33 +13,30 @@ const SHOWN = 5;
 
 type TopRange = Extract<UsageRange, '24h' | '7d' | '30d'>;
 
-const RANGES: { value: TopRange; label: string }[] = [
-  { value: '24h', label: '24 h' },
-  { value: '7d', label: '7 days' },
-  { value: '30d', label: '30 days' },
-];
+const RANGES: TopRange[] = ['24h', '7d', '30d'];
 
 /** The users who carried the most traffic over a range, each with a bar against the first. */
 export function TopUsersCard() {
   const [range, setRange] = useState<TopRange>('30d');
   const top = useTopUsers(range, SHOWN).data?.users;
   const most = top?.[0]?.bytes ?? 0;
+  const { t } = useTranslation('usage');
   return (
     <Card className="gap-3">
       <CardHeader>
-        <CardTitle>Top users</CardTitle>
+        <CardTitle>{t('top.title')}</CardTitle>
         <CardAction>
           <ToggleGroup
             type="single"
             variant="outline"
             size="sm"
-            aria-label="Top users range"
+            aria-label={t('top.range')}
             value={range}
             onValueChange={(v) => v && setRange(v as TopRange)}
           >
             {RANGES.map((r) => (
-              <ToggleGroupItem key={r.value} value={r.value}>
-                {r.label}
+              <ToggleGroupItem key={r} value={r}>
+                {t(`range.${r}`)}
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
@@ -46,7 +44,7 @@ export function TopUsersCard() {
       </CardHeader>
       <CardContent>
         {top && top.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No traffic in this range.</p>
+          <p className="text-sm text-muted-foreground">{t('top.empty')}</p>
         ) : (
           <ul className="grid gap-3">
             {(top ?? []).map((u) => (

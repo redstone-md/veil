@@ -1,7 +1,8 @@
+import { i18n } from '@/shared/i18n';
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 
 import type { UsageBucket } from '../types';
-import { formatBytes, formatClock, formatDate } from '@/shared/lib/format';
+import { formatBytes, formatClock, formatDate, formatDayMonth } from '@/shared/lib/format';
 import { cn } from '@/shared/lib/utils';
 import {
   type ChartConfig,
@@ -12,12 +13,10 @@ import {
 
 const HOUR = 3600;
 
-const config = { bytes: { label: 'Traffic', color: 'var(--chart-2)' } } satisfies ChartConfig;
-
 /** Short axis labels: the hour of day for hourly buckets within a day, else the date. */
 function tickLabel(t: number, step: number, span: number): string {
   if (step <= HOUR && span <= 86400) return formatClock(t).replace(' UTC', '');
-  return formatDate(t).replace(/ \d{4}$/, '');
+  return formatDayMonth(t);
 }
 
 /** A bucket's full label in the tooltip: date and hour for hourly buckets, else the date. */
@@ -30,6 +29,9 @@ type Props = { series: UsageBucket[]; step: number; className?: string };
 /** Traffic per bucket as bars, from the usage history API. */
 export function TrafficBars({ series, step, className }: Props) {
   const span = series.length * step;
+  const config = {
+    bytes: { label: i18n.t('usage:traffic'), color: 'var(--chart-2)' },
+  } satisfies ChartConfig;
   return (
     <ChartContainer config={config} className={cn('aspect-auto h-56 w-full', className)}>
       <BarChart data={series} margin={{ left: 0, right: 8 }}>

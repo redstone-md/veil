@@ -1,13 +1,16 @@
 import { LogOut, UserRound } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { NavLink as RouterLink, useLocation, useNavigate } from 'react-router';
 
 import { useMe } from '@/domains/access/api';
-import { ROLE_LABEL } from '@/domains/access/labels';
+import { roleName } from '@/domains/access/labels';
 import { useLogout } from '@/domains/auth/api';
 import { useVersion } from '@/domains/overview/api';
 import { WorkspaceSwitcher } from '@/domains/workspaces/components/workspace-switcher';
 import type { Me } from '@/shared/api/types';
+import { LanguageMenu } from '@/shared/components/language-menu';
 import { VeilMark } from '@/shared/components/veil-mark';
+import { i18n } from '@/shared/i18n';
 import { cn } from '@/shared/lib/utils';
 import { Button } from '@/shared/ui/button';
 import {
@@ -30,22 +33,23 @@ const TONE = { bad: 'text-destructive', warn: 'text-chart-3' } as const;
 /** Under the panel's name: the admin's one workspace, else the mode. */
 function subtitle(me: Me | undefined, mode: Mode): string {
   if (me?.workspace_admin && me.workspaces.length === 1) return me.workspaces[0]?.name ?? '';
-  return mode === 'fleet' ? 'Fleet' : 'Single server';
+  return mode === 'fleet' ? i18n.t('nav:mode.fleet') : i18n.t('nav:mode.single');
 }
 
 /** The panel-wide role, or the role in the admin's one workspace. */
 function roleLabel(me: Me): string {
-  if (me.role) return ROLE_LABEL[me.role];
+  if (me.role) return roleName(me.role);
   const only = me.workspaces.length === 1 ? me.workspaces[0]?.role : undefined;
-  return only ? ROLE_LABEL[only] : 'Workspace roles';
+  return only ? roleName(only) : i18n.t('nav:workspaceRoles');
 }
 
 /** The category icons; choosing one opens its first page. */
 function Rail({ nav, active }: { nav: NavCategory[]; active?: string }) {
   const navigate = useNavigate();
+  const { t } = useTranslation('nav');
   return (
     <nav
-      aria-label="Sections"
+      aria-label={t('sections')}
       className="flex w-14 shrink-0 flex-col items-center gap-1 border-r py-3"
     >
       {nav.map((category) => {
@@ -118,6 +122,7 @@ export function AppSidebar() {
   const version = useVersion().data?.version;
   const logout = useLogout();
   const me = useMe().data;
+  const { t } = useTranslation('nav');
 
   return (
     <Sidebar collapsible="offcanvas">
@@ -125,7 +130,7 @@ export function AppSidebar() {
         <div className="flex items-center gap-3">
           <VeilMark className="h-5 w-auto text-foreground" />
           <div className="grid leading-tight">
-            <span className="text-sm font-semibold">Veil panel</span>
+            <span className="text-sm font-semibold">{t('panelName')}</span>
             <span className="truncate text-xs text-muted-foreground">{subtitle(me, mode)}</span>
           </div>
         </div>
@@ -144,17 +149,21 @@ export function AppSidebar() {
         </div>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label="Account" asChild>
+            <Button variant="ghost" size="icon" aria-label={t('accountButton')} asChild>
               <RouterLink to="/account">
                 <UserRound className="size-4" />
               </RouterLink>
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="top">
-            Account: password, two-step verification, passkeys
-          </TooltipContent>
+          <TooltipContent side="top">{t('accountHint')}</TooltipContent>
         </Tooltip>
-        <Button variant="ghost" size="icon" aria-label="Sign out" onClick={() => logout.mutate()}>
+        <LanguageMenu />
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={t('signOut')}
+          onClick={() => logout.mutate()}
+        >
           <LogOut className="size-4" />
         </Button>
       </SidebarFooter>

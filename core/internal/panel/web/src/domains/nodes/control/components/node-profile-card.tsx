@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 
@@ -8,13 +9,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/sha
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 
 import { useProfiles, useSetNodeProfile } from '../api';
-import { PROFILE_STATE_LABEL, PROFILE_STATE_TONE } from '../labels';
+import { profileStateLabel, PROFILE_STATE_TONE } from '../labels';
 
 /** Select's value for "no profile": Radix reserves the empty string. */
 const NONE = 'none';
 
 /** The node's profile: which one is assigned and whether the node runs it. */
 export function NodeProfileCard({ node, manage }: { node: JoinedNode; manage: boolean }) {
+  const { t } = useTranslation('nodes', { keyPrefix: 'profileCard' });
   const profiles = useProfiles().data ?? [];
   const assign = useSetNodeProfile();
   const { state, error, revision } = node.profile;
@@ -24,15 +26,15 @@ export function NodeProfileCard({ node, manage }: { node: JoinedNode; manage: bo
     <Card className="gap-3">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          Profile
+          {t('title')}
           <Badge variant="outline" className={cn(PROFILE_STATE_TONE[state])}>
-            {PROFILE_STATE_LABEL[state]}
+            {profileStateLabel(state)}
           </Badge>
         </CardTitle>
         <CardDescription>
-          Transports and deny lists pushed from the panel over the node's YAML.{' '}
+          {t('description')}{' '}
           <Link to="/node-profiles" className="underline underline-offset-4">
-            Edit profiles
+            {t('edit')}
           </Link>
         </CardDescription>
       </CardHeader>
@@ -47,11 +49,11 @@ export function NodeProfileCard({ node, manage }: { node: JoinedNode; manage: bo
               )
             }
           >
-            <SelectTrigger aria-label="Profile" className="w-full">
+            <SelectTrigger aria-label={t('title')} className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={NONE}>None, the node's YAML only</SelectItem>
+              <SelectItem value={NONE}>{t('none')}</SelectItem>
               {profiles.map((p) => (
                 <SelectItem key={p.id} value={p.id}>
                   {p.name}
@@ -60,18 +62,14 @@ export function NodeProfileCard({ node, manage }: { node: JoinedNode; manage: bo
             </SelectContent>
           </Select>
         ) : (
-          <p>{name ?? 'None, the node runs its YAML'}</p>
+          <p>{name ?? t('noneRuns')}</p>
         )}
         {state === 'applied' && revision !== undefined && (
-          <p className="text-muted-foreground">Running revision {revision}.</p>
+          <p className="text-muted-foreground">{t('revision', { revision })}</p>
         )}
-        {state === 'pending' && (
-          <p className="text-muted-foreground">The node applies it at its next poll.</p>
-        )}
+        {state === 'pending' && <p className="text-muted-foreground">{t('pending')}</p>}
         {state === 'failed' && <p className="break-all text-destructive">{error}</p>}
-        {state === 'unsupported' && (
-          <p className="text-muted-foreground">Update the node to this release to apply it.</p>
-        )}
+        {state === 'unsupported' && <p className="text-muted-foreground">{t('unsupported')}</p>}
       </CardContent>
     </Card>
   );

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { CommandBlock } from '@/shared/components/command-block';
 import { text } from '@/shared/lib/form';
@@ -20,18 +21,15 @@ import { SecretOnce } from './secret-once';
 import { type ScopeChoice, TokenScopes } from './token-scopes';
 
 const DAY = 86_400;
-const EXPIRY = [
-  { value: '30', label: '30 days' },
-  { value: '90', label: '90 days' },
-  { value: '365', label: '1 year' },
-  { value: 'never', label: 'Never' },
-];
+const EXPIRY = ['30', '90', '365', 'never'] as const;
 
 type Props = { open: boolean; onOpenChange: (open: boolean) => void };
 
 /** Issues an API token and shows it once, with a request to try it. */
 export function NewTokenDialog({ open, onOpenChange }: Props) {
   const create = useCreateToken();
+  const { t } = useTranslation('access', { keyPrefix: 'newToken' });
+  const { t: tc } = useTranslation();
   const [scope, setScope] = useState<ScopeChoice>({ kind: 'role', role: 'viewer' });
   const [expiry, setExpiry] = useState('90');
   const [issued, setIssued] = useState<{ name: string; secret: string } | null>(null);
@@ -45,16 +43,14 @@ export function NewTokenDialog({ open, onOpenChange }: Props) {
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>New API token</DialogTitle>
-          <DialogDescription>
-            For programs that call the panel API, such as a shop or monitoring.
-          </DialogDescription>
+          <DialogTitle>{t('title')}</DialogTitle>
+          <DialogDescription>{t('description')}</DialogDescription>
         </DialogHeader>
         {issued ? (
           <div className="grid gap-3">
-            <SecretOnce title={`Token “${issued.name}” created`} secret={issued.secret} />
+            <SecretOnce title={t('created', { name: issued.name })} secret={issued.secret} />
             <CommandBlock
-              shell="try it"
+              shell={t('tryIt')}
               command={`curl -H 'Authorization: Bearer ${issued.secret}' ${location.origin}/api/me`}
             />
           </div>
@@ -78,7 +74,7 @@ export function NewTokenDialog({ open, onOpenChange }: Props) {
           >
             <FieldGroup>
               <Field>
-                <FieldLabel htmlFor="token-name">Name</FieldLabel>
+                <FieldLabel htmlFor="token-name">{t('name')}</FieldLabel>
                 <Input
                   id="token-name"
                   name="name"
@@ -90,15 +86,15 @@ export function NewTokenDialog({ open, onOpenChange }: Props) {
               </Field>
               <TokenScopes value={scope} onChange={setScope} />
               <Field>
-                <FieldLabel htmlFor="token-expiry">Expires</FieldLabel>
+                <FieldLabel htmlFor="token-expiry">{t('expires')}</FieldLabel>
                 <Select value={expiry} onValueChange={setExpiry}>
                   <SelectTrigger id="token-expiry" className="w-40">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     {EXPIRY.map((o) => (
-                      <SelectItem key={o.value} value={o.value}>
-                        {o.label}
+                      <SelectItem key={o} value={o}>
+                        {t(`expiry.${o}`)}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -110,11 +106,11 @@ export function NewTokenDialog({ open, onOpenChange }: Props) {
         {create.error && <FieldError role="alert">{create.error.message}</FieldError>}
         <DialogFooter>
           {issued ? (
-            <Button onClick={close}>Done</Button>
+            <Button onClick={close}>{tc('done')}</Button>
           ) : (
             <>
               <Button variant="outline" onClick={close}>
-                Cancel
+                {tc('cancel')}
               </Button>
               <Button
                 type="submit"
@@ -123,7 +119,7 @@ export function NewTokenDialog({ open, onOpenChange }: Props) {
                   create.isPending || (scope.kind === 'scopes' && scope.scopes.length === 0)
                 }
               >
-                Create token
+                {t('create')}
               </Button>
             </>
           )}

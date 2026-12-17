@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -30,6 +31,7 @@ export function AddUserDialog() {
   const { shown } = useWorkspaceChrome();
   const start = useStartWorkspace();
   const [picked, setPicked] = useState('');
+  const { t } = useTranslation(['users', 'common']);
   const ws = picked || start;
   // A user joins only groups of their own workspace.
   const groups = (useGroups().data ?? []).filter((g) => !shown || g.workspace === ws);
@@ -41,10 +43,8 @@ export function AddUserDialog() {
     <Dialog open={open} onOpenChange={(next) => !next && (close(), create.reset(), setPicked(''))}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Add user</DialogTitle>
-          <DialogDescription>
-            Limits can change later. Leave a field empty for no limit.
-          </DialogDescription>
+          <DialogTitle>{t('page.add')}</DialogTitle>
+          <DialogDescription>{t('add.description')}</DialogDescription>
         </DialogHeader>
         <form
           id="add-user"
@@ -53,7 +53,7 @@ export function AddUserDialog() {
             const body = toCreateBody(readUserForm(e.currentTarget));
             create.mutate(shown ? { ...body, workspace: ws } : body, {
               onSuccess: (user) => {
-                toast.success(`${user.name} added`);
+                toast.success(t('add.added', { name: user.name }));
                 close();
               },
             });
@@ -76,10 +76,10 @@ export function AddUserDialog() {
         {create.error && <FieldError role="alert">{create.error.message}</FieldError>}
         <DialogFooter>
           <Button variant="outline" onClick={close}>
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button type="submit" form="add-user" disabled={create.isPending}>
-            {create.isPending ? 'Adding' : 'Add user'}
+            {create.isPending ? t('add.adding') : t('page.add')}
           </Button>
         </DialogFooter>
       </DialogContent>

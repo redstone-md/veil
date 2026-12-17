@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, CornerDownLeft, Search } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/shared/lib/utils';
 import { useUi } from '@/shared/state/ui';
@@ -14,7 +15,15 @@ import { PreviewPane, TONE_TEXT } from './preview-pane';
 
 /** Rows per group, so 60 000 users do not bury the commands. */
 const PER_GROUP = 6;
-const ORDER = ['Nodes', 'Users', 'Commands', 'Go to'];
+const ORDER = ['Nodes', 'Users', 'Commands', 'Go to'] as const;
+
+/** The resource key of each group's heading. */
+const GROUP_KEY = {
+  Nodes: 'nodes',
+  Users: 'users',
+  Commands: 'commands',
+  'Go to': 'goTo',
+} as const;
 
 type Row = { item: PaletteItem; idx: number[] };
 
@@ -32,7 +41,10 @@ function Highlight({ text, idx }: { text: string; idx: number[] }) {
   );
 }
 
-function search(items: PaletteItem[], raw: string): { group: string; rows: Row[] }[] {
+function search(
+  items: PaletteItem[],
+  raw: string,
+): { group: (typeof ORDER)[number]; rows: Row[] }[] {
   const { scope, text } = parseQuery(raw);
   const scored = items
     .filter((it) => !scope || it.group === scope)
@@ -54,6 +66,7 @@ export function CommandPalette() {
   const open = useUi((s) => s.open);
   const close = useUi((s) => s.close);
   const mode = useMode();
+  const { t } = useTranslation('nav', { keyPrefix: 'palette' });
   const items = usePaletteItems();
   const uid = useId();
   const [query, setQuery] = useState('');
@@ -113,10 +126,8 @@ export function CommandPalette() {
         className="top-[12vh] max-w-[calc(100%-2rem)] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-3xl"
         onKeyDown={onKeyDown}
       >
-        <DialogTitle className="sr-only">Command palette</DialogTitle>
-        <DialogDescription className="sr-only">
-          Search users, nodes and pages, or run a command.
-        </DialogDescription>
+        <DialogTitle className="sr-only">{t('title')}</DialogTitle>
+        <DialogDescription className="sr-only">{t('description')}</DialogDescription>
         <div className="flex h-13 items-center gap-3 border-b px-4">
           <Search className="size-4 text-muted-foreground" aria-hidden />
           <input
@@ -124,23 +135,19 @@ export function CommandPalette() {
             aria-expanded="true"
             aria-controls={`${uid}-list`}
             aria-activedescendant={current ? `${uid}-${current.item.id}` : undefined}
-            aria-label="Search or run a command"
+            aria-label={t('inputLabel')}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
               setActive(0);
             }}
-            placeholder={
-              mode === 'fleet'
-                ? 'Search nodes, users, pages, or type > for commands'
-                : 'Search users, pages, or type > for commands'
-            }
+            placeholder={mode === 'fleet' ? t('placeholderFleet') : t('placeholderSingle')}
             autoComplete="off"
             spellCheck={false}
             className="h-full min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-muted-foreground"
           />
           <span className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
-            {flat.length} results
+            {t('results', { count: flat.length })}
           </span>
           <Kbd>esc</Kbd>
         </div>
@@ -149,18 +156,18 @@ export function CommandPalette() {
             ref={list}
             id={`${uid}-list`}
             role="listbox"
-            aria-label="Results"
+            aria-label={t('resultsLabel')}
             className="max-h-[420px] overflow-y-auto p-1.5"
           >
             {flat.length === 0 && (
               <p className="px-4 py-10 text-center text-sm text-muted-foreground">
-                Nothing matches “{query}”. Try <span className="font-mono">&gt;</span> for commands.
+                {t('nothing', { query })}
               </p>
             )}
             {groups.map((g) => (
-              <div key={g.group} role="group" aria-label={g.group}>
+              <div key={g.group} role="group" aria-label={t(`group.${GROUP_KEY[g.group]}`)}>
                 <p className="px-3 pt-2.5 pb-1 text-[11.5px] font-medium text-muted-foreground">
-                  {g.group}
+                  {t(`group.${GROUP_KEY[g.group]}`)}
                 </p>
                 {g.rows.map((row) => {
                   const i = flat.indexOf(row);
@@ -217,19 +224,19 @@ export function CommandPalette() {
             <Kbd>
               <ArrowDown className="size-3" />
             </Kbd>
-            move
+            {t('move')}
           </span>
           <span className="flex items-center gap-1.5">
             <Kbd>
               <CornerDownLeft className="size-3" />
             </Kbd>
-            open
+            {t('open')}
           </span>
           <span className="ml-auto flex items-center gap-1.5">
-            <Kbd>&gt;</Kbd> commands <Kbd>@</Kbd> users
+            <Kbd>&gt;</Kbd> {t('scope.commands')} <Kbd>@</Kbd> {t('scope.users')}
             {mode === 'fleet' && (
               <>
-                <Kbd>#</Kbd> nodes
+                <Kbd>#</Kbd> {t('scope.nodes')}
               </>
             )}
           </span>

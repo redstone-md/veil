@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Smartphone } from 'lucide-react';
 import { useState } from 'react';
 
@@ -14,40 +15,41 @@ type Dialog = 'setup' | 'disable' | 'renew' | null;
 /** The authenticator app and its recovery codes. */
 export function TwoStepCard({ mine }: { mine: MySignIn }) {
   const [dialog, setDialog] = useState<Dialog>(null);
+  const { t } = useTranslation('account');
   const opener = (d: Exclude<Dialog, null>) => (open: boolean) => setDialog(open ? d : null);
 
   return (
     <Card className="max-w-xl">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          Two-step verification
-          {mine.required && <Badge variant="secondary">Required by the panel</Badge>}
+          {t('twoStep.title')}
+          {mine.required && <Badge variant="secondary">{t('twoStep.required')}</Badge>}
         </CardTitle>
-        <CardDescription>
-          After your password, the panel asks for a code from your phone or a passkey.
-        </CardDescription>
+        <CardDescription>{t('twoStep.description')}</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-3">
         <div className="flex items-center gap-3 rounded-md border px-3 py-2">
           <Smartphone className="size-4 text-muted-foreground" />
           <div className="grid min-w-0 flex-1 leading-tight">
-            <span className="text-sm">Authenticator app</span>
+            <span className="text-sm">{t('twoStep.app')}</span>
             <span className="text-xs text-muted-foreground">
-              {mine.totp ? `On · ${mine.recovery_codes_left} of 10 recovery codes left` : 'Off'}
+              {mine.totp
+                ? t('twoStep.on', { count: mine.recovery_codes_left, total: 10 })
+                : t('twoStep.off')}
             </span>
           </div>
           {mine.totp ? (
             <>
               <Button variant="ghost" size="sm" onClick={() => setDialog('renew')}>
-                New recovery codes
+                {t('twoStep.newCodes')}
               </Button>
               <Button variant="ghost" size="sm" onClick={() => setDialog('disable')}>
-                Turn off
+                {t('twoStep.turnOff')}
               </Button>
             </>
           ) : (
             <Button variant="outline" size="sm" onClick={() => setDialog('setup')}>
-              Set up
+              {t('twoStep.setUp')}
             </Button>
           )}
         </div>

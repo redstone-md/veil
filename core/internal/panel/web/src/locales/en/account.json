@@ -1,0 +1,109 @@
+{
+  "page": {
+    "title": "Account",
+    "summary": "How {{name}} signs in. Changes here need a sign-in within the last 15 minutes.",
+    "password": "Password",
+    "passwordHint": "Changing it signs out your other browser sessions.",
+    "changePassword": "Change password",
+    "language": "Language",
+    "languageHint": "The console's language in this browser. It starts from the browser's own language."
+  },
+  "enroll": {
+    "title": "Set up two-step verification",
+    "description": "This panel requires a second step after your password. Add one to continue.",
+    "app": "Use an authenticator app",
+    "passkey": "Add a passkey",
+    "signOut": "Sign out"
+  },
+  "twoStep": {
+    "title": "Two-step verification",
+    "required": "Required by the panel",
+    "description": "After your password, the panel asks for a code from your phone or a passkey.",
+    "app": "Authenticator app",
+    "on_one": "On · {{count}} of {{total}} recovery codes left",
+    "on_other": "On · {{count}} of {{total}} recovery codes left",
+    "off": "Off",
+    "newCodes": "New recovery codes",
+    "turnOff": "Turn off",
+    "setUp": "Set up"
+  },
+  "linked": {
+    "description": "A linked account signs in as you with “Sign in with {{name}}”.",
+    "when": "Linked {{date}} · {{issuer}}",
+    "unlink": "Unlink",
+    "link": "Link your {{name}} account",
+    "unlinkTitle": "Unlink this account?",
+    "unlinkText": "It can no longer sign in as you with {{name}}.",
+    "unlinked": "Account unlinked"
+  },
+  "passkeys": {
+    "title": "Passkeys",
+    "description": "Sign in with your fingerprint, face or a security key instead of a password.",
+    "added": "Added {{date}}",
+    "used": "used {{when}}",
+    "neverUsed": "never used",
+    "removeTitle": "Remove {{name}}?",
+    "removeText": "It can no longer sign in to this panel. Also delete it from the device or password manager that holds it.",
+    "removed": "Passkey removed",
+    "addDescription": "Your browser asks where to keep it.",
+    "addedToast": "Passkey added",
+    "name": "Name",
+    "namePlaceholder": "Work laptop",
+    "waiting": "Waiting for the passkey",
+    "continue": "Continue"
+  },
+  "recovery": {
+    "title": "Recovery codes",
+    "hint": "Keep these somewhere safe, apart from your phone. Each one works once in place of a code. They will not be shown again.",
+    "copy": "Copy codes"
+  },
+  "totp": {
+    "code": "Code from the app",
+    "disableTitle": "Turn off the authenticator app",
+    "disableText": "Your recovery codes stop working too.",
+    "disabled": "Authenticator app turned off",
+    "renewText": "Your old recovery codes stop working.",
+    "renew": "Make new codes",
+    "setupTitle": "Set up an authenticator app",
+    "setupDone": "Two-step verification is on. Sign-ins with your password now ask for a code.",
+    "scan": "Scan the code with an app such as Google Authenticator, 1Password or Aegis.",
+    "on": "Two-step verification is on",
+    "qr": "QR code for the authenticator app",
+    "key": "Or enter this key",
+    "codeHint": "Six digits; a new one appears every 30 seconds.",
+    "turnOn": "Turn on"
+  },
+  "oidc": {
+    "enabled": "Sign in with an OpenID Connect provider",
+    "redirect": "Redirect URL",
+    "redirectHint": "Register this at the provider as the client's redirect URI.",
+    "name": "Button label",
+    "issuer": "Issuer URL",
+    "clientId": "Client ID",
+    "clientSecret": "Client secret",
+    "secretStored": "Stored; leave empty to keep",
+    "scopes": "Extra scopes",
+    "usernameClaim": "Username claim",
+    "domains": "Allowed email domains",
+    "domainsHint": "Empty allows any verified email.",
+    "groupsClaim": "Groups claim",
+    "roleMap": "Roles from groups",
+    "roleMapHint": "One per line: “group: role”, or “group: role @ workspace ID” for a workspace role. With rules here, each sign-in sets the admin's access from their groups; a sign-in that matches no rule is refused.",
+    "autoCreate": "Create an admin on first sign-in (viewer unless a group says otherwise)"
+  },
+  "signIn": {
+    "title": "Sign-in",
+    "summary": "How admins sign in to this panel. Changes here are recorded in the audit log.",
+    "saved": "Sign-in settings saved",
+    "policy": "Policy",
+    "policyHint": "API tokens are not affected: they carry their own scopes and expiry.",
+    "require2fa": "Require two-step verification",
+    "require2faHint": "Admins who sign in with a password must add an authenticator app or a passkey before they can use the panel. Those without one are signed out when you save.",
+    "password": "Allow password sign-in",
+    "passwordHint": "To turn it off, an owner needs a passkey or a linked {{name}} account. On the server, <code>veil panel admin allow-password-login</code> turns it back on.",
+    "noPasskeys": "Passkeys are unavailable: the console at <code>{{url}}</code> is not https:// with a domain name or localhost. Set <code>--ui-url</code> or <code>--public-url</code>.",
+    "itsAddress": "its address",
+    "sso": "Single sign-on",
+    "ssoHint": "Keycloak, Authentik, Google or any OpenID Connect provider. Admins link their account on the Account page, or are created on first sign-in."
+  }
+}

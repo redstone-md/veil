@@ -1,3 +1,4 @@
+import { Trans, useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import type { Group, JoinedNode } from '@/shared/api/types';
@@ -25,17 +26,21 @@ type Props = {
 
 /** The groups a node serves; every user of those groups gets it in their link. */
 export function NodeGroupsDialog({ node, groups, open, onOpenChange }: Props) {
+  const { t } = useTranslation(['nodes', 'common']);
   const save = useSetNodeGroups();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
-            Groups of <span className="font-mono">{node.name}</span>
+            <Trans
+              t={t}
+              i18nKey="groups.title"
+              values={{ name: node.name }}
+              components={{ name: <span className="font-mono" /> }}
+            />
           </DialogTitle>
-          <DialogDescription>
-            Users of these groups get this node in their link. A node serves at least one group.
-          </DialogDescription>
+          <DialogDescription>{t('groups.description')}</DialogDescription>
         </DialogHeader>
         <form
           id="node-groups"
@@ -47,7 +52,7 @@ export function NodeGroupsDialog({ node, groups, open, onOpenChange }: Props) {
               .filter((g): g is string => typeof g === 'string');
             save.mutate(
               { id: node.id, group_ids: ids },
-              { onSuccess: () => (toast.success('Groups saved'), onOpenChange(false)) },
+              { onSuccess: () => (toast.success(t('groups.saved')), onOpenChange(false)) },
             );
           }}
         >
@@ -55,17 +60,19 @@ export function NodeGroupsDialog({ node, groups, open, onOpenChange }: Props) {
             <Label key={g.id} className="flex items-center gap-2 font-normal">
               <Checkbox name="groups" value={g.id} defaultChecked={node.group_ids.includes(g.id)} />
               {g.name}
-              <span className="text-xs text-muted-foreground">{g.users} users</span>
+              <span className="text-xs text-muted-foreground">
+                {t('groups.users', { count: g.users })}
+              </span>
             </Label>
           ))}
         </form>
         {save.error && <FieldError role="alert">{save.error.message}</FieldError>}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button type="submit" form="node-groups" disabled={save.isPending}>
-            Save
+            {t('common:save')}
           </Button>
         </DialogFooter>
       </DialogContent>

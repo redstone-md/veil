@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
@@ -22,23 +23,24 @@ export function GroupsPage() {
   const [editing, setEditing] = useState<{ group?: Group } | null>(null);
   const write = useCan()('groups:write');
   const { mixed, nameOf } = useWorkspaceChrome();
+  const { t } = useTranslation(['groups', 'common']);
 
   return (
     <div className="grid gap-4 p-4 md:p-6">
       <PageTitle
-        title="Groups"
+        title={t('title')}
         count={String(groups.length)}
-        summary="A user's link carries every node of the groups they are in."
-        actions={write && <Button onClick={() => setEditing({})}>New group</Button>}
+        summary={t('summary')}
+        actions={write && <Button onClick={() => setEditing({})}>{t('new')}</Button>}
       />
       <div className="overflow-hidden rounded-md border">
         <Table>
           <TableHeader className="bg-muted">
             <TableRow>
-              <TableHead className="pl-4">Group</TableHead>
-              {mixed && <TableHead>Workspace</TableHead>}
-              <TableHead className="text-right">Nodes</TableHead>
-              <TableHead className="text-right">Users</TableHead>
+              <TableHead className="pl-4">{t('col.group')}</TableHead>
+              {mixed && <TableHead>{t('col.workspace')}</TableHead>}
+              <TableHead className="text-right">{t('col.nodes')}</TableHead>
+              <TableHead className="text-right">{t('col.users')}</TableHead>
               <TableHead className="pr-4" />
             </TableRow>
           </TableHeader>
@@ -47,7 +49,7 @@ export function GroupsPage() {
               <TableRow key={g.id}>
                 <TableCell className="pl-4">
                   <span className="mr-2">{g.name}</span>
-                  {g.id === defaultGroup && <Badge variant="outline">New users join</Badge>}
+                  {g.id === defaultGroup && <Badge variant="outline">{t('newUsersJoin')}</Badge>}
                 </TableCell>
                 {mixed && <TableCell>{nameOf(g.workspace)}</TableCell>}
                 <TableCell className="text-right tabular-nums">{g.nodes}</TableCell>
@@ -60,7 +62,7 @@ export function GroupsPage() {
                   {write && (
                     <div className="flex justify-end gap-2">
                       <Button variant="outline" size="sm" onClick={() => setEditing({ group: g })}>
-                        Rename
+                        {t('rename')}
                       </Button>
                       <Confirm
                         trigger={
@@ -70,12 +72,12 @@ export function GroupsPage() {
                             className="text-destructive"
                             disabled={g.id === defaultGroup || g.nodes + g.users > 0}
                           >
-                            Delete
+                            {t('common:delete')}
                           </Button>
                         }
-                        title={`Delete ${g.name}?`}
-                        description="Only an empty group can be deleted."
-                        action="Delete"
+                        title={t('deleteTitle', { name: g.name })}
+                        description={t('deleteText')}
+                        action={t('common:delete')}
                         onConfirm={() =>
                           remove.mutate(g.id, { onError: (e) => toast.error(e.message) })
                         }
@@ -88,10 +90,7 @@ export function GroupsPage() {
           </TableBody>
         </Table>
       </div>
-      <p className="text-xs text-muted-foreground">
-        A group can be deleted once it has no nodes and no users, and is not the group new users
-        join.
-      </p>
+      <p className="text-xs text-muted-foreground">{t('footnote')}</p>
       {editing && (
         <GroupNameDialog group={editing.group} open onOpenChange={(o) => !o && setEditing(null)} />
       )}

@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next';
+
 import type { Permission, Role } from '@/shared/api/types';
 import { Checkbox } from '@/shared/ui/checkbox';
 import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field';
@@ -5,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { ToggleGroup, ToggleGroupItem } from '@/shared/ui/toggle-group';
 
 import { useCan, useRoles } from '../api';
-import { PERMISSION_LABEL, ROLE_LABEL } from '../labels';
+import { permissionName, roleName } from '../labels';
 
 /** What a new token may do: the token permissions of a role, or picked one by one. */
 export type ScopeChoice = { kind: 'role'; role: Role } | { kind: 'scopes'; scopes: Permission[] };
@@ -34,9 +36,10 @@ export function TokenScopes({
   onChange: (v: ScopeChoice) => void;
 }) {
   const { scopes, roles } = useTokenOptions();
+  const { t } = useTranslation('access', { keyPrefix: 'tokenScopes' });
   return (
     <Field>
-      <FieldLabel>Access</FieldLabel>
+      <FieldLabel>{t('access')}</FieldLabel>
       <ToggleGroup
         type="single"
         variant="outline"
@@ -47,21 +50,21 @@ export function TokenScopes({
           if (kind === 'scopes') onChange({ kind, scopes: ['users:read'] });
         }}
       >
-        <ToggleGroupItem value="role">As a role</ToggleGroupItem>
-        <ToggleGroupItem value="scopes">Pick permissions</ToggleGroupItem>
+        <ToggleGroupItem value="role">{t('asRole')}</ToggleGroupItem>
+        <ToggleGroupItem value="scopes">{t('pick')}</ToggleGroupItem>
       </ToggleGroup>
       {value.kind === 'role' ? (
         <Select
           value={value.role}
           onValueChange={(r) => onChange({ kind: 'role', role: r as Role })}
         >
-          <SelectTrigger aria-label="Token role" className="w-full">
+          <SelectTrigger aria-label={t('role')} className="w-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {roles.map((r) => (
               <SelectItem key={r} value={r}>
-                {ROLE_LABEL[r]}
+                {roleName(r)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -79,15 +82,13 @@ export function TokenScopes({
                   })
                 }
               />
-              <span>{PERMISSION_LABEL[p]}</span>
+              <span>{permissionName(p)}</span>
               <code className="ml-auto font-mono text-xs text-muted-foreground">{p}</code>
             </label>
           ))}
         </div>
       )}
-      <FieldDescription>
-        A token never manages admins or tokens, and never does more than your own role allows.
-      </FieldDescription>
+      <FieldDescription>{t('hint')}</FieldDescription>
     </Field>
   );
 }

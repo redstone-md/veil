@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useMode } from '@/app/mode';
 import { useCan } from '@/domains/access/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
@@ -7,7 +8,7 @@ import { useUsers } from '@/domains/users/api';
 import { KpiCard } from '@/shared/components/kpi-card';
 import { PageTitle } from '@/shared/components/page-title';
 import { useClock } from '@/shared/lib/clock';
-import { bytesParts, monthName, plural } from '@/shared/lib/format';
+import { bytesFigure, formatNumber, monthName } from '@/shared/lib/format';
 import { useUi } from '@/shared/state/ui';
 import { Skeleton } from '@/shared/ui/skeleton';
 
@@ -29,7 +30,8 @@ export function OverviewPage() {
   const nodes = (useNodes().data ?? []).filter(isJoined);
   const users = useUsers().data ?? [];
   const version = useVersion().data?.version;
-  const now = useClock((t) => Math.floor(t / 60) * 60);
+  const now = useClock((s) => Math.floor(s / 60) * 60);
+  const { t } = useTranslation(['overview', 'common']);
   const open = useUi((s) => s.open);
   const seesCosts = useSeesCosts();
   const billing = useFleetBilling(fleet && seesCosts).data;
@@ -48,69 +50,74 @@ export function OverviewPage() {
     );
   }
 
-  const month = bytesParts(overview.bytes_used_month);
+  const month = bytesFigure(overview.bytes_used_month);
   const rate = overview.rate_bps / 1e6;
   const attention = attentionItems(nodes, users, version, now);
-  const atLimit = `${plural(overview.users_at_quota, 'user')} at their limit`;
+  const atLimit = t('summary.atLimit', { count: overview.users_at_quota });
   const summary = fleet
-    ? `${overview.nodes_online} of ${plural(nodes.length, 'node')} online · ${atLimit}`
-    : `${plural(overview.users_active, 'active user')} · ${atLimit}`;
+    ? `${t('summary.online', { online: overview.nodes_online, count: nodes.length })} · ${atLimit}`
+    : `${t('summary.active', { count: overview.users_active })} · ${atLimit}`;
+  const scope = fleet ? t('scope.fleet') : t('scope.single');
 
   return (
     <div className="grid gap-4 p-4 md:p-6">
-      <PageTitle title="Overview" summary={summary} />
+      <PageTitle title={t('title')} summary={summary} />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
           live
-          label="Throughput now"
+          label={t('kpi.throughput')}
           value={rate}
           decimals={2}
-          unit="MB/s"
+          unit={t('common:units.mb') + t('common:units.perSecond')}
           foot={
             fleet
-              ? `${plural(overview.nodes_online, 'online node')}, every 5 s`
-              : 'Updated every 5 s'
+              ? t('kpi.throughputFleet', { count: overview.nodes_online })
+              : t('kpi.throughputSingle')
           }
         />
         <KpiCard
-          label="Active users"
+          label={t('kpi.active')}
           value={overview.users_active}
-          foot={`of ${overview.users_total.toLocaleString('en-US')} users${overview.users_on_hold ? ` · ${overview.users_on_hold.toLocaleString('en-US')} on hold` : ''}`}
+          foot={
+            t('kpi.ofUsers', {
+              count: overview.users_total,
+              total: formatNumber(overview.users_total),
+            }) +
+            (overview.users_on_hold
+              ? ` · ${t('kpi.onHold', { count: overview.users_on_hold, total: formatNumber(overview.users_on_hold) })}`
+              : '')
+          }
         />
         <KpiCard
-          label={`Traffic in ${monthName(now)}`}
-          value={Number(month.value)}
-          decimals={month.value.includes('.') ? month.value.split('.')[1]?.length : 0}
+          label={t('kpi.month', { month: monthName(now) })}
+          value={month.value}
+          decimals={month.digits}
           unit={month.unit}
-          foot={fleet ? 'All users across all nodes, since the 1st' : 'All users, since the 1st'}
+          foot={fleet ? t('kpi.monthFleet') : t('kpi.monthSingle')}
         />
         {fleet ? (
           <KpiCard
-            label="Nodes online"
+            label={t('kpi.nodesOnline')}
             value={overview.nodes_online}
-            unit={`of ${nodes.length}`}
-            foot={
-              overview.nodes_online < nodes.length
-                ? 'Some nodes are not answering'
-                : 'Every node is answering'
-            }
+            unit={t('common:ofTotal', { total: nodes.length })}
+            foot={overview.nodes_online < nodes.length ? t('kpi.someSilent') : t('kpi.allAnswer')}
           />
         ) : (
           <KpiCard
-            label="Users at their limit"
+            label={t('kpi.atLimit')}
             value={overview.users_at_quota}
-            unit={`of ${overview.users_with_quota}`}
-            foot="Users with a traffic limit"
+            unit={t('common:ofTotal', { total: overview.users_with_quota })}
+            foot={t('kpi.withLimit')}
           />
         )}
       </div>
       {can('users:read') ? (
         <div className="grid gap-4 xl:grid-cols-[2fr_1fr]">
-          <TrafficCard live={overview.rate_series} scope={fleet ? 'All nodes' : 'This server'} />
+          <TrafficCard live={overview.rate_series} scope={scope} />
           <TopUsersCard />
         </div>
       ) : (
-        <TrafficCard live={overview.rate_series} scope={fleet ? 'All nodes' : 'This server'} />
+        <TrafficCard live={overview.rate_series} scope={scope} />
       )}
       <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
         {fleet ? <NodesCard nodes={nodes} /> : <ServerCard node={nodes[0]} />}

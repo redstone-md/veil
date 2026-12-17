@@ -3,7 +3,7 @@ import { FieldDescription } from '@/shared/ui/field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 
 import { useCan } from '../api';
-import { ROLE_LABEL, ROLE_SUMMARY } from '../labels';
+import { roleName, roleSummary } from '../labels';
 
 const ROLES: Role[] = ['owner', 'admin', 'operator', 'viewer', 'billing'];
 
@@ -27,12 +27,12 @@ export function RoleSelect({ id, value, onValueChange }: Props) {
         <SelectContent>
           {roles.map((r) => (
             <SelectItem key={r} value={r}>
-              {ROLE_LABEL[r]}
+              {roleName(r)}
             </SelectItem>
           ))}
         </SelectContent>
       </Select>
-      <FieldDescription>{ROLE_SUMMARY[value]}</FieldDescription>
+      <FieldDescription>{roleSummary(value)}</FieldDescription>
     </>
   );
 }

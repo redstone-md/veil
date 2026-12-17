@@ -1,5 +1,5 @@
 import type { JoinedNode, User } from '@/shared/api/types';
-import { plural } from '@/shared/lib/format';
+import { i18n } from '@/shared/i18n';
 import { isOlder } from '@/shared/lib/version';
 
 const DAY = 86_400;
@@ -21,15 +21,16 @@ export function attentionItems(
   panelVersion: string | undefined,
   now: number,
 ): Attention[] {
+  const t = i18n.getFixedT(null, 'overview', 'attention');
   const down = nodes
     .filter((n) => n.state === 'offline')
     .map<Attention>((n) => ({
       id: `down:${n.id}`,
       tone: 'bad',
-      title: `${n.name} is offline`,
-      detail: 'Its users connect through the other nodes of their groups.',
+      title: t('offline', { name: n.name }),
+      detail: t('offlineDetail'),
       to: `/nodes?node=${encodeURIComponent(n.id)}`,
-      action: 'Open',
+      action: t('open'),
     }));
   const limited = users.filter((u) => u.status === 'quota_exceeded');
   const expiring = users.filter(
@@ -43,40 +44,40 @@ export function attentionItems(
     .map<Attention>((n) => ({
       id: `capped:${n.id}`,
       tone: 'bad',
-      title: `${n.name} reached its traffic cap`,
-      detail: 'Clients are not offered it until its period resets or the cap is raised.',
+      title: t('capped', { name: n.name }),
+      detail: t('cappedDetail'),
       to: `/nodes?node=${encodeURIComponent(n.id)}`,
-      action: 'Open',
+      action: t('open'),
     }));
   const out: Attention[] = [...down, ...capped];
   if (limited.length > 0) {
     out.push({
       id: 'limited',
       tone: 'warn',
-      title: `${plural(limited.length, 'user')} reached their traffic limit`,
-      detail: 'They are cut off until the limit is raised or reset.',
+      title: t('limited', { count: limited.length }),
+      detail: t('limitedDetail'),
       to: '/users?status=quota_exceeded',
-      action: 'Review',
+      action: t('review'),
     });
   }
   if (expiring.length > 0) {
     out.push({
       id: 'expiring',
       tone: 'warn',
-      title: `${plural(expiring.length, 'user')} ${expiring.length === 1 ? 'expires' : 'expire'} within a week`,
-      detail: 'Extend them before their apps stop connecting.',
+      title: t('expiring', { count: expiring.length }),
+      detail: t('expiringDetail'),
       to: '/users?status=expiring',
-      action: 'Review',
+      action: t('review'),
     });
   }
   if (outdated.length > 0) {
     out.push({
       id: 'outdated',
       tone: 'warn',
-      title: `${plural(outdated.length, 'node')} ${outdated.length === 1 ? 'runs' : 'run'} an older release`,
-      detail: `The panel is ${panelVersion}.`,
+      title: t('outdated', { count: outdated.length }),
+      detail: t('outdatedDetail', { version: panelVersion }),
       to: '/nodes',
-      action: 'Nodes',
+      action: t('nodes'),
     });
   }
   return out;

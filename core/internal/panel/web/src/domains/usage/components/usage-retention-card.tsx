@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import { useSetDefaults } from '@/domains/groups/api';
@@ -10,18 +11,8 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/s
 import { Input } from '@/shared/ui/input';
 
 const FIELDS = [
-  {
-    key: 'usage_hourly_retention_days',
-    label: 'Keep hourly traffic for (days)',
-    hint: '7 to 90 days. The default is 30. Charts up to 7 days use it.',
-    fallback: 30,
-  },
-  {
-    key: 'usage_daily_retention_days',
-    label: 'Keep daily traffic for (days)',
-    hint: '30 to 3650 days. The default is 400. Charts of 30 days and more use it.',
-    fallback: 400,
-  },
+  { key: 'usage_hourly_retention_days', fallback: 30 },
+  { key: 'usage_daily_retention_days', fallback: 400 },
 ] as const;
 
 /** How long traffic history is kept; maintenance drops older buckets. */
@@ -33,14 +24,12 @@ export function UsageRetentionCard({
   canSave: boolean;
 }) {
   const save = useSetDefaults();
+  const { t } = useTranslation(['usage', 'common']);
   return (
     <Card className="max-w-xl">
       <CardHeader>
-        <CardTitle>Traffic history</CardTitle>
-        <CardDescription>
-          Hourly buckets add up into daily ones when a UTC day ends. Older buckets are deleted
-          within a minute of passing the limit.
-        </CardDescription>
+        <CardTitle>{t('history.title')}</CardTitle>
+        <CardDescription>{t('retention.description')}</CardDescription>
       </CardHeader>
       <CardContent>
         <form
@@ -55,14 +44,14 @@ export function UsageRetentionCard({
                 usage_hourly_retention_days: hourly,
                 usage_daily_retention_days: daily,
               },
-              { onSuccess: () => toast.success('Traffic history retention saved') },
+              { onSuccess: () => toast.success(t('retention.saved')) },
             );
           }}
         >
           <FieldGroup>
             {FIELDS.map((f) => (
               <Field key={f.key}>
-                <FieldLabel htmlFor={f.key}>{f.label}</FieldLabel>
+                <FieldLabel htmlFor={f.key}>{t(`retention.${f.key}.label`)}</FieldLabel>
                 <Input
                   id={f.key}
                   name={f.key}
@@ -73,13 +62,13 @@ export function UsageRetentionCard({
                   className="w-40"
                   disabled={!canSave}
                 />
-                <FieldDescription>{f.hint}</FieldDescription>
+                <FieldDescription>{t(`retention.${f.key}.hint`)}</FieldDescription>
               </Field>
             ))}
             {save.error && <FieldError role="alert">{save.error.message}</FieldError>}
             {canSave && (
               <Button type="submit" className="w-fit" disabled={save.isPending}>
-                Save
+                {t('common:save')}
               </Button>
             )}
           </FieldGroup>

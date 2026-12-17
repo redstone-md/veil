@@ -1,24 +1,26 @@
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
 import { FleetCosts } from '@/domains/nodes/details/fleet-costs';
 import { formatMoney } from '@/domains/nodes/details/money';
 import type { FleetBilling } from '@/shared/api/types';
-import { plural } from '@/shared/lib/format';
+
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card';
 
 /** What the fleet costs a month and which nodes renew within a week. */
 export function BillingCard({ billing }: { billing: FleetBilling }) {
+  const { t } = useTranslation(['overview', 'common']);
   return (
     <Card className="gap-3">
       <CardHeader>
-        <CardTitle>Billing</CardTitle>
+        <CardTitle>{t('billing.title')}</CardTitle>
       </CardHeader>
       <CardContent className="grid gap-4">
         <FleetCosts costs={billing.costs} />
         <div className="grid gap-2">
-          <span className="text-xs text-muted-foreground">Renewals in the next 7 days</span>
+          <span className="text-xs text-muted-foreground">{t('billing.renewals')}</span>
           {billing.renewals.length === 0 ? (
-            <p className="text-sm text-muted-foreground">None.</p>
+            <p className="text-sm text-muted-foreground">{t('billing.none')}</p>
           ) : (
             <ul className="grid gap-1.5 text-sm">
               {billing.renewals.map((r) => (
@@ -30,7 +32,9 @@ export function BillingCard({ billing }: { billing: FleetBilling }) {
                     {r.name}
                   </Link>
                   <span className="text-xs text-muted-foreground tabular-nums">
-                    {r.days_left === 0 ? 'today' : `in ${plural(r.days_left, 'day')}`}
+                    {r.days_left === 0
+                      ? t('common:expiry.today')
+                      : t('common:expiry.inDays', { count: r.days_left })}
                     {r.monthly_cost !== null && ` · ${formatMoney(r.monthly_cost, r.currency)}`}
                     {r.provider && ` · ${r.provider}`}
                   </span>

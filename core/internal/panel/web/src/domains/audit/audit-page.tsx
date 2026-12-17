@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Download } from 'lucide-react';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
@@ -18,7 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { auditExportUrl, useAuditLog } from './api';
 import { AuditFilters, type AuditParams } from './components/audit-filters';
 import { AuditSheet } from './components/audit-sheet';
-import { ALERT_ACTIONS, actionLabel, actorLabel, targetLabel } from './labels';
+import { ALERT_ACTIONS, actionLabel, actorLabel, targetLabel, targetType } from './labels';
 
 const DAY = 86_400;
 
@@ -59,7 +60,7 @@ function EntryRow({ e, onOpen }: { e: AuditEntry; onOpen: () => void }) {
       <TableCell className="max-w-56 truncate">
         {e.target && (
           <>
-            <span className="text-muted-foreground">{e.target.type} </span>
+            <span className="text-muted-foreground">{targetType(e.target.type)} </span>
             <span className="font-mono">{targetLabel(e)}</span>
           </>
         )}
@@ -78,6 +79,7 @@ export function AuditPage() {
   const log = useAuditLog(filter);
   const entries = log.data?.pages.flatMap((p) => p.items) ?? [];
   const [open, setOpen] = useState<AuditEntry>();
+  const { t } = useTranslation('audit');
 
   const set = (key: keyof AuditParams, v: string) =>
     setParams(
@@ -92,14 +94,14 @@ export function AuditPage() {
   return (
     <div className="grid gap-4 p-4 md:p-6">
       <PageTitle
-        title="Audit log"
-        summary="Every change made in the console or through the API, failed sign-ins and requests a role refused."
+        title={t('page.title')}
+        summary={t('page.summary')}
         actions={
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline">
                 <Download />
-                Export
+                {t('page.export')}
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
@@ -126,18 +128,18 @@ export function AuditPage() {
         <Table>
           <TableHeader className="bg-muted">
             <TableRow>
-              <TableHead className="pl-4">Time (UTC)</TableHead>
-              <TableHead>Actor</TableHead>
-              <TableHead>Action</TableHead>
-              <TableHead>Target</TableHead>
-              <TableHead className="pr-4">Address</TableHead>
+              <TableHead className="pl-4">{t('col.time')}</TableHead>
+              <TableHead>{t('col.actor')}</TableHead>
+              <TableHead>{t('col.action')}</TableHead>
+              <TableHead>{t('col.target')}</TableHead>
+              <TableHead className="pr-4">{t('col.address')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {log.isSuccess && entries.length === 0 && (
               <TableRow>
                 <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
-                  No entries match these filters.
+                  {t('page.empty')}
                 </TableCell>
               </TableRow>
             )}
@@ -154,7 +156,7 @@ export function AuditPage() {
           disabled={log.isFetchingNextPage}
           onClick={() => void log.fetchNextPage()}
         >
-          Load older entries
+          {t('page.more')}
         </Button>
       )}
       <AuditSheet entry={open} onClose={() => setOpen(undefined)} />

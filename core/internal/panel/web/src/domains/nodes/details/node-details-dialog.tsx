@@ -1,3 +1,4 @@
+import { Trans, useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -26,7 +27,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/shared/ui/textarea';
 
 import { useSetNodeDetails } from './api';
-import { COUNTRIES, flag } from './countries';
+import { countries, flag } from './countries';
 import { initialFields, NO_COUNTRY, readDetails } from './details-form';
 
 type Props = { node: JoinedNode; open: boolean; onOpenChange: (open: boolean) => void };
@@ -49,6 +50,7 @@ function TextField({
 
 /** Where a node is, how much it may move, how its traffic counts, and what it costs. */
 export function NodeDetailsDialog({ node, open, onOpenChange }: Props) {
+  const { t } = useTranslation(['nodes', 'common']);
   const save = useSetNodeDetails();
   const [country, setCountry] = useState(node.country || NO_COUNTRY);
   const f = initialFields(node);
@@ -57,11 +59,14 @@ export function NodeDetailsDialog({ node, open, onOpenChange }: Props) {
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>
-            Details of <span className="font-mono">{node.name}</span>
+            <Trans
+              t={t}
+              i18nKey="details.dialogTitle"
+              values={{ name: node.name }}
+              components={{ name: <span className="font-mono" /> }}
+            />
           </DialogTitle>
-          <DialogDescription>
-            Location, traffic cap and costs. Only panel-wide admins see the costs.
-          </DialogDescription>
+          <DialogDescription>{t('details.dialogDescription')}</DialogDescription>
         </DialogHeader>
         <form
           id="node-details"
@@ -69,23 +74,23 @@ export function NodeDetailsDialog({ node, open, onOpenChange }: Props) {
             e.preventDefault();
             save.mutate(
               { id: node.id, body: readDetails(e.currentTarget, country) },
-              { onSuccess: () => (toast.success('Details saved'), onOpenChange(false)) },
+              { onSuccess: () => (toast.success(t('details.saved')), onOpenChange(false)) },
             );
           }}
         >
           <FieldGroup>
             <FieldSet>
-              <FieldLegend>Location</FieldLegend>
+              <FieldLegend>{t('details.location')}</FieldLegend>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field>
-                  <FieldLabel htmlFor="node-country">Country</FieldLabel>
+                  <FieldLabel htmlFor="node-country">{t('details.country')}</FieldLabel>
                   <Select value={country} onValueChange={setCountry}>
                     <SelectTrigger id="node-country" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value={NO_COUNTRY}>Not set</SelectItem>
-                      {COUNTRIES.map((c) => (
+                      <SelectItem value={NO_COUNTRY}>{t('details.notSet')}</SelectItem>
+                      {countries().map((c) => (
                         <SelectItem key={c.code} value={c.code}>
                           {flag(c.code)} {c.name}
                         </SelectItem>
@@ -95,65 +100,65 @@ export function NodeDetailsDialog({ node, open, onOpenChange }: Props) {
                 </Field>
                 <TextField
                   id="node-region"
-                  label="Region or city"
+                  label={t('details.region')}
                   maxLength={64}
                   defaultValue={f.region}
                 />
               </div>
             </FieldSet>
             <FieldSet>
-              <FieldLegend>Traffic</FieldLegend>
+              <FieldLegend>{t('details.traffic')}</FieldLegend>
               <div className="grid gap-4 sm:grid-cols-2">
                 <TextField
                   id="node-cap"
-                  label="Cap per period, GB"
+                  label={t('details.cap')}
                   inputMode="decimal"
                   pattern={GB_PATTERN}
                   defaultValue={f.cap}
-                  hint="Empty for no cap. At the cap, clients stop getting this node."
+                  hint={t('details.capHint')}
                 />
                 <TextField
                   id="node-alert"
-                  label="Alert at, %"
+                  label={t('details.alert')}
                   type="number"
                   min={1}
                   max={100}
                   defaultValue={f.alert}
-                  hint="Once per period."
+                  hint={t('details.alertHint')}
                 />
                 <TextField
                   id="node-reset-day"
-                  label="Period starts on day"
+                  label={t('details.resetDay')}
                   type="number"
                   min={1}
                   max={28}
                   required
                   defaultValue={f.resetDay}
-                  hint="Day of the month, UTC. 1 is the calendar month."
+                  hint={t('details.resetDayHint')}
                 />
                 <TextField
                   id="node-multiplier"
-                  label="Consumption multiplier"
+                  label={t('details.multiplierLabel')}
                   inputMode="decimal"
                   pattern={String.raw`\d{1,2}(?:[.,]\d{1,2})?`}
                   required
                   defaultValue={f.multiplier}
-                  hint="User traffic here counts this many times toward their limit, 0.1 to 10."
+                  hint={t('details.multiplierHint')}
                 />
               </div>
             </FieldSet>
             <FieldSet>
-              <FieldLegend>Billing</FieldLegend>
+              <FieldLegend>{t('details.billing')}</FieldLegend>
               <div className="grid gap-4 sm:grid-cols-2">
                 <TextField
                   id="node-provider"
-                  label="Provider"
+                  label={t('details.provider')}
                   maxLength={64}
                   defaultValue={f.provider}
                 />
                 <TextField
                   id="node-billing-day"
-                  label="Renews on day"
+                  label={t('details.renewsDay')}
                   type="number"
                   min={1}
                   max={28}
@@ -161,24 +166,24 @@ export function NodeDetailsDialog({ node, open, onOpenChange }: Props) {
                 />
                 <TextField
                   id="node-cost"
-                  label="Monthly cost"
+                  label={t('details.monthlyCost')}
                   inputMode="decimal"
                   pattern={String.raw`\d{1,9}(?:[.,]\d{1,2})?`}
                   defaultValue={f.cost}
                 />
                 <TextField
                   id="node-currency"
-                  label="Currency"
+                  label={t('details.currency')}
                   pattern="[A-Za-z]{3}"
                   maxLength={3}
                   placeholder="EUR"
                   className="uppercase"
                   defaultValue={f.currency}
-                  hint="ISO 4217 code."
+                  hint={t('details.currencyHint')}
                 />
               </div>
               <Field>
-                <FieldLabel htmlFor="node-notes">Notes</FieldLabel>
+                <FieldLabel htmlFor="node-notes">{t('details.notes')}</FieldLabel>
                 <Textarea id="node-notes" name="notes" maxLength={2000} defaultValue={f.notes} />
               </Field>
             </FieldSet>
@@ -187,10 +192,10 @@ export function NodeDetailsDialog({ node, open, onOpenChange }: Props) {
         {save.error && <FieldError role="alert">{save.error.message}</FieldError>}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button type="submit" form="node-details" disabled={save.isPending}>
-            Save
+            {t('common:save')}
           </Button>
         </DialogFooter>
       </DialogContent>

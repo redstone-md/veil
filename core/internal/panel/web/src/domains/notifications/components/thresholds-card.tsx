@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import { text } from '@/shared/lib/form';
@@ -10,38 +11,17 @@ import { Input } from '@/shared/ui/input';
 import { useSetNotifySettings } from '../api';
 import type { NotifySettings } from '../types';
 
-const FIELDS: {
-  key: keyof NotifySettings;
-  label: string;
-  help: string;
-}[] = [
-  {
-    key: 'expiry_warning_days',
-    label: 'Warn before expiry (days)',
-    help: '1 to 60. Sent once per user and expiry date.',
-  },
-  {
-    key: 'quota_warning_percent',
-    label: 'Warn at traffic used (%)',
-    help: '50 to 99. Sent once per user and traffic period.',
-  },
-  {
-    key: 'node_offline_minutes',
-    label: 'Node offline after (minutes)',
-    help: '1 to 1440 minutes without contact.',
-  },
-];
+const FIELDS = ['expiry_warning_days', 'quota_warning_percent', 'node_offline_minutes'] as const;
 
 /** When the panel warns on its own: before expiry, near the traffic limit, a silent node. */
 export function ThresholdsCard({ settings }: { settings: NotifySettings }) {
   const save = useSetNotifySettings();
+  const { t } = useTranslation(['notifications', 'common']);
   return (
     <Card className="max-w-xl">
       <CardHeader>
-        <CardTitle>Warnings</CardTitle>
-        <CardDescription>
-          When the panel sends expiry, traffic and node offline events.
-        </CardDescription>
+        <CardTitle>{t('warnings.title')}</CardTitle>
+        <CardDescription>{t('warnings.description')}</CardDescription>
       </CardHeader>
       <CardContent>
         <form
@@ -49,29 +29,29 @@ export function ThresholdsCard({ settings }: { settings: NotifySettings }) {
             e.preventDefault();
             const data = new FormData(e.currentTarget);
             const next = { ...settings };
-            for (const f of FIELDS) next[f.key] = parseCount(text(data, f.key)) ?? settings[f.key];
-            save.mutate(next, { onSuccess: () => toast.success('Warnings saved') });
+            for (const f of FIELDS) next[f] = parseCount(text(data, f)) ?? settings[f];
+            save.mutate(next, { onSuccess: () => toast.success(t('warnings.saved')) });
           }}
         >
           <FieldGroup>
             {FIELDS.map((f) => (
-              <Field key={f.key}>
-                <FieldLabel htmlFor={`notify-${f.key}`}>{f.label}</FieldLabel>
+              <Field key={f}>
+                <FieldLabel htmlFor={`notify-${f}`}>{t(`warnings.${f}.label`)}</FieldLabel>
                 <Input
-                  id={`notify-${f.key}`}
-                  name={f.key}
+                  id={`notify-${f}`}
+                  name={f}
                   inputMode="numeric"
                   pattern={COUNT_PATTERN}
                   required
-                  defaultValue={settings[f.key]}
+                  defaultValue={settings[f]}
                   className="w-40"
                 />
-                <FieldDescription>{f.help}</FieldDescription>
+                <FieldDescription>{t(`warnings.${f}.help`)}</FieldDescription>
               </Field>
             ))}
             {save.error && <FieldError role="alert">{save.error.message}</FieldError>}
             <Button type="submit" className="w-fit" disabled={save.isPending}>
-              Save
+              {t('common:save')}
             </Button>
           </FieldGroup>
         </form>

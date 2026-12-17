@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 
 import { Badge } from '@/shared/ui/badge';
@@ -13,7 +14,7 @@ import {
   SelectValue,
 } from '@/shared/ui/select';
 
-import { ACTION_FAMILIES } from '../labels';
+import { ACTION_FAMILIES, actionLabel, familyLabel } from '../labels';
 
 /** The filters as the address holds them; dates are YYYY-MM-DD in UTC. */
 export type AuditParams = {
@@ -33,12 +34,13 @@ type Props = {
 /** Actor, action and date filters over the audit log. */
 export function AuditFilters({ value, onChange, onClear }: Props) {
   const any = Object.values(value).some(Boolean);
+  const { t } = useTranslation('audit');
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Input
         key={value.actor}
-        aria-label="Actor"
-        placeholder="Admin or token ID"
+        aria-label={t('col.actor')}
+        placeholder={t('filter.actor')}
         defaultValue={value.actor}
         className="w-full sm:w-52"
         onBlur={(e) => onChange('actor', e.currentTarget.value.trim())}
@@ -47,18 +49,20 @@ export function AuditFilters({ value, onChange, onClear }: Props) {
         }}
       />
       <Select value={value.action || 'all'} onValueChange={(v) => onChange('action', v)}>
-        <SelectTrigger aria-label="Action" className="w-full sm:w-60">
+        <SelectTrigger aria-label={t('col.action')} className="w-full sm:w-60">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="all">All actions</SelectItem>
+          <SelectItem value="all">{t('filter.allActions')}</SelectItem>
           {ACTION_FAMILIES.map((f) => (
             <SelectGroup key={f.family}>
-              <SelectLabel>{f.label}</SelectLabel>
-              <SelectItem value={`${f.family}.*`}>{f.label}: all</SelectItem>
-              {Object.entries(f.actions).map(([code, label]) => (
+              <SelectLabel>{familyLabel(f.family)}</SelectLabel>
+              <SelectItem value={`${f.family}.*`}>
+                {t('filter.familyAll', { family: familyLabel(f.family) })}
+              </SelectItem>
+              {f.actions.map((code) => (
                 <SelectItem key={code} value={code}>
-                  {label}
+                  {actionLabel(code)}
                 </SelectItem>
               ))}
             </SelectGroup>
@@ -67,7 +71,7 @@ export function AuditFilters({ value, onChange, onClear }: Props) {
       </Select>
       <Input
         type="date"
-        aria-label="From"
+        aria-label={t('filter.from')}
         value={value.from}
         max={value.to || undefined}
         className="w-full sm:w-40"
@@ -75,7 +79,7 @@ export function AuditFilters({ value, onChange, onClear }: Props) {
       />
       <Input
         type="date"
-        aria-label="To"
+        aria-label={t('filter.to')}
         value={value.to}
         min={value.from || undefined}
         className="w-full sm:w-40"
@@ -84,14 +88,18 @@ export function AuditFilters({ value, onChange, onClear }: Props) {
       {value.target && (
         <Badge variant="secondary" className="gap-1 font-mono">
           {value.target}
-          <button type="button" aria-label="Clear target" onClick={() => onChange('target', '')}>
+          <button
+            type="button"
+            aria-label={t('filter.clearTarget')}
+            onClick={() => onChange('target', '')}
+          >
             <X className="size-3" />
           </button>
         </Badge>
       )}
       {any && (
         <Button variant="ghost" onClick={onClear}>
-          Clear filters
+          {t('filter.clear')}
         </Button>
       )}
     </div>

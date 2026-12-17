@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { formatClock, formatDate } from '@/shared/lib/format';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/shared/ui/sheet';
 
@@ -9,20 +10,19 @@ import { AttemptBadge } from './delivery-status';
 /** A channel's latest delivery attempts, newest first, with errors in full. */
 export function DeliveryLogSheet({ channel, onClose }: { channel?: Channel; onClose: () => void }) {
   const attempts = useAttempts(channel?.id).data;
+  const { t } = useTranslation('notifications');
   return (
     <Sheet open={channel !== undefined} onOpenChange={(next) => !next && onClose()}>
       <SheetContent className="w-full gap-0 sm:max-w-lg">
         {channel && (
           <>
             <SheetHeader className="border-b">
-              <SheetTitle>Deliveries to {channel.name}</SheetTitle>
-              <SheetDescription>
-                The latest attempts. Failures are retried after 1 min, 5 min, 30 min, 2 h and 12 h.
-              </SheetDescription>
+              <SheetTitle>{t('delivery.title', { name: channel.name })}</SheetTitle>
+              <SheetDescription>{t('delivery.description')}</SheetDescription>
             </SheetHeader>
             <ol className="grid flex-1 content-start overflow-y-auto">
               {attempts?.length === 0 && (
-                <li className="p-4 text-sm text-muted-foreground">Nothing sent yet.</li>
+                <li className="p-4 text-sm text-muted-foreground">{t('delivery.noneYet')}</li>
               )}
               {attempts?.map((a, i) => (
                 <li
@@ -36,7 +36,8 @@ export function DeliveryLogSheet({ channel, onClose }: { channel?: Channel; onCl
                       <span className="font-mono text-xs text-muted-foreground">{a.target}</span>
                     )}
                     <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-                      {formatDate(a.at)}, {formatClock(a.at)} · {a.duration_ms} ms
+                      {formatDate(a.at)}, {formatClock(a.at)} ·{' '}
+                      {t('delivery.ms', { count: a.duration_ms })}
                     </span>
                   </div>
                   {a.error && <p className="break-all text-destructive">{a.error}</p>}

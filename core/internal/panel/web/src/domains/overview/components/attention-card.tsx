@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { CircleCheck } from 'lucide-react';
 import { Link } from 'react-router';
 
@@ -9,16 +10,17 @@ import type { Attention } from './attention';
 
 /** The short list of things that need a person. */
 export function AttentionCard({ items }: { items: Attention[] }) {
+  const { t } = useTranslation('overview');
   return (
     <Card className="gap-2">
       <CardHeader>
-        <CardTitle>Needs attention</CardTitle>
+        <CardTitle>{t('attention.title')}</CardTitle>
       </CardHeader>
       <CardContent className="px-0">
         {items.length === 0 ? (
           <p className="flex items-center gap-2 px-6 py-6 text-sm text-muted-foreground">
             <CircleCheck className="size-4 text-emerald-400" />
-            Nothing needs you right now.
+            {t('attention.none')}
           </p>
         ) : (
           <ul className="divide-y">

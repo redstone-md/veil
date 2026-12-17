@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { useWorkspaceChrome } from '@/domains/workspaces/api';
 import type { Admin } from '@/shared/api/types';
@@ -16,11 +17,12 @@ import { accessLabel } from './labels';
 
 /** Which second factors an admin has; the panel never shows more than that. */
 function TwoStepBadge({ admin }: { admin: Admin }) {
+  const { t } = useTranslation('access', { keyPrefix: 'admins' });
   const parts = [
-    admin.totp && 'App',
-    admin.passkeys > 0 && (admin.passkeys === 1 ? '1 passkey' : `${admin.passkeys} passkeys`),
+    admin.totp && t('app'),
+    admin.passkeys > 0 && t('passkeys', { count: admin.passkeys }),
   ].filter(Boolean);
-  if (parts.length === 0) return <span className="text-muted-foreground">Off</span>;
+  if (parts.length === 0) return <span className="text-muted-foreground">{t('off')}</span>;
   return <Badge variant="secondary">{parts.join(' · ')}</Badge>;
 }
 
@@ -32,31 +34,27 @@ export function AdminsPage() {
   const now = useClock((t) => Math.floor(t / 60) * 60);
   const [adding, setAdding] = useState(false);
   const { nameOf } = useWorkspaceChrome();
+  const { t } = useTranslation('access', { keyPrefix: 'admins' });
 
   return (
     <div className="grid gap-4 p-4 md:p-6">
       <PageTitle
-        title="Admins"
+        title={t('title')}
         count={String(admins.length)}
-        summary="Who can sign in to this panel and what their role lets them change."
-        actions={<Button onClick={() => setAdding(true)}>Add admin</Button>}
+        summary={t('summary')}
+        actions={<Button onClick={() => setAdding(true)}>{t('add')}</Button>}
       />
-      {admins.length === 1 && (
-        <p className="text-sm text-muted-foreground">
-          You are the only admin. Add someone with a role that fits their work: operators run users
-          and nodes, viewers only look, billing handles limits and expiry.
-        </p>
-      )}
+      {admins.length === 1 && <p className="text-sm text-muted-foreground">{t('onlyAdmin')}</p>}
       <div className="overflow-hidden rounded-md border">
         <Table>
           <TableHeader className="bg-muted">
             <TableRow>
-              <TableHead className="pl-4">Admin</TableHead>
-              <TableHead>Access</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Two-step</TableHead>
-              <TableHead>Last sign-in</TableHead>
-              <TableHead>Added</TableHead>
+              <TableHead className="pl-4">{t('col.admin')}</TableHead>
+              <TableHead>{t('col.access')}</TableHead>
+              <TableHead>{t('col.status')}</TableHead>
+              <TableHead>{t('col.twoStep')}</TableHead>
+              <TableHead>{t('col.lastSignIn')}</TableHead>
+              <TableHead>{t('col.added')}</TableHead>
               <TableHead className="pr-4" />
             </TableRow>
           </TableHeader>
@@ -70,7 +68,7 @@ export function AdminsPage() {
                     {a.username}
                     {self && (
                       <Badge variant="secondary" className="ml-2 font-sans">
-                        You
+                        {t('you')}
                       </Badge>
                     )}
                   </TableCell>
@@ -80,13 +78,13 @@ export function AdminsPage() {
                     </Badge>
                   </TableCell>
                   <TableCell className={a.disabled ? 'text-muted-foreground' : undefined}>
-                    {a.disabled ? 'Disabled' : 'Active'}
+                    {a.disabled ? t('disabled') : t('active')}
                   </TableCell>
                   <TableCell>
                     <TwoStepBadge admin={a} />
                   </TableCell>
                   <TableCell className="text-muted-foreground">
-                    {a.last_login ? formatAgo(a.last_login, now) : 'Never'}
+                    {a.last_login ? formatAgo(a.last_login, now) : t('never')}
                   </TableCell>
                   <TableCell className="text-muted-foreground">
                     {formatDate(a.created_at)}
@@ -100,10 +98,7 @@ export function AdminsPage() {
           </TableBody>
         </Table>
       </div>
-      <p className="text-xs text-muted-foreground">
-        Changing a role, disabling sign-in or resetting a password signs that admin out. The last
-        owner cannot be demoted or removed.
-      </p>
+      <p className="text-xs text-muted-foreground">{t('footnote')}</p>
       <NewAdminDialog open={adding} onOpenChange={setAdding} />
     </div>
   );

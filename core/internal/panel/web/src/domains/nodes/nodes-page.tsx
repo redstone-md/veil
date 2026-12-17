@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Server } from 'lucide-react';
 import { useSearchParams } from 'react-router';
 
@@ -25,6 +26,7 @@ import { WaitingNodeView } from './components/waiting-node';
 
 /** The node list beside the chosen node; a single-server panel shows only its server. */
 export function NodesPage() {
+  const { t } = useTranslation('nodes', { keyPrefix: 'page' });
   const can = useCan();
   const fleet = useMode() === 'fleet';
   const nodes = useNodes().data;
@@ -42,14 +44,12 @@ export function NodesPage() {
           <EmptyMedia variant="icon">
             <Server />
           </EmptyMedia>
-          <EmptyTitle>No servers yet</EmptyTitle>
-          <EmptyDescription>
-            Add the server your users connect to. You get one command to run on it.
-          </EmptyDescription>
+          <EmptyTitle>{t('emptyTitle')}</EmptyTitle>
+          <EmptyDescription>{t('emptyDescription')}</EmptyDescription>
         </EmptyHeader>
         {can('nodes:write') && (
           <EmptyContent>
-            <Button onClick={() => open('add-node')}>Add a server</Button>
+            <Button onClick={() => open('add-node')}>{t('addServer')}</Button>
           </EmptyContent>
         )}
       </Empty>
@@ -73,7 +73,7 @@ export function NodesPage() {
           footer={
             billing && (
               <div className="mt-auto grid gap-2 border-t pt-3">
-                <span className="text-xs text-muted-foreground">Fleet cost</span>
+                <span className="text-xs text-muted-foreground">{t('fleetCost')}</span>
                 <FleetCosts costs={billing.costs} />
               </div>
             )

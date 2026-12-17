@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import { text } from '@/shared/lib/form';
@@ -24,6 +25,7 @@ type Props = { open: boolean; onOpenChange: (open: boolean) => void };
 export function NewAdminDialog({ open, onOpenChange }: Props) {
   const create = useCreateAdmin();
   const start = useStartAccess();
+  const { t } = useTranslation(['access', 'common']);
   const [access, setAccess] = useState<Access | null>(null);
   const [issued, setIssued] = useState<{ username: string; password: string } | null>(null);
   const close = () => {
@@ -37,13 +39,14 @@ export function NewAdminDialog({ open, onOpenChange }: Props) {
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Add admin</DialogTitle>
-          <DialogDescription>
-            They sign in at this panel with the username and password.
-          </DialogDescription>
+          <DialogTitle>{t('admins.add')}</DialogTitle>
+          <DialogDescription>{t('newAdmin.description')}</DialogDescription>
         </DialogHeader>
         {issued ? (
-          <SecretOnce title={`One-time password for ${issued.username}`} secret={issued.password} />
+          <SecretOnce
+            title={t('newAdmin.oneTimePassword', { name: issued.username })}
+            secret={issued.password}
+          />
         ) : (
           <form
             id="new-admin"
@@ -58,7 +61,7 @@ export function NewAdminDialog({ open, onOpenChange }: Props) {
                   onSuccess: (res) => {
                     if (res.password) setIssued({ username, password: res.password });
                     else {
-                      toast.success(`${username} added`);
+                      toast.success(t('newAdmin.added', { name: username }));
                       close();
                     }
                   },
@@ -68,7 +71,7 @@ export function NewAdminDialog({ open, onOpenChange }: Props) {
           >
             <FieldGroup>
               <Field>
-                <FieldLabel htmlFor="admin-username">Username</FieldLabel>
+                <FieldLabel htmlFor="admin-username">{t('newAdmin.username')}</FieldLabel>
                 <Input
                   id="admin-username"
                   name="username"
@@ -81,7 +84,7 @@ export function NewAdminDialog({ open, onOpenChange }: Props) {
               </Field>
               <AccessFields value={access ?? start} onChange={setAccess} />
               <Field>
-                <FieldLabel htmlFor="admin-password">Password</FieldLabel>
+                <FieldLabel htmlFor="admin-password">{t('newAdmin.password')}</FieldLabel>
                 <Input
                   id="admin-password"
                   name="password"
@@ -89,9 +92,7 @@ export function NewAdminDialog({ open, onOpenChange }: Props) {
                   minLength={8}
                   autoComplete="new-password"
                 />
-                <FieldDescription>
-                  Leave empty to get a one-time password to hand over.
-                </FieldDescription>
+                <FieldDescription>{t('newAdmin.passwordHint')}</FieldDescription>
               </Field>
             </FieldGroup>
           </form>
@@ -99,14 +100,14 @@ export function NewAdminDialog({ open, onOpenChange }: Props) {
         {create.error && <FieldError role="alert">{create.error.message}</FieldError>}
         <DialogFooter>
           {issued ? (
-            <Button onClick={close}>Done</Button>
+            <Button onClick={close}>{t('common:done')}</Button>
           ) : (
             <>
               <Button variant="outline" onClick={close}>
-                Cancel
+                {t('common:cancel')}
               </Button>
               <Button type="submit" form="new-admin" disabled={create.isPending}>
-                Add admin
+                {t('admins.add')}
               </Button>
             </>
           )}

@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -5,16 +6,15 @@ import type { Workspace } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { PageTitle } from '@/shared/components/page-title';
 import { UsageBar } from '@/shared/components/usage-bar';
-import { formatDate } from '@/shared/lib/format';
+import { formatDate, formatNumber } from '@/shared/lib/format';
 import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table';
 
-import { useDeleteWorkspace, useWorkspaces } from './api';
+import { DEFAULT_WORKSPACE, useDeleteWorkspace, useWorkspaces, workspaceName } from './api';
 import { WorkspaceDialog } from './components/workspace-dialog';
 
-const DEFAULT = 'default';
-const counted = (n: number) => n.toLocaleString('en-US');
+const counted = (n: number) => formatNumber(n);
 
 /**
  * Workspaces split the panel between tenants: each has its own users,
@@ -24,30 +24,28 @@ export function WorkspacesPage() {
   const workspaces = useWorkspaces().data ?? [];
   const remove = useDeleteWorkspace();
   const [editing, setEditing] = useState<{ workspace?: Workspace } | null>(null);
+  const { t } = useTranslation(['workspaces', 'common']);
 
   return (
     <div className="grid gap-4 p-4 md:p-6">
       <PageTitle
-        title="Workspaces"
+        title={t('title')}
         count={String(workspaces.length)}
-        summary="Each workspace has its own users, groups and admins. Nodes are shared."
-        actions={<Button onClick={() => setEditing({})}>New workspace</Button>}
+        summary={t('summary')}
+        actions={<Button onClick={() => setEditing({})}>{t('new')}</Button>}
       />
       {workspaces.length === 1 && (
-        <p className="text-sm text-muted-foreground">
-          Everything is in Default. Create a second workspace to hand a reseller or team their own
-          users under their own limits; workspace controls appear across the console then.
-        </p>
+        <p className="text-sm text-muted-foreground">{t('onlyDefault')}</p>
       )}
       <div className="overflow-hidden rounded-md border">
         <Table>
           <TableHeader className="bg-muted">
             <TableRow>
-              <TableHead className="pl-4">Workspace</TableHead>
-              <TableHead className="w-44">Users</TableHead>
-              <TableHead className="w-44">Traffic this month</TableHead>
-              <TableHead className="w-36">Groups</TableHead>
-              <TableHead className="text-right">Devices per user</TableHead>
+              <TableHead className="pl-4">{t('col.workspace')}</TableHead>
+              <TableHead className="w-44">{t('col.users')}</TableHead>
+              <TableHead className="w-44">{t('col.traffic')}</TableHead>
+              <TableHead className="w-36">{t('col.groups')}</TableHead>
+              <TableHead className="text-right">{t('col.devices')}</TableHead>
               <TableHead className="pr-4" />
             </TableRow>
           </TableHeader>
@@ -57,15 +55,15 @@ export function WorkspacesPage() {
                 <TableCell className="pl-4">
                   <div className="grid">
                     <span>
-                      {w.name}
-                      {w.id === DEFAULT && (
+                      {workspaceName(w)}
+                      {w.id === DEFAULT_WORKSPACE && (
                         <Badge variant="outline" className="ml-2">
-                          Built in
+                          {t('builtIn')}
                         </Badge>
                       )}
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      Created {formatDate(w.created_at)}
+                      {t('created', { date: formatDate(w.created_at) })}
                     </span>
                   </div>
                 </TableCell>
@@ -79,7 +77,7 @@ export function WorkspacesPage() {
                   <UsageBar used={w.usage.groups} limit={w.quota.max_groups} format={counted} />
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
-                  {w.quota.max_device_limit ?? 'No cap'}
+                  {w.quota.max_device_limit ?? t('noCap')}
                 </TableCell>
                 <TableCell className="pr-4 text-right">
                   <div className="flex justify-end gap-2">
@@ -88,7 +86,7 @@ export function WorkspacesPage() {
                       size="sm"
                       onClick={() => setEditing({ workspace: w })}
                     >
-                      Edit
+                      {t('common:edit')}
                     </Button>
                     <Confirm
                       trigger={
@@ -96,14 +94,16 @@ export function WorkspacesPage() {
                           variant="outline"
                           size="sm"
                           className="text-destructive"
-                          disabled={w.id === DEFAULT || w.usage.users + w.usage.groups > 0}
+                          disabled={
+                            w.id === DEFAULT_WORKSPACE || w.usage.users + w.usage.groups > 0
+                          }
                         >
-                          Delete
+                          {t('common:delete')}
                         </Button>
                       }
-                      title={`Delete ${w.name}?`}
-                      description="Only a workspace with no users, groups or admins can be deleted."
-                      action="Delete"
+                      title={t('deleteTitle', { name: workspaceName(w) })}
+                      description={t('deleteText')}
+                      action={t('common:delete')}
                       onConfirm={() =>
                         remove.mutate(w.id, { onError: (e) => toast.error(e.message) })
                       }
@@ -115,10 +115,7 @@ export function WorkspacesPage() {
           </TableBody>
         </Table>
       </div>
-      <p className="text-xs text-muted-foreground">
-        Traffic counts the current UTC month. Past the traffic limit the workspace cannot add users;
-        its existing users keep working, each within their own limit.
-      </p>
+      <p className="text-xs text-muted-foreground">{t('footnote')}</p>
       {editing && (
         <WorkspaceDialog
           workspace={editing.workspace}

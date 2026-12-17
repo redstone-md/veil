@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { KeyRound } from 'lucide-react';
 
 import { text } from '@/shared/lib/form';
@@ -25,16 +26,13 @@ export function SecondStep({ factors, onRestart }: Props) {
   const code = useSecondFactor();
   const passkey = usePasskeySignIn();
   const error = code.error ?? passkey.error;
+  const { t } = useTranslation('auth');
 
   return (
     <>
       <CardHeader>
-        <CardTitle className="text-xl">Two-step verification</CardTitle>
-        <CardDescription>
-          {factors.totp
-            ? 'Enter the code from your authenticator app.'
-            : 'Confirm the sign-in with your passkey.'}
-        </CardDescription>
+        <CardTitle className="text-xl">{t('twoStep')}</CardTitle>
+        <CardDescription>{factors.totp ? t('enterCode') : t('confirmPasskey')}</CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>
@@ -46,7 +44,9 @@ export function SecondStep({ factors, onRestart }: Props) {
           >
             <FieldGroup>
               <Field>
-                <FieldLabel htmlFor="code">{factors.totp ? 'Code' : 'Recovery code'}</FieldLabel>
+                <FieldLabel htmlFor="code">
+                  {factors.totp ? t('code') : t('recoveryCode')}
+                </FieldLabel>
                 <Input
                   id="code"
                   name="code"
@@ -56,19 +56,17 @@ export function SecondStep({ factors, onRestart }: Props) {
                   required
                 />
                 <FieldDescription>
-                  {factors.totp
-                    ? 'Lost your phone? Enter one of your recovery codes instead.'
-                    : 'Without your passkey, enter one of your recovery codes.'}
+                  {factors.totp ? t('lostPhone') : t('noPasskey')}
                 </FieldDescription>
               </Field>
               <Button type="submit" disabled={code.isPending}>
-                {code.isPending ? 'Checking' : 'Continue'}
+                {code.isPending ? t('checking') : t('continue')}
               </Button>
             </FieldGroup>
           </form>
           {factors.passkey && (
             <>
-              <FieldSeparator>or</FieldSeparator>
+              <FieldSeparator>{t('or')}</FieldSeparator>
               <Button
                 variant="outline"
                 autoFocus={!factors.totp}
@@ -76,13 +74,13 @@ export function SecondStep({ factors, onRestart }: Props) {
                 onClick={() => passkey.mutate()}
               >
                 <KeyRound />
-                Use a passkey
+                {t('usePasskey')}
               </Button>
             </>
           )}
           {error && <FieldError role="alert">{error.message}</FieldError>}
           <Button variant="link" className="justify-self-center" onClick={onRestart}>
-            Start over
+            {t('startOver')}
           </Button>
         </FieldGroup>
       </CardContent>

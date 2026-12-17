@@ -1,143 +1,97 @@
 import type { AuditEntry } from '@/shared/api/types';
+import { i18n, tKey } from '@/shared/i18n';
 
-/** Action codes by family, in the order the filter lists them, with the panel's words for each. */
-export const ACTION_FAMILIES: { family: string; label: string; actions: Record<string, string> }[] =
-  [
-    {
-      family: 'auth',
-      label: 'Sign-in',
-      actions: {
-        'auth.login': 'Signed in',
-        'auth.login_failed': 'Failed sign-in',
-        'auth.logout': 'Signed out',
-        'auth.2fa_failed': 'Wrong two-step code',
-        'auth.oidc_login': 'Signed in with SSO',
-        'auth.oidc_failed': 'Failed SSO sign-in',
-        'auth.2fa_started': 'Started authenticator setup',
-        'auth.2fa_enabled': 'Turned on authenticator app',
-        'auth.2fa_disabled': 'Turned off authenticator app',
-        'auth.recovery_codes_renewed': 'Made new recovery codes',
-        'auth.passkey_added': 'Added passkey',
-        'auth.passkey_removed': 'Removed passkey',
-        'auth.oidc_linked': 'Linked SSO account',
-        'auth.oidc_unlinked': 'Unlinked SSO account',
-        'auth.settings_update': 'Changed sign-in settings',
-      },
-    },
-    {
-      family: 'access',
-      label: 'Access',
-      actions: { 'access.denied': 'Refused by role' },
-    },
-    {
-      family: 'user',
-      label: 'Users',
-      actions: {
-        'user.create': 'Added user',
-        'user.update': 'Edited user',
-        'user.delete': 'Deleted user',
-        'user.reset_key': 'Reset key',
-        'user.reset_usage': 'Reset traffic',
-        'user.remove_device': 'Removed device',
-        'user.period_reset': 'Traffic period ended',
-        'user.hold_ended': 'First connection, expiry started',
-        'user.status_change': 'Status changed',
-      },
-    },
-    {
-      family: 'users',
-      label: 'All users',
-      actions: { 'users.import': 'Imported users', 'users.month_reset': 'Monthly traffic reset' },
-    },
-    {
-      family: 'group',
-      label: 'Groups',
-      actions: {
-        'group.create': 'Added group',
-        'group.update': 'Renamed group',
-        'group.delete': 'Deleted group',
-      },
-    },
-    {
-      family: 'node',
-      label: 'Nodes',
-      actions: {
-        'node.create': 'Made join command',
-        'node.join_command': 'Re-issued join command',
-        'node.joined': 'Node joined',
-        'node.update': 'Changed node groups',
-        'node.delete': 'Removed node',
-        'node.set_profile': 'Assigned profile',
-        'node.command': 'Sent command',
-        'node.command_failed': 'Command failed on node',
-      },
-    },
-    {
-      family: 'nodes',
-      label: 'Several nodes',
-      actions: { 'nodes.command': 'Sent command to nodes' },
-    },
-    {
-      family: 'profile',
-      label: 'Node profiles',
-      actions: {
-        'profile.create': 'Added profile',
-        'profile.update': 'Edited profile',
-        'profile.delete': 'Deleted profile',
-      },
-    },
-    {
-      family: 'defaults',
-      label: 'Settings',
-      actions: { 'defaults.update': 'Changed defaults' },
-    },
-    {
-      family: 'admin',
-      label: 'Admins',
-      actions: {
-        'admin.create': 'Added admin',
-        'admin.update': 'Changed admin',
-        'admin.delete': 'Removed admin',
-        'admin.reset_password': 'Reset admin password',
-        'admin.2fa_reset': 'Reset admin two-step verification',
-        'admin.password_change': 'Changed own password',
-        'admin.password_change_failed': 'Wrong current password',
-      },
-    },
-    {
-      family: 'token',
-      label: 'API tokens',
-      actions: { 'token.create': 'Created token', 'token.delete': 'Revoked token' },
-    },
-    {
-      family: 'channel',
-      label: 'Notifications',
-      actions: {
-        'channel.create': 'Added notification channel',
-        'channel.update': 'Changed notification channel',
-        'channel.delete': 'Removed notification channel',
-        'channel.rotate_secret': 'Rotated webhook secret',
-        'channel.test': 'Sent test notification',
-      },
-    },
-    {
-      family: 'notifications',
-      label: 'Notification settings',
-      actions: { 'notifications.settings_update': 'Changed notification thresholds' },
-    },
-    {
-      family: 'backup',
-      label: 'Backups',
-      actions: {
-        'backup.create': 'Took a snapshot',
-        'backup.download': 'Downloaded a snapshot',
-        'backup.delete': 'Deleted a snapshot',
-        'backup.settings_update': 'Changed the backup schedule',
-      },
-    },
-  ];
+/** Action codes by family, in the order the filter lists them; their words are in the audit resources. */
+export const ACTION_FAMILIES: { family: string; actions: string[] }[] = [
+  {
+    family: 'auth',
+    actions: [
+      'auth.login',
+      'auth.login_failed',
+      'auth.logout',
+      'auth.2fa_failed',
+      'auth.oidc_login',
+      'auth.oidc_failed',
+      'auth.2fa_started',
+      'auth.2fa_enabled',
+      'auth.2fa_disabled',
+      'auth.recovery_codes_renewed',
+      'auth.passkey_added',
+      'auth.passkey_removed',
+      'auth.oidc_linked',
+      'auth.oidc_unlinked',
+      'auth.settings_update',
+    ],
+  },
+  { family: 'access', actions: ['access.denied'] },
+  {
+    family: 'user',
+    actions: [
+      'user.create',
+      'user.update',
+      'user.delete',
+      'user.reset_key',
+      'user.reset_usage',
+      'user.remove_device',
+      'user.period_reset',
+      'user.hold_ended',
+      'user.status_change',
+    ],
+  },
+  { family: 'users', actions: ['users.import', 'users.month_reset'] },
+  { family: 'group', actions: ['group.create', 'group.update', 'group.delete'] },
+  {
+    family: 'node',
+    actions: [
+      'node.create',
+      'node.join_command',
+      'node.joined',
+      'node.update',
+      'node.delete',
+      'node.set_profile',
+      'node.command',
+      'node.command_failed',
+    ],
+  },
+  { family: 'nodes', actions: ['nodes.command'] },
+  { family: 'profile', actions: ['profile.create', 'profile.update', 'profile.delete'] },
+  { family: 'defaults', actions: ['defaults.update'] },
+  {
+    family: 'admin',
+    actions: [
+      'admin.create',
+      'admin.update',
+      'admin.delete',
+      'admin.reset_password',
+      'admin.2fa_reset',
+      'admin.password_change',
+      'admin.password_change_failed',
+    ],
+  },
+  { family: 'token', actions: ['token.create', 'token.delete'] },
+  {
+    family: 'channel',
+    actions: [
+      'channel.create',
+      'channel.update',
+      'channel.delete',
+      'channel.rotate_secret',
+      'channel.test',
+    ],
+  },
+  { family: 'notifications', actions: ['notifications.settings_update'] },
+  {
+    family: 'backup',
+    actions: ['backup.create', 'backup.download', 'backup.delete', 'backup.settings_update'],
+  },
+];
 
-const ACTION_LABEL = new Map(ACTION_FAMILIES.flatMap((f) => Object.entries(f.actions)));
+const KNOWN = new Set(ACTION_FAMILIES.flatMap((f) => f.actions));
+
+/** A family's name, for the filter. */
+export function familyLabel(family: string): string {
+  return tKey(`audit:family.${family}`);
+}
 
 /** Security events: worth a second look when scanning the log. */
 export const ALERT_ACTIONS = new Set([
@@ -151,14 +105,21 @@ export const ALERT_ACTIONS = new Set([
 
 /** The panel's words for an action; an unknown code shows as it is. */
 export function actionLabel(action: string): string {
-  return ACTION_LABEL.get(action) ?? action;
+  return KNOWN.has(action) ? tKey(`audit:action.${action}`) : action;
 }
 
 /** Who acted, in words: the admin, through which token, or the panel itself. */
 export function actorLabel(e: AuditEntry): string {
-  if (e.actor === 'system') return 'Panel';
-  if (e.actor === '') return 'Unknown';
-  return e.token ? `${e.actor} via ${e.token.name}` : e.actor;
+  if (e.actor === 'system') return i18n.t('audit:actor.system');
+  if (e.actor === '') return i18n.t('audit:actor.unknown');
+  return e.token
+    ? i18n.t('audit:actor.viaToken', { actor: e.actor, token: e.token.name })
+    : e.actor;
+}
+
+/** A target's kind in words ("user", "node"); an unknown kind shows as it is. */
+export function targetType(type: string): string {
+  return /^[a-z_]+$/.test(type) ? tKey(`audit:targetType.${type}`, { defaultValue: type }) : type;
 }
 
 /** The target as one line: its label, else its ID. */

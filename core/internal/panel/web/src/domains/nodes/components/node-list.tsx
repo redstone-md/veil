@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Search } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 
@@ -5,7 +6,7 @@ import { BulkActions } from '@/domains/nodes/control/components/bulk-actions';
 import { countryName, flag } from '@/domains/nodes/details/countries';
 import { ANY_COUNTRY, CountryFilter, inCountry } from '@/domains/nodes/details/country-filter';
 import type { JoinedNode, Node } from '@/shared/api/types';
-import { formatRate } from '@/shared/lib/format';
+import { formatNumber, formatRate } from '@/shared/lib/format';
 import { cn } from '@/shared/lib/utils';
 import { Checkbox } from '@/shared/ui/checkbox';
 import { Input } from '@/shared/ui/input';
@@ -37,6 +38,7 @@ export function NodeList({
   /** Shown under the list, such as the fleet's costs. */
   footer?: ReactNode;
 }) {
+  const { t } = useTranslation('nodes', { keyPrefix: 'list' });
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const toggle = (id: string, on: boolean) =>
@@ -64,8 +66,8 @@ export function NodeList({
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
-          aria-label="Filter nodes"
-          placeholder="Filter by name"
+          aria-label={t('filter')}
+          placeholder={t('filterPlaceholder')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           className="pl-8"
@@ -80,9 +82,11 @@ export function NodeList({
         className="w-full"
       >
         {(['all', 'online', 'offline', 'waiting'] as const).map((s) => (
-          <ToggleGroupItem key={s} value={s} className="flex-1 capitalize">
-            {s === 'all' ? 'All' : s === 'online' ? 'Up' : s === 'offline' ? 'Down' : 'Waiting'}
-            <span className="ml-1 text-muted-foreground tabular-nums">{count(s)}</span>
+          <ToggleGroupItem key={s} value={s} className="flex-1">
+            {t(`state.${s}`)}
+            <span className="ml-1 text-muted-foreground tabular-nums">
+              {formatNumber(count(s))}
+            </span>
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
@@ -90,12 +94,12 @@ export function NodeList({
       {pickedNodes.length > 0 && (
         <BulkActions nodes={pickedNodes} onClear={() => setPicked(new Set())} />
       )}
-      <ul className="grid gap-0.5" aria-label="Nodes">
+      <ul className="grid gap-0.5" aria-label={t('label')}>
         {shown.map((n) => (
           <li key={n.id} className="flex items-center gap-1">
             {bulk && (
               <Checkbox
-                aria-label={`Select ${n.name}`}
+                aria-label={t('select', { name: n.name })}
                 disabled={n.state === 'waiting'}
                 checked={picked.has(n.id)}
                 onCheckedChange={(v) => toggle(n.id, v === true)}
@@ -122,19 +126,19 @@ export function NodeList({
               <span className="text-xs text-muted-foreground tabular-nums">
                 {n.state === 'online'
                   ? n.info?.draining
-                    ? 'draining'
+                    ? t('draining')
                     : n.traffic.cap_reached
-                      ? 'capped'
+                      ? t('capped')
                       : formatRate(n.rate_bps)
                   : n.state === 'offline'
-                    ? 'down'
-                    : 'not joined'}
+                    ? t('down')
+                    : t('notJoined')}
               </span>
             </button>
           </li>
         ))}
         {shown.length === 0 && (
-          <li className="px-2.5 py-6 text-center text-xs text-muted-foreground">No nodes match.</li>
+          <li className="px-2.5 py-6 text-center text-xs text-muted-foreground">{t('empty')}</li>
         )}
       </ul>
       {footer}

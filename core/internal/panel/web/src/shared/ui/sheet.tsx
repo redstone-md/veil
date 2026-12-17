@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { i18n } from '@/shared/i18n';
 import { cn } from '@/shared/lib/utils';
 import { Dialog as SheetPrimitive } from 'radix-ui';
 
@@ -66,7 +67,7 @@ function SheetContent({
           <SheetPrimitive.Close data-slot="sheet-close" asChild>
             <Button variant="ghost" className="absolute top-3 right-3" size="icon-sm">
               <XIcon />
-              <span className="sr-only">Close</span>
+              <span className="sr-only">{i18n.t('common:close')}</span>
             </Button>
           </SheetPrimitive.Close>
         )}

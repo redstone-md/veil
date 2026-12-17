@@ -6,6 +6,7 @@ import { isJoined, useNodes } from '@/domains/nodes/api';
 import { useUsers } from '@/domains/users/api';
 import { useSwitchWorkspace, useWorkspaceChrome } from '@/domains/workspaces/api';
 import type { JoinedNode, User } from '@/shared/api/types';
+import { i18n } from '@/shared/i18n';
 import { formatBytes, formatDate, formatRate } from '@/shared/lib/format';
 import { useUi } from '@/shared/state/ui';
 
@@ -36,19 +37,21 @@ export type PaletteItem = {
   run: () => void;
 };
 
-const STATUS: Record<User['status'], [string, Tone]> = {
-  active: ['Active', 'ok'],
-  revoked: ['Disabled', 'muted'],
-  expired: ['Expired', 'bad'],
-  quota_exceeded: ['Limited', 'warn'],
-  on_hold: ['On hold', 'muted'],
+const STATUS_TONE: Record<User['status'], Tone> = {
+  active: 'ok',
+  revoked: 'muted',
+  expired: 'bad',
+  quota_exceeded: 'warn',
+  on_hold: 'muted',
 };
+
+const t = i18n.getFixedT(null, 'nav', 'palette');
 
 function userItem(u: User, open: (id: string) => void): PaletteItem {
   const pct = u.quota_bytes ? Math.min(100, Math.round((u.used_bytes / u.quota_bytes) * 100)) : 0;
-  const [status, tone] = STATUS[u.status];
+  const tone = STATUS_TONE[u.status];
   const usage = u.quota_bytes
-    ? `${formatBytes(u.used_bytes)} of ${formatBytes(u.quota_bytes)}`
+    ? t('usage', { used: formatBytes(u.used_bytes), limit: formatBytes(u.quota_bytes) })
     : formatBytes(u.used_bytes);
   return {
     id: `user:${u.id}`,
@@ -58,16 +61,16 @@ function userItem(u: User, open: (id: string) => void): PaletteItem {
     meta: usage,
     tone: tone === 'ok' ? undefined : tone,
     preview: {
-      kind: 'User',
-      sub: status,
+      kind: t('kind.user'),
+      sub: i18n.t(`common:status.${u.status}`),
       subTone: tone,
       bar: u.quota_bytes
-        ? { label: 'Traffic', value: `${pct}%`, pct, tone: pct >= 90 ? 'warn' : 'muted' }
+        ? { label: t('fact.traffic'), value: `${pct}%`, pct, tone: pct >= 90 ? 'warn' : 'muted' }
         : undefined,
       facts: [
-        ['Expires', u.expires_at ? formatDate(u.expires_at) : 'Never'],
-        ['Devices', String(u.devices)],
-        ['ID', u.id.slice(0, 8)],
+        [t('fact.expires'), u.expires_at ? formatDate(u.expires_at) : t('never')],
+        [t('fact.devices'), String(u.devices)],
+        [t('fact.id'), u.id.slice(0, 8)],
       ],
     },
     run: () => open(u.id),
@@ -81,30 +84,36 @@ function nodeItem(n: JoinedNode, open: (id: string) => void): PaletteItem {
     group: 'Nodes',
     title: n.name,
     mono: true,
-    meta: online ? formatRate(n.rate_bps) : 'offline',
+    meta: online ? formatRate(n.rate_bps) : t('offlineMeta'),
     tone: online ? undefined : 'bad',
     preview: {
-      kind: 'Node',
-      sub: online ? 'Online' : 'Offline',
+      kind: t('kind.node'),
+      sub: online ? t('online') : t('offline'),
       subTone: online ? 'ok' : 'bad',
       facts: [
-        ['Sessions', String(n.info?.sessions ?? 0)],
-        ['Traffic this month', formatBytes(n.used_month)],
-        ['Version', n.info?.version ?? 'unknown'],
-        ['Address', n.info?.public_host ?? n.remote_addr],
+        [t('fact.sessions'), String(n.info?.sessions ?? 0)],
+        [t('fact.trafficMonth'), formatBytes(n.used_month)],
+        [t('fact.version'), n.info?.version ?? t('unknown')],
+        [t('fact.address'), n.info?.public_host ?? n.remote_addr],
       ],
     },
     run: () => open(n.id),
   };
 }
 
-function command(title: string, note: string, run: () => void, shortcut?: string): PaletteItem {
+function command(
+  id: string,
+  title: string,
+  note: string,
+  run: () => void,
+  shortcut?: string,
+): PaletteItem {
   return {
-    id: `cmd:${title}`,
+    id: `cmd:${id}`,
     group: 'Commands',
     title,
     shortcut,
-    preview: { kind: 'Command', sub: note, subTone: 'muted', facts: [] },
+    preview: { kind: t('kind.command'), sub: note, subTone: 'muted', facts: [] },
     run,
   };
 }
@@ -127,46 +136,40 @@ export function usePaletteItems(): PaletteItem[] {
 
   const commands = [
     ...(can('users:write')
-      ? [
-          command(
-            'Add user',
-            'Name, traffic limit, expiry and groups.',
-            () => open('add-user'),
-            'U',
-          ),
-        ]
+      ? [command('add-user', t('cmd.addUser'), t('cmd.addUserNote'), () => open('add-user'), 'U')]
       : []),
     ...(!can('nodes:write')
       ? []
       : [
           mode === 'fleet'
             ? command(
-                'Add node',
-                'A join command to run on the new server.',
+                'add-node',
+                t('cmd.addNode'),
+                t('cmd.addNodeNote'),
                 () => open('add-node'),
                 'N',
               )
-            : command(
-                'Add a second server',
-                'Turns on the fleet view: node list, groups, per-node figures.',
-                () => open('add-node'),
+            : command('add-server', t('cmd.addServer'), t('cmd.addServerNote'), () =>
+                open('add-node'),
               ),
         ]),
     ...(chrome.shown
-      ? [{ id: '', name: 'All workspaces' }, ...chrome.workspaces]
+      ? [{ id: '', name: t('allWorkspaces') }, ...chrome.workspaces]
           .filter((w) => w.id !== chrome.current)
           .map((w) =>
-            command(`Show ${w.name}`, 'Narrows the lists to this workspace.', () => switchTo(w.id)),
+            command(`workspace:${w.id}`, t('cmd.show', { name: w.name }), t('cmd.showNote'), () =>
+              switchTo(w.id),
+            ),
           )
       : []),
-    command('Sign out', 'Ends this browser session.', () => logout.mutate()),
+    command('sign-out', t('cmd.signOut'), t('cmd.signOutNote'), () => logout.mutate()),
   ];
   const pages: PaletteItem[] = nav.flatMap((c) =>
     c.links.map((l) => ({
       id: `page:${l.to}`,
       group: 'Go to' as const,
       title: `${c.label} · ${l.label}`,
-      preview: { kind: 'Page', sub: 'Opens in this tab', subTone: 'muted' as const, facts: [] },
+      preview: { kind: t('kind.page'), sub: t('opensHere'), subTone: 'muted' as const, facts: [] },
       run: () => navigate(l.to),
     })),
   );

@@ -1,3 +1,4 @@
+import { Trans, useTranslation } from 'react-i18next';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 
 import type { Group, JoinCommand, JoinedNode } from '@/shared/api/types';
@@ -8,10 +9,11 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/fie
 import { Input } from '@/shared/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 
-export const STEPS = ['Describe', 'Install', 'Connected'] as const;
+const STEPS = ['describe', 'install', 'connected'] as const;
 
 /** The three bars over the dialog: done, current, to come. */
 export function Stepper({ step }: { step: number }) {
+  const { t } = useTranslation('nodes', { keyPrefix: 'add.step' });
   return (
     <ol className="grid grid-cols-3 gap-3">
       {STEPS.map((label, i) => (
@@ -23,7 +25,7 @@ export function Stepper({ step }: { step: number }) {
             )}
           />
           <span className={cn('text-xs', i === step ? 'text-foreground' : 'text-muted-foreground')}>
-            {i + 1} · {label}
+            {i + 1} · {t(label)}
           </span>
         </li>
       ))}
@@ -35,24 +37,25 @@ type DescribeProps = { groups: Group[]; defaultGroup?: string; fleet: boolean };
 
 /** Step 1: the node's name and, in a fleet, the group whose users it serves first. */
 export function DescribeStep({ groups, defaultGroup, fleet }: DescribeProps) {
+  const { t } = useTranslation('nodes', { keyPrefix: 'add' });
   return (
     <FieldGroup>
       <Field>
-        <FieldLabel htmlFor="node-name">Name</FieldLabel>
+        <FieldLabel htmlFor="node-name">{t('name')}</FieldLabel>
         <Input
           id="node-name"
           name="name"
           required
           maxLength={64}
           autoFocus
-          placeholder="ams-01"
+          placeholder={t('namePlaceholder')}
           className="font-mono"
         />
-        <FieldDescription>Shown to users in the app's server list.</FieldDescription>
+        <FieldDescription>{t('nameHint')}</FieldDescription>
       </Field>
       {fleet && groups.length > 0 && (
         <Field>
-          <FieldLabel>Group</FieldLabel>
+          <FieldLabel>{t('group')}</FieldLabel>
           <Select name="group_id" defaultValue={defaultGroup ?? groups[0]?.id}>
             <SelectTrigger className="w-full">
               <SelectValue />
@@ -65,9 +68,7 @@ export function DescribeStep({ groups, defaultGroup, fleet }: DescribeProps) {
               ))}
             </SelectContent>
           </Select>
-          <FieldDescription>
-            Users of this group get the node in their link. More groups can be added after it joins.
-          </FieldDescription>
+          <FieldDescription>{t('groupHint')}</FieldDescription>
         </Field>
       )}
     </FieldGroup>
@@ -76,23 +77,23 @@ export function DescribeStep({ groups, defaultGroup, fleet }: DescribeProps) {
 
 /** Step 2: the one command to run on the new server. */
 export function InstallStep({ issued, now }: { issued: JoinCommand; now: number }) {
+  const { t } = useTranslation('nodes', { keyPrefix: 'add' });
   return (
     <div className="grid gap-3">
       <p className="text-sm text-muted-foreground">
-        Run this as root on the new server. It needs the <code className="font-mono">veil</code>{' '}
-        binary installed (see docs/INSTALL.md); the node then joins this panel by itself.
+        <Trans t={t} i18nKey="run" components={{ code: <code className="font-mono" /> }} />
       </p>
       <CommandBlock command={issued.command} />
       <p className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-        <span>One-time command, works for {formatSpan(Math.max(0, issued.expires_at - now))}</span>
+        <span>{t('oneTime', { span: formatSpan(Math.max(0, issued.expires_at - now)) })}</span>
         <span>·</span>
-        <span>No open ports needed: the node polls the panel</span>
+        <span>{t('noPorts')}</span>
         <span>·</span>
-        <span>TLS pinned to this panel</span>
+        <span>{t('pinned')}</span>
       </p>
       <p className="flex items-center gap-2 text-sm">
         <Loader2 className="size-4 animate-spin text-muted-foreground" />
-        Waiting for the node to connect…
+        {t('waiting')}
       </p>
     </div>
   );
@@ -100,12 +101,13 @@ export function InstallStep({ issued, now }: { issued: JoinCommand; now: number 
 
 /** Step 3: the node is in, and what happens next. */
 export function ConnectedStep({ node }: { node: JoinedNode }) {
+  const { t } = useTranslation('nodes', { keyPrefix: 'add' });
   const checks = [
-    'Join command accepted, TLS pin verified',
+    t('accepted'),
     node.info
-      ? `First report: ${node.info.transports.length} transports, version ${node.info.version}`
-      : 'First report on its next poll',
-    'Users of its group get it the next time their app refreshes the link',
+      ? t('firstReport', { count: node.info.transports.length, version: node.info.version })
+      : t('nextPoll'),
+    t('usersGet'),
   ];
   return (
     <div className="grid gap-4">
@@ -113,7 +115,9 @@ export function ConnectedStep({ node }: { node: JoinedNode }) {
         <CheckCircle2 className="size-5 text-emerald-400" />
         <div className="grid">
           <span className="font-mono">{node.name}</span>
-          <span className="text-xs text-muted-foreground">{node.remote_addr} · joined</span>
+          <span className="text-xs text-muted-foreground">
+            {t('joined', { addr: node.remote_addr })}
+          </span>
         </div>
       </div>
       <ul className="grid gap-2 text-sm">

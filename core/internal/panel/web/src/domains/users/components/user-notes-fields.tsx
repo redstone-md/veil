@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import type { User } from '@/shared/api/types';
 import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field';
 import { Input } from '@/shared/ui/input';
@@ -15,20 +16,21 @@ export function parseTags(text: string): string[] {
 
 /** The operator's own tags and note on a user; nodes and the user never see them. */
 export function UserNotesFields({ user }: { user?: User }) {
+  const { t } = useTranslation('users');
   return (
     <>
       <Field>
-        <FieldLabel htmlFor="user-tags">Tags</FieldLabel>
+        <FieldLabel htmlFor="user-tags">{t('notes.tags')}</FieldLabel>
         <Input
           id="user-tags"
           name="tags"
-          placeholder="vip, family"
+          placeholder={t('notes.tagsPlaceholder')}
           defaultValue={user?.tags.join(', ') ?? ''}
         />
-        <FieldDescription>Separate with commas. Up to 10 tags of 32 characters.</FieldDescription>
+        <FieldDescription>{t('notes.tagsHint')}</FieldDescription>
       </Field>
       <Field>
-        <FieldLabel htmlFor="user-note">Note</FieldLabel>
+        <FieldLabel htmlFor="user-note">{t('notes.note')}</FieldLabel>
         <Textarea
           id="user-note"
           name="note"

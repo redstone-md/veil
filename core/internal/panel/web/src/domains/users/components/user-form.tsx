@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 
 import type { CreateUserBody, Group, PatchUserBody, ResetStrategy, User } from '@/shared/api/types';
@@ -24,20 +25,12 @@ import { Input } from '@/shared/ui/input';
 import { Label } from '@/shared/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 
+import { RESET_STRATEGIES, resetStrategyLabel } from '../labels';
 import { parseTags, UserNotesFields } from './user-notes-fields';
 
 type DeviceMode = 'default' | 'unlimited' | 'custom';
 /** An expiry on a date (empty is never), or a number of days from the first connection. */
 type ExpiryMode = 'date' | 'hold';
-
-/** The traffic resets a user can have, in the words the form shows. */
-export const RESET_STRATEGIES: { value: ResetStrategy; label: string }[] = [
-  { value: 'month', label: 'Every month (1st, UTC)' },
-  { value: 'week', label: 'Every week (Monday, UTC)' },
-  { value: 'day', label: 'Every day (00:00 UTC)' },
-  { value: 'rolling_30', label: 'Every 30 days from the start' },
-  { value: 'never', label: 'Never (lifetime limit)' },
-];
 
 function deviceModeOf(user?: User): DeviceMode {
   if (!user || user.device_limit === null) return 'default';
@@ -119,6 +112,7 @@ type Props = {
 
 /** Name, limits, groups, note and tags of a user; the name is fixed once created. */
 export function UserFormFields({ user, groups, defaultGroup, defaultStrategy, fleet }: Props) {
+  const { t } = useTranslation(['users', 'common']);
   const [devices, setDevices] = useState<DeviceMode>(deviceModeOf(user));
   const [expiry, setExpiry] = useState<ExpiryMode>(
     user?.on_hold_days !== undefined ? 'hold' : 'date',
@@ -128,33 +122,33 @@ export function UserFormFields({ user, groups, defaultGroup, defaultStrategy, fl
     <FieldGroup>
       {!user && (
         <Field>
-          <FieldLabel htmlFor="user-name">Name</FieldLabel>
+          <FieldLabel htmlFor="user-name">{t('form.name')}</FieldLabel>
           <Input
             id="user-name"
             name="name"
             required
             maxLength={64}
             autoFocus
-            placeholder="alice-phone"
+            placeholder={t('form.namePlaceholder')}
             className="font-mono"
           />
-          <FieldDescription>Shown in the user's app and in this panel.</FieldDescription>
+          <FieldDescription>{t('form.nameHint')}</FieldDescription>
         </Field>
       )}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field>
-          <FieldLabel htmlFor="user-quota">Traffic limit, GB</FieldLabel>
+          <FieldLabel htmlFor="user-quota">{t('form.quota')}</FieldLabel>
           <Input
             id="user-quota"
             name="quota"
             inputMode="decimal"
             pattern={GB_PATTERN}
-            placeholder="No limit"
+            placeholder={t('common:noLimit')}
             defaultValue={user?.quota_bytes ? gigabytesOf(user.quota_bytes) : ''}
           />
         </Field>
         <Field>
-          <FieldLabel>Traffic resets</FieldLabel>
+          <FieldLabel>{t('form.resets')}</FieldLabel>
           <Select
             name="reset_strategy"
             defaultValue={user?.reset_strategy ?? defaultStrategy ?? 'month'}
@@ -164,8 +158,8 @@ export function UserFormFields({ user, groups, defaultGroup, defaultStrategy, fl
             </SelectTrigger>
             <SelectContent>
               {RESET_STRATEGIES.map((r) => (
-                <SelectItem key={r.value} value={r.value}>
-                  {r.label}
+                <SelectItem key={r} value={r}>
+                  {resetStrategyLabel(r)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -174,7 +168,7 @@ export function UserFormFields({ user, groups, defaultGroup, defaultStrategy, fl
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field>
-          <FieldLabel>Expiry</FieldLabel>
+          <FieldLabel>{t('form.expiry')}</FieldLabel>
           <Select
             name="expiry_mode"
             value={expiry}
@@ -184,14 +178,14 @@ export function UserFormFields({ user, groups, defaultGroup, defaultStrategy, fl
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="date">On a date</SelectItem>
-              <SelectItem value="hold">From first connection</SelectItem>
+              <SelectItem value="date">{t('form.onDate')}</SelectItem>
+              <SelectItem value="hold">{t('form.fromFirst')}</SelectItem>
             </SelectContent>
           </Select>
         </Field>
         {expiry === 'date' ? (
           <Field>
-            <FieldLabel htmlFor="user-expires">Expires</FieldLabel>
+            <FieldLabel htmlFor="user-expires">{t('col.expires')}</FieldLabel>
             <Input
               id="user-expires"
               name="expires"
@@ -201,7 +195,7 @@ export function UserFormFields({ user, groups, defaultGroup, defaultStrategy, fl
           </Field>
         ) : (
           <Field>
-            <FieldLabel htmlFor="user-hold">Days after first connection</FieldLabel>
+            <FieldLabel htmlFor="user-hold">{t('form.holdDays')}</FieldLabel>
             <Input
               id="user-hold"
               name="hold_days"
@@ -215,21 +209,21 @@ export function UserFormFields({ user, groups, defaultGroup, defaultStrategy, fl
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field>
-          <FieldLabel>Devices</FieldLabel>
+          <FieldLabel>{t('col.devices')}</FieldLabel>
           <Select name="devices" value={devices} onValueChange={(v) => setDevices(v as DeviceMode)}>
             <SelectTrigger className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="default">Panel default</SelectItem>
-              <SelectItem value="unlimited">Unlimited</SelectItem>
-              <SelectItem value="custom">Set a number</SelectItem>
+              <SelectItem value="default">{t('form.panelDefault')}</SelectItem>
+              <SelectItem value="unlimited">{t('form.unlimited')}</SelectItem>
+              <SelectItem value="custom">{t('form.custom')}</SelectItem>
             </SelectContent>
           </Select>
         </Field>
         {devices === 'custom' && (
           <Field>
-            <FieldLabel htmlFor="user-devices">How many</FieldLabel>
+            <FieldLabel htmlFor="user-devices">{t('form.howMany')}</FieldLabel>
             <Input
               id="user-devices"
               name="device_limit"
@@ -243,14 +237,16 @@ export function UserFormFields({ user, groups, defaultGroup, defaultStrategy, fl
       </div>
       {fleet && groups.length > 0 && (
         <FieldSet>
-          <FieldLegend variant="label">Groups</FieldLegend>
-          <FieldDescription>The user's link carries every node of these groups.</FieldDescription>
+          <FieldLegend variant="label">{t('form.groups')}</FieldLegend>
+          <FieldDescription>{t('form.groupsHint')}</FieldDescription>
           <div className="grid gap-2 sm:grid-cols-2">
             {groups.map((g) => (
               <Label key={g.id} className="flex items-center gap-2 font-normal">
                 <Checkbox name="groups" value={g.id} defaultChecked={chosen.has(g.id)} />
                 {g.name}
-                <span className="text-xs text-muted-foreground">{g.nodes} nodes</span>
+                <span className="text-xs text-muted-foreground">
+                  {t('form.nodes', { count: g.nodes })}
+                </span>
               </Label>
             ))}
           </div>

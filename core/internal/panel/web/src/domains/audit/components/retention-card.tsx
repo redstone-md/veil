@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import { useSetDefaults } from '@/domains/groups/api';
@@ -12,13 +13,12 @@ import { Input } from '@/shared/ui/input';
 /** How long the audit log keeps entries; maintenance drops older ones. */
 export function RetentionCard({ defaults, canSave }: { defaults: Defaults; canSave: boolean }) {
   const save = useSetDefaults();
+  const { t } = useTranslation(['audit', 'common']);
   return (
     <Card className="max-w-xl">
       <CardHeader>
-        <CardTitle>Audit log</CardTitle>
-        <CardDescription>
-          Older entries are deleted within a minute of passing the limit.
-        </CardDescription>
+        <CardTitle>{t('page.title')}</CardTitle>
+        <CardDescription>{t('retention.description')}</CardDescription>
       </CardHeader>
       <CardContent>
         <form
@@ -28,13 +28,13 @@ export function RetentionCard({ defaults, canSave }: { defaults: Defaults; canSa
             if (days === undefined) return;
             save.mutate(
               { ...defaults, audit_retention_days: days },
-              { onSuccess: () => toast.success('Audit retention saved') },
+              { onSuccess: () => toast.success(t('retention.saved')) },
             );
           }}
         >
           <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="audit-retention">Keep entries for (days)</FieldLabel>
+              <FieldLabel htmlFor="audit-retention">{t('retention.label')}</FieldLabel>
               <Input
                 id="audit-retention"
                 name="retention"
@@ -45,12 +45,12 @@ export function RetentionCard({ defaults, canSave }: { defaults: Defaults; canSa
                 className="w-40"
                 disabled={!canSave}
               />
-              <FieldDescription>1 to 3650 days. The default is 365.</FieldDescription>
+              <FieldDescription>{t('retention.hint')}</FieldDescription>
             </Field>
             {save.error && <FieldError role="alert">{save.error.message}</FieldError>}
             {canSave && (
               <Button type="submit" className="w-fit" disabled={save.isPending}>
-                Save
+                {t('common:save')}
               </Button>
             )}
           </FieldGroup>

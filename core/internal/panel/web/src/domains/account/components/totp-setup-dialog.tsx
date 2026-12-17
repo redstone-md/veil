@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -33,6 +34,7 @@ export function TotpSetupDialog({ open, onOpenChange }: Props) {
   const [codes, setCodes] = useState<string[] | null>(null);
   const client = useQueryClient();
   const { mutate: begin, reset: resetStart } = start;
+  const { t } = useTranslation(['account', 'common']);
 
   // Each opening starts over with a fresh secret; an unconfirmed one never counts.
   useEffect(() => {
@@ -52,12 +54,8 @@ export function TotpSetupDialog({ open, onOpenChange }: Props) {
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Set up an authenticator app</DialogTitle>
-          <DialogDescription>
-            {codes
-              ? 'Two-step verification is on. Sign-ins with your password now ask for a code.'
-              : 'Scan the code with an app such as Google Authenticator, 1Password or Aegis.'}
-          </DialogDescription>
+          <DialogTitle>{t('totp.setupTitle')}</DialogTitle>
+          <DialogDescription>{codes ? t('totp.setupDone') : t('totp.scan')}</DialogDescription>
         </DialogHeader>
         {codes ? (
           <RecoveryCodes codes={codes} />
@@ -67,10 +65,7 @@ export function TotpSetupDialog({ open, onOpenChange }: Props) {
             onSubmit={(e) => {
               e.preventDefault();
               confirm.mutate(text(new FormData(e.currentTarget), 'code'), {
-                onSuccess: (res) => (
-                  setCodes(res.recovery_codes),
-                  toast.success('Two-step verification is on')
-                ),
+                onSuccess: (res) => (setCodes(res.recovery_codes), toast.success(t('totp.on'))),
               });
             }}
           >
@@ -78,7 +73,7 @@ export function TotpSetupDialog({ open, onOpenChange }: Props) {
               {setup ? (
                 <img
                   src={`data:image/png;base64,${setup.qr_png}`}
-                  alt="QR code for the authenticator app"
+                  alt={t('totp.qr')}
                   className="size-48 justify-self-center rounded-md border bg-white p-2"
                 />
               ) : (
@@ -86,7 +81,7 @@ export function TotpSetupDialog({ open, onOpenChange }: Props) {
               )}
               {setup && (
                 <Field>
-                  <FieldLabel>Or enter this key</FieldLabel>
+                  <FieldLabel>{t('totp.key')}</FieldLabel>
                   <div className="flex items-center gap-2 rounded-md border bg-muted px-3 py-2">
                     <code className="min-w-0 flex-1 font-mono text-xs break-all">
                       {setup.secret}
@@ -96,7 +91,7 @@ export function TotpSetupDialog({ open, onOpenChange }: Props) {
                 </Field>
               )}
               <Field>
-                <FieldLabel htmlFor="totp-code">Code from the app</FieldLabel>
+                <FieldLabel htmlFor="totp-code">{t('totp.code')}</FieldLabel>
                 <Input
                   id="totp-code"
                   name="code"
@@ -105,7 +100,7 @@ export function TotpSetupDialog({ open, onOpenChange }: Props) {
                   pattern="[0-9 ]{6,7}"
                   required
                 />
-                <FieldDescription>Six digits; a new one appears every 30 seconds.</FieldDescription>
+                <FieldDescription>{t('totp.codeHint')}</FieldDescription>
               </Field>
             </FieldGroup>
           </form>
@@ -115,14 +110,14 @@ export function TotpSetupDialog({ open, onOpenChange }: Props) {
         )}
         <DialogFooter>
           {codes ? (
-            <Button onClick={close}>Done</Button>
+            <Button onClick={close}>{t('common:done')}</Button>
           ) : (
             <>
               <Button variant="outline" onClick={close}>
-                Cancel
+                {t('common:cancel')}
               </Button>
               <Button type="submit" form="totp-setup" disabled={!setup || confirm.isPending}>
-                Turn on
+                {t('totp.turnOn')}
               </Button>
             </>
           )}

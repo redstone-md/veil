@@ -1,4 +1,5 @@
 import { motion, useReducedMotion } from 'motion/react';
+import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/shared/lib/utils';
 
@@ -20,6 +21,7 @@ const TONE_BAR: Record<Tone, string> = {
 /** What the highlighted result is, before opening it. */
 export function PreviewPane({ item }: { item?: PaletteItem }) {
   const reduce = useReducedMotion();
+  const { t } = useTranslation('nav');
   if (!item) return null;
   const { preview } = item;
   return (
@@ -63,7 +65,7 @@ export function PreviewPane({ item }: { item?: PaletteItem }) {
           ))}
         </dl>
       )}
-      <p className="mt-auto text-xs text-muted-foreground">Press Enter to open.</p>
+      <p className="mt-auto text-xs text-muted-foreground">{t('palette.pressEnter')}</p>
     </motion.div>
   );
 }

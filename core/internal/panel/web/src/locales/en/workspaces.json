@@ -1,0 +1,45 @@
+{
+  "default": "Default",
+  "title": "Workspaces",
+  "summary": "Each workspace has its own users, groups and admins. Nodes are shared.",
+  "new": "New workspace",
+  "onlyDefault": "Everything is in Default. Create a second workspace to hand a reseller or team their own users under their own limits; workspace controls appear across the console then.",
+  "col": {
+    "workspace": "Workspace",
+    "users": "Users",
+    "traffic": "Traffic this month",
+    "groups": "Groups",
+    "devices": "Devices per user"
+  },
+  "builtIn": "Built in",
+  "created": "Created {{date}}",
+  "noCap": "No cap",
+  "deleteTitle": "Delete {{name}}?",
+  "deleteText": "Only a workspace with no users, groups or admins can be deleted.",
+  "footnote": "Traffic counts the current UTC month. Past the traffic limit the workspace cannot add users; its existing users keep working, each within their own limit.",
+  "limit": {
+    "max_users": {
+      "label": "Users",
+      "note": "New users are refused past it."
+    },
+    "max_traffic": {
+      "label": "Traffic per month, GB",
+      "note": "Past it, no new users; existing ones keep working."
+    },
+    "max_device_limit": {
+      "label": "Devices per user",
+      "note": "Caps each user's device limit."
+    },
+    "max_groups": {
+      "label": "Groups",
+      "note": "Users join only this workspace's groups."
+    }
+  },
+  "editTitle": "Edit {{name}}",
+  "limitsHint": "Leave a limit empty for none.",
+  "saved": "Saved",
+  "createdToast": "{{name}} created",
+  "name": "Name",
+  "create": "Create",
+  "all": "All workspaces"
+}

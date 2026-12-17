@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { PageTitle } from '@/shared/components/page-title';
 import { Skeleton } from '@/shared/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
@@ -12,20 +13,18 @@ export function NotificationsPage() {
   const settings = useNotifySettings().data;
   const webhooks = channels?.filter((c) => c.kind === 'webhook') ?? [];
   const bots = channels?.filter((c) => c.kind === 'telegram') ?? [];
+  const { t } = useTranslation('notifications');
 
   return (
     <div className="grid gap-4 p-4 md:p-6">
-      <PageTitle
-        title="Notifications"
-        summary="Send user, node and security events to webhooks and Telegram. Failed deliveries are retried for about 15 hours."
-      />
+      <PageTitle title={t('page.title')} summary={t('page.summary')} />
       {!channels ? (
         <Skeleton className="h-48" />
       ) : (
         <Tabs defaultValue="webhook">
           <TabsList>
             <TabsTrigger value="webhook">
-              Webhooks {webhooks.length > 0 && `· ${webhooks.length}`}
+              {t('page.webhooks')} {webhooks.length > 0 && `· ${webhooks.length}`}
             </TabsTrigger>
             <TabsTrigger value="telegram">
               Telegram {bots.length > 0 && `· ${bots.length}`}

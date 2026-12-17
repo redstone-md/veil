@@ -1,23 +1,17 @@
 import type { ProfileState } from '@/shared/api/types';
+import { i18n } from '@/shared/i18n';
 
 import type { CommandKind, CommandStatus } from './types';
 
-export const COMMAND_LABEL: Record<CommandKind, string> = {
-  restart: 'Restart',
-  update: 'Update',
-  logs: 'Logs',
-  drain: 'Drain',
-  undrain: 'Undrain',
-};
+/** A node command's name, as menus and the history show it. */
+export function commandLabel(kind: CommandKind): string {
+  return i18n.t(`nodes:command.kind.${kind}`);
+}
 
-export const COMMAND_STATUS_LABEL: Record<CommandStatus, string> = {
-  queued: 'Waiting for the node',
-  delivered: 'Running',
-  ok: 'Done',
-  failed: 'Failed',
-  unsupported: 'Not supported',
-  expired: 'Expired',
-};
+/** What became of a node command, in words. */
+export function commandStatusLabel(status: CommandStatus): string {
+  return i18n.t(`nodes:command.status.${status}`);
+}
 
 /** Badge colour per command status, in the theme's tones. */
 export const COMMAND_STATUS_TONE: Record<CommandStatus, string> = {
@@ -29,13 +23,10 @@ export const COMMAND_STATUS_TONE: Record<CommandStatus, string> = {
   expired: 'text-muted-foreground',
 };
 
-export const PROFILE_STATE_LABEL: Record<ProfileState['state'], string> = {
-  none: 'YAML only',
-  applied: 'Applied',
-  pending: 'Pending',
-  failed: 'Failed',
-  unsupported: 'Node too old',
-};
+/** Whether a node runs its profile, in words. */
+export function profileStateLabel(state: ProfileState['state']): string {
+  return i18n.t(`nodes:profileState.${state}`);
+}
 
 export const PROFILE_STATE_TONE: Record<ProfileState['state'], string> = {
   none: 'text-muted-foreground',

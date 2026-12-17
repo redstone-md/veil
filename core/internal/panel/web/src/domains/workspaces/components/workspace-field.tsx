@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Field, FieldLabel } from '@/shared/ui/field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 
@@ -16,10 +17,11 @@ type Props = {
  */
 export function WorkspaceField({ id, value, onValueChange, className }: Props) {
   const { shown, workspaces } = useWorkspaceChrome();
+  const { t } = useTranslation('workspaces');
   if (!shown) return null;
   return (
     <Field className={className}>
-      <FieldLabel htmlFor={id}>Workspace</FieldLabel>
+      <FieldLabel htmlFor={id}>{t('col.workspace')}</FieldLabel>
       <Select value={value} onValueChange={onValueChange}>
         <SelectTrigger id={id} className="w-full">
           <SelectValue />

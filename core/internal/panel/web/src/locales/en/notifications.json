@@ -1,0 +1,133 @@
+{
+  "event": {
+    "user": {
+      "created": "User created",
+      "deleted": "User deleted",
+      "expiring": "Expiry approaching",
+      "expired": "User expired",
+      "quota_warning": "Traffic limit approaching",
+      "quota_reached": "Traffic limit reached",
+      "hold_ended": "First connection after hold"
+    },
+    "node": {
+      "joined": "Node joined",
+      "offline": "Node offline",
+      "online": "Node back online",
+      "outdated": "Node on an older release",
+      "action_failed": "Node command failed",
+      "traffic_alert": "Node near its traffic cap",
+      "traffic_cap_reached": "Node reached its traffic cap",
+      "renewal_due": "Node renews soon"
+    },
+    "admin": {
+      "login_failed": "Repeated failed sign-ins"
+    },
+    "backup": {
+      "failed": "Backup failed"
+    },
+    "test": "Test"
+  },
+  "domain": {
+    "user": "Users",
+    "node": "Nodes",
+    "admin": "Security",
+    "panel": "Panel"
+  },
+  "events": {
+    "label": "Events",
+    "all": "Every event",
+    "pick": "Pick events",
+    "allHint": "Includes event types added in later releases.",
+    "pickHint": "Pick at least one."
+  },
+  "page": {
+    "title": "Notifications",
+    "summary": "Send user, node and security events to webhooks and Telegram. Failed deliveries are retried for about 15 hours.",
+    "webhooks": "Webhooks"
+  },
+  "delivery": {
+    "ok": "OK",
+    "failed": "Failed",
+    "none": "Nothing sent yet",
+    "title": "Deliveries to {{name}}",
+    "description": "The latest attempts. Failures are retried after 1 min, 5 min, 30 min, 2 h and 12 h.",
+    "noneYet": "Nothing sent yet.",
+    "ms_one": "{{count}} ms",
+    "ms_other": "{{count}} ms"
+  },
+  "table": {
+    "paused": "Paused",
+    "private": "Private network",
+    "eventCount_one": "{{count}} event",
+    "eventCount_other": "{{count}} events",
+    "add": {
+      "webhook": "Add webhook",
+      "telegram": "Add Telegram bot"
+    },
+    "endpoint": "Endpoint",
+    "botChats": "Bot and chats",
+    "last": "Last delivery",
+    "empty": {
+      "webhook": "No webhooks yet. Add one to send panel events to your own systems.",
+      "telegram": "No Telegram bots yet. Add one to get panel events in a chat."
+    }
+  },
+  "actions": {
+    "testOk": "Test delivered to {{name}}",
+    "testFailed": "Test to {{name}} failed",
+    "test": "Send test",
+    "menu": "Actions for {{name}}",
+    "log": "Delivery log",
+    "pause": "Pause",
+    "resume": "Resume",
+    "newSecret": "New signing secret",
+    "rotateTitle": "New signing secret for {{name}}?",
+    "rotateText": "The current secret stops working at once. Update the receiver with the new one.",
+    "rotate": "Make new secret",
+    "removeTitle": "Remove {{name}}?",
+    "removeText": "Deliveries still waiting for it are dropped, and its delivery log goes with it.",
+    "removed": "{{name}} removed",
+    "secretTitle": "New secret for {{name}}",
+    "secret": "Signing secret"
+  },
+  "warnings": {
+    "title": "Warnings",
+    "description": "When the panel sends expiry, traffic and node offline events.",
+    "saved": "Warnings saved",
+    "expiry_warning_days": {
+      "label": "Warn before expiry (days)",
+      "help": "1 to 60. Sent once per user and expiry date."
+    },
+    "quota_warning_percent": {
+      "label": "Warn at traffic used (%)",
+      "help": "50 to 99. Sent once per user and traffic period."
+    },
+    "node_offline_minutes": {
+      "label": "Node offline after (minutes)",
+      "help": "1 to 1440 minutes without contact."
+    }
+  },
+  "dialog": {
+    "saved": "{{name}} saved",
+    "added": "{{name}} added",
+    "editTitle": "Edit {{name}}",
+    "add": {
+      "webhook": "Add webhook",
+      "telegram": "Add Telegram channel"
+    },
+    "about": {
+      "webhook": "The panel POSTs each event as signed JSON to this address.",
+      "telegram": "A bot posts each event as a message to these chats. Add the bot to each chat first."
+    },
+    "secretHint": "Check each request's Veil-Signature against it; the notifications guide shows how.",
+    "name": "Name",
+    "private": "Allow private network",
+    "privateHint": "Lets this webhook use http:// and reach loopback and private addresses. Owners only.",
+    "token": "Bot token",
+    "unchanged": "Unchanged",
+    "tokenHint": "From @BotFather. Stored encrypted, never shown again.",
+    "chats": "Chats",
+    "chatsHint": "Chat IDs (negative for groups) or @channel names, one per line.",
+    "enabled": "Enabled"
+  }
+}

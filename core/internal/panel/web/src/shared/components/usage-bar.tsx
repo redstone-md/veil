@@ -1,4 +1,5 @@
 import { formatBytes } from '@/shared/lib/format';
+import { i18n } from '@/shared/i18n';
 import { cn } from '@/shared/lib/utils';
 
 /**
@@ -19,7 +20,7 @@ export function UsageBar({
       <div className="grid gap-1 text-xs">
         <div className="flex justify-between gap-2">
           <span className="tabular-nums">{format(used)}</span>
-          <span className="text-muted-foreground">No limit</span>
+          <span className="text-muted-foreground">{i18n.t('common:noLimit')}</span>
         </div>
         <div className="h-1 rounded-[1px] bg-border" />
       </div>
@@ -33,7 +34,10 @@ export function UsageBar({
     <div className="grid gap-1 text-xs">
       <div className="flex justify-between gap-2">
         <span className="tabular-nums">
-          {format(used)} <span className="text-muted-foreground">of {format(limit)}</span>
+          {format(used)}{' '}
+          <span className="text-muted-foreground">
+            {i18n.t('common:ofTotal', { total: format(limit) })}
+          </span>
         </span>
         <span className={cn('tabular-nums', text)}>{pct}%</span>
       </div>

@@ -1,9 +1,12 @@
 import { KeyRound, LogIn } from 'lucide-react';
 import { useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 
 import { ApiError, reason } from '@/shared/api/client';
+import { LanguageMenu } from '@/shared/components/language-menu';
 import { VeilMark } from '@/shared/components/veil-mark';
+import { i18n } from '@/shared/i18n';
 import { text } from '@/shared/lib/form';
 import { Button } from '@/shared/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card';
@@ -15,7 +18,7 @@ import { SecondStep, type SecondStepFactors } from './second-step';
 
 function errorText(error: Error): string {
   return error instanceof ApiError && error.status === 401
-    ? 'Wrong username or password'
+    ? i18n.t('auth:wrongPassword')
     : error.message;
 }
 
@@ -25,9 +28,12 @@ export function LoginPage() {
   return (
     <main className="grid min-h-svh place-items-center bg-background p-6">
       <div className="flex w-full max-w-sm flex-col gap-6">
-        <div className="flex items-center gap-2.5 self-center text-lg font-semibold">
+        <div className="relative flex items-center justify-center gap-2.5 text-lg font-semibold">
           <VeilMark className="h-6 w-auto" />
           Veil
+          <div className="absolute right-0">
+            <LanguageMenu />
+          </div>
         </div>
         <Card>
           {factors ? (
@@ -49,6 +55,7 @@ function FirstStep({ onSecondStep }: { onSecondStep: (f: SecondStepFactors) => v
   const [params] = useSearchParams();
   // An OIDC sign-in that failed comes back with its reason in the URL.
   const returned = params.get('error');
+  const { t } = useTranslation('auth');
   const password = methods?.password ?? true;
   const others = methods && (methods.passkey || methods.oidc);
   const other = passkey.error ?? oidc.error;
@@ -59,15 +66,16 @@ function FirstStep({ onSecondStep }: { onSecondStep: (f: SecondStepFactors) => v
   return (
     <>
       <CardHeader>
-        <CardTitle className="text-xl">Sign in</CardTitle>
+        <CardTitle className="text-xl">{t('signIn')}</CardTitle>
         <CardDescription>
           {password ? (
-            <>
-              Use the admin account made with{' '}
-              <code className="font-mono text-xs">veil panel admin create</code>.
-            </>
+            <Trans
+              t={t}
+              i18nKey="useAccount"
+              components={{ code: <code className="font-mono text-xs" /> }}
+            />
           ) : (
-            'Password sign-in is turned off on this panel.'
+            t('passwordOff')
           )}
         </CardDescription>
       </CardHeader>
@@ -86,7 +94,7 @@ function FirstStep({ onSecondStep }: { onSecondStep: (f: SecondStepFactors) => v
             >
               <FieldGroup>
                 <Field>
-                  <FieldLabel htmlFor="username">Username</FieldLabel>
+                  <FieldLabel htmlFor="username">{t('username')}</FieldLabel>
                   <Input
                     id="username"
                     name="username"
@@ -96,7 +104,7 @@ function FirstStep({ onSecondStep }: { onSecondStep: (f: SecondStepFactors) => v
                   />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="password">Password</FieldLabel>
+                  <FieldLabel htmlFor="password">{t('password')}</FieldLabel>
                   <Input
                     id="password"
                     name="password"
@@ -106,22 +114,22 @@ function FirstStep({ onSecondStep }: { onSecondStep: (f: SecondStepFactors) => v
                   />
                 </Field>
                 <Button type="submit" disabled={login.isPending}>
-                  {login.isPending ? 'Signing in' : 'Sign in'}
+                  {login.isPending ? t('signingIn') : t('signIn')}
                 </Button>
               </FieldGroup>
             </form>
           )}
-          {password && others && <FieldSeparator>or</FieldSeparator>}
+          {password && others && <FieldSeparator>{t('or')}</FieldSeparator>}
           {methods?.passkey && (
             <Button variant="outline" disabled={passkey.isPending} onClick={() => passkey.mutate()}>
               <KeyRound />
-              Sign in with a passkey
+              {t('withPasskey')}
             </Button>
           )}
           {methods?.oidc && (
             <Button variant="outline" disabled={oidc.isPending} onClick={() => oidc.mutate()}>
               <LogIn />
-              Sign in with {methods.oidc.name}
+              {t('withOidc', { name: methods.oidc.name })}
             </Button>
           )}
           {error && <FieldError role="alert">{error}</FieldError>}

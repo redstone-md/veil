@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import { useMode } from '@/app/mode';
@@ -5,7 +6,7 @@ import { useCan } from '@/domains/access/api';
 import { RetentionCard } from '@/domains/audit/components/retention-card';
 import { BackupsCard } from '@/domains/backups/components/backups-card';
 import { UsageRetentionCard } from '@/domains/usage/components/usage-retention-card';
-import { RESET_STRATEGIES } from '@/domains/users/components/user-form';
+import { RESET_STRATEGIES, resetStrategyLabel } from '@/domains/users/labels';
 import type { ResetStrategy } from '@/shared/api/types';
 import { PageTitle } from '@/shared/components/page-title';
 import { text } from '@/shared/lib/form';
@@ -27,22 +28,18 @@ export function SettingsPage() {
   const save = useSetDefaults();
   const can = useCan();
   const canSave = can('settings:write');
+  const { t } = useTranslation(['groups', 'common']);
 
   return (
     <div className="grid gap-4 p-4 md:p-6">
-      <PageTitle
-        title="Defaults"
-        summary="Applied to new users, and to users whose limit says “Panel default”."
-      />
+      <PageTitle title={t('defaults.title')} summary={t('defaults.summary')} />
       {!defaults ? (
         <Skeleton className="h-56 max-w-xl" />
       ) : (
         <Card className="max-w-xl">
           <CardHeader>
-            <CardTitle>New users</CardTitle>
-            <CardDescription>
-              Changes apply from the next sync, within a few seconds.
-            </CardDescription>
+            <CardTitle>{t('defaults.newUsers')}</CardTitle>
+            <CardDescription>{t('defaults.newUsersHint')}</CardDescription>
           </CardHeader>
           <CardContent>
             <form
@@ -57,14 +54,14 @@ export function SettingsPage() {
                     reset_strategy:
                       (text(data, 'reset_strategy') as ResetStrategy) || defaults.reset_strategy,
                   },
-                  { onSuccess: () => toast.success('Defaults saved') },
+                  { onSuccess: () => toast.success(t('defaults.saved')) },
                 );
               }}
             >
               <FieldGroup>
                 {fleet && (
                   <Field>
-                    <FieldLabel>Group for new users</FieldLabel>
+                    <FieldLabel>{t('defaults.group')}</FieldLabel>
                     <Select name="group_id" defaultValue={defaults.group_id}>
                       <SelectTrigger className="w-full">
                         <SelectValue />
@@ -80,43 +77,41 @@ export function SettingsPage() {
                   </Field>
                 )}
                 <Field>
-                  <FieldLabel htmlFor="device-limit">Devices per user</FieldLabel>
+                  <FieldLabel htmlFor="device-limit">{t('defaults.devices')}</FieldLabel>
                   <Input
                     id="device-limit"
                     name="device_limit"
                     inputMode="numeric"
                     pattern={COUNT_PATTERN}
-                    placeholder="Unlimited"
+                    placeholder={t('defaults.unlimited')}
                     defaultValue={defaults.device_limit || ''}
                     className="w-40"
                   />
-                  <FieldDescription>Empty for no limit.</FieldDescription>
+                  <FieldDescription>{t('defaults.devicesHint')}</FieldDescription>
                 </Field>
                 <Field>
-                  <FieldLabel>Traffic resets</FieldLabel>
+                  <FieldLabel>{t('defaults.reset')}</FieldLabel>
                   <Select name="reset_strategy" defaultValue={defaults.reset_strategy}>
                     <SelectTrigger className="w-full sm:w-72">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
                       {RESET_STRATEGIES.map((r) => (
-                        <SelectItem key={r.value} value={r.value}>
-                          {r.label}
+                        <SelectItem key={r} value={r}>
+                          {resetStrategyLabel(r)}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
-                  <FieldDescription>For new users. Existing users keep theirs.</FieldDescription>
+                  <FieldDescription>{t('defaults.resetHint')}</FieldDescription>
                 </Field>
                 {save.error && <FieldError role="alert">{save.error.message}</FieldError>}
                 {canSave ? (
                   <Button type="submit" className="w-fit" disabled={save.isPending}>
-                    Save
+                    {t('common:save')}
                   </Button>
                 ) : (
-                  <FieldDescription>
-                    Your role can view these defaults but not change them.
-                  </FieldDescription>
+                  <FieldDescription>{t('defaults.readOnly')}</FieldDescription>
                 )}
               </FieldGroup>
             </form>

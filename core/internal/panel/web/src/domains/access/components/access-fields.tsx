@@ -1,4 +1,5 @@
 import { Plus, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import { useMe } from '@/domains/access/api';
 import { useWorkspaceChrome } from '@/domains/workspaces/api';
@@ -7,7 +8,7 @@ import { Button } from '@/shared/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 
-import { ROLE_LABEL } from '../labels';
+import { roleName } from '../labels';
 import { RoleSelect } from './role-select';
 
 /** The roles an admin can hold in a workspace; owner is panel-wide only. */
@@ -47,6 +48,7 @@ type Props = { value: Access; onChange: (a: Access) => void };
 export function AccessFields({ value, onChange }: Props) {
   const { scoped, choice } = useAccessChoice();
   const { workspaces } = useWorkspaceChrome();
+  const { t } = useTranslation('access', { keyPrefix: 'accessFields' });
   const inWorkspaces = scoped || value.grants.length > 0;
   // A new row starts on a workspace the admin has no role in yet.
   const unused = workspaces.find((w) => !value.grants.some((g) => g.workspace === w.id));
@@ -57,7 +59,7 @@ export function AccessFields({ value, onChange }: Props) {
   if (!choice) {
     return (
       <Field>
-        <FieldLabel htmlFor="admin-role">Role</FieldLabel>
+        <FieldLabel htmlFor="admin-role">{t('role')}</FieldLabel>
         <RoleSelect
           id="admin-role"
           value={value.role}
@@ -70,7 +72,7 @@ export function AccessFields({ value, onChange }: Props) {
     <>
       {!scoped && (
         <Field>
-          <FieldLabel htmlFor="admin-scope">Access</FieldLabel>
+          <FieldLabel htmlFor="admin-scope">{t('access')}</FieldLabel>
           <Select
             value={inWorkspaces ? 'workspaces' : 'panel'}
             onValueChange={(v) => onChange({ ...value, grants: v === 'panel' ? [] : [first] })}
@@ -79,15 +81,15 @@ export function AccessFields({ value, onChange }: Props) {
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="panel">The whole panel</SelectItem>
-              <SelectItem value="workspaces">Chosen workspaces</SelectItem>
+              <SelectItem value="panel">{t('wholePanel')}</SelectItem>
+              <SelectItem value="workspaces">{t('chosenWorkspaces')}</SelectItem>
             </SelectContent>
           </Select>
         </Field>
       )}
       {!inWorkspaces ? (
         <Field>
-          <FieldLabel htmlFor="admin-role">Role</FieldLabel>
+          <FieldLabel htmlFor="admin-role">{t('role')}</FieldLabel>
           <RoleSelect
             id="admin-role"
             value={value.role}
@@ -96,11 +98,11 @@ export function AccessFields({ value, onChange }: Props) {
         </Field>
       ) : (
         <Field>
-          <FieldLabel>Roles in workspaces</FieldLabel>
+          <FieldLabel>{t('rolesInWorkspaces')}</FieldLabel>
           {value.grants.map((g, i) => (
             <div key={i} className="flex gap-2">
               <Select value={g.workspace} onValueChange={(workspace) => setGrant(i, { workspace })}>
-                <SelectTrigger aria-label="Workspace" className="flex-1">
+                <SelectTrigger aria-label={t('workspace')} className="flex-1">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -112,13 +114,13 @@ export function AccessFields({ value, onChange }: Props) {
                 </SelectContent>
               </Select>
               <Select value={g.role} onValueChange={(role) => setGrant(i, { role: role as Role })}>
-                <SelectTrigger aria-label="Role in workspace" className="w-32">
+                <SelectTrigger aria-label={t('roleInWorkspace')} className="w-32">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   {WORKSPACE_ROLES.map((r) => (
                     <SelectItem key={r} value={r}>
-                      {ROLE_LABEL[r]}
+                      {roleName(r)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -126,7 +128,7 @@ export function AccessFields({ value, onChange }: Props) {
               <Button
                 variant="ghost"
                 size="icon"
-                aria-label="Remove workspace role"
+                aria-label={t('removeWorkspaceRole')}
                 disabled={value.grants.length === 1}
                 onClick={() =>
                   onChange({ ...value, grants: value.grants.filter((_, j) => j !== i) })
@@ -143,13 +145,10 @@ export function AccessFields({ value, onChange }: Props) {
               className="w-fit"
               onClick={() => onChange({ ...value, grants: [...value.grants, first] })}
             >
-              <Plus className="size-4" /> Add workspace
+              <Plus className="size-4" /> {t('addWorkspace')}
             </Button>
           )}
-          <FieldDescription>
-            They see only these workspaces' users, groups, usage and audit log, and the nodes those
-            groups use.
-          </FieldDescription>
+          <FieldDescription>{t('scopeHint')}</FieldDescription>
         </Field>
       )}
     </>

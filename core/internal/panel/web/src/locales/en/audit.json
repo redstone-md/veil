@@ -1,0 +1,170 @@
+{
+  "family": {
+    "auth": "Sign-in",
+    "access": "Access",
+    "user": "Users",
+    "users": "All users",
+    "group": "Groups",
+    "node": "Nodes",
+    "nodes": "Several nodes",
+    "profile": "Node profiles",
+    "defaults": "Settings",
+    "admin": "Admins",
+    "token": "API tokens",
+    "channel": "Notifications",
+    "notifications": "Notification settings",
+    "backup": "Backups"
+  },
+  "action": {
+    "auth": {
+      "login": "Signed in",
+      "login_failed": "Failed sign-in",
+      "logout": "Signed out",
+      "2fa_failed": "Wrong two-step code",
+      "oidc_login": "Signed in with SSO",
+      "oidc_failed": "Failed SSO sign-in",
+      "2fa_started": "Started authenticator setup",
+      "2fa_enabled": "Turned on authenticator app",
+      "2fa_disabled": "Turned off authenticator app",
+      "recovery_codes_renewed": "Made new recovery codes",
+      "passkey_added": "Added passkey",
+      "passkey_removed": "Removed passkey",
+      "oidc_linked": "Linked SSO account",
+      "oidc_unlinked": "Unlinked SSO account",
+      "settings_update": "Changed sign-in settings"
+    },
+    "access": {
+      "denied": "Refused by role"
+    },
+    "user": {
+      "create": "Added user",
+      "update": "Edited user",
+      "delete": "Deleted user",
+      "reset_key": "Reset key",
+      "reset_usage": "Reset traffic",
+      "remove_device": "Removed device",
+      "period_reset": "Traffic period ended",
+      "hold_ended": "First connection, expiry started",
+      "status_change": "Status changed"
+    },
+    "users": {
+      "import": "Imported users",
+      "month_reset": "Monthly traffic reset"
+    },
+    "group": {
+      "create": "Added group",
+      "update": "Renamed group",
+      "delete": "Deleted group"
+    },
+    "node": {
+      "create": "Made join command",
+      "join_command": "Re-issued join command",
+      "joined": "Node joined",
+      "update": "Changed node groups",
+      "delete": "Removed node",
+      "set_profile": "Assigned profile",
+      "command": "Sent command",
+      "command_failed": "Command failed on node"
+    },
+    "nodes": {
+      "command": "Sent command to nodes"
+    },
+    "profile": {
+      "create": "Added profile",
+      "update": "Edited profile",
+      "delete": "Deleted profile"
+    },
+    "defaults": {
+      "update": "Changed defaults"
+    },
+    "admin": {
+      "create": "Added admin",
+      "update": "Changed admin",
+      "delete": "Removed admin",
+      "reset_password": "Reset admin password",
+      "2fa_reset": "Reset admin two-step verification",
+      "password_change": "Changed own password",
+      "password_change_failed": "Wrong current password"
+    },
+    "token": {
+      "create": "Created token",
+      "delete": "Revoked token"
+    },
+    "channel": {
+      "create": "Added notification channel",
+      "update": "Changed notification channel",
+      "delete": "Removed notification channel",
+      "rotate_secret": "Rotated webhook secret",
+      "test": "Sent test notification"
+    },
+    "notifications": {
+      "settings_update": "Changed notification thresholds"
+    },
+    "backup": {
+      "create": "Took a snapshot",
+      "download": "Downloaded a snapshot",
+      "delete": "Deleted a snapshot",
+      "settings_update": "Changed the backup schedule"
+    }
+  },
+  "actor": {
+    "system": "Panel",
+    "unknown": "Unknown",
+    "viaToken": "{{actor}} via {{token}}"
+  },
+  "targetType": {
+    "admin": "admin",
+    "backup": "snapshot",
+    "channel": "channel",
+    "group": "group",
+    "identity": "linked account",
+    "node": "node",
+    "passkey": "passkey",
+    "profile": "profile",
+    "token": "token",
+    "user": "user",
+    "workspace": "workspace"
+  },
+  "page": {
+    "title": "Audit log",
+    "summary": "Every change made in the console or through the API, failed sign-ins and requests a role refused.",
+    "export": "Export",
+    "empty": "No entries match these filters.",
+    "more": "Load older entries"
+  },
+  "col": {
+    "time": "Time (UTC)",
+    "actor": "Actor",
+    "action": "Action",
+    "target": "Target",
+    "address": "Address"
+  },
+  "filter": {
+    "actor": "Admin or token ID",
+    "allActions": "All actions",
+    "familyAll": "{{family}}: all",
+    "from": "From",
+    "to": "To",
+    "clearTarget": "Clear target",
+    "clear": "Clear filters"
+  },
+  "sheet": {
+    "changed": "Changed",
+    "time": "Time",
+    "tokenId": "Token ID",
+    "targetId": "Target ID",
+    "changes": "Changes",
+    "details": "Details",
+    "allFor": "All entries for this {{type}}"
+  },
+  "recent": {
+    "empty": "Nothing recorded yet.",
+    "open": "Open in audit log"
+  },
+  "retention": {
+    "description": "Older entries are deleted within a minute of passing the limit.",
+    "saved": "Audit retention saved",
+    "label": "Keep entries for (days)",
+    "hint": "1 to 3650 days. The default is 365."
+  }
+}

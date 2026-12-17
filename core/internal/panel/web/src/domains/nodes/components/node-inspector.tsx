@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -7,7 +8,14 @@ import { UsageHistoryCard } from '@/domains/usage/components/usage-history-card'
 import type { Group, JoinedNode } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { useClock } from '@/shared/lib/clock';
-import { formatAgo, formatBytes, formatDate, formatRate, formatSpan } from '@/shared/lib/format';
+import {
+  formatAgo,
+  formatBytes,
+  formatDate,
+  formatNumber,
+  formatRate,
+  formatSpan,
+} from '@/shared/lib/format';
 import { cn } from '@/shared/lib/utils';
 import { isOlder } from '@/shared/lib/version';
 import { Badge } from '@/shared/ui/badge';
@@ -41,6 +49,7 @@ type Props = { node: JoinedNode; groups: Group[]; fleet: boolean; onRemoved: () 
 
 /** One joined node: what it serves, how busy it is, and what it runs. */
 export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
+  const { t } = useTranslation(['nodes', 'common']);
   const [editing, setEditing] = useState(false);
   const [details, setDetails] = useState(false);
   const remove = useDeleteNode();
@@ -51,22 +60,28 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
   const workspaceAdmin = useMe().data?.workspace_admin ?? false;
   const [logs, setLogs] = useState(false);
   const panel = useVersion().data?.version;
-  const now = useClock((t) => Math.floor(t / 10) * 10);
+  const now = useClock((s) => Math.floor(s / 10) * 10);
   const online = node.state === 'online';
   const info = node.info;
   const outdated = info && panel ? isOlder(info.version, panel) : false;
   const groupName = new Map(groups.map((g) => [g.id, g.name]));
   const facts: [string, string][] = [
-    ['Address', node.remote_addr],
-    ['Public host', info?.public_host ?? '—'],
-    ['Version', info ? `${info.version}${outdated ? ` · panel is ${panel}` : ''}` : '—'],
-    ['Last poll', node.last_poll ? formatAgo(node.last_poll, now) : 'never'],
-    ['Joined', formatDate(node.created_at)],
+    [t('facts.address'), node.remote_addr],
+    [t('facts.publicHost'), info?.public_host ?? '—'],
+    [
+      t('facts.version'),
+      info ? `${info.version}${outdated ? ` · ${t('facts.panelIs', { panel })}` : ''}` : '—',
+    ],
+    [t('facts.lastPoll'), node.last_poll ? formatAgo(node.last_poll, now) : t('facts.never')],
+    [t('facts.joined'), formatDate(node.created_at)],
     ...(!fleet && node.country
-      ? ([['Country', `${flag(node.country)} ${countryName(node.country)}`]] as [string, string][])
+      ? ([[t('details.country'), `${flag(node.country)} ${countryName(node.country)}`]] as [
+          string,
+          string,
+        ][])
       : []),
     ...(fleet
-      ? ([['Groups', node.group_ids.map((g) => groupName.get(g) ?? g).join(', ')]] as [
+      ? ([[t('facts.groups'), node.group_ids.map((g) => groupName.get(g) ?? g).join(', ')]] as [
           string,
           string,
         ][])
@@ -83,48 +98,51 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
               variant="outline"
               className={cn(online ? 'text-emerald-400' : 'text-destructive')}
             >
-              {online ? 'Online' : 'Offline'}
+              {online ? t('inspector.online') : t('inspector.offline')}
             </Badge>
             {info?.draining && (
               <Badge variant="outline" className="text-chart-3">
-                Draining
+                {t('inspector.draining')}
               </Badge>
             )}
             {outdated && (
               <Badge variant="outline" className="text-chart-3">
-                Update available
+                {t('inspector.update')}
               </Badge>
             )}
           </h1>
           <p className="text-sm text-muted-foreground">
-            {info ? `Up ${formatSpan(info.uptime_s)}` : 'Waiting for its first report'}
+            {info ? t('inspector.up', { span: formatSpan(info.uptime_s) }) : t('inspector.waiting')}
           </p>
         </div>
         <div className="ml-auto flex gap-2">
           {control && <NodeActions node={node} fleet={fleet} onLogs={() => setLogs(true)} />}
           {fleet && control && !workspaceAdmin && (
             <Button variant="outline" onClick={() => setDetails(true)}>
-              Details
+              {t('details.title')}
             </Button>
           )}
           {manage && (
             <Button variant="outline" onClick={() => setEditing(true)}>
-              Groups
+              {t('facts.groups')}
             </Button>
           )}
           {manage && (
             <Confirm
               trigger={
                 <Button variant="outline" className="text-destructive">
-                  Remove
+                  {t('common:remove')}
                 </Button>
               }
-              title={`Remove ${node.name}?`}
-              description="Users stop getting this node in their links. The server itself keeps running until you stop it."
-              action="Remove"
+              title={t('inspector.removeTitle', { name: node.name })}
+              description={t('inspector.removeDescription')}
+              action={t('common:remove')}
               onConfirm={() =>
                 remove.mutate(node.id, {
-                  onSuccess: () => (toast.success(`${node.name} removed`), onRemoved()),
+                  onSuccess: () => (
+                    toast.success(t('inspector.removed', { name: node.name })),
+                    onRemoved()
+                  ),
                 })
               }
             />
@@ -132,10 +150,13 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
         </div>
       </div>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat label="Sessions" value={online ? String(info?.sessions ?? 0) : '—'} />
-        <Stat label="Throughput now" value={online ? formatRate(node.rate_bps) : '—'} />
-        <Stat label="Traffic this month" value={formatBytes(node.used_month)} />
-        <Stat label="Uptime" value={info ? formatSpan(info.uptime_s) : '—'} />
+        <Stat
+          label={t('inspector.sessions')}
+          value={online ? formatNumber(info?.sessions ?? 0) : '—'}
+        />
+        <Stat label={t('inspector.throughput')} value={online ? formatRate(node.rate_bps) : '—'} />
+        <Stat label={t('inspector.month')} value={formatBytes(node.used_month)} />
+        <Stat label={t('inspector.uptime')} value={info ? formatSpan(info.uptime_s) : '—'} />
       </div>
       {fleet ? (
         <div className="grid gap-4 xl:grid-cols-[2fr_1fr]">
@@ -148,31 +169,31 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
       <div className="grid gap-4 xl:grid-cols-[1.5fr_1fr]">
         <Card className="gap-2">
           <CardHeader>
-            <CardTitle>Transports</CardTitle>
+            <CardTitle>{t('inspector.transports')}</CardTitle>
           </CardHeader>
           <CardContent className="px-0">
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="pl-6">Transport</TableHead>
-                  <TableHead>Listen</TableHead>
-                  <TableHead className="pr-6">SNI or path</TableHead>
+                  <TableHead className="pl-6">{t('inspector.transport')}</TableHead>
+                  <TableHead>{t('inspector.listen')}</TableHead>
+                  <TableHead className="pr-6">{t('inspector.sni')}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {(info?.transports ?? []).map((t) => (
-                  <TableRow key={`${t.type}-${t.addr}`}>
-                    <TableCell className="pl-6">{t.type}</TableCell>
-                    <TableCell className="font-mono text-xs">{t.addr}</TableCell>
+                {(info?.transports ?? []).map((tr) => (
+                  <TableRow key={`${tr.type}-${tr.addr}`}>
+                    <TableCell className="pl-6">{tr.type}</TableCell>
+                    <TableCell className="font-mono text-xs">{tr.addr}</TableCell>
                     <TableCell className="pr-6 font-mono text-xs text-muted-foreground">
-                      {t.sni ?? t.path ?? '—'}
+                      {tr.sni ?? tr.path ?? '—'}
                     </TableCell>
                   </TableRow>
                 ))}
                 {!info?.transports.length && (
                   <TableRow>
                     <TableCell colSpan={3} className="h-20 text-center text-muted-foreground">
-                      Reported after the node's first poll.
+                      {t('inspector.noTransports')}
                     </TableCell>
                   </TableRow>
                 )}
@@ -182,7 +203,7 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
         </Card>
         <Card className="gap-3">
           <CardHeader>
-            <CardTitle>Node facts</CardTitle>
+            <CardTitle>{t('inspector.facts')}</CardTitle>
           </CardHeader>
           <CardContent>
             <dl className="grid gap-2 text-sm">

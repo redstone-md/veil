@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import type { Admin } from '@/shared/api/types';
@@ -21,6 +22,7 @@ type Props = { admin: Admin; open: boolean; onOpenChange: (open: boolean) => voi
 /** Changes an admin between a panel-wide role and roles in workspaces. */
 export function AccessDialog({ admin, open, onOpenChange }: Props) {
   const patch = usePatchAdmin();
+  const { t } = useTranslation(['access', 'common']);
   const [access, setAccess] = useState<Access>({
     role: admin.role || 'operator',
     grants: admin.workspaces,
@@ -29,10 +31,8 @@ export function AccessDialog({ admin, open, onOpenChange }: Props) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Access for {admin.username}</DialogTitle>
-          <DialogDescription>
-            Saving signs them out, so the new access applies at once.
-          </DialogDescription>
+          <DialogTitle>{t('accessDialog.title', { name: admin.username })}</DialogTitle>
+          <DialogDescription>{t('accessDialog.description')}</DialogDescription>
         </DialogHeader>
         <FieldGroup>
           <AccessFields value={access} onChange={setAccess} />
@@ -40,18 +40,18 @@ export function AccessDialog({ admin, open, onOpenChange }: Props) {
         {patch.error && <FieldError role="alert">{patch.error.message}</FieldError>}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button
             disabled={patch.isPending}
             onClick={() =>
               patch.mutate(
                 { username: admin.username, ...accessBody(access) },
-                { onSuccess: () => (toast.success('Access saved'), onOpenChange(false)) },
+                { onSuccess: () => (toast.success(t('accessDialog.saved')), onOpenChange(false)) },
               )
             }
           >
-            Save
+            {t('common:save')}
           </Button>
         </DialogFooter>
       </DialogContent>

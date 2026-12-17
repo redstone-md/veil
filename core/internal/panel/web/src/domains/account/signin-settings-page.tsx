@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import type { SignInSettings } from '@/shared/api/types';
@@ -16,12 +17,10 @@ import { formatRoleMap, parseList, parseRoleMap } from './role-map';
 /** How admins sign in to the panel: the second-step policy, passwords and the OIDC provider. */
 export function SignInSettingsPage() {
   const settings = useSignInSettings().data;
+  const { t } = useTranslation('account');
   return (
     <div className="grid gap-4 p-4 md:p-6">
-      <PageTitle
-        title="Sign-in"
-        summary="How admins sign in to this panel. Changes here are recorded in the audit log."
-      />
+      <PageTitle title={t('signIn.title')} summary={t('signIn.summary')} />
       {settings ? (
         <SignInForm key={JSON.stringify(settings)} initial={settings} />
       ) : (
@@ -46,6 +45,8 @@ function SignInForm({ initial }: { initial: SignInSettings }) {
   const [require2fa, setRequire2fa] = useState(initial.require_2fa);
   const [password, setPassword] = useState(initial.password_login);
   const [oidc, setOidc] = useState(() => toDraft(initial));
+  const { t } = useTranslation(['account', 'common']);
+  const code = <code className="font-mono text-xs" />;
 
   return (
     <form
@@ -64,48 +65,46 @@ function SignInForm({ initial }: { initial: SignInSettings }) {
               role_map: parseRoleMap(oidc.role_map),
             },
           },
-          { onSuccess: () => toast.success('Sign-in settings saved') },
+          { onSuccess: () => toast.success(t('signIn.saved')) },
         );
       }}
     >
       <Card>
         <CardHeader>
-          <CardTitle>Policy</CardTitle>
-          <CardDescription>
-            API tokens are not affected: they carry their own scopes and expiry.
-          </CardDescription>
+          <CardTitle>{t('signIn.policy')}</CardTitle>
+          <CardDescription>{t('signIn.policyHint')}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>
             <Field orientation="horizontal">
               <Switch id="require-2fa" checked={require2fa} onCheckedChange={setRequire2fa} />
               <div className="grid gap-1">
-                <FieldLabel htmlFor="require-2fa">Require two-step verification</FieldLabel>
-                <FieldDescription>
-                  Admins who sign in with a password must add an authenticator app or a passkey
-                  before they can use the panel. Those without one are signed out when you save.
-                </FieldDescription>
+                <FieldLabel htmlFor="require-2fa">{t('signIn.require2fa')}</FieldLabel>
+                <FieldDescription>{t('signIn.require2faHint')}</FieldDescription>
               </div>
             </Field>
             <Field orientation="horizontal">
               <Switch id="password-login" checked={password} onCheckedChange={setPassword} />
               <div className="grid gap-1">
-                <FieldLabel htmlFor="password-login">Allow password sign-in</FieldLabel>
+                <FieldLabel htmlFor="password-login">{t('signIn.password')}</FieldLabel>
                 <FieldDescription>
-                  To turn it off, an owner needs a passkey or a linked {oidc.name || 'SSO'} account.
-                  On the server,{' '}
-                  <code className="font-mono text-xs">veil panel admin allow-password-login</code>{' '}
-                  turns it back on.
+                  <Trans
+                    t={t}
+                    i18nKey="signIn.passwordHint"
+                    values={{ name: oidc.name || 'SSO' }}
+                    components={{ code }}
+                  />
                 </FieldDescription>
               </div>
             </Field>
             {!initial.passkeys_available && (
               <p className="text-sm text-muted-foreground">
-                Passkeys are unavailable: the console at{' '}
-                <code className="font-mono text-xs">{initial.console_url || 'its address'}</code> is
-                not https:// with a domain name or localhost. Set{' '}
-                <code className="font-mono text-xs">--ui-url</code> or{' '}
-                <code className="font-mono text-xs">--public-url</code>.
+                <Trans
+                  t={t}
+                  i18nKey="signIn.noPasskeys"
+                  values={{ url: initial.console_url || t('signIn.itsAddress') }}
+                  components={{ code }}
+                />
               </p>
             )}
           </FieldGroup>
@@ -113,11 +112,8 @@ function SignInForm({ initial }: { initial: SignInSettings }) {
       </Card>
       <Card>
         <CardHeader>
-          <CardTitle>Single sign-on</CardTitle>
-          <CardDescription>
-            Keycloak, Authentik, Google or any OpenID Connect provider. Admins link their account on
-            the Account page, or are created on first sign-in.
-          </CardDescription>
+          <CardTitle>{t('signIn.sso')}</CardTitle>
+          <CardDescription>{t('signIn.ssoHint')}</CardDescription>
         </CardHeader>
         <CardContent>
           <OidcFields value={oidc} onChange={setOidc} redirectUrl={initial.redirect_url} />
@@ -125,7 +121,7 @@ function SignInForm({ initial }: { initial: SignInSettings }) {
       </Card>
       {save.error && <FieldError role="alert">{save.error.message}</FieldError>}
       <Button type="submit" className="justify-self-start" disabled={save.isPending}>
-        Save
+        {t('common:save')}
       </Button>
     </form>
   );

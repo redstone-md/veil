@@ -1,5 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { lazy, Suspense } from 'react';
+import { Fragment, lazy, type ReactNode, Suspense } from 'react';
+import { useTranslation } from 'react-i18next';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 
 import { useMe } from '@/domains/access/api';
@@ -174,13 +175,24 @@ function SignedIn() {
   );
 }
 
+/**
+ * Renders the tree again from scratch when the language changes, so text
+ * worked out outside components (labels, formatted dates) follows it too.
+ */
+function LanguageBoundary({ children }: { children: ReactNode }) {
+  const { i18n } = useTranslation();
+  return <Fragment key={i18n.resolvedLanguage}>{children}</Fragment>;
+}
+
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider delayDuration={300}>
-        <BrowserRouter>
-          <Gate />
-        </BrowserRouter>
+        <LanguageBoundary>
+          <BrowserRouter>
+            <Gate />
+          </BrowserRouter>
+        </LanguageBoundary>
       </TooltipProvider>
     </QueryClientProvider>
   );

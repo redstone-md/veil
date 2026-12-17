@@ -1,9 +1,11 @@
+import { useTranslation } from 'react-i18next';
 import { countryName, flag } from '@/domains/nodes/details/countries';
 import type { JoinedNode } from '@/shared/api/types';
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card';
 
 /** Online and total nodes per country, most nodes first; nodes without a country last. */
 export function CountriesCard({ nodes }: { nodes: JoinedNode[] }) {
+  const { t } = useTranslation('overview');
   const by = new Map<string, { online: number; total: number }>();
   for (const n of nodes) {
     const row = by.get(n.country) ?? { online: 0, total: 0 };
@@ -17,17 +19,17 @@ export function CountriesCard({ nodes }: { nodes: JoinedNode[] }) {
   return (
     <Card className="gap-3">
       <CardHeader>
-        <CardTitle>Nodes by country</CardTitle>
+        <CardTitle>{t('countries.title')}</CardTitle>
       </CardHeader>
       <CardContent>
         <ul className="grid gap-1.5 text-sm">
           {rows.map(([code, r]) => (
             <li key={code || 'none'} className="flex items-center justify-between gap-3">
               <span className="truncate">
-                {code ? `${flag(code)} ${countryName(code)}` : 'No country set'}
+                {code ? `${flag(code)} ${countryName(code)}` : t('countries.none')}
               </span>
               <span className="text-xs text-muted-foreground tabular-nums">
-                {r.online} of {r.total} online
+                {t('countries.online', { online: r.online, total: r.total })}
               </span>
             </li>
           ))}

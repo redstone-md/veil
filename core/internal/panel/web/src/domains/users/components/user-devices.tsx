@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { formatAgo } from '@/shared/lib/format';
 import { useClock } from '@/shared/lib/clock';
 import { Button } from '@/shared/ui/button';
@@ -14,16 +15,17 @@ export function UserDevices({
   nodeNames: Map<string, string>;
   canRemove: boolean;
 }) {
+  const { t } = useTranslation(['users', 'common']);
   const devices = useUserDevices(userId).data ?? [];
   const remove = useRemoveDevice(userId);
-  const now = useClock((t) => Math.floor(t / 60) * 60);
+  const now = useClock((s) => Math.floor(s / 60) * 60);
   if (devices.length === 0)
-    return <p className="text-xs text-muted-foreground">No device has connected yet.</p>;
+    return <p className="text-xs text-muted-foreground">{t('devices.none')}</p>;
   return (
     <ul className="grid gap-2">
       {devices.map((d) => (
         <li key={d.id} className="flex items-center gap-2 text-sm">
-          <span className="min-w-0 flex-1 truncate">{d.name || 'Unnamed device'}</span>
+          <span className="min-w-0 flex-1 truncate">{d.name || t('devices.unnamed')}</span>
           <span className="text-xs text-muted-foreground">
             {nodeNames.get(d.last_node) ?? d.last_node} · {formatAgo(d.last_seen, now)}
           </span>
@@ -34,7 +36,7 @@ export function UserDevices({
               disabled={remove.isPending}
               onClick={() => remove.mutate(d.id)}
             >
-              Remove
+              {t('common:remove')}
             </Button>
           )}
         </li>

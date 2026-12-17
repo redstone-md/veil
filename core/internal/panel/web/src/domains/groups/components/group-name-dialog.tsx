@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -22,11 +23,12 @@ export function GroupNameDialog({ group, open, onOpenChange }: Props) {
   const { shown } = useWorkspaceChrome();
   const start = useStartWorkspace();
   const [workspace, setWorkspace] = useState(start);
+  const { t } = useTranslation(['groups', 'common']);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
-          <DialogTitle>{group ? 'Rename group' : 'New group'}</DialogTitle>
+          <DialogTitle>{group ? t('renameTitle') : t('new')}</DialogTitle>
         </DialogHeader>
         <form
           id="group-name"
@@ -35,7 +37,7 @@ export function GroupNameDialog({ group, open, onOpenChange }: Props) {
             const name = text(new FormData(e.currentTarget), 'name').trim();
             const done = {
               onSuccess: () => (
-                toast.success(group ? 'Renamed' : `${name} created`),
+                toast.success(group ? t('renamed') : t('created', { name })),
                 onOpenChange(false)
               ),
             };
@@ -52,7 +54,7 @@ export function GroupNameDialog({ group, open, onOpenChange }: Props) {
             />
           )}
           <Field>
-            <FieldLabel htmlFor="group-name-input">Name</FieldLabel>
+            <FieldLabel htmlFor="group-name-input">{t('name')}</FieldLabel>
             <Input
               id="group-name-input"
               name="name"
@@ -66,10 +68,10 @@ export function GroupNameDialog({ group, open, onOpenChange }: Props) {
         {write.error && <FieldError role="alert">{write.error.message}</FieldError>}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button type="submit" form="group-name" disabled={write.isPending}>
-            {group ? 'Rename' : 'Create'}
+            {group ? t('rename') : t('create')}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { CopyButton } from '@/shared/components/copy-button';
 import type { OidcSettings } from '@/shared/api/types';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field';
@@ -20,6 +21,7 @@ type Props = {
 
 /** The provider, the claims the panel reads, and how its groups become roles. */
 export function OidcFields({ value: v, onChange, redirectUrl }: Props) {
+  const { t } = useTranslation('account');
   const set =
     <K extends keyof OidcDraft>(key: K) =>
     (val: OidcDraft[K]) =>
@@ -44,60 +46,58 @@ export function OidcFields({ value: v, onChange, redirectUrl }: Props) {
     <FieldGroup>
       <Field orientation="horizontal">
         <Switch id="oidc-enabled" checked={v.enabled} onCheckedChange={set('enabled')} />
-        <FieldLabel htmlFor="oidc-enabled">Sign in with an OpenID Connect provider</FieldLabel>
+        <FieldLabel htmlFor="oidc-enabled">{t('oidc.enabled')}</FieldLabel>
       </Field>
       <Field>
-        <FieldLabel>Redirect URL</FieldLabel>
+        <FieldLabel>{t('oidc.redirect')}</FieldLabel>
         <div className="flex items-center gap-2 rounded-md border bg-muted px-3 py-2">
           <code className="min-w-0 flex-1 font-mono text-xs break-all">{redirectUrl}</code>
           <CopyButton text={redirectUrl} className="h-7" />
         </div>
-        <FieldDescription>
-          Register this at the provider as the client's redirect URI.
-        </FieldDescription>
+        <FieldDescription>{t('oidc.redirectHint')}</FieldDescription>
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field>
-          <FieldLabel htmlFor="oidc-name">Button label</FieldLabel>
+          <FieldLabel htmlFor="oidc-name">{t('oidc.name')}</FieldLabel>
           <Input placeholder="SSO" maxLength={64} {...input('name')} />
         </Field>
         <Field>
-          <FieldLabel htmlFor="oidc-issuer">Issuer URL</FieldLabel>
+          <FieldLabel htmlFor="oidc-issuer">{t('oidc.issuer')}</FieldLabel>
           <Input placeholder="https://id.example.com/realms/main" {...input('issuer')} />
         </Field>
         <Field>
-          <FieldLabel htmlFor="oidc-client_id">Client ID</FieldLabel>
+          <FieldLabel htmlFor="oidc-client_id">{t('oidc.clientId')}</FieldLabel>
           <Input autoComplete="off" {...input('client_id')} />
         </Field>
         <Field>
-          <FieldLabel htmlFor="oidc-client_secret">Client secret</FieldLabel>
+          <FieldLabel htmlFor="oidc-client_secret">{t('oidc.clientSecret')}</FieldLabel>
           <Input
             type="password"
             autoComplete="new-password"
-            placeholder={v.has_client_secret ? 'Stored; leave empty to keep' : ''}
+            placeholder={v.has_client_secret ? t('oidc.secretStored') : ''}
             {...input('client_secret')}
           />
         </Field>
         <Field>
-          <FieldLabel htmlFor="oidc-scopes">Extra scopes</FieldLabel>
+          <FieldLabel htmlFor="oidc-scopes">{t('oidc.scopes')}</FieldLabel>
           <Input placeholder="email profile groups" {...input('scopes')} />
         </Field>
         <Field>
-          <FieldLabel htmlFor="oidc-username_claim">Username claim</FieldLabel>
+          <FieldLabel htmlFor="oidc-username_claim">{t('oidc.usernameClaim')}</FieldLabel>
           <Input placeholder="preferred_username" {...input('username_claim')} />
         </Field>
         <Field>
-          <FieldLabel htmlFor="oidc-allowed_domains">Allowed email domains</FieldLabel>
+          <FieldLabel htmlFor="oidc-allowed_domains">{t('oidc.domains')}</FieldLabel>
           <Input placeholder="example.com" {...input('allowed_domains')} />
-          <FieldDescription>Empty allows any verified email.</FieldDescription>
+          <FieldDescription>{t('oidc.domainsHint')}</FieldDescription>
         </Field>
         <Field>
-          <FieldLabel htmlFor="oidc-groups_claim">Groups claim</FieldLabel>
+          <FieldLabel htmlFor="oidc-groups_claim">{t('oidc.groupsClaim')}</FieldLabel>
           <Input placeholder="groups" {...input('groups_claim')} />
         </Field>
       </div>
       <Field>
-        <FieldLabel htmlFor="oidc-role_map">Roles from groups</FieldLabel>
+        <FieldLabel htmlFor="oidc-role_map">{t('oidc.roleMap')}</FieldLabel>
         <Textarea
           id="oidc-role_map"
           rows={4}
@@ -106,11 +106,7 @@ export function OidcFields({ value: v, onChange, redirectUrl }: Props) {
           value={v.role_map}
           onChange={(e) => set('role_map')(e.target.value)}
         />
-        <FieldDescription>
-          One per line: “group: role”, or “group: role @ workspace ID” for a workspace role. With
-          rules here, each sign-in sets the admin's access from their groups; a sign-in that matches
-          no rule is refused.
-        </FieldDescription>
+        <FieldDescription>{t('oidc.roleMapHint')}</FieldDescription>
       </Field>
       <Field orientation="horizontal">
         <Switch
@@ -118,9 +114,7 @@ export function OidcFields({ value: v, onChange, redirectUrl }: Props) {
           checked={v.auto_create}
           onCheckedChange={set('auto_create')}
         />
-        <FieldLabel htmlFor="oidc-auto_create">
-          Create an admin on first sign-in (viewer unless a group says otherwise)
-        </FieldLabel>
+        <FieldLabel htmlFor="oidc-auto_create">{t('oidc.autoCreate')}</FieldLabel>
       </Field>
     </FieldGroup>
   );

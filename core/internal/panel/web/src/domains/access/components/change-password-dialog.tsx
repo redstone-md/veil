@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import { text } from '@/shared/lib/form';
@@ -20,6 +21,7 @@ type Props = { open: boolean; onOpenChange: (open: boolean) => void };
 /** Changes the signed-in admin's password; their other sessions end. */
 export function ChangePasswordDialog({ open, onOpenChange }: Props) {
   const change = useChangeOwnPassword();
+  const { t } = useTranslation(['access', 'common']);
   const close = () => {
     onOpenChange(false);
     change.reset();
@@ -28,8 +30,8 @@ export function ChangePasswordDialog({ open, onOpenChange }: Props) {
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
-          <DialogTitle>Change password</DialogTitle>
-          <DialogDescription>Your other browser sessions are signed out.</DialogDescription>
+          <DialogTitle>{t('changePassword.title')}</DialogTitle>
+          <DialogDescription>{t('changePassword.description')}</DialogDescription>
         </DialogHeader>
         <form
           id="change-password"
@@ -41,13 +43,13 @@ export function ChangePasswordDialog({ open, onOpenChange }: Props) {
                 current_password: text(data, 'current'),
                 new_password: text(data, 'next'),
               },
-              { onSuccess: () => (toast.success('Password changed'), close()) },
+              { onSuccess: () => (toast.success(t('changePassword.done')), close()) },
             );
           }}
         >
           <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="password-current">Current password</FieldLabel>
+              <FieldLabel htmlFor="password-current">{t('changePassword.current')}</FieldLabel>
               <Input
                 id="password-current"
                 name="current"
@@ -58,7 +60,7 @@ export function ChangePasswordDialog({ open, onOpenChange }: Props) {
               />
             </Field>
             <Field>
-              <FieldLabel htmlFor="password-next">New password</FieldLabel>
+              <FieldLabel htmlFor="password-next">{t('changePassword.next')}</FieldLabel>
               <Input
                 id="password-next"
                 name="next"
@@ -73,10 +75,10 @@ export function ChangePasswordDialog({ open, onOpenChange }: Props) {
         {change.error && <FieldError role="alert">{change.error.message}</FieldError>}
         <DialogFooter>
           <Button variant="outline" onClick={close}>
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button type="submit" form="change-password" disabled={change.isPending}>
-            Change password
+            {t('changePassword.title')}
           </Button>
         </DialogFooter>
       </DialogContent>

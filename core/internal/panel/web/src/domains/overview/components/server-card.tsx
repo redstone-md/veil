@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
 import type { JoinedNode } from '@/shared/api/types';
@@ -15,35 +16,34 @@ import {
 
 /** The one server of a single-server panel, in place of the node list. */
 export function ServerCard({ node }: { node?: JoinedNode }) {
+  const { t } = useTranslation('overview');
   if (!node) {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>No server yet</CardTitle>
-          <CardDescription>
-            Add the server users connect to. The panel gives you one command to run on it.
-          </CardDescription>
+          <CardTitle>{t('server.none')}</CardTitle>
+          <CardDescription>{t('server.noneHint')}</CardDescription>
         </CardHeader>
       </Card>
     );
   }
   const online = node.state === 'online';
   const facts: [string, string][] = [
-    ['Address', node.info?.public_host ?? node.remote_addr],
-    ['Version', node.info?.version ?? 'unknown'],
-    ['Uptime', node.info ? formatSpan(node.info.uptime_s) : '—'],
-    ['Transports', node.info?.transports.map((t) => t.type).join(', ') || '—'],
+    [t('server.address'), node.info?.public_host ?? node.remote_addr],
+    [t('server.version'), node.info?.version ?? t('server.unknown')],
+    [t('server.uptime'), node.info ? formatSpan(node.info.uptime_s) : '—'],
+    [t('server.transports'), node.info?.transports.map((x) => x.type).join(', ') || '—'],
   ];
   return (
     <Card className="gap-3">
       <CardHeader>
         <CardTitle className="font-mono">{node.name}</CardTitle>
         <CardDescription className={cn(online ? 'text-emerald-400' : 'text-destructive')}>
-          {online ? 'Online' : 'Offline'}
+          {online ? t('nodes.online') : t('nodes.offline')}
         </CardDescription>
         <CardAction>
           <Button asChild variant="outline" size="sm">
-            <Link to="/nodes">Status</Link>
+            <Link to="/nodes">{t('server.status')}</Link>
           </Button>
         </CardAction>
       </CardHeader>
@@ -63,18 +63,16 @@ export function ServerCard({ node }: { node?: JoinedNode }) {
 
 /** Tells a single-server operator what adding a second server changes. */
 export function GrowCard({ onAdd }: { onAdd: () => void }) {
+  const { t } = useTranslation('overview');
   return (
     <Card className="gap-3 border-dashed">
       <CardHeader>
-        <CardTitle>Grow when you need to</CardTitle>
-        <CardDescription>
-          A second server turns on the fleet view: node list, groups and per-node traffic. Users
-          keep their links; new nodes are added to them.
-        </CardDescription>
+        <CardTitle>{t('grow.title')}</CardTitle>
+        <CardDescription>{t('grow.description')}</CardDescription>
       </CardHeader>
       <CardContent>
         <Button variant="outline" onClick={onAdd}>
-          Add a second server
+          {t('grow.add')}
         </Button>
       </CardContent>
     </Card>

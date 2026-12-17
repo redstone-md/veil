@@ -1,5 +1,7 @@
-// Countries for node locations: ISO 3166-1 alpha-2 codes, named in English
-// by the browser's Intl data and shown with their flag emoji.
+// Countries for node locations: ISO 3166-1 alpha-2 codes, named in the
+// console's language by the browser's Intl data and shown with their flag emoji.
+
+import { intlLocale } from '@/shared/i18n';
 
 /** Every officially assigned ISO 3166-1 alpha-2 code, plus XK (Kosovo). */
 const CODES = (
@@ -14,10 +16,13 @@ const CODES = (
   'VN VU WF WS XK YE YT ZA ZM ZW'
 ).split(' ');
 
-const names = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'code' });
+let names: Intl.DisplayNames | undefined;
 
-/** The English name of a country code, or the code when the browser has none. */
+/** The name of a country code in the console's language, or the code when the browser has none. */
 export function countryName(code: string): string {
+  const locale = intlLocale();
+  if (names?.resolvedOptions().locale !== locale)
+    names = new Intl.DisplayNames([locale], { type: 'region', fallback: 'code' });
   return names.of(code) ?? code;
 }
 
@@ -28,8 +33,10 @@ export function flag(code: string): string {
   return String.fromCodePoint(0x1f1a5 + c.charCodeAt(0), 0x1f1a5 + c.charCodeAt(1));
 }
 
-/** Every country as code and name, sorted by name. */
-export const COUNTRIES: { code: string; name: string }[] = CODES.map((code) => ({
-  code,
-  name: countryName(code),
-})).sort((a, b) => a.name.localeCompare(b.name));
+/** Every country as code and name, sorted by name in the console's language. */
+export function countries(): { code: string; name: string }[] {
+  const locale = intlLocale();
+  return CODES.map((code) => ({ code, name: countryName(code) })).sort((a, b) =>
+    a.name.localeCompare(b.name, locale),
+  );
+}

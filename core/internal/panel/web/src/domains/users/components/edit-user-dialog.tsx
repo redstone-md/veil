@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import type { Group, User } from '@/shared/api/types';
@@ -25,13 +26,14 @@ type Props = {
 
 /** Changes a user's limits and groups. */
 export function EditUserDialog({ user, groups, fleet, open, onOpenChange }: Props) {
+  const { t } = useTranslation(['users', 'common']);
   const patch = usePatchUser();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="font-mono">{user.name}</DialogTitle>
-          <DialogDescription>Changes reach the nodes within a few seconds.</DialogDescription>
+          <DialogDescription>{t('edit.description')}</DialogDescription>
         </DialogHeader>
         <form
           id="edit-user"
@@ -41,7 +43,7 @@ export function EditUserDialog({ user, groups, fleet, open, onOpenChange }: Prop
               { id: user.id, ...toPatchBody(readUserForm(e.currentTarget), fleet) },
               {
                 onSuccess: () => {
-                  toast.success('Saved');
+                  toast.success(t('common:saved'));
                   onOpenChange(false);
                 },
               },
@@ -57,10 +59,10 @@ export function EditUserDialog({ user, groups, fleet, open, onOpenChange }: Prop
         {patch.error && <FieldError role="alert">{patch.error.message}</FieldError>}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button type="submit" form="edit-user" disabled={patch.isPending}>
-            Save
+            {t('common:save')}
           </Button>
         </DialogFooter>
       </DialogContent>

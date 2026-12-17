@@ -1,5 +1,6 @@
 import { MoreHorizontal } from 'lucide-react';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import type { Admin, Role } from '@/shared/api/types';
@@ -22,7 +23,7 @@ import {
 import { useResetAdmin2fa } from '@/domains/account/api';
 
 import { useCan, useDeleteAdmin, usePatchAdmin, useResetAdminPassword } from '../api';
-import { ROLE_LABEL } from '../labels';
+import { roleName } from '../labels';
 import { AccessDialog } from './access-dialog';
 import { useAccessChoice } from './access-fields';
 import { useGrantableRoles } from './role-select';
@@ -44,22 +45,25 @@ export function AdminActions({ admin }: { admin: Admin }) {
   const [editing, setEditing] = useState(false);
   const [password, setPassword] = useState<string | null>(null);
   const name = admin.username;
+  const { t } = useTranslation('access', { keyPrefix: 'adminActions' });
 
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label={`Actions for ${name}`}>
+          <Button variant="ghost" size="icon" aria-label={t('menu', { name })}>
             <MoreHorizontal className="size-4" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           {choice && (
-            <DropdownMenuItem onSelect={() => setEditing(true)}>Change access</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setEditing(true)}>
+              {t('changeAccess')}
+            </DropdownMenuItem>
           )}
           {!scoped && (
             <DropdownMenuSub>
-              <DropdownMenuSubTrigger>Change role</DropdownMenuSubTrigger>
+              <DropdownMenuSubTrigger>{t('changeRole')}</DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
                 <DropdownMenuRadioGroup
                   value={admin.role}
@@ -68,7 +72,7 @@ export function AdminActions({ admin }: { admin: Admin }) {
                       { username: name, role: role as Role },
                       {
                         onSuccess: () =>
-                          toast.success(`${name} is now ${ROLE_LABEL[role as Role]}`),
+                          toast.success(t('roleChanged', { name, role: roleName(role as Role) })),
                         onError: failed,
                       },
                     )
@@ -76,7 +80,7 @@ export function AdminActions({ admin }: { admin: Admin }) {
                 >
                   {roles.map((r) => (
                     <DropdownMenuRadioItem key={r} value={r}>
-                      {ROLE_LABEL[r]}
+                      {roleName(r)}
                     </DropdownMenuRadioItem>
                   ))}
                 </DropdownMenuRadioGroup>
@@ -88,17 +92,19 @@ export function AdminActions({ admin }: { admin: Admin }) {
               patch.mutate({ username: name, disabled: !admin.disabled }, { onError: failed })
             }
           >
-            {admin.disabled ? 'Enable sign-in' : 'Disable sign-in'}
+            {admin.disabled ? t('enable') : t('disable')}
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setConfirm('reset')}>Reset password</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setConfirm('reset')}>
+            {t('resetPassword')}
+          </DropdownMenuItem>
           {hasFactor && can('owners:manage') && (
             <DropdownMenuItem onSelect={() => setConfirm('reset-2fa')}>
-              Reset two-step verification
+              {t('reset2fa')}
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onSelect={() => setConfirm('delete')}>
-            Remove
+            {t('remove')}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -106,9 +112,9 @@ export function AdminActions({ admin }: { admin: Admin }) {
       <Confirm
         open={confirm === 'reset'}
         onOpenChange={(o) => !o && setConfirm(null)}
-        title={`Reset ${name}'s password?`}
-        description="Their current password stops working and they are signed out. You get a one-time password to hand over."
-        action="Reset password"
+        title={t('resetPasswordTitle', { name })}
+        description={t('resetPasswordText')}
+        action={t('resetPassword')}
         onConfirm={() =>
           reset.mutate(name, {
             onSuccess: (res) => setPassword(res.password ?? null),
@@ -119,12 +125,12 @@ export function AdminActions({ admin }: { admin: Admin }) {
       <Confirm
         open={confirm === 'reset-2fa'}
         onOpenChange={(o) => !o && setConfirm(null)}
-        title={`Reset ${name}'s two-step verification?`}
-        description="Their authenticator app, recovery codes and passkeys stop working and they are signed out. Their password stays. Do this when they lost their phone or keys."
-        action="Reset"
+        title={t('reset2faTitle', { name })}
+        description={t('reset2faText')}
+        action={t('reset')}
         onConfirm={() =>
           reset2fa.mutate(name, {
-            onSuccess: () => toast.success(`${name} can set up two-step verification again`),
+            onSuccess: () => toast.success(t('reset2faDone', { name })),
             onError: failed,
           })
         }
@@ -132,12 +138,12 @@ export function AdminActions({ admin }: { admin: Admin }) {
       <Confirm
         open={confirm === 'delete'}
         onOpenChange={(o) => !o && setConfirm(null)}
-        title={`Remove ${name}?`}
-        description="They are signed out at once, and the API tokens they made stop working."
-        action="Remove"
+        title={t('removeTitle', { name })}
+        description={t('removeText')}
+        action={t('remove')}
         onConfirm={() =>
           remove.mutate(name, {
-            onSuccess: () => toast.success(`${name} removed`),
+            onSuccess: () => toast.success(t('removed', { name })),
             onError: failed,
           })
         }
@@ -145,11 +151,11 @@ export function AdminActions({ admin }: { admin: Admin }) {
       <Dialog open={password !== null} onOpenChange={(o) => !o && setPassword(null)}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>New password for {name}</DialogTitle>
+            <DialogTitle>{t('newPasswordTitle', { name })}</DialogTitle>
           </DialogHeader>
-          {password && <SecretOnce title="One-time password" secret={password} />}
+          {password && <SecretOnce title={t('oneTimePassword')} secret={password} />}
           <DialogFooter>
-            <Button onClick={() => setPassword(null)}>Done</Button>
+            <Button onClick={() => setPassword(null)}>{t('done')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

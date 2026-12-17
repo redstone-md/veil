@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import { useCan } from '@/domains/access/api';
@@ -16,10 +17,11 @@ import { useDeleteNode, useNewJoinCommand } from '../api';
  * of the token, so the command can be shown again only by issuing a new one.
  */
 export function WaitingNodeView({ node, onRemoved }: { node: WaitingNode; onRemoved: () => void }) {
+  const { t } = useTranslation('nodes', { keyPrefix: 'waiting' });
   const reissue = useNewJoinCommand();
   const remove = useDeleteNode();
   const manage = useCan()('nodes:write');
-  const now = useClock((t) => Math.floor(t / 60) * 60);
+  const now = useClock((s) => Math.floor(s / 60) * 60);
   const left = node.expires_at - now;
   return (
     <div className="grid min-w-0 flex-1 content-start gap-4 p-4 md:p-6">
@@ -27,31 +29,27 @@ export function WaitingNodeView({ node, onRemoved }: { node: WaitingNode; onRemo
         <div className="grid gap-1">
           <h1 className="font-mono text-2xl font-semibold">{node.name}</h1>
           <p className="text-sm text-muted-foreground">
-            Not joined yet · the join command{' '}
-            {left > 0 ? `works for ${formatSpan(left)} more` : 'has expired'}
+            {left > 0 ? t('worksFor', { span: formatSpan(left) }) : t('expired')}
           </p>
         </div>
         {manage && (
           <Confirm
             trigger={
               <Button variant="outline" className="ml-auto text-destructive">
-                Cancel node
+                {t('cancel')}
               </Button>
             }
-            title={`Cancel ${node.name}?`}
-            description="Its join command stops working."
-            action="Cancel node"
+            title={t('cancelTitle', { name: node.name })}
+            description={t('cancelDescription')}
+            action={t('cancel')}
             onConfirm={() => remove.mutate(node.id, { onSuccess: onRemoved })}
           />
         )}
       </div>
       <Card className="max-w-2xl">
         <CardHeader>
-          <CardTitle>Join command</CardTitle>
-          <CardDescription>
-            Lost the command? Issue a new one; the old one stops working. Run it as root on the
-            server, which needs the veil binary installed.
-          </CardDescription>
+          <CardTitle>{t('command')}</CardTitle>
+          <CardDescription>{t('commandDescription')}</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3">
           {reissue.data && <CommandBlock command={reissue.data.command} />}
@@ -62,7 +60,7 @@ export function WaitingNodeView({ node, onRemoved }: { node: WaitingNode; onRemo
               disabled={reissue.isPending}
               onClick={() => reissue.mutate(node.id, { onError: (e) => toast.error(e.message) })}
             >
-              {reissue.data ? 'Issue another' : 'Issue a new join command'}
+              {reissue.data ? t('another') : t('issue')}
             </Button>
           )}
         </CardContent>

@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -45,6 +46,7 @@ type Props = { profile?: NodeProfile; open: boolean; onOpenChange: (open: boolea
 
 /** Adds or edits a node profile; the panel checks it as the node would. */
 export function ProfileDialog({ profile, open, onOpenChange }: Props) {
+  const { t } = useTranslation(['nodes', 'common']);
   const create = useCreateProfile();
   const update = useUpdateProfile();
   const write = profile ? update : create;
@@ -63,7 +65,7 @@ export function ProfileDialog({ profile, open, onOpenChange }: Props) {
     if (cidrs.set) settings.deny_cidrs = parseList(cidrs.text);
     const body = { name: name.trim(), settings };
     const done = () => {
-      toast.success(profile ? `${body.name} saved` : `${body.name} added`);
+      toast.success(t(profile ? 'profiles.saved' : 'profiles.added', { name: body.name }));
       onOpenChange(false);
     };
     if (profile) update.mutate({ id: profile.id, ...body }, { onSuccess: done });
@@ -82,9 +84,7 @@ export function ProfileDialog({ profile, open, onOpenChange }: Props) {
         <Switch id={`${id}-set`} checked={v.set} onCheckedChange={(on) => set({ ...v, set: on })} />
         <FieldContent>
           <FieldLabel htmlFor={`${id}-set`}>{label}</FieldLabel>
-          <FieldDescription>
-            {v.set ? hint : "Off: each node keeps its YAML's list."}
-          </FieldDescription>
+          <FieldDescription>{v.set ? hint : t('profiles.denyOff')}</FieldDescription>
         </FieldContent>
       </Field>
       {v.set && (
@@ -104,16 +104,15 @@ export function ProfileDialog({ profile, open, onOpenChange }: Props) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{profile ? `Edit ${profile.name}` : 'New profile'}</DialogTitle>
-          <DialogDescription>
-            Nodes with this profile rebuild their listeners when it changes; their sessions end and
-            clients reconnect. A node that cannot bind them keeps its YAML and reports the error.
-          </DialogDescription>
+          <DialogTitle>
+            {profile ? t('profiles.editTitle', { name: profile.name }) : t('profiles.new')}
+          </DialogTitle>
+          <DialogDescription>{t('profiles.dialogDescription')}</DialogDescription>
         </DialogHeader>
         <form id="profile-form" onSubmit={submit}>
           <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="profile-name">Name</FieldLabel>
+              <FieldLabel htmlFor="profile-name">{t('add.name')}</FieldLabel>
               <Input
                 id="profile-name"
                 required
@@ -123,25 +122,25 @@ export function ProfileDialog({ profile, open, onOpenChange }: Props) {
               />
             </Field>
             <Field>
-              <FieldLabel>Transports</FieldLabel>
+              <FieldLabel>{t('inspector.transports')}</FieldLabel>
               <FieldDescription>
                 {transports.length === 0
-                  ? "None: each node keeps its YAML's transports."
-                  : "These replace the YAML's transports; bridge tunnel listeners and WSS certificates stay."}
+                  ? t('profiles.transportsNone')
+                  : t('profiles.transportsSet')}
               </FieldDescription>
               <TransportRows value={transports} onChange={setTransports} />
             </Field>
             {deny(
               'profile-deny-domains',
-              'Deny domains',
-              'Domain suffixes or presets such as preset:ru, one per line. Empty clears the list.',
+              t('profiles.denyDomains'),
+              t('profiles.denyDomainsHint'),
               domains,
               setDomains,
             )}
             {deny(
               'profile-deny-cidrs',
-              'Deny networks',
-              'Networks, addresses or presets, one per line. Empty clears the list.',
+              t('profiles.denyCidrs'),
+              t('profiles.denyCidrsHint'),
               cidrs,
               setCidrs,
             )}
@@ -150,10 +149,10 @@ export function ProfileDialog({ profile, open, onOpenChange }: Props) {
         {write.error && <FieldError role="alert">{write.error.message}</FieldError>}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
+            {t('common:cancel')}
           </Button>
           <Button type="submit" form="profile-form" disabled={write.isPending || !name.trim()}>
-            {profile ? 'Save' : 'Add profile'}
+            {profile ? t('common:save') : t('profiles.add')}
           </Button>
         </DialogFooter>
       </DialogContent>
