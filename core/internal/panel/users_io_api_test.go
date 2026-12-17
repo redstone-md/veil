@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/redstone-md/veil/core/internal/panel/store"
@@ -17,7 +18,8 @@ type importReport struct {
 }
 
 // A CSV export of one panel imports into another: names, settings, tags,
-// notes and groups (by name) come across, with fresh keys. A dry run checks
+// notes and groups (by name) come across, with fresh keys, and a cell a
+// spreadsheet would run as a formula is exported behind a quote. A dry run checks
 // the same rows and creates nothing; bad rows are reported one by one while
 // the good ones are created.
 func TestUsersExportImportRoundTrip(t *testing.T) {
@@ -27,7 +29,7 @@ func TestUsersExportImportRoundTrip(t *testing.T) {
 	var alice userView
 	mustDecode(t, src.call("POST", "/api/users", map[string]any{
 		"name": "alice", "quota_bytes": 1000, "groups": []string{de.ID}, "device_limit": 2,
-		"note": "paid, \"annual\"", "tags": []string{" vip ", "team;a"}, "reset_strategy": "week", "on_hold_days": 30,
+		"note": "=1+2, \"annual\"", "tags": []string{" vip ", "team;a"}, "reset_strategy": "week", "on_hold_days": 30,
 	}), http.StatusCreated, &alice)
 	if alice.Status != "on_hold" || !slices.Equal(alice.Tags, []string{"vip", "team;a"}) {
 		t.Fatalf("created %+v", alice)
@@ -39,6 +41,9 @@ func TestUsersExportImportRoundTrip(t *testing.T) {
 		t.Fatalf("export: %d %s", rec.Code, rec.Header().Get("Content-Type"))
 	}
 	csvData := rec.Body.String()
+	if !strings.Contains(csvData, `"'=1+2,`) {
+		t.Errorf("a note starting with = left unquoted for spreadsheets: %s", csvData)
+	}
 
 	dst := newAPIFixture(t)
 	dst.login(t)

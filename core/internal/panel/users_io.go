@@ -72,10 +72,30 @@ func optInt[T int | int64](v *T) string {
 	return strconv.FormatInt(int64(*v), 10)
 }
 
+// formulaStart lists the characters a spreadsheet reads as the start of a
+// formula. A text cell starting with one, or with the quote itself, is
+// written behind a "'" so opening an export never runs what a user typed;
+// import takes that quote off again.
+const formulaStart = "=+-@\t\r'"
+
+func escapeCell(s string) string {
+	if s != "" && strings.ContainsRune(formulaStart, rune(s[0])) {
+		return "'" + s
+	}
+	return s
+}
+
+func unescapeCell(s string) string {
+	if len(s) > 1 && s[0] == '\'' && strings.ContainsRune(formulaStart, rune(s[1])) {
+		return s[1:]
+	}
+	return s
+}
+
 func (r userRow) csvRecord() []string {
 	return []string{
-		r.ID, r.Name, r.Status, optInt(r.QuotaBytes), strconv.FormatInt(r.UsedBytes, 10), r.ExpiresAt,
-		joinList(r.Groups), joinList(r.Tags), r.Note,
+		r.ID, escapeCell(r.Name), r.Status, optInt(r.QuotaBytes), strconv.FormatInt(r.UsedBytes, 10), r.ExpiresAt,
+		escapeCell(joinList(r.Groups)), escapeCell(joinList(r.Tags)), escapeCell(r.Note),
 		optInt(r.DeviceLimit), r.ResetStrategy, optInt(r.OnHoldDays), r.CreatedAt,
 	}
 }
@@ -135,7 +155,7 @@ func parseCSV(data string) ([]userRow, error) {
 	for _, rec := range recs[1:] {
 		cell := func(name string) string {
 			if i, ok := col[name]; ok && i < len(rec) {
-				return strings.TrimSpace(rec[i])
+				return unescapeCell(strings.TrimSpace(rec[i]))
 			}
 			return ""
 		}
