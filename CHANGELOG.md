@@ -134,6 +134,15 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - Sync protocol version 2, additive over version 1: node capabilities
   and draining, profiles and commands. Old nodes and old panels keep
   working. See docs/design/panel/sync.md.
+- Panel: PostgreSQL as an alternative to SQLite, for several panels
+  behind a load balancer. `--db` (and `--panel-db`) takes a
+  `postgres://` URL as well as a file path, also from `VEIL_PANEL_DB`.
+  One panel leads and runs maintenance, notifications and rate samples,
+  and another takes over within about 5 seconds when it stops. SQLite
+  stays the default. See docs/INSTALL.md and ADR-0008.
+- `veil panel migrate-db --from <sqlite file> --to <postgres URL>` copies
+  a panel's database into an empty PostgreSQL database in one
+  transaction and checks every table's row count.
 
 ### Changed
 
@@ -164,6 +173,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   instead of leaving them out of every count.
 - `veil update apply` prints one progress line for the download and its
   checks.
+- Panel: sign-in sessions are kept in the database (migration v12), so a
+  panel restart no longer signs admins out and every panel sharing a
+  PostgreSQL database accepts them. Only a hash of the session token is
+  stored.
 
 ## [0.8.1] – 2026-12-09
 

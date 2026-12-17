@@ -171,7 +171,8 @@ veil panel serve \
 
 `--public-url` is the address nodes reach the panel at, and every join
 token carries it. The database lives at `--db`
-(`/var/lib/veil/panel.db` by default). The key that encrypts users'
+(`/var/lib/veil/panel.db` by default; a PostgreSQL URL for several
+panels, see below). The key that encrypts users'
 private keys at rest is created on first start at `--secret`
 (`/var/lib/veil/panel.key`), and the panel listens on `--listen`
 (`:443`). `veil panel admin passwd --username admin` changes the
@@ -288,6 +289,75 @@ A panel with a self-signed certificate needs `tls_config: { ca_file: ...
 | `veil_panel_build_info` | gauge, always 1 | `version`, `commit`, `goversion` |
 
 The Go runtime (`go_*`) and process (`process_*`) series come with them.
+
+#### Large deployments: PostgreSQL and several panels
+
+A single panel on SQLite suits most fleets and needs nothing more. When
+the panel must survive the loss of its host, run several panels on one
+PostgreSQL database (13 or later) behind a load balancer. Give `--db` a
+URL instead of a path, or set `VEIL_PANEL_DB`, which keeps the password
+out of the process list:
+
+```bash
+export VEIL_PANEL_DB='postgres://veil:secret@db.example.net:5432/veil?sslmode=verify-full'
+veil panel admin create --username admin
+veil panel serve --public-url https://panel.example.net --tls-cert /etc/veil/panel.crt --tls-key /etc/veil/panel.key.pem
+```
+
+The URL takes the usual PostgreSQL parameters (`sslmode`,
+`sslrootcert`, `connect_timeout`, ...), and the `PGPASSWORD` and
+`~/.pgpass` conventions work as well. The first panel to start creates
+the schema; panels starting together take turns. Each panel opens at
+most 20 connections.
+
+Every panel must have the same `--secret` file (`panel.key`): it
+decrypts the users' keys stored in the database. They must also present
+the same certificate to nodes: use `--tls-cert`/`--tls-key` with one
+certificate, or copy `panel-tls.key` to each panel when they use the
+self-signed one, since nodes pin its key. `--public-url` names the load
+balancer.
+
+The load balancer needs no sticky sessions: sign-in sessions are stored
+in the database, so any panel accepts one another opened. Health-check
+each panel's port, or `GET /api/me`, which answers 401 without a
+session. Point nodes and browsers at the balancer only.
+
+One panel at a time leads and runs the background work: the monthly
+reset and expiry checks, usage roll-ups and pruning, the per-minute
+throughput samples and the notification dispatcher. It holds a
+PostgreSQL advisory lock; when it stops or loses the database, another
+panel takes over within about 5 seconds, and the panels log
+`panel leads` and `panel lost leadership`. Everything else is served
+by every panel alike. Some things stay per panel: the sign-in rate
+limit counts attempts each panel saw, the overview's two-minute
+throughput chart is sampled by each panel from the shared node data,
+and `/metrics` counters (sync requests, sign-in failures) count the
+requests that panel served, so scrape every panel and sum them.
+
+Back the database up with `pg_dump`, alongside `panel.key`:
+
+```bash
+pg_dump --format=custom --file=veil-panel.dump "$VEIL_PANEL_DB"
+```
+
+To move an existing panel to PostgreSQL, stop it, create an empty
+database and copy everything into it, then start the panels on the URL:
+
+```bash
+systemctl stop veil-panel
+veil panel migrate-db --from /var/lib/veil/panel.db \
+  --to 'postgres://veil:secret@db.example.net:5432/veil?sslmode=verify-full'
+```
+
+`migrate-db` brings the SQLite file to this version's schema first, then
+copies users with their sealed keys, nodes, groups, join and API tokens,
+admins and their sessions, usage history, the audit log, notification
+channels and settings in one transaction, and commits only when every
+table's row count matches. It refuses a target that already holds
+admins, users or nodes. Keep the SQLite file until the panels run on
+PostgreSQL. Schema versions are numbered separately for each database
+kind, so the version in a PostgreSQL database's `migrations` table does
+not match the SQLite one.
 
 ### 2c. Start the server
 
@@ -562,7 +632,8 @@ Back up the entire `/var/lib/veil/` directory. It contains:
   assigned, whether the node drains, and command results the panel has
   not read yet. The node rebuilds it from the panel if it is lost.
 
-On the panel host, back up `panel.db` together with `panel.key`: the
+On the panel host, back up `panel.db` (or, on PostgreSQL, a `pg_dump`
+of the database) together with `panel.key`: the
 key decrypts the users' private keys in the database, and without it
 the panel cannot issue links for the users it has. With a self-signed
 certificate keep `panel-tls.key` too, because nodes pin it and refuse

@@ -52,8 +52,8 @@ target is, or would become, an owner.
 ### Admins
 
 Admins have a role, a disabled flag, a creation time and a last sign-in.
-Migration v7 makes every existing admin an owner. Sessions are in memory
-and carry the admin and role; changing an admin's role, disabling,
+Migration v7 makes every existing admin an owner. Sessions (in memory,
+in the database since ADR-0008) carry the admin and role; changing an admin's role, disabling,
 removing or resetting their password ends their sessions. An admin
 cannot change, disable, reset or remove themselves through the admin
 routes (`/api/me/password` changes one's own password), and the store
@@ -127,7 +127,8 @@ workspace next to its role; `principal` and `routeRules` stay the same.
 ## Consequences
 
 - A single-server install changes nothing: its admin is an owner.
-- Sessions still live in memory, so a restart signs everyone out.
+- Sessions lived in memory, so a restart signed everyone out; ADR-0008
+  moved them to the database.
 - An API token request costs a SQLite read (and at most a write a minute).
 - The console hides what `GET /api/me` does not permit; the API is still
   the authority and answers 403 with `{"error":"forbidden"}`.
