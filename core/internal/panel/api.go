@@ -71,6 +71,8 @@ func (p *Panel) apiRoutes() []apiRoute {
 		{"GET /api/nodes", p.handleListNodes},
 		{"POST /api/nodes", p.handleCreateNode},
 		{"PATCH /api/nodes/{id}", p.handlePatchNode},
+		{"PUT /api/nodes/{id}/details", p.handleSetNodeDetails},
+		{"GET /api/nodes/billing", p.handleNodeBilling},
 		{"DELETE /api/nodes/{id}", p.handleDeleteNode},
 		{"POST /api/nodes/{id}/join-command", p.handleNewJoinCommand},
 		{"PUT /api/nodes/{id}/profile", p.handleSetNodeProfile},

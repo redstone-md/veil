@@ -12,10 +12,13 @@ import (
 )
 
 // CheckConditions announces what the panel notices on its own: users close
-// to their expiry or quota, nodes that stopped polling or came back, and
-// nodes on an older release. Each condition is announced once (see
-// store.Mark): an expiry warning once per expiry date, a quota warning
-// once per usage period, an outdated node once per node version.
+// to their expiry or quota, nodes that stopped polling or came back, nodes
+// near or at their traffic cap or due for renewal, and nodes on an older
+// release. Each condition is announced once (see store.Mark): an expiry
+// warning once per expiry date, a quota warning once per usage period, a
+// node's traffic alert and cap once per cap period, a renewal once per
+// date, an outdated node once per node version. Node events concern the
+// panel, so only channels without a workspace receive them.
 func (s *Service) CheckConditions(ctx context.Context) error {
 	now := s.now()
 	set, err := s.Store.GetNotifySettings(ctx)
@@ -74,6 +77,11 @@ func (s *Service) CheckConditions(ctx context.Context) error {
 		}
 		if err != nil {
 			return err
+		}
+		for _, c := range nodeConditions(n, now) {
+			if err := add(c.typ, "", c.data, c.once, nil); err != nil {
+				return err
+			}
 		}
 		if data.Version != "" && Older(data.Version, s.PanelVersion) {
 			mark := &store.Mark{Kind: NodeOutdated, Subject: n.ID, Mark: data.Version}

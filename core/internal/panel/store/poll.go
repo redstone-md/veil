@@ -18,7 +18,8 @@ import (
 // RecordPoll stores a node's check-in. Usage is applied once per seq: a
 // request whose Seq is not greater than the node's LastSeq changes no usage,
 // so a retried batch is not counted twice. Applied usage is added to each
-// existing user's Used, to the node's per-month usage and UsedMonth, and sets
+// existing user's Used (times the node's multiplier), to the node's
+// per-month usage, UsedMonth and cap counter (raw), and sets
 // RateBps from the bytes over the time since the previous poll. All sums
 // saturate at math.MaxInt64. A poll that carries no usage resets RateBps to
 // 0; a replayed batch leaves it alone. Info, LastPoll and RemoteAddr are
@@ -60,9 +61,12 @@ func (s *Store) RecordPoll(ctx context.Context, nodeID string, req panelsync.Pol
 			lastPoll sql.NullInt64
 			rate     float64
 			usedMo   int64
+			cp       nodeCap
 		)
-		err := tx.QueryRowContext(ctx, `SELECT last_seq, last_poll, rate_bps, used_month FROM nodes WHERE id = ?`, nodeID).
-			Scan(&lastSeq, &lastPoll, &rate, &usedMo)
+		err := tx.QueryRowContext(ctx, `
+SELECT last_seq, last_poll, rate_bps, used_month, traffic_reset_day, cap_used, cap_period, consumption_multiplier
+FROM nodes WHERE id = ?`, nodeID).
+			Scan(&lastSeq, &lastPoll, &rate, &usedMo, &cp.resetDay, &cp.used, &cp.period, &cp.multiplier)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -73,7 +77,7 @@ func (s *Store) RecordPoll(ctx context.Context, nodeID string, req panelsync.Pol
 		var total int64
 		switch {
 		case req.Seq > lastSeq && len(req.Usage) > 0:
-			if total, exceeded, err = applyUsage(ctx, tx, nodeID, req.Usage, now); err != nil {
+			if total, exceeded, err = applyUsage(ctx, tx, nodeID, req.Usage, cp.multiplier, now); err != nil {
 				return err
 			}
 			rate = 0
@@ -86,10 +90,13 @@ func (s *Store) RecordPoll(ctx context.Context, nodeID string, req panelsync.Pol
 		case req.Seq == 0:
 			rate = 0
 		}
+		if err := cp.advance(ctx, tx, nodeID, total, now); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `
 UPDATE nodes SET last_seq = ?, used_month = ?, rate_bps = ?,
-    info = ?, last_poll = ?, remote_addr = ? WHERE id = ?`,
-			lastSeq, satAdd(usedMo, total), rate, string(info), now.Unix(), remote, nodeID)
+    info = ?, last_poll = ?, remote_addr = ?, cap_used = ?, cap_period = ? WHERE id = ?`,
+			lastSeq, satAdd(usedMo, total), rate, string(info), now.Unix(), remote, cp.used, cp.period, nodeID)
 		if err != nil {
 			return fmt.Errorf("panel store: update node: %w", err)
 		}
@@ -102,9 +109,11 @@ UPDATE nodes SET last_seq = ?, used_month = ?, rate_bps = ?,
 }
 
 // applyUsage adds one batch to the users, node_usage and usage history
-// tables and marks users at or over quota as exceeded. It returns the bytes applied and those
-// users.
-func applyUsage(ctx context.Context, tx *sqlTx, nodeID string, usage map[string]int64, now time.Time) (total int64, exceeded []string, err error) {
+// tables and marks users at or over quota as exceeded. A user's Used, and
+// the user and workspace history, take the bytes times the node's
+// multiplier; node_usage and the node's own figures take them raw. It
+// returns the raw bytes applied and the users now over quota.
+func applyUsage(ctx context.Context, tx *sqlTx, nodeID string, usage map[string]int64, mult float64, now time.Time) (total int64, exceeded []string, err error) {
 	month := now.UTC().Format("2006-01")
 	for _, userID := range slices.Sorted(maps.Keys(usage)) {
 		n := usage[userID]
@@ -125,7 +134,8 @@ func applyUsage(ctx context.Context, tx *sqlTx, nodeID string, usage map[string]
 		if err != nil {
 			return 0, nil, fmt.Errorf("panel store: lookup usage user: %w", err)
 		}
-		used = satAdd(used, n)
+		counted := charged(n, mult)
+		used = satAdd(used, counted)
 		if _, err := tx.ExecContext(ctx, `UPDATE users SET used = ?, last_seen = ? WHERE id = ?`,
 			used, now.Unix(), userID); err != nil {
 			return 0, nil, fmt.Errorf("panel store: add user usage: %w", err)
@@ -136,10 +146,10 @@ ON CONFLICT(node_id, user_id, month) DO UPDATE SET bytes = `+satAddSQL("node_usa
 			nodeID, userID, month, n, int64(math.MaxInt64), int64(math.MaxInt64)); err != nil {
 			return 0, nil, fmt.Errorf("panel store: add node usage: %w", err)
 		}
-		if err := addHourly(ctx, tx, scopeUser, userID, now, n); err != nil {
+		if err := addHourly(ctx, tx, scopeUser, userID, now, counted); err != nil {
 			return 0, nil, err
 		}
-		if err := addHourly(ctx, tx, scopeWorkspace, workspace, now, n); err != nil {
+		if err := addHourly(ctx, tx, scopeWorkspace, workspace, now, counted); err != nil {
 			return 0, nil, err
 		}
 		total = satAdd(total, n)

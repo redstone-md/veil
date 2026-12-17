@@ -31,7 +31,12 @@ const (
 	NodeOnline       = "node.online"        // NodeData
 	NodeOutdated     = "node.outdated"      // OutdatedData
 	NodeActionFailed = "node.action_failed" // ActionFailedData
-	LoginFailed      = "admin.login_failed" // LoginFailedData
+	// NodeTrafficAlert and NodeTrafficCapReached carry TrafficData,
+	// NodeRenewalDue RenewalData.
+	NodeTrafficAlert      = "node.traffic_alert"
+	NodeTrafficCapReached = "node.traffic_cap_reached"
+	NodeRenewalDue        = "node.renewal_due"
+	LoginFailed           = "admin.login_failed" // LoginFailedData
 	// Test is sent by "Send test" and is not in Types: a channel cannot
 	// filter it out.
 	Test = "test" // TestData
@@ -49,6 +54,7 @@ var Types = []EventType{
 	{UserCreated, "user"}, {UserDeleted, "user"}, {UserExpiring, "user"}, {UserExpired, "user"},
 	{UserQuotaWarning, "user"}, {UserQuotaReached, "user"}, {UserHoldEnded, "user"},
 	{NodeJoined, "node"}, {NodeOffline, "node"}, {NodeOnline, "node"}, {NodeOutdated, "node"}, {NodeActionFailed, "node"},
+	{NodeTrafficAlert, "node"}, {NodeTrafficCapReached, "node"}, {NodeRenewalDue, "node"},
 	{LoginFailed, "admin"},
 }
 

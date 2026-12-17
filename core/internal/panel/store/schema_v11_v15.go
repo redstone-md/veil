@@ -89,4 +89,27 @@ CREATE INDEX idx_audit_workspace ON audit_log(workspace_id, id);
 ALTER TABLE notify_channels ADD COLUMN workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE;
 ALTER TABLE notify_events ADD COLUMN workspace_id TEXT;
 `,
+	// v14 — node details. Location: an ISO 3166-1
+	// country and a free region or city label. Traffic: an optional
+	// monthly cap with its alert share, the day of month the cap period
+	// starts, and the multiplier user usage through the node counts with.
+	// cap_used is the node's raw bytes in the cap period that starts at
+	// cap_period (unix seconds, 0 before the first count). Billing: the
+	// provider, the monthly cost in hundredths of the currency, the ISO
+	// 4217 currency, the renewal day and notes.
+	`
+ALTER TABLE nodes ADD COLUMN country TEXT NOT NULL DEFAULT '';
+ALTER TABLE nodes ADD COLUMN region TEXT NOT NULL DEFAULT '';
+ALTER TABLE nodes ADD COLUMN traffic_cap_bytes INTEGER;
+ALTER TABLE nodes ADD COLUMN traffic_alert_pct INTEGER;
+ALTER TABLE nodes ADD COLUMN traffic_reset_day INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE nodes ADD COLUMN consumption_multiplier REAL NOT NULL DEFAULT 1;
+ALTER TABLE nodes ADD COLUMN cap_used INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE nodes ADD COLUMN cap_period INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE nodes ADD COLUMN provider TEXT NOT NULL DEFAULT '';
+ALTER TABLE nodes ADD COLUMN monthly_cost_cents INTEGER;
+ALTER TABLE nodes ADD COLUMN currency TEXT NOT NULL DEFAULT '';
+ALTER TABLE nodes ADD COLUMN billing_day INTEGER;
+ALTER TABLE nodes ADD COLUMN notes TEXT NOT NULL DEFAULT '';
+`,
 }

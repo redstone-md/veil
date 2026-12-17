@@ -71,6 +71,8 @@ var routeRules = map[string]routeRule{
 	"GET /api/nodes":                          {perm: authz.NodesRead}, // a workspace admin sees the nodes of their groups
 	"POST /api/nodes":                         {perm: authz.NodesWrite, panelOnly: true},
 	"PATCH /api/nodes/{id}":                   {perm: authz.NodesWrite, panelOnly: true},
+	"PUT /api/nodes/{id}/details":             {perm: authz.NodesManage, panelOnly: true},
+	"GET /api/nodes/billing":                  {perm: authz.NodesRead, panelOnly: true}, // costs are the panel's
 	"DELETE /api/nodes/{id}":                  {perm: authz.NodesWrite, panelOnly: true},
 	"POST /api/nodes/{id}/join-command":       {perm: authz.NodesWrite, panelOnly: true},
 	"PUT /api/nodes/{id}/profile":             {perm: authz.NodesManage, panelOnly: true},

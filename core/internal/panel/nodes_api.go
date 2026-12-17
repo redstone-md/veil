@@ -38,6 +38,10 @@ type nodeView struct {
 	GroupIDs   []string            `json:"group_ids"`
 	ProfileID  string              `json:"profile_id"` // "" = none
 	Profile    profileStateView    `json:"profile"`
+	Country    string              `json:"country"` // ISO 3166-1 alpha-2, "" = not set
+	Region     string              `json:"region"`
+	Traffic    trafficView         `json:"traffic"`
+	Billing    *billingView        `json:"billing,omitempty"` // panel-wide readers only
 }
 
 type waitingNodeView struct {
@@ -83,6 +87,7 @@ func (p *Panel) toNodeView(n store.Node, revs map[string]int64) nodeView {
 		ID: n.ID, Name: n.Name, State: state, CreatedAt: n.CreatedAt.Unix(), LastPoll: unixPtr(n.LastPoll),
 		RemoteAddr: n.RemoteAddr, Info: n.Info, RateBps: n.RateBps, UsedMonth: n.UsedMonth, GroupIDs: n.GroupIDs,
 		ProfileID: n.ProfileID, Profile: profileState(n, revs[n.ProfileID]),
+		Country: n.Details.Country, Region: n.Details.Region, Traffic: trafficOf(n, p.now()), Billing: billingOf(n, p.now()),
 	}
 }
 
@@ -102,7 +107,8 @@ func (p *Panel) profileRevisions(ctx context.Context) map[string]int64 {
 
 func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	nodes, pending, err := p.allNodes(r.Context())
-	if sc := listScope(r, authz.NodesRead); err == nil && !sc.All() {
+	sc := listScope(r, authz.NodesRead)
+	if err == nil && !sc.All() {
 		pending = nil // join commands are the panel's
 		nodes, err = p.nodesIn(r.Context(), sc, nodes)
 	}
@@ -113,7 +119,11 @@ func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	out := make([]any, 0, len(nodes)+len(pending))
 	revs := p.profileRevisions(r.Context())
 	for _, n := range nodes {
-		out = append(out, p.toNodeView(n, revs))
+		v := p.toNodeView(n, revs)
+		if !sc.All() {
+			v.Billing = nil // what nodes cost is the panel owner's business
+		}
+		out = append(out, v)
 	}
 	for _, jt := range pending {
 		out = append(out, waitingNodeView{ID: jt.ID, Name: jt.Name, State: stateWaiting, ExpiresAt: jt.ExpiresAt.Unix(), GroupIDs: []string{jt.GroupID}})

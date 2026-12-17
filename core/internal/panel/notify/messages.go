@@ -12,20 +12,23 @@ import (
 // text/template sources over the event's data, kept together so a
 // translation replaces this one table.
 var messages = map[string]string{
-	UserCreated:      `User {{.name}} was created.`,
-	UserDeleted:      `User {{.name}} was deleted.`,
-	UserExpired:      `User {{.name}} has expired.`,
-	UserExpiring:     `User {{.name}} expires in {{days .days_left}}, on {{date .expires_at}}.`,
-	UserQuotaReached: `User {{.name}} has used their whole traffic limit of {{bytes .quota}}.`,
-	UserQuotaWarning: `User {{.name}} has used {{.percent}}% of their traffic limit: {{bytes .used}} of {{bytes .quota}}.`,
-	UserHoldEnded:    `User {{.name}} connected for the first time; their access runs until {{date .expires_at}}.`,
-	NodeJoined:       `Node {{.name}} joined the panel.`,
-	NodeOffline:      `Node {{.name}} is offline: no contact since {{when .last_poll_at}}.`,
-	NodeOnline:       `Node {{.name}} is back online.`,
-	NodeOutdated:     `Node {{.name}} runs {{.version}}, older than the panel's {{.panel_version}}.`,
-	NodeActionFailed: `Node {{.name}} could not {{.kind}}: {{.error}}`,
-	LoginFailed:      `{{.failures}} failed sign-ins from {{.ip}} within {{.window_minutes}} minutes, the last as "{{.username}}".`,
-	Test:             `{{.message}}`,
+	UserCreated:           `User {{.name}} was created.`,
+	UserDeleted:           `User {{.name}} was deleted.`,
+	UserExpired:           `User {{.name}} has expired.`,
+	UserExpiring:          `User {{.name}} expires in {{days .days_left}}, on {{date .expires_at}}.`,
+	UserQuotaReached:      `User {{.name}} has used their whole traffic limit of {{bytes .quota}}.`,
+	UserQuotaWarning:      `User {{.name}} has used {{.percent}}% of their traffic limit: {{bytes .used}} of {{bytes .quota}}.`,
+	UserHoldEnded:         `User {{.name}} connected for the first time; their access runs until {{date .expires_at}}.`,
+	NodeJoined:            `Node {{.name}} joined the panel.`,
+	NodeOffline:           `Node {{.name}} is offline: no contact since {{when .last_poll_at}}.`,
+	NodeOnline:            `Node {{.name}} is back online.`,
+	NodeOutdated:          `Node {{.name}} runs {{.version}}, older than the panel's {{.panel_version}}.`,
+	NodeActionFailed:      `Node {{.name}} could not {{.kind}}: {{.error}}`,
+	NodeTrafficAlert:      `Node {{.name}} has used {{.percent}}% of its traffic cap: {{bytes .used_bytes}} of {{bytes .cap_bytes}}.`,
+	NodeTrafficCapReached: `Node {{.name}} reached its traffic cap of {{bytes .cap_bytes}}; clients are not offered it until the period resets.`,
+	NodeRenewalDue:        `Node {{.name}} renews in {{days .days_left}}, on {{.renews_on}}.`,
+	LoginFailed:           `{{.failures}} failed sign-ins from {{.ip}} within {{.window_minutes}} minutes, the last as "{{.username}}".`,
+	Test:                  `{{.message}}`,
 }
 
 // messagePrefix starts every message, so a shared chat shows where it came

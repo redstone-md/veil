@@ -37,6 +37,12 @@ type Node struct {
 	// protocol 2 node reported.
 	ProfileID     string
 	ProfileStatus *panelsync.ProfileStatus
+	// Details are the operator's notes on the node: location, traffic
+	// cap, multiplier and billing.
+	Details NodeDetails
+	// CapUsed is the node's raw bytes in the cap period that started at
+	// CapPeriod (unix seconds); see CapUsedAt.
+	CapUsed, CapPeriod int64
 }
 
 // --- nodes and joining ---
@@ -44,7 +50,7 @@ type Node struct {
 const selectNodeSQL = `SELECT id, name, created_at, last_poll, last_seq, info, remote_addr, rate_bps, used_month,
     (SELECT COALESCE(string_agg(ng.group_id, ',' ORDER BY g.created_at, g.id), '')
         FROM node_groups ng JOIN groups g ON g.id = ng.group_id WHERE ng.node_id = nodes.id),
-    full_sync_rev, COALESCE(profile_id, ''), profile_status FROM nodes`
+    full_sync_rev, COALESCE(profile_id, ''), profile_status, ` + nodeDetailCols + ` FROM nodes`
 
 // newSecret returns a random 32-byte secret as base64url (no padding) along
 // with the SHA-256 hash that is stored in its place.
@@ -131,9 +137,10 @@ func scanNode(r rowScanner) (Node, error) {
 		groups   string
 		fullSync sql.NullInt64
 		pstatus  sql.NullString
+		details  detailScan
 	)
-	err := r.Scan(&n.ID, &n.Name, &created, &lastPoll, &n.LastSeq, &info, &n.RemoteAddr, &n.RateBps, &n.UsedMonth,
-		&groups, &fullSync, &n.ProfileID, &pstatus)
+	err := r.Scan(append([]any{&n.ID, &n.Name, &created, &lastPoll, &n.LastSeq, &info, &n.RemoteAddr, &n.RateBps, &n.UsedMonth,
+		&groups, &fullSync, &n.ProfileID, &pstatus}, details.dest()...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Node{}, ErrNotFound
 	}
@@ -141,6 +148,7 @@ func scanNode(r rowScanner) (Node, error) {
 		return Node{}, fmt.Errorf("panel store: scan node: %w", err)
 	}
 	n.CreatedAt = time.Unix(created, 0)
+	details.apply(&n)
 	n.LastPoll = timeOrNil(lastPoll)
 	if groups != "" {
 		n.GroupIDs = strings.Split(groups, ",") // group IDs are hex, never holding a comma

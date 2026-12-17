@@ -48,6 +48,7 @@ var auditActions = map[string]auditAction{
 	"PUT /api/defaults":                 {"defaults.update", "", ""},
 	"POST /api/nodes":                   {"node.create", "node", ""},
 	"PATCH /api/nodes/{id}":             {"node.update", "node", "id"},
+	"PUT /api/nodes/{id}/details":       {"node.set_details", "node", "id"},
 	"DELETE /api/nodes/{id}":            {"node.delete", "node", "id"},
 	"POST /api/nodes/{id}/join-command": {"node.join_command", "node", "id"},
 	"PUT /api/nodes/{id}/profile":       {"node.set_profile", "node", "id"},
