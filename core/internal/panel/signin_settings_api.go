@@ -137,7 +137,7 @@ func (p *Panel) handlePutSignInSettings(w http.ResponseWriter, r *http.Request) 
 // 400.
 func (p *Panel) checkOIDC(w http.ResponseWriter, r *http.Request, in oidcView, old oidcConfig) (oidcConfig, bool) {
 	c := oidcConfig{
-		Enabled: in.Enabled, Name: strings.TrimSpace(in.Name), Issuer: strings.TrimRight(strings.TrimSpace(in.Issuer), "/"),
+		Enabled: in.Enabled, Name: strings.TrimSpace(in.Name), Issuer: strings.TrimSpace(in.Issuer),
 		ClientID: strings.TrimSpace(in.ClientID), SecretSealed: old.SecretSealed, UsernameClaim: strings.TrimSpace(in.UsernameClaim),
 		GroupsClaim: strings.TrimSpace(in.GroupsClaim), RoleMap: in.RoleMap, AutoCreate: in.AutoCreate,
 		Scopes: []string{oidc.ScopeOpenID},

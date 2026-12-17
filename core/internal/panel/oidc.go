@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -208,13 +209,14 @@ func readClaims(cfg oidcConfig, sub string, all map[string]any) oidcClaims {
 
 // domainAllowed reports whether the email may sign in: any, when no
 // domains are listed; else a listed domain whose address the provider
-// has not said is unverified.
+// says is verified. A token without email_verified is refused, since
+// anyone may claim an address at a provider that does not check it.
 func domainAllowed(cfg oidcConfig, c oidcClaims) bool {
 	if len(cfg.AllowedDomains) == 0 {
 		return true
 	}
 	at := strings.LastIndexByte(c.Email, '@')
-	if at < 0 || (c.Verified != nil && !*c.Verified) {
+	if at < 0 || c.Verified == nil || !*c.Verified {
 		return false
 	}
 	domain := strings.ToLower(c.Email[at+1:])
@@ -227,7 +229,8 @@ func domainAllowed(cfg oidcConfig, c oidcClaims) bool {
 }
 
 // mappedAccess is the role the groups claim maps to: the first panel-wide
-// role that matches, else the first matching role in each workspace.
+// role that matches, else the first matching role in each workspace,
+// sorted by workspace.
 // mapped is false when role mapping is configured and nothing matched;
 // with no mapping configured it is true and the result empty.
 func mappedAccess(cfg oidcConfig, groups []string) (role authz.Role, grants []store.WorkspaceGrant, mapped bool) {
@@ -249,5 +252,8 @@ func mappedAccess(cfg oidcConfig, groups []string) (role authz.Role, grants []st
 			grants = append(grants, store.WorkspaceGrant{Workspace: m.Workspace, Role: m.Role})
 		}
 	}
+	// In workspace order, as the store lists an admin's grants, so an
+	// unchanged mapping compares equal to what is stored.
+	slices.SortFunc(grants, func(a, b store.WorkspaceGrant) int { return strings.Compare(a.Workspace, b.Workspace) })
 	return "", grants, len(grants) > 0
 }

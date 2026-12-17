@@ -23,7 +23,9 @@ const testClientID = "veil-panel"
 type fakeIdP struct {
 	srv *httptest.Server
 	key *rsa.PrivateKey
-	mu  sync.Mutex
+	// slash makes the issuer end in "/", as Auth0's does.
+	slash bool
+	mu    sync.Mutex
 	// codes maps an authorization code to its PKCE challenge and claims.
 	codes map[string]issued
 }
@@ -43,7 +45,7 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"issuer": idp.srv.URL, "authorization_endpoint": idp.srv.URL + "/auth", "token_endpoint": idp.srv.URL + "/token",
+			"issuer": idp.issuer(), "authorization_endpoint": idp.srv.URL + "/auth", "token_endpoint": idp.srv.URL + "/token",
 			"jwks_uri": idp.srv.URL + "/jwks", "id_token_signing_alg_values_supported": []string{"RS256"},
 			"response_types_supported": []string{"code"}, "subject_types_supported": []string{"public"},
 		})
@@ -59,6 +61,14 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 	idp.srv = httptest.NewServer(mux)
 	t.Cleanup(idp.srv.Close)
 	return idp
+}
+
+// issuer is the provider's issuer identifier.
+func (idp *fakeIdP) issuer() string {
+	if idp.slash {
+		return idp.srv.URL + "/"
+	}
+	return idp.srv.URL
 }
 
 // token answers a code exchange when the verifier hashes to the code's
@@ -104,7 +114,7 @@ func (idp *fakeIdP) authorize(t *testing.T, authURL string, claims map[string]an
 		t.Fatalf("authorization URL %s", authURL)
 	}
 	all := map[string]any{
-		"iss": idp.srv.URL, "aud": testClientID, "sub": "user-1", "nonce": q.Get("nonce"),
+		"iss": idp.issuer(), "aud": testClientID, "sub": "user-1", "nonce": q.Get("nonce"),
 		"iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix(),
 	}
 	for k, v := range claims {

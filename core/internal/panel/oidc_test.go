@@ -4,10 +4,12 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
+	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
 // setupOIDC points the fixture at a fake provider with extra settings.
@@ -15,7 +17,7 @@ func (f *apiFixture) setupOIDC(t *testing.T, idp *fakeIdP, extra map[string]any)
 	t.Helper()
 	f.p.ConsoleURL = testConsole
 	cfg := map[string]any{
-		"enabled": true, "name": "Company SSO", "issuer": idp.srv.URL, "client_id": testClientID,
+		"enabled": true, "name": "Company SSO", "issuer": idp.issuer(), "client_id": testClientID,
 		"client_secret": "s3cret", "scopes": []string{"email", "profile"},
 	}
 	for k, v := range extra {
@@ -87,7 +89,7 @@ func TestOIDCRefusals(t *testing.T) {
 	f := newAPIFixture(t)
 	f.login(t)
 	f.setupOIDC(t, idp, map[string]any{"allowed_domains": []string{"Example.com"}})
-	ok := map[string]any{"email": "root@example.com"}
+	ok := map[string]any{"email": "root@example.com", "email_verified": true}
 	f.oidcRun(t, idp, ok, nil, f.cookie)
 	for _, c := range []struct {
 		name   string
@@ -96,10 +98,11 @@ func TestOIDCRefusals(t *testing.T) {
 		reason string
 	}{
 		{"state", ok, func(q url.Values) { q.Set("state", "forged") }, "oidc_state"},
-		{"nonce", map[string]any{"email": "root@example.com", "nonce": "other"}, nil, "oidc_nonce"},
-		{"domain", map[string]any{"email": "root@evil.example"}, nil, "oidc_domain"},
+		{"nonce", map[string]any{"email": "root@example.com", "email_verified": true, "nonce": "other"}, nil, "oidc_nonce"},
+		{"domain", map[string]any{"email": "root@evil.example", "email_verified": true}, nil, "oidc_domain"},
 		{"unverified", map[string]any{"email": "root@example.com", "email_verified": false}, nil, "oidc_domain"},
-		{"not linked", map[string]any{"email": "eve@example.com", "sub": "user-2"}, nil, "oidc_not_linked"},
+		{"no email_verified", map[string]any{"email": "root@example.com"}, nil, "oidc_domain"},
+		{"not linked", map[string]any{"email": "eve@example.com", "email_verified": true, "sub": "user-2"}, nil, "oidc_not_linked"},
 	} {
 		page, session := f.oidcRun(t, idp, c.claims, c.tamper, nil)
 		if session != nil || !strings.Contains(page, "error="+c.reason) {
@@ -149,5 +152,56 @@ func TestOIDCAutoCreateMapsGroupsToRoles(t *testing.T) {
 	page, session = f.oidcRun(t, idp, map[string]any{"sub": "x-1", "preferred_username": "root", "groups": []string{"veil-ops"}}, nil, nil)
 	if session != nil || !strings.Contains(page, "error=oidc_username_taken") {
 		t.Fatalf("taken name: %s", page)
+	}
+}
+
+// An issuer that ends in "/" is kept as entered: discovery and the ID
+// token must match it exactly.
+func TestOIDCIssuerWithTrailingSlash(t *testing.T) {
+	idp := newFakeIdP(t)
+	idp.slash = true
+	f := newAPIFixture(t)
+	f.login(t)
+	f.setupOIDC(t, idp, nil)
+	f.oidcRun(t, idp, map[string]any{"email": "root@example.com"}, nil, f.cookie)
+	if _, session := f.oidcRun(t, idp, map[string]any{"email": "root@example.com"}, nil, nil); session == nil {
+		t.Fatal("no session after signing in through an issuer ending in /")
+	}
+}
+
+// A mapped account in several workspaces keeps its other sessions when it
+// signs in again with the same groups, whatever order the role map lists
+// the workspaces in.
+func TestOIDCSameWorkspaceRolesKeepSessions(t *testing.T) {
+	idp := newFakeIdP(t)
+	f := newAPIFixture(t)
+	f.login(t)
+	ctx := context.Background()
+	var ids []string
+	for _, name := range []string{"Alpha", "Beta"} {
+		ws, err := f.p.Store.CreateWorkspace(ctx, name, store.WorkspaceQuota{}, f.p.now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, ws.ID)
+	}
+	slices.Sort(ids)
+	f.setupOIDC(t, idp, map[string]any{
+		"auto_create": true, "groups_claim": "groups",
+		"role_map": []map[string]any{ // the later workspace ID first
+			{"group": "g-b", "role": "viewer", "workspace": ids[1]},
+			{"group": "g-a", "role": "viewer", "workspace": ids[0]},
+		},
+	})
+	claims := map[string]any{"sub": "carol-1", "preferred_username": "carol", "groups": []string{"g-a", "g-b"}}
+	_, first := f.oidcRun(t, idp, claims, nil, nil)
+	if first == nil {
+		t.Fatal("first sign-in refused")
+	}
+	if _, second := f.oidcRun(t, idp, claims, nil, nil); second == nil {
+		t.Fatal("second sign-in refused")
+	}
+	if rec := f.request("GET", "/api/me", nil, first); rec.Code != http.StatusOK {
+		t.Fatalf("the first session ended: %d", rec.Code)
 	}
 }
