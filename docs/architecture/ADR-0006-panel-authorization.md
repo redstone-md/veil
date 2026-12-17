@@ -51,6 +51,14 @@ route admits `users:billing` and asks for `users:write` when the request
 touches other fields; the admin routes ask for `owners:manage` when the
 target is, or would become, an owner.
 
+ADR-0010 adds two things here: a rule can admit an enrollment session
+(one that must add a second factor first), and sessions of any other
+stage are refused on rules that do not. The sign-in steps under
+`/api/auth/` (second factor, passkey, OIDC start and callback, the
+methods list) are public routes; their settings and
+`POST /api/admins/{username}/2fa/reset` need `owners:manage` at the
+console, panel-wide.
+
 ### Admins
 
 Admins have a role, a disabled flag, a creation time and a last sign-in.

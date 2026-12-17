@@ -9,7 +9,8 @@ rest of the panel's data.
 | Source | When | Actor |
 |---|---|---|
 | Every state-changing API route (`POST`, `PUT`, `PATCH`, `DELETE`) | The handler answered 2xx | The admin; with an API token also its ID and name |
-| `POST /api/login` | Success (`auth.login`) and wrong password (`auth.login_failed`, the username tried as target) | The admin, or empty when unknown |
+| `POST /api/login`, `POST /api/auth/2fa`, `POST /api/auth/passkey` | Success (`auth.login`, the method in the detail: `password`, `password+totp`, `password+recovery_code`, `password+passkey`, `passkey`), wrong password or passkey (`auth.login_failed`, the username tried as target) and wrong second-step code (`auth.2fa_failed`) | The admin, or empty when unknown |
+| `GET /api/auth/oidc/callback` | Sign-in through the provider (`auth.oidc_login`), a linked account (`auth.oidc_linked`), a refused return (`auth.oidc_failed`, the reason in the detail) | The admin, or empty when unknown |
 | Any route | The caller lacked the permission: 403 from the route table or a handler (`access.denied`, the route in the detail) | The caller |
 | `POST /api/me/password` | Wrong current password (`admin.password_change_failed`) | The caller |
 | Sync | A node redeems its join command (`node.joined`) | `system` |
@@ -47,7 +48,12 @@ detail larger than 4 KiB is replaced by `{"truncated": true, "keys": […]}`.
 `channel.create`, `channel.update`, `channel.delete`,
 `channel.rotate_secret`, `channel.test`,
 `notifications.settings_update`, `backup.settings_update`,
-`backup.create`, `backup.download`, `backup.delete`.
+`backup.create`, `backup.download`, `backup.delete`,
+`auth.2fa_failed`, `auth.2fa_started`, `auth.2fa_enabled`,
+`auth.2fa_disabled`, `auth.recovery_codes_renewed`,
+`auth.passkey_added`, `auth.passkey_removed`, `auth.oidc_login`,
+`auth.oidc_failed`, `auth.oidc_linked`, `auth.oidc_unlinked`,
+`auth.settings_update`, `admin.2fa_reset`.
 
 Several entries also become notifications; see
 [notifications](notifications.md).

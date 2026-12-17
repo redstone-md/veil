@@ -776,6 +776,63 @@ only their workspace. A panel-wide script can narrow any list with
 the body. The model and its limits are in
 [ADR-0009](architecture/ADR-0009-panel-workspaces.md).
 
+### Two-step verification, passkeys and single sign-on
+
+Passwords keep working on their own; everything below is optional.
+
+**Two-step verification.** Open Account in the sidebar footer. Under
+Two-step verification choose Set up, scan the QR code with an
+authenticator app (Google Authenticator, 1Password, Aegis…), enter a
+code, and store the ten recovery codes it shows once: each signs in
+once when the phone is lost. An owner can require it of every admin
+under Settings → Sign-in; admins who sign in with only a password are
+then asked to set it up before they can do anything else. An owner who
+loses their phone and codes asks another owner for Admins → Reset
+two-step verification, or runs `veil panel admin reset-2fa` on the
+server (below).
+
+**Passkeys.** Account → Add a passkey stores one in the device, the
+password manager or a security key; it signs in on its own and also
+works as the second step. Browsers allow passkeys only on `https://`
+with a domain name, or on `http://localhost` through an SSH forward;
+a console opened by IP address does not offer them. Passkeys belong to
+the console URL. When a reverse proxy serves the console, tell the
+panel its address with `--ui-url https://admin.example.net`
+(`--panel-ui-url` for `veil serve --panel`); otherwise it uses the UI
+listener (`http://localhost:<port>`) or `--public-url`.
+
+**Single sign-on (OpenID Connect).** Under Settings → Sign-in, copy the
+Redirect URL (`<console URL>/api/auth/oidc/callback`), register a
+confidential client with it at the provider, then fill in the issuer,
+client ID and secret and switch it on. The panel checks the issuer
+before it saves. Each admin links their provider account under Account,
+or turn on "Create an admin on first sign-in" with role rules such as
+`veil-admins: admin` and `support-eu: operator @ <workspace ID>`.
+
+| Provider | Issuer URL | Notes |
+|---|---|---|
+| Keycloak | `https://id.example.net/realms/<realm>` | Client authentication on; add a "Group Membership" mapper named `groups` with "Full group path" off, then set Groups claim to `groups`. |
+| Authentik | `https://auth.example.net/application/o/<slug>/` | OAuth2/OpenID provider, confidential; the `profile` scope includes `groups`. |
+| Google | `https://accounts.google.com` | OAuth client of type "Web application"; set Username claim to `email` and Allowed email domains to your Workspace domain. Google sends no groups. |
+
+Set Extra scopes to `email profile` (add `groups` where the provider
+needs it). Sign-ins through the provider skip the panel's own second
+step: require one at the provider.
+
+**Turning passwords off.** Settings → Sign-in → Allow password sign-in
+can be switched off once an owner has a passkey or a linked provider
+account. If that way in is lost, on the panel host:
+
+```bash
+veil panel admin allow-password-login --db /var/lib/veil/panel.db
+veil panel admin reset-2fa --db /var/lib/veil/panel.db --username admin
+```
+
+The first turns password sign-in back on; the second removes an
+admin's authenticator app, recovery codes and passkeys and signs them
+out. With PostgreSQL, pass its URL as `--db`. The design is in
+[ADR-0010](architecture/ADR-0010-panel-sign-in-methods.md).
+
 ### Troubleshooting
 
 - **`veil: user: --db path is required`** — pass `--db PATH` to the

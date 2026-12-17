@@ -187,6 +187,24 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   keeps in hello's new `fields`; an older client, which names none, gets
   its nodes without `Country`, so its digest still matches and it is
   not sent the whole list on every hello.
+- Panel: two-step verification. An admin sets up an authenticator app
+  (TOTP, with ten single-use recovery codes) or passkeys on the new
+  Account page; password sign-ins then ask for a code or the passkey.
+  Owners can require it of every admin (admins without a factor must
+  set one up before anything else) and reset another admin's factors.
+  See ADR-0010.
+- Panel: passkey sign-in without a password, on a console served over
+  https:// with a domain name or on localhost. `--ui-url`
+  (`--panel-ui-url`) names the console's address behind a reverse
+  proxy.
+- Panel: OpenID Connect sign-in (Keycloak, Authentik, Google and other
+  providers) under Settings → Sign-in: linked accounts, allowed email
+  domains, roles from groups (panel-wide or per workspace) and optional
+  creation of admins on first sign-in. Owners can turn password sign-in
+  off once an owner has a passkey or a linked account.
+- `veil panel admin allow-password-login` and `veil panel admin
+  reset-2fa` restore access from the panel host when the other ways in
+  are lost.
 
 ### Changed
 
@@ -225,6 +243,9 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   panel restart no longer signs admins out and every panel sharing a
   PostgreSQL database accepts them. Only a hash of the session token is
   stored.
+- Panel: Change password moved from the sidebar footer to the Account
+  page, which the footer now opens. `auth.login` audit entries record
+  the sign-in method.
 
 ## [0.8.1] – 2026-12-09
 
