@@ -40,14 +40,14 @@ type fakeNode struct {
 	removed []string
 }
 
-func (n *fakeNode) Hello(_ context.Context, digest string) (control.Hello, error) {
+func (n *fakeNode) Hello(_ context.Context, req control.HelloRequest) (control.Hello, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.digests = append(n.digests, digest)
-	h := control.Hello{State: n.state, NodesDigest: digest, Load: map[string]int{"a": 7}}
+	n.digests = append(n.digests, req.NodesDigest)
+	h := control.Hello{State: n.state, NodesDigest: req.NodesDigest, Load: map[string]int{"a": 7}}
 	if n.directory != nil {
 		h.NodesDigest = control.NodesDigest(n.directory)
-		if h.NodesDigest != digest {
+		if h.NodesDigest != req.NodesDigest {
 			h.Nodes = n.directory
 		}
 	}

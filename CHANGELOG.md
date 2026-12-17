@@ -166,7 +166,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   (`nodes:manage`), `GET /api/nodes/billing`.
 - Client directory entries carry the node's `Country` when the panel
   has one; it is left out otherwise, so existing directories, digests
-  and links are unchanged.
+  and links are unchanged. A client names the optional node fields it
+  keeps in hello's new `fields`; an older client, which names none, gets
+  its nodes without `Country`, so its digest still matches and it is
+  not sent the whole list on every hello.
 
 ### Changed
 
