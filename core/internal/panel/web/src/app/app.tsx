@@ -46,6 +46,9 @@ const NotificationsPage = lazy(() =>
     default: m.NotificationsPage,
   })),
 );
+const WorkspacesPage = lazy(() =>
+  import('@/domains/workspaces/workspaces-page').then((m) => ({ default: m.WorkspacesPage })),
+);
 const RolesPage = lazy(() =>
   import('@/domains/access/roles-page').then((m) => ({ default: m.RolesPage })),
 );
@@ -118,6 +121,14 @@ function Gate() {
           element={
             <Allowed perm="audit:read">
               <AuditPage />
+            </Allowed>
+          }
+        />
+        <Route
+          path="workspaces"
+          element={
+            <Allowed perm="workspaces:manage">
+              <WorkspacesPage />
             </Allowed>
           }
         />

@@ -21,6 +21,8 @@ import {
 
 import { useDeleteAdmin, usePatchAdmin, useResetAdminPassword } from '../api';
 import { ROLE_LABEL } from '../labels';
+import { AccessDialog } from './access-dialog';
+import { useAccessChoice } from './access-fields';
 import { useGrantableRoles } from './role-select';
 import { SecretOnce } from './secret-once';
 
@@ -32,7 +34,9 @@ export function AdminActions({ admin }: { admin: Admin }) {
   const patch = usePatchAdmin();
   const reset = useResetAdminPassword();
   const remove = useDeleteAdmin();
+  const { scoped, choice } = useAccessChoice();
   const [confirm, setConfirm] = useState<'reset' | 'delete' | null>(null);
+  const [editing, setEditing] = useState(false);
   const [password, setPassword] = useState<string | null>(null);
   const name = admin.username;
 
@@ -45,29 +49,35 @@ export function AdminActions({ admin }: { admin: Admin }) {
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>Change role</DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              <DropdownMenuRadioGroup
-                value={admin.role}
-                onValueChange={(role) =>
-                  patch.mutate(
-                    { username: name, role: role as Role },
-                    {
-                      onSuccess: () => toast.success(`${name} is now ${ROLE_LABEL[role as Role]}`),
-                      onError: failed,
-                    },
-                  )
-                }
-              >
-                {roles.map((r) => (
-                  <DropdownMenuRadioItem key={r} value={r}>
-                    {ROLE_LABEL[r]}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
+          {choice && (
+            <DropdownMenuItem onSelect={() => setEditing(true)}>Change access</DropdownMenuItem>
+          )}
+          {!scoped && (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>Change role</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <DropdownMenuRadioGroup
+                  value={admin.role}
+                  onValueChange={(role) =>
+                    patch.mutate(
+                      { username: name, role: role as Role },
+                      {
+                        onSuccess: () =>
+                          toast.success(`${name} is now ${ROLE_LABEL[role as Role]}`),
+                        onError: failed,
+                      },
+                    )
+                  }
+                >
+                  {roles.map((r) => (
+                    <DropdownMenuRadioItem key={r} value={r}>
+                      {ROLE_LABEL[r]}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          )}
           <DropdownMenuItem
             onSelect={() =>
               patch.mutate({ username: name, disabled: !admin.disabled }, { onError: failed })
@@ -82,6 +92,7 @@ export function AdminActions({ admin }: { admin: Admin }) {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {editing && <AccessDialog admin={admin} open onOpenChange={setEditing} />}
       <Confirm
         open={confirm === 'reset'}
         onOpenChange={(o) => !o && setConfirm(null)}

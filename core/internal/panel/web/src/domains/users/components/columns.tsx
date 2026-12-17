@@ -9,12 +9,19 @@ import { Checkbox } from '@/shared/ui/checkbox';
 
 import { TagBadges } from './tag-badges';
 
-/** The users table's columns. Group names and the current time come from the page. */
+/**
+ * The users table's columns. Group names and the current time come from the
+ * page; workspaceOf, given while the lists mix workspaces, adds their column.
+ */
 export function userColumns(
   groups: Map<string, string>,
   now: number,
   fleet: boolean,
+  workspaceOf?: (id: string) => string,
 ): ColumnDef<User>[] {
+  const workspace: ColumnDef<User>[] = workspaceOf
+    ? [{ id: 'workspace', header: 'Workspace', accessorFn: (u) => workspaceOf(u.workspace) }]
+    : [];
   return [
     {
       id: 'select',
@@ -56,6 +63,7 @@ export function userColumns(
         );
       },
     },
+    ...workspace,
     {
       accessorKey: 'status',
       header: 'Status',

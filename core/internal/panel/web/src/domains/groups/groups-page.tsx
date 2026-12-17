@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { toast } from 'sonner';
 
 import { useCan } from '@/domains/access/api';
+import { useWorkspaceChrome } from '@/domains/workspaces/api';
 import type { Group } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { PageTitle } from '@/shared/components/page-title';
@@ -20,6 +21,7 @@ export function GroupsPage() {
   const remove = useDeleteGroup();
   const [editing, setEditing] = useState<{ group?: Group } | null>(null);
   const write = useCan()('groups:write');
+  const { mixed, nameOf } = useWorkspaceChrome();
 
   return (
     <div className="grid gap-4 p-4 md:p-6">
@@ -34,6 +36,7 @@ export function GroupsPage() {
           <TableHeader className="bg-muted">
             <TableRow>
               <TableHead className="pl-4">Group</TableHead>
+              {mixed && <TableHead>Workspace</TableHead>}
               <TableHead className="text-right">Nodes</TableHead>
               <TableHead className="text-right">Users</TableHead>
               <TableHead className="pr-4" />
@@ -46,6 +49,7 @@ export function GroupsPage() {
                   <span className="mr-2">{g.name}</span>
                   {g.id === defaultGroup && <Badge variant="outline">New users join</Badge>}
                 </TableCell>
+                {mixed && <TableCell>{nameOf(g.workspace)}</TableCell>}
                 <TableCell className="text-right tabular-nums">{g.nodes}</TableCell>
                 <TableCell className="text-right tabular-nums">
                   <Link to={`/users?group=${encodeURIComponent(g.id)}`} className="hover:underline">

@@ -7,6 +7,8 @@ import { ChangePasswordDialog } from '@/domains/access/components/change-passwor
 import { ROLE_LABEL } from '@/domains/access/labels';
 import { useLogout } from '@/domains/auth/api';
 import { useVersion } from '@/domains/overview/api';
+import { WorkspaceSwitcher } from '@/domains/workspaces/components/workspace-switcher';
+import type { Me } from '@/shared/api/types';
 import { VeilMark } from '@/shared/components/veil-mark';
 import { cn } from '@/shared/lib/utils';
 import { Button } from '@/shared/ui/button';
@@ -22,10 +24,23 @@ import {
 } from '@/shared/ui/sidebar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
 
-import { useMode } from '../mode';
+import { type Mode, useMode } from '../mode';
 import { locate, type NavCategory, useNav } from '../nav';
 
 const TONE = { bad: 'text-destructive', warn: 'text-chart-3' } as const;
+
+/** Under the panel's name: the admin's one workspace, else the mode. */
+function subtitle(me: Me | undefined, mode: Mode): string {
+  if (me?.workspace_admin && me.workspaces.length === 1) return me.workspaces[0]?.name ?? '';
+  return mode === 'fleet' ? 'Fleet' : 'Single server';
+}
+
+/** The panel-wide role, or the role in the admin's one workspace. */
+function roleLabel(me: Me): string {
+  if (me.role) return ROLE_LABEL[me.role];
+  const only = me.workspaces.length === 1 ? me.workspaces[0]?.role : undefined;
+  return only ? ROLE_LABEL[only] : 'Workspace roles';
+}
 
 /** The category icons; choosing one opens its first page. */
 function Rail({ nav, active }: { nav: NavCategory[]; active?: string }) {
@@ -109,14 +124,15 @@ export function AppSidebar() {
 
   return (
     <Sidebar collapsible="offcanvas">
-      <SidebarHeader className="h-14 flex-row items-center gap-3 border-b px-4">
-        <VeilMark className="h-5 w-auto text-foreground" />
-        <div className="grid leading-tight">
-          <span className="text-sm font-semibold">Veil panel</span>
-          <span className="text-xs text-muted-foreground">
-            {mode === 'fleet' ? 'Fleet' : 'Single server'}
-          </span>
+      <SidebarHeader className="min-h-14 justify-center gap-2 border-b px-4 py-2">
+        <div className="flex items-center gap-3">
+          <VeilMark className="h-5 w-auto text-foreground" />
+          <div className="grid leading-tight">
+            <span className="text-sm font-semibold">Veil panel</span>
+            <span className="truncate text-xs text-muted-foreground">{subtitle(me, mode)}</span>
+          </div>
         </div>
+        <WorkspaceSwitcher />
       </SidebarHeader>
       <SidebarContent className="flex-row gap-0">
         <Rail nav={nav} active={category?.id} />
@@ -126,7 +142,7 @@ export function AppSidebar() {
         <div className="grid min-w-0 flex-1 leading-tight">
           <span className="truncate font-mono text-sm">{me?.username ?? '…'}</span>
           <span className="truncate text-xs text-muted-foreground">
-            {me ? ROLE_LABEL[me.role] : '…'} · <span className="font-mono">{version ?? '…'}</span>
+            {me ? roleLabel(me) : '…'} · <span className="font-mono">{version ?? '…'}</span>
           </span>
         </div>
         <Tooltip>

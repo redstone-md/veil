@@ -12,6 +12,7 @@ const server = mockApi();
 const user = (id: string, name: string, status: User['status'], tags: string[] = []): User => ({
   id,
   name,
+  workspace: 'default',
   created_at: 0,
   used_bytes: 0,
   status,
@@ -39,7 +40,7 @@ beforeEach(() => {
   server.use(
     http.get('/api/users', () => HttpResponse.json(USERS)),
     http.get('/api/groups', () =>
-      HttpResponse.json([{ id: 'g1', name: 'Home', nodes: 1, users: 3 }]),
+      HttpResponse.json([{ id: 'g1', name: 'Home', workspace: 'default', nodes: 1, users: 3 }]),
     ),
     http.get('/api/nodes', () => HttpResponse.json([])),
     http.patch('/api/users/:id', async ({ params, request }) => {

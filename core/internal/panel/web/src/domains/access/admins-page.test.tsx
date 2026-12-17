@@ -9,7 +9,13 @@ import { AdminsPage } from './admins-page';
 
 const server = mockApi();
 
-const ROOT: Admin = { username: 'root', role: 'owner', disabled: false, created_at: 0 };
+const ROOT: Admin = {
+  username: 'root',
+  role: 'owner',
+  workspaces: [],
+  disabled: false,
+  created_at: 0,
+};
 
 describe('AdminsPage', () => {
   it('shows a generated one-time password once after adding an admin', async () => {

@@ -1,6 +1,7 @@
 import { toast } from 'sonner';
 
 import { useUi } from '@/shared/state/ui';
+import { useWorkspaceFilter } from '@/shared/state/workspace';
 
 /** The panel's words for the error codes the API answers with; other errors come as text. */
 const REASONS = new Map([
@@ -50,6 +51,21 @@ const REASONS = new Map([
   ['channel_has_no_secret', 'Telegram channels have no signing secret.'],
   ['bad_notification_setting', 'That value is out of range. Each field lists what it allows.'],
   ['owner_only', 'Only an owner can let a webhook reach private networks or change its address.'],
+  ['workspace_user_limit', 'This workspace has reached its user limit.'],
+  ['workspace_traffic_limit', 'This workspace has used its traffic for the month.'],
+  ['workspace_device_limit', "The device limit is above this workspace's cap."],
+  ['workspace_group_limit', 'This workspace has reached its group limit.'],
+  ['unknown_workspace', 'That workspace no longer exists.'],
+  ['workspace_required', 'Choose a workspace.'],
+  ['bad_grant', 'Give the admin a panel-wide role or roles in workspaces, each workspace once.'],
+  ['bad_workspace_name', 'The workspace name needs 1 to 64 characters.'],
+  ['duplicate_workspace', 'A workspace with this name already exists.'],
+  ['bad_workspace_quota', 'Limits cannot be negative.'],
+  [
+    'workspace_not_empty',
+    'Only an empty workspace can be deleted. Remove its users, groups and admins first.',
+  ],
+  ['default_workspace', 'The Default workspace cannot be deleted.'],
 ]);
 
 /** The toast that says a request was outside the admin's role; one at a time. */
@@ -107,10 +123,12 @@ async function errorMessage(res: Response): Promise<string> {
  */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
-  if (!SAFE_METHODS.has((init.method ?? 'GET').toUpperCase())) {
+  const read = SAFE_METHODS.has((init.method ?? 'GET').toUpperCase());
+  if (!read) {
     headers.set('Content-Type', 'application/json');
   }
-  const res = await fetch(path, { ...init, headers, credentials: 'same-origin' });
+  const url = read ? withWorkspace(path) : path;
+  const res = await fetch(url, { ...init, headers, credentials: 'same-origin' });
   if (res.status === 401 && path !== LOGIN_PATH) {
     useUi.getState().setSignedIn(false);
   }
@@ -126,6 +144,17 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   // The one trusted boundary: callers name the shape the endpoint returns.
   return (await res.json()) as T;
+}
+
+/**
+ * Adds the console's workspace filter to a read. Lists narrow to it and
+ * other endpoints ignore it, so the filter lives here once instead of in
+ * every query.
+ */
+export function withWorkspace(path: string): string {
+  const ws = useWorkspaceFilter.getState().workspace;
+  if (!ws) return path;
+  return `${path}${path.includes('?') ? '&' : '?'}workspace=${encodeURIComponent(ws)}`;
 }
 
 /** A JSON request body. */

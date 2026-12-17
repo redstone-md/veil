@@ -40,7 +40,10 @@ function withTag(u: User, tag: string): string[] {
 type Props = { selected: User[]; groups: Group[]; fleet: boolean; now: number; onDone: () => void };
 
 /** Actions on every selected user at once. */
-export function BulkBar({ selected, groups, fleet, now, onDone }: Props) {
+export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
+  // Users join only groups of their own workspace, so only groups of the
+  // one workspace every selected user is in are offered.
+  const groups = all.filter((g) => selected.every((u) => u.workspace === g.workspace));
   const patch = usePatchUsers();
   const remove = useDeleteUsers();
   const resetUsage = useResetUsage();

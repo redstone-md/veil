@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import type { Role } from '@/shared/api/types';
 import { text } from '@/shared/lib/form';
 import { Button } from '@/shared/ui/button';
 import {
@@ -16,7 +15,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/s
 import { Input } from '@/shared/ui/input';
 
 import { useCreateAdmin } from '../api';
-import { RoleSelect } from './role-select';
+import { type Access, accessBody, AccessFields, useStartAccess } from './access-fields';
 import { SecretOnce } from './secret-once';
 
 type Props = { open: boolean; onOpenChange: (open: boolean) => void };
@@ -24,11 +23,13 @@ type Props = { open: boolean; onOpenChange: (open: boolean) => void };
 /** Adds an admin; without a password the panel makes a one-time one and shows it here once. */
 export function NewAdminDialog({ open, onOpenChange }: Props) {
   const create = useCreateAdmin();
-  const [role, setRole] = useState<Role>('operator');
+  const start = useStartAccess();
+  const [access, setAccess] = useState<Access | null>(null);
   const [issued, setIssued] = useState<{ username: string; password: string } | null>(null);
   const close = () => {
     onOpenChange(false);
     setIssued(null);
+    setAccess(null);
     create.reset();
   };
 
@@ -52,7 +53,7 @@ export function NewAdminDialog({ open, onOpenChange }: Props) {
               const username = text(data, 'username').trim();
               const password = text(data, 'password');
               create.mutate(
-                { username, role, ...(password ? { password } : {}) },
+                { username, ...accessBody(access ?? start), ...(password ? { password } : {}) },
                 {
                   onSuccess: (res) => {
                     if (res.password) setIssued({ username, password: res.password });
@@ -78,10 +79,7 @@ export function NewAdminDialog({ open, onOpenChange }: Props) {
                   autoFocus
                 />
               </Field>
-              <Field>
-                <FieldLabel htmlFor="admin-role">Role</FieldLabel>
-                <RoleSelect id="admin-role" value={role} onValueChange={setRole} />
-              </Field>
+              <AccessFields value={access ?? start} onChange={setAccess} />
               <Field>
                 <FieldLabel htmlFor="admin-password">Password</FieldLabel>
                 <Input

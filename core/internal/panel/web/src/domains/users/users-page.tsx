@@ -13,6 +13,7 @@ import { useMode } from '@/app/mode';
 import { useCan } from '@/domains/access/api';
 import { useGroups } from '@/domains/groups/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
+import { useWorkspaceChrome } from '@/domains/workspaces/api';
 import { PageTitle } from '@/shared/components/page-title';
 import { useClock } from '@/shared/lib/clock';
 import { useUi } from '@/shared/state/ui';
@@ -82,7 +83,12 @@ export function UsersPage() {
     () => (users ?? []).filter((u) => matches(u, { status, group, tag, query }, now)),
     [users, status, group, tag, query, now],
   );
-  const columns = useMemo(() => userColumns(names, now, fleet), [names, now, fleet]);
+  const chrome = useWorkspaceChrome();
+  const workspaceOf = chrome.mixed ? chrome.nameOf : undefined;
+  const columns = useMemo(
+    () => userColumns(names, now, fleet, workspaceOf),
+    [names, now, fleet, workspaceOf],
+  );
   const table = useReactTable({
     data,
     columns,

@@ -4,6 +4,7 @@ import { useCan } from '@/domains/access/api';
 import { useLogout } from '@/domains/auth/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
 import { useUsers } from '@/domains/users/api';
+import { useSwitchWorkspace, useWorkspaceChrome } from '@/domains/workspaces/api';
 import type { JoinedNode, User } from '@/shared/api/types';
 import { formatBytes, formatDate, formatRate } from '@/shared/lib/format';
 import { useUi } from '@/shared/state/ui';
@@ -118,6 +119,8 @@ export function usePaletteItems(): PaletteItem[] {
   const can = useCan();
   const users = useUsers().data ?? [];
   const nodes = (useNodes().data ?? []).filter(isJoined);
+  const chrome = useWorkspaceChrome();
+  const switchTo = useSwitchWorkspace();
 
   const openUser = (id: string) => navigate(`/users?user=${encodeURIComponent(id)}`);
   const openNode = (id: string) => navigate(`/nodes?node=${encodeURIComponent(id)}`);
@@ -149,6 +152,13 @@ export function usePaletteItems(): PaletteItem[] {
                 () => open('add-node'),
               ),
         ]),
+    ...(chrome.shown
+      ? [{ id: '', name: 'All workspaces' }, ...chrome.workspaces]
+          .filter((w) => w.id !== chrome.current)
+          .map((w) =>
+            command(`Show ${w.name}`, 'Narrows the lists to this workspace.', () => switchTo(w.id)),
+          )
+      : []),
     command('Sign out', 'Ends this browser session.', () => logout.mutate()),
   ];
   const pages: PaletteItem[] = nav.flatMap((c) =>

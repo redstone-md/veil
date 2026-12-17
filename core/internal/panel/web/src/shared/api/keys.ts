@@ -17,6 +17,7 @@ export const KEYS = {
   channels: ['notifications'],
   profiles: ['node-profiles'],
   commands: ['node-commands'],
+  workspaces: ['workspaces'],
 } as const satisfies Record<string, QueryKey>;
 
 /** Polling of the live figures on the overview. */

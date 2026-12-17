@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { useWorkspaceChrome } from '@/domains/workspaces/api';
 import { PageTitle } from '@/shared/components/page-title';
 import { useClock } from '@/shared/lib/clock';
 import { formatAgo, formatDate } from '@/shared/lib/format';
@@ -10,7 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useAdmins, useCan, useMe } from './api';
 import { AdminActions } from './components/admin-actions';
 import { NewAdminDialog } from './components/new-admin-dialog';
-import { ROLE_LABEL } from './labels';
+import { accessLabel } from './labels';
 
 /** Who can sign in to the panel, with which role. */
 export function AdminsPage() {
@@ -19,6 +20,7 @@ export function AdminsPage() {
   const can = useCan();
   const now = useClock((t) => Math.floor(t / 60) * 60);
   const [adding, setAdding] = useState(false);
+  const { nameOf } = useWorkspaceChrome();
 
   return (
     <div className="grid gap-4 p-4 md:p-6">
@@ -39,7 +41,7 @@ export function AdminsPage() {
           <TableHeader className="bg-muted">
             <TableRow>
               <TableHead className="pl-4">Admin</TableHead>
-              <TableHead>Role</TableHead>
+              <TableHead>Access</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Last sign-in</TableHead>
               <TableHead>Added</TableHead>
@@ -62,7 +64,7 @@ export function AdminsPage() {
                   </TableCell>
                   <TableCell>
                     <Badge variant={a.role === 'owner' ? 'default' : 'outline'}>
-                      {ROLE_LABEL[a.role]}
+                      {accessLabel(a.role, a.workspaces, nameOf)}
                     </Badge>
                   </TableCell>
                   <TableCell className={a.disabled ? 'text-muted-foreground' : undefined}>

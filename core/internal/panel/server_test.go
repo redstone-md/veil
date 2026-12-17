@@ -123,7 +123,7 @@ func TestHTTPServerTimeouts(t *testing.T) {
 }
 
 func TestSPARoutesServeIndexWithNoCache(t *testing.T) {
-	for _, path := range []string{"/", "/users", "/nodes", "/groups", "/settings", "/admins", "/api-tokens", "/audit", "/roles", "/notifications", "/node-profiles", "/login"} {
+	for _, path := range []string{"/", "/users", "/nodes", "/groups", "/settings", "/admins", "/api-tokens", "/audit", "/roles", "/notifications", "/node-profiles", "/workspaces", "/login"} {
 		rec := get(spa(path != "/login"), "GET", path)
 		body, _ := io.ReadAll(rec.Body)
 		if rec.Code != 200 || !strings.Contains(string(body), "Veil panel") {

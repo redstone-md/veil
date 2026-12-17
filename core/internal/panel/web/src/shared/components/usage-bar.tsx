@@ -1,13 +1,24 @@
 import { formatBytes } from '@/shared/lib/format';
 import { cn } from '@/shared/lib/utils';
 
-/** Use against a limit: the figure, the share and a thin bar that turns amber at 90 % and red at the limit. */
-export function UsageBar({ used, limit }: { used: number; limit?: number }) {
+/**
+ * Use against a limit: the figure, the share and a thin bar that turns amber
+ * at 90 % and red at the limit. Figures are bytes unless format says otherwise.
+ */
+export function UsageBar({
+  used,
+  limit,
+  format = formatBytes,
+}: {
+  used: number;
+  limit?: number | null;
+  format?: (n: number) => string;
+}) {
   if (!limit) {
     return (
       <div className="grid gap-1 text-xs">
         <div className="flex justify-between gap-2">
-          <span className="tabular-nums">{formatBytes(used)}</span>
+          <span className="tabular-nums">{format(used)}</span>
           <span className="text-muted-foreground">No limit</span>
         </div>
         <div className="h-1 rounded-[1px] bg-border" />
@@ -22,7 +33,7 @@ export function UsageBar({ used, limit }: { used: number; limit?: number }) {
     <div className="grid gap-1 text-xs">
       <div className="flex justify-between gap-2">
         <span className="tabular-nums">
-          {formatBytes(used)} <span className="text-muted-foreground">of {formatBytes(limit)}</span>
+          {format(used)} <span className="text-muted-foreground">of {format(limit)}</span>
         </span>
         <span className={cn('tabular-nums', text)}>{pct}%</span>
       </div>

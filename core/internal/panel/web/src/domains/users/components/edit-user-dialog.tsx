@@ -48,7 +48,11 @@ export function EditUserDialog({ user, groups, fleet, open, onOpenChange }: Prop
             );
           }}
         >
-          <UserFormFields user={user} groups={groups} fleet={fleet} />
+          <UserFormFields
+            user={user}
+            groups={groups.filter((g) => g.workspace === user.workspace)}
+            fleet={fleet}
+          />
         </form>
         {patch.error && <FieldError role="alert">{patch.error.message}</FieldError>}
         <DialogFooter>

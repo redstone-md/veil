@@ -7,7 +7,7 @@ import {
   Users,
 } from 'lucide-react';
 
-import { useCan } from '@/domains/access/api';
+import { useCan, useMe } from '@/domains/access/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
 import { useUsers } from '@/domains/users/api';
 import type { Permission } from '@/shared/api/types';
@@ -49,6 +49,7 @@ export function buildNav(
   nodes?: number,
   down = 0,
   can: (perm: Permission) => boolean = () => false,
+  workspaceAdmin = false,
 ): NavCategory[] {
   const fleet = mode === 'fleet';
   const downBadge = down > 0 ? `${down} down` : count(nodes);
@@ -87,7 +88,8 @@ export function buildNav(
               tone: down > 0 ? 'bad' : undefined,
               badge: down > 0 ? 'down' : undefined,
             },
-        ...(fleet ? [{ label: 'Profiles', to: '/node-profiles' }] : []),
+        // Node profiles are panel infrastructure; a workspace admin only sees nodes.
+        ...(fleet && !workspaceAdmin ? [{ label: 'Profiles', to: '/node-profiles' }] : []),
       ],
     },
     {
@@ -105,6 +107,7 @@ export function buildNav(
       icon: ShieldCheck,
       links: [
         ...(can('admins:manage') ? [{ label: 'Admins', to: '/admins' }] : []),
+        ...(can('workspaces:manage') ? [{ label: 'Workspaces', to: '/workspaces' }] : []),
         ...(can('tokens:manage') ? [{ label: 'API tokens', to: '/api-tokens' }] : []),
         ...(can('audit:read') ? [{ label: 'Audit log', to: '/audit' }] : []),
         { label: 'Roles', to: '/roles' },
@@ -120,7 +123,8 @@ export function useNav(): NavCategory[] {
   const nodes = useNodes().data?.filter(isJoined);
   const can = useCan();
   const down = nodes?.filter((n) => n.state === 'offline').length ?? 0;
-  return buildNav(mode, users?.length, nodes?.length, down, can);
+  const workspaceAdmin = useMe().data?.workspace_admin ?? false;
+  return buildNav(mode, users?.length, nodes?.length, down, can, workspaceAdmin);
 }
 
 /** The category and page a path belongs to. */

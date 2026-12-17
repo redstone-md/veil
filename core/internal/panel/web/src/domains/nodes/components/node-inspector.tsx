@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { useCan } from '@/domains/access/api';
+import { useCan, useMe } from '@/domains/access/api';
 import { useVersion } from '@/domains/overview/api';
 import { UsageHistoryCard } from '@/domains/usage/components/usage-history-card';
 import type { Group, JoinedNode } from '@/shared/api/types';
@@ -43,6 +43,8 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
   const can = useCan();
   const manage = fleet && can('nodes:write');
   const control = can('nodes:manage');
+  // Profiles are panel infrastructure, outside what a workspace admin reads.
+  const workspaceAdmin = useMe().data?.workspace_admin ?? false;
   const [logs, setLogs] = useState(false);
   const panel = useVersion().data?.version;
   const now = useClock((t) => Math.floor(t / 10) * 10);
@@ -177,7 +179,7 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
       </div>
       {control && (
         <div className="grid gap-4 xl:grid-cols-[1fr_1.5fr]">
-          {fleet && <NodeProfileCard node={node} manage={control} />}
+          {fleet && !workspaceAdmin && <NodeProfileCard node={node} manage={control} />}
           <CommandHistory nodeId={node.id} />
         </div>
       )}

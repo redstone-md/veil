@@ -1,6 +1,6 @@
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { api, json } from '@/shared/api/client';
+import { api, json, withWorkspace } from '@/shared/api/client';
 import { KEYS, LIST_POLL_MS } from '@/shared/api/keys';
 import type {
   CreateUserBody,
@@ -11,6 +11,7 @@ import type {
   UserLink,
 } from '@/shared/api/types';
 import { useWrite } from '@/shared/api/use-write';
+import { useWorkspaceFilter } from '@/shared/state/workspace';
 
 const path = (id: string) => `/api/users/${encodeURIComponent(id)}`;
 
@@ -107,15 +108,21 @@ export function useResetUsage() {
 export type UserFileFormat = 'csv' | 'json';
 
 /** Where the browser downloads every user as a file; carries no private keys. */
-export const exportUrl = (format: UserFileFormat) => `/api/users/export?format=${format}`;
+export const exportUrl = (format: UserFileFormat) =>
+  withWorkspace(`/api/users/export?format=${format}`);
 
-/** Creates a user for each row of a CSV or JSON file; a dry run only checks the rows. */
+/**
+ * Creates a user for each row of a CSV or JSON file; a dry run only checks
+ * the rows. The users go in the workspace the console is filtered to.
+ */
 export function useImportUsers() {
-  return useWrite(
-    (body: { format: UserFileFormat; data: string; dry_run: boolean }) =>
-      api<ImportReport>('/api/users/import', { method: 'POST', ...json(body) }),
-    AFFECTED,
-  );
+  return useWrite((body: { format: UserFileFormat; data: string; dry_run: boolean }) => {
+    const workspace = useWorkspaceFilter.getState().workspace || undefined;
+    return api<ImportReport>('/api/users/import', {
+      method: 'POST',
+      ...json({ ...body, workspace }),
+    });
+  }, AFFECTED);
 }
 
 export function useDeleteUsers() {

@@ -25,7 +25,8 @@ export function useDefaults() {
 
 export function useCreateGroup() {
   return useWrite(
-    (name: string) => api<Group>('/api/groups', { method: 'POST', ...json({ name }) }),
+    (body: { name: string; workspace?: string }) =>
+      api<Group>('/api/groups', { method: 'POST', ...json(body) }),
     [KEYS.groups],
   );
 }

@@ -1,5 +1,7 @@
 import type { Permission, Role } from '@/shared/api/types';
 
+import type { WorkspaceGrant } from '@/shared/api/types';
+
 export const ROLE_LABEL: Record<Role, string> = {
   owner: 'Owner',
   admin: 'Admin',
@@ -37,4 +39,18 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
   'audit:read': 'Audit log: view, export',
   'metrics:read': 'Prometheus metrics',
   'notifications:manage': 'Notifications: webhooks, Telegram',
+  'workspaces:manage': 'Workspaces: create, set limits, delete',
 };
+
+/**
+ * An admin's access in words: their panel-wide role, or their role in each
+ * workspace ("Operator in Acme"). names maps workspace IDs to names.
+ */
+export function accessLabel(
+  role: Role | '',
+  grants: WorkspaceGrant[],
+  names: (id: string) => string,
+): string {
+  if (role) return ROLE_LABEL[role];
+  return grants.map((g) => `${ROLE_LABEL[g.role]} in ${names(g.workspace)}`).join(', ');
+}

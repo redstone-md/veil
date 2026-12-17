@@ -13,6 +13,7 @@ import type {
   Role,
   RoleMatrix,
   TokenCreated,
+  WorkspaceGrant,
 } from '@/shared/api/types';
 import { useWrite } from '@/shared/api/use-write';
 
@@ -60,8 +61,15 @@ export function useCreateAdmin() {
 
 export function usePatchAdmin() {
   return useWrite(
-    ({ username, ...body }: { username: string; role?: Role; disabled?: boolean }) =>
-      api<Admin>(adminPath(username), { method: 'PATCH', ...json(body) }),
+    ({
+      username,
+      ...body
+    }: {
+      username: string;
+      role?: Role;
+      workspaces?: WorkspaceGrant[];
+      disabled?: boolean;
+    }) => api<Admin>(adminPath(username), { method: 'PATCH', ...json(body) }),
     [KEYS.admins],
   );
 }

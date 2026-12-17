@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterAll, afterEach, beforeAll } from 'vite-plus/test';
 
-import type { Me, Permission, Role } from '@/shared/api/types';
+import type { Me, MeWorkspace, Permission, Role } from '@/shared/api/types';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 
 const ALL: Permission[] = [
@@ -29,11 +29,22 @@ const ALL: Permission[] = [
   'audit:read',
   'metrics:read',
   'notifications:manage',
+  'workspaces:manage',
 ];
 
-/** GET /api/me answering an admin with role and permissions (an owner's by default). */
-export function meHandler(role: Role = 'owner', permissions: Permission[] = ALL) {
-  const me: Me = { username: 'root', role, permissions };
+/** A small install: everything in the built-in workspace. */
+const ONE_WORKSPACE: MeWorkspace[] = [{ id: 'default', name: 'Default' }];
+
+/**
+ * GET /api/me answering an admin with role and permissions (an owner's by
+ * default) who sees the given workspaces (only Default by default).
+ */
+export function meHandler(
+  role: Role = 'owner',
+  permissions: Permission[] = ALL,
+  workspaces: MeWorkspace[] = ONE_WORKSPACE,
+) {
+  const me: Me = { username: 'root', role, permissions, workspaces, workspace_admin: false };
   return http.get('/api/me', () => HttpResponse.json(me));
 }
 
