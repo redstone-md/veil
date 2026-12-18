@@ -22,7 +22,7 @@ func TestSnapshotIsASQLitePanel(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer snap.Close()
-	if got, err := snap.GetUser(ctx, u.ID); err != nil || string(got.PrivkeySealed) != "sealed-alice" {
+	if got, err := snap.GetUser(ctx, AllWorkspaces(), u.ID); err != nil || string(got.PrivkeySealed) != "sealed-alice" {
 		t.Fatalf("user in the snapshot = %+v, %v", got, err)
 	}
 }

@@ -43,9 +43,15 @@ func TestWorkspaceAdminSeesNodesWithoutTheirFigures(t *testing.T) {
 	if len(narrowed) != 1 || narrowed[0]["rate_bps"] == nil || narrowed[0]["traffic"] == nil || narrowed[0]["billing"] != nil {
 		t.Errorf("the owner's node list narrowed to acme = %v", narrowed)
 	}
-	var ov overviewView
+	// Their overview counts the node but leaves out its rate rather than
+	// answering 0; the owner's, narrowed to acme, has it.
+	var ov map[string]any
 	mustDecode(t, f.send("GET", "/api/overview", nil, f.res), http.StatusOK, &ov)
-	if ov.NodesOnline != 1 || ov.RateBps != 0 {
-		t.Errorf("acme's overview: %d nodes online at %v B/s; want 1 and no node rate", ov.NodesOnline, ov.RateBps)
+	if rate, ok := ov["rate_bps"]; ov["nodes_online"] != 1.0 || ok {
+		t.Errorf("acme's overview: %v nodes online, rate_bps %v; want 1 and no rate", ov["nodes_online"], rate)
+	}
+	mustDecode(t, f.call("GET", "/api/overview?workspace="+f.acme.ID, nil), http.StatusOK, &ov)
+	if ov["rate_bps"] == nil {
+		t.Errorf("the owner's overview narrowed to acme has no rate: %v", ov)
 	}
 }

@@ -341,7 +341,7 @@ func TestCreateUserThenLinkForNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, err := f.p.Store.GetUser(context.Background(), u.ID)
+	stored, err := f.p.Store.GetUser(context.Background(), store.AllWorkspaces(), u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,7 +459,7 @@ func TestCreateSettlesStatus(t *testing.T) {
 	} {
 		var u userView
 		mustDecode(t, f.call("POST", "/api/users", c.body), http.StatusCreated, &u)
-		stored, err := f.p.Store.GetUser(context.Background(), u.ID)
+		stored, err := f.p.Store.GetUser(context.Background(), store.AllWorkspaces(), u.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -474,10 +474,10 @@ func TestResetKeyChangesPubkeyAndRevision(t *testing.T) {
 	f.login(t)
 	var u userView
 	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "alice"}), http.StatusCreated, &u)
-	before, _ := f.p.Store.GetUser(context.Background(), u.ID)
+	before, _ := f.p.Store.GetUser(context.Background(), store.AllWorkspaces(), u.ID)
 
 	mustDecode(t, f.call("POST", "/api/users/"+u.ID+"/reset-key", nil), http.StatusOK, &u)
-	after, _ := f.p.Store.GetUser(context.Background(), u.ID)
+	after, _ := f.p.Store.GetUser(context.Background(), store.AllWorkspaces(), u.ID)
 	if after.PubkeyB64 == before.PubkeyB64 || after.Revision <= before.Revision {
 		t.Errorf("pubkey or revision unchanged: %+v -> %+v", before, after)
 	}
@@ -899,7 +899,7 @@ func TestUserGroupsAndDeviceLimit(t *testing.T) {
 		t.Errorf("patch unknown group: %q", e.Error)
 	}
 	// The refused patch changed nothing.
-	stored, _ := f.p.Store.GetUser(context.Background(), u.ID)
+	stored, _ := f.p.Store.GetUser(context.Background(), store.AllWorkspaces(), u.ID)
 	if len(stored.Groups) != 2 {
 		t.Errorf("groups after refused patch: %v", stored.Groups)
 	}

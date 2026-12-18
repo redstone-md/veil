@@ -93,7 +93,7 @@ func TestConcurrentPollsCountEveryByte(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	got, err := s.GetUser(context.Background(), u.ID)
+	got, err := s.GetUser(context.Background(), AllWorkspaces(), u.ID)
 	if err != nil || got.Used != 2*rounds*100 {
 		t.Fatalf("used %d (%v), want %d", got.Used, err, 2*rounds*100)
 	}

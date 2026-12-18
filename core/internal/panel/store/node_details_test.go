@@ -34,7 +34,7 @@ func TestMultiplierChargesUsersNotTheNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _ := s.GetUser(ctx, u.ID)
+	got, _ := s.GetUser(ctx, AllWorkspaces(), u.ID)
 	if got.Used != 300 || got.Status != users.StatusQuotaExceeded || len(exceeded) != 1 {
 		t.Errorf("user used %d status %s exceeded %v; want 300 counted against the quota", got.Used, got.Status, exceeded)
 	}

@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/users"
@@ -129,10 +131,11 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 // limit must keep within the workspace's cap (ErrQuotaDevices). A new
 // ResetStrategy starts a new usage period at now, without resetting Used.
 // If fn returns an error, or the result fails CheckMeta, nothing is written.
-func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn func(*User) error) (User, error) {
+// A user outside sc is ErrNotFound, as an unknown one is.
+func (s *Store) UpdateUser(ctx context.Context, sc Scope, id string, now time.Time, fn func(*User) error) (User, error) {
 	var out User
 	err := s.inTx(ctx, func(tx *sqlTx) error {
-		u, err := scanUser(tx.QueryRowContext(ctx, selectUserSQL+` WHERE id = ?`, id))
+		u, err := scanUser(queryUserIn(ctx, tx, sc, id))
 		if err != nil {
 			return err
 		}
@@ -187,10 +190,12 @@ UPDATE users SET name = ?, pubkey_b64 = ?, privkey_sealed = ?, expires_at = ?, q
 	return out, err
 }
 
-// DeleteUser removes the user and records a tombstone at a new revision.
-func (s *Store) DeleteUser(ctx context.Context, id string) error {
+// DeleteUser removes the user and records a tombstone at a new revision. A
+// user outside sc is ErrNotFound, as an unknown one is.
+func (s *Store) DeleteUser(ctx context.Context, sc Scope, id string) error {
 	return s.inTx(ctx, func(tx *sqlTx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
+		where, args := sc.where("workspace_id")
+		res, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ? AND `+where, append([]any{id}, args...)...)
 		if err != nil {
 			return fmt.Errorf("panel store: delete user: %w", err)
 		}
@@ -212,9 +217,10 @@ INSERT INTO tombstones(id, revision) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET
 	})
 }
 
-// GetUser fetches a user by ID.
-func (s *Store) GetUser(ctx context.Context, id string) (User, error) {
-	u, err := scanUser(s.db.QueryRowContext(ctx, selectUserSQL+` WHERE id = ?`, id))
+// GetUser fetches a user by ID. A user outside sc is ErrNotFound, as an
+// unknown one is.
+func (s *Store) GetUser(ctx context.Context, sc Scope, id string) (User, error) {
+	u, err := scanUser(queryUserIn(ctx, s.db, sc, id))
 	if err != nil {
 		return User{}, err
 	}
@@ -224,8 +230,60 @@ func (s *Store) GetUser(ctx context.Context, id string) (User, error) {
 	return u, nil
 }
 
+// queryUserIn reads user id when its workspace is in sc.
+func queryUserIn(ctx context.Context, q execer, sc Scope, id string) *sql.Row {
+	where, args := sc.where("workspace_id")
+	return q.QueryRowContext(ctx, selectUserSQL+` WHERE id = ? AND `+where, append([]any{id}, args...)...)
+}
+
+// CountUsers returns how many users the workspaces in sc hold.
+func (s *Store) CountUsers(ctx context.Context, sc Scope) (int, error) {
+	where, args := sc.where("workspace_id")
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE `+where, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("panel store: count users: %w", err)
+	}
+	return n, nil
+}
+
 // ListUsers returns the users of the workspaces in sc, oldest first.
 func (s *Store) ListUsers(ctx context.Context, sc Scope) ([]User, error) {
 	where, args := sc.where("workspace_id")
 	return queryUsers(ctx, s.db, selectUserSQL+` WHERE `+where+` ORDER BY created_at, id`, args...)
+}
+
+// maxQueryIDs bounds the IDs one IN list holds, well within SQLite's and
+// PostgreSQL's limits on bound parameters.
+const maxQueryIDs = 500
+
+// UserDeviceIDs returns the IDs of the listed users' devices, keyed by user
+// and first seen first as ListDevices orders them; a user without devices
+// is absent. It reads them in a few queries however many users there are.
+func (s *Store) UserDeviceIDs(ctx context.Context, userIDs []string) (map[string][]string, error) {
+	out := map[string][]string{}
+	for chunk := range slices.Chunk(userIDs, maxQueryIDs) {
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT user_id, id FROM devices WHERE user_id IN (`+
+			strings.TrimSuffix(strings.Repeat(`?, `, len(chunk)), `, `)+`) ORDER BY user_id, first_seen, id`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("panel store: list user devices: %w", err)
+		}
+		for rows.Next() {
+			var user, device string
+			if err := rows.Scan(&user, &device); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("panel store: scan user device: %w", err)
+			}
+			out[user] = append(out[user], device)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("panel store: list user devices: %w", err)
+		}
+	}
+	return out, nil
 }

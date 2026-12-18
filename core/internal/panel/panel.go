@@ -51,6 +51,9 @@ type Panel struct {
 	stats      panelStats
 }
 
+// now and logger are the panel's clock and logger: Now and Logger, or the
+// system's when unset. Everything the panel runs reads them through these,
+// the services it starts included.
 func (p *Panel) now() time.Time {
 	if p.Now != nil {
 		return p.Now()
@@ -82,7 +85,7 @@ func (p *Panel) notifications() *notify.Service {
 			n.Now = p.now
 		}
 		if n.Logger == nil {
-			n.Logger = p.Logger
+			n.Logger = p.logger()
 		}
 		if n.PanelVersion == "" {
 			n.PanelVersion = buildinfo.Version

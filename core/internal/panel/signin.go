@@ -143,7 +143,7 @@ func (p *Panel) completeSignIn(w http.ResponseWriter, r *http.Request, admin sto
 // recent reports whether the caller signed in within recentSignIn;
 // otherwise it has answered 403 reauth_required.
 func (p *Panel) recent(w http.ResponseWriter, r *http.Request) bool {
-	if p.now().Sub(principalFrom(r.Context()).signedInAt) <= recentSignIn {
+	if p.now().Sub(principalFrom(r.Context()).session.signedInAt) <= recentSignIn {
 		return true
 	}
 	writeError(w, http.StatusForbidden, errReauth)
@@ -155,10 +155,10 @@ func (p *Panel) recent(w http.ResponseWriter, r *http.Request) bool {
 // set. A full session is left as it is.
 func (p *Panel) upgradeSession(w http.ResponseWriter, r *http.Request) bool {
 	pr := principalFrom(r.Context())
-	if pr.stage != store.StageEnroll {
+	if pr.session.stage != store.StageEnroll {
 		return true
 	}
-	if !p.storeOK(w, "close session", p.Store.CloseSession(r.Context(), pr.session)) {
+	if !p.storeOK(w, "close session", p.Store.CloseSession(r.Context(), pr.session.token)) {
 		return false
 	}
 	token, err := p.openSession(r.Context(), pr.Admin, pr.Role, store.StageFull)

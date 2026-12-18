@@ -67,10 +67,10 @@ func TestChangesSinceRevision(t *testing.T) {
 	a := mustUser(t, s, "a", nil)
 	b := mustUser(t, s, "b", nil)
 	mark := b.Revision // revision right after creating b
-	if _, err := s.UpdateUser(ctx, b.ID, time.Now(), func(u *User) error { u.Status = users.StatusRevoked; return nil }); err != nil {
+	if _, err := s.UpdateUser(ctx, AllWorkspaces(), b.ID, time.Now(), func(u *User) error { u.Status = users.StatusRevoked; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteUser(ctx, a.ID); err != nil {
+	if err := s.DeleteUser(ctx, AllWorkspaces(), a.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -104,10 +104,10 @@ func TestUpdateUserErrorWritesNothing(t *testing.T) {
 	s := openStore(t)
 	u := mustUser(t, s, "a", nil)
 	boom := errors.New("boom")
-	if _, err := s.UpdateUser(ctx, u.ID, time.Now(), func(u *User) error { u.Name = "x"; return boom }); !errors.Is(err, boom) {
+	if _, err := s.UpdateUser(ctx, AllWorkspaces(), u.ID, time.Now(), func(u *User) error { u.Name = "x"; return boom }); !errors.Is(err, boom) {
 		t.Fatalf("got %v", err)
 	}
-	got, err := s.GetUser(ctx, u.ID)
+	got, err := s.GetUser(ctx, AllWorkspaces(), u.ID)
 	if err != nil || got.Name != "a" || got.Revision != u.Revision {
 		t.Fatalf("user changed: %+v, %v", got, err)
 	}
@@ -153,11 +153,11 @@ func TestUpdateUserSettlesStatus(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := s.UpdateUser(ctx, u.ID, now, func(u *User) error { c.change(u); return nil })
+			got, err := s.UpdateUser(ctx, AllWorkspaces(), u.ID, now, func(u *User) error { c.change(u); return nil })
 			if err != nil {
 				t.Fatal(err)
 			}
-			stored, err := s.GetUser(ctx, u.ID)
+			stored, err := s.GetUser(ctx, AllWorkspaces(), u.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -197,7 +197,7 @@ func TestRecordPollCountsEachSeqOnce(t *testing.T) {
 	}
 	check := func(wantUsed int64) {
 		t.Helper()
-		got, err := s.GetUser(ctx, u.ID)
+		got, err := s.GetUser(ctx, AllWorkspaces(), u.ID)
 		if err != nil || got.Used != wantUsed {
 			t.Fatalf("user used = %d, %v; want %d", got.Used, err, wantUsed)
 		}
@@ -502,7 +502,7 @@ func TestRecordPollMarksQuotaExceededAtomically(t *testing.T) {
 	if err != nil || !slices.Equal(ex, []string{u.ID}) {
 		t.Fatalf("exceeded = %v, %v", ex, err)
 	}
-	got, err := s.GetUser(ctx, u.ID)
+	got, err := s.GetUser(ctx, AllWorkspaces(), u.ID)
 	if err != nil || got.Status != users.StatusQuotaExceeded || got.Revision <= u.Revision {
 		t.Fatalf("user = %+v, %v", got, err)
 	}
@@ -527,7 +527,7 @@ func TestRecordPollReplayStillUpdatesPollInfo(t *testing.T) {
 		t.Fatal(err)
 	}
 	nodes, _ := s.ListNodes(ctx)
-	got, _ := s.GetUser(ctx, u.ID)
+	got, _ := s.GetUser(ctx, AllWorkspaces(), u.ID)
 	nd := nodes[0]
 	if got.Used != 10 || nd.UsedMonth != 10 || nd.LastSeq != 1 {
 		t.Fatalf("replay changed usage: user %d, node %d, seq %d", got.Used, nd.UsedMonth, nd.LastSeq)
@@ -547,7 +547,7 @@ func TestRecordPollRejectsNegativeUsage(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 	nodes, _ := s.ListNodes(ctx)
-	got, _ := s.GetUser(ctx, u.ID)
+	got, _ := s.GetUser(ctx, AllWorkspaces(), u.ID)
 	if got.Used != 0 || nodes[0].LastSeq != 0 || nodes[0].LastPoll != nil || nodes[0].Info != nil {
 		t.Fatalf("bad usage changed state: user %+v node %+v", got, nodes[0])
 	}
@@ -565,7 +565,7 @@ func TestRecordPollSaturatesAtMaxInt64(t *testing.T) {
 		}
 	}
 	nodes, _ := s.ListNodes(ctx)
-	got, _ := s.GetUser(ctx, u.ID)
+	got, _ := s.GetUser(ctx, AllWorkspaces(), u.ID)
 	var perNode int64
 	if err := s.db.QueryRowContext(context.Background(), `SELECT bytes FROM node_usage`).Scan(&perNode); err != nil {
 		t.Fatal(err)

@@ -28,7 +28,7 @@ func TestExpiryWarningFiresOncePerExpiry(t *testing.T) {
 	}
 
 	later := expires.Add(12 * time.Hour)
-	if _, err := f.st.UpdateUser(f.ctx, u.ID, f.now, func(u *store.User) error { u.ExpiresAt = &later; return nil }); err != nil {
+	if _, err := f.st.UpdateUser(f.ctx, store.AllWorkspaces(), u.ID, f.now, func(u *store.User) error { u.ExpiresAt = &later; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	f.check()

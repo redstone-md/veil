@@ -175,20 +175,14 @@ func (p *Panel) importUser(ctx context.Context, ws string, row userRow, f userFi
 		status = users.StatusRevoked
 	}
 	u, err := p.createUser(ctx, row.Name, ws, f, status)
-	switch {
-	case err == nil:
+	if err == nil {
 		return u.ID, ""
-	case errors.Is(err, store.ErrDuplicateName):
-		return "", errDuplicateName
-	case metaErrCode(err) != "":
-		return "", metaErrCode(err)
-	default:
-		if code, _ := quotaErrCode(err); code != "" {
-			return "", code
-		}
-		p.logger().Error("import user", "err", err)
-		return "", "internal_error"
 	}
+	if r, ok := refusalOf(err, refusal{err: store.ErrDuplicateName, code: errDuplicateName}); ok {
+		return "", r.code
+	}
+	p.logger().Error("import user", "err", err)
+	return "", "internal_error"
 }
 
 // fields checks a row and turns it into user settings, mapping group names

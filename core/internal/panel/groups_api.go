@@ -2,7 +2,6 @@ package panel
 
 import (
 	"context"
-	"errors"
 	"net/http"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
@@ -113,19 +112,8 @@ func readGroupName(w http.ResponseWriter, r *http.Request) (groupBody, bool) {
 	return req, true
 }
 
-// groupNameOK is storeOK for a group write, where a taken name or a
-// workspace at its group quota is 409.
-func (p *Panel) groupNameOK(w http.ResponseWriter, op string, err error) bool {
-	if errors.Is(err, store.ErrDuplicateName) {
-		writeError(w, http.StatusConflict, "a group with this name already exists")
-		return false
-	}
-	if code, status := quotaErrCode(err); code != "" {
-		writeError(w, status, code)
-		return false
-	}
-	return p.storeOK(w, op, err)
-}
+// groupNameTaken answers a group write whose name is taken.
+var groupNameTaken = refusal{store.ErrDuplicateName, http.StatusConflict, "a group with this name already exists"}
 
 func (p *Panel) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	req, ok := readGroupName(w, r)
@@ -137,7 +125,7 @@ func (p *Panel) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g, err := p.Store.CreateGroup(r.Context(), req.Name, ws, p.now())
-	if !p.groupNameOK(w, "create group", err) {
+	if !p.writeOK(w, "create group", err, groupNameTaken) {
 		return
 	}
 	auditTarget(r, "group", g.ID, g.Name)
@@ -151,7 +139,7 @@ func (p *Panel) handleRenameGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	name, id := req.Name, r.PathValue("id")
 	old := p.groupLabel(r, id)
-	if !p.groupNameOK(w, "rename group", p.Store.RenameGroup(r.Context(), id, name)) {
+	if !p.writeOK(w, "rename group", p.Store.RenameGroup(r.Context(), objectScope(r), id, name), groupNameTaken) {
 		return
 	}
 	auditTarget(r, "group", id, name)
@@ -164,13 +152,7 @@ func (p *Panel) handleRenameGroup(w http.ResponseWriter, r *http.Request) {
 
 func (p *Panel) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 	auditTarget(r, "group", r.PathValue("id"), p.groupLabel(r, r.PathValue("id")))
-	err := p.Store.DeleteGroup(r.Context(), r.PathValue("id"))
-	switch {
-	case errors.Is(err, store.ErrGroupNotEmpty):
-		writeError(w, http.StatusConflict, errGroupNotEmpty)
-	case errors.Is(err, store.ErrDefaultGroup):
-		writeError(w, http.StatusConflict, errDefaultGroup)
-	case p.storeOK(w, "delete group", err):
+	if p.writeOK(w, "delete group", p.Store.DeleteGroup(r.Context(), objectScope(r), r.PathValue("id"))) {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -179,7 +161,7 @@ func (p *Panel) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 
 func (p *Panel) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if _, err := p.Store.GetUser(r.Context(), id); !p.storeOK(w, "get user", err) {
+	if _, err := p.Store.GetUser(r.Context(), objectScope(r), id); !p.storeOK(w, "get user", err) {
 		return
 	}
 	devices, err := p.Store.ListDevices(r.Context(), id)

@@ -57,7 +57,7 @@ func qrPNG(text string) ([]byte, error) {
 // and then node order. 409 no_nodes when there is none.
 func (p *Panel) handleUserLink(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	u, err := p.Store.GetUser(ctx, r.PathValue("id"))
+	u, err := p.Store.GetUser(ctx, objectScope(r), r.PathValue("id"))
 	if !p.storeOK(w, "get user", err) {
 		return
 	}

@@ -1,7 +1,6 @@
 package panel
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -24,7 +23,8 @@ const (
 
 const maxWorkspaceName = 64
 
-// quotaView is a workspace's limits; null is no limit.
+// quotaView is a workspace's limits; null is no limit. It has
+// store.WorkspaceQuota's fields, so each converts to the other.
 type quotaView struct {
 	MaxUsers        *int   `json:"max_users"`
 	MaxTrafficBytes *int64 `json:"max_traffic_bytes"` // per UTC month
@@ -45,15 +45,9 @@ type workspaceView struct {
 }
 
 func toWorkspaceView(ws store.Workspace) workspaceView {
-	q := ws.Quota
-	v := workspaceView{ID: ws.ID, Name: ws.Name, CreatedAt: ws.CreatedAt.Unix(),
-		Quota: quotaView{q.MaxUsers, q.MaxTrafficBytes, q.MaxDeviceLimit, q.MaxGroups}}
+	v := workspaceView{ID: ws.ID, Name: ws.Name, CreatedAt: ws.CreatedAt.Unix(), Quota: quotaView(ws.Quota)}
 	v.Usage.Users, v.Usage.Groups, v.Usage.TrafficBytes = ws.Usage.Users, ws.Usage.Groups, ws.Usage.TrafficBytes
 	return v
-}
-
-func (q quotaView) quota() store.WorkspaceQuota {
-	return store.WorkspaceQuota{MaxUsers: q.MaxUsers, MaxTrafficBytes: q.MaxTrafficBytes, MaxDeviceLimit: q.MaxDeviceLimit, MaxGroups: q.MaxGroups}
 }
 
 // handleListWorkspaces answers the workspaces the caller works in, with
@@ -81,23 +75,8 @@ func workspaceName(w http.ResponseWriter, name string) (string, bool) {
 	return name, true
 }
 
-// workspaceWriteOK reports whether a workspace write went through;
-// otherwise it has answered.
-func (p *Panel) workspaceWriteOK(w http.ResponseWriter, op string, err error) bool {
-	switch {
-	case errors.Is(err, store.ErrDuplicateName):
-		writeError(w, http.StatusConflict, errDuplicateWorkspace)
-	case errors.Is(err, store.ErrBadQuota):
-		writeError(w, http.StatusBadRequest, errBadQuotaValue)
-	case errors.Is(err, store.ErrWorkspaceNotEmpty):
-		writeError(w, http.StatusConflict, errWorkspaceNotEmpty)
-	case errors.Is(err, store.ErrDefaultWorkspace):
-		writeError(w, http.StatusConflict, errDefaultWorkspace)
-	default:
-		return p.storeOK(w, op, err)
-	}
-	return false
-}
+// workspaceNameTaken answers a workspace write whose name is taken.
+var workspaceNameTaken = refusal{store.ErrDuplicateName, http.StatusConflict, errDuplicateWorkspace}
 
 func (p *Panel) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -111,8 +90,8 @@ func (p *Panel) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ws, err := p.Store.CreateWorkspace(r.Context(), name, req.Quota.quota(), p.now())
-	if !p.workspaceWriteOK(w, "create workspace", err) {
+	ws, err := p.Store.CreateWorkspace(r.Context(), name, store.WorkspaceQuota(req.Quota), p.now())
+	if !p.writeOK(w, "create workspace", err, workspaceNameTaken) {
 		return
 	}
 	auditTarget(r, "workspace", ws.ID, ws.Name)
@@ -145,12 +124,11 @@ func (p *Panel) handlePatchWorkspace(w http.ResponseWriter, r *http.Request) {
 			ws.Name = name
 		}
 		if req.Quota != nil {
-			old := ws.Quota
-			c.add("quota", quotaView{old.MaxUsers, old.MaxTrafficBytes, old.MaxDeviceLimit, old.MaxGroups}, *req.Quota)
-			ws.Quota = req.Quota.quota()
+			c.add("quota", quotaView(ws.Quota), *req.Quota)
+			ws.Quota = store.WorkspaceQuota(*req.Quota)
 		}
 	})
-	if !p.workspaceWriteOK(w, "update workspace", err) {
+	if !p.writeOK(w, "update workspace", err, workspaceNameTaken) {
 		return
 	}
 	auditTarget(r, "workspace", ws.ID, ws.Name)
@@ -164,29 +142,7 @@ func (p *Panel) handleDeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	if ws, err := p.Store.GetWorkspace(r.Context(), id, p.now()); err == nil {
 		auditTarget(r, "workspace", id, ws.Name)
 	}
-	if p.workspaceWriteOK(w, "delete workspace", p.Store.DeleteWorkspace(r.Context(), id)) {
+	if p.writeOK(w, "delete workspace", p.Store.DeleteWorkspace(r.Context(), id)) {
 		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-// quotaErrCode maps a store quota refusal to its API error code and
-// status, or "" for any other error.
-func quotaErrCode(err error) (string, int) {
-	switch {
-	case errors.Is(err, store.ErrQuotaUsers):
-		return errQuotaUsers, http.StatusConflict
-	case errors.Is(err, store.ErrQuotaTraffic):
-		return errQuotaTraffic, http.StatusConflict
-	case errors.Is(err, store.ErrQuotaGroups):
-		return errQuotaGroups, http.StatusConflict
-	case errors.Is(err, store.ErrQuotaDevices):
-		return errQuotaDevices, http.StatusBadRequest
-	case errors.Is(err, store.ErrGroupWorkspace):
-		return errUnknownGroup, http.StatusBadRequest
-	case errors.Is(err, store.ErrNoWorkspaceGroup):
-		return errGroupRequired, http.StatusBadRequest
-	case errors.Is(err, store.ErrUnknownWorkspace):
-		return errUnknownWorkspace, http.StatusBadRequest
-	}
-	return "", 0
 }

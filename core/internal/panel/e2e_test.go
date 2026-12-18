@@ -20,6 +20,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/auth"
 	"github.com/redstone-md/veil/core/internal/crypto"
 	"github.com/redstone-md/veil/core/internal/nodesync"
+	"github.com/redstone-md/veil/core/internal/panel/store"
 	"github.com/redstone-md/veil/core/internal/panel/store/storetest"
 	"github.com/redstone-md/veil/core/internal/panelsync"
 	"github.com/redstone-md/veil/core/internal/session"
@@ -133,7 +134,7 @@ func TestPanelAndNodeEndToEnd(t *testing.T) {
 	}
 	panelUsed := func(id string) int64 {
 		t.Helper()
-		u, err := ps.GetUser(ctx, id)
+		u, err := ps.GetUser(ctx, store.AllWorkspaces(), id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -145,7 +146,7 @@ func TestPanelAndNodeEndToEnd(t *testing.T) {
 		ID string `json:"id"`
 	}
 	call("POST", "/api/users", map[string]string{"name": "alice"}, &view)
-	alice, err := ps.GetUser(ctx, view.ID)
+	alice, err := ps.GetUser(ctx, store.AllWorkspaces(), view.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

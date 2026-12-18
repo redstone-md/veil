@@ -111,11 +111,28 @@ func listScope(r *http.Request, perm authz.Permission) store.Scope {
 
 type objectKey struct{}
 
+// guardedObject is what guardObject found out about the object a request
+// names: its workspace, and the scope in which the principal holds the
+// route's permission.
+type guardedObject struct {
+	workspace string
+	scope     store.Scope
+}
+
 // objectWorkspace returns the workspace of the object the request's route
 // names, when guardObject looked it up.
 func objectWorkspace(ctx context.Context) (string, bool) {
-	ws, ok := ctx.Value(objectKey{}).(string)
-	return ws, ok
+	o, ok := ctx.Value(objectKey{}).(guardedObject)
+	return o.workspace, ok
+}
+
+// objectScope is the scope the handler of an object route passes to the
+// store: where the principal holds the route's permission. guardObject
+// has checked the object's workspace; the store checks it again. Without
+// one (an unknown ID) the scope is empty, so the store answers ErrNotFound.
+func objectScope(r *http.Request) store.Scope {
+	o, _ := r.Context().Value(objectKey{}).(guardedObject)
+	return o.scope
 }
 
 // guardObject wraps the handler of a route whose rule names an object
@@ -124,8 +141,7 @@ func objectWorkspace(ctx context.Context) (string, bool) {
 // permission there. A workspace admin gets 404 for an object outside
 // their workspaces, so its existence stays hidden, and 403 for one inside
 // that their role does not cover. The workspace goes in the audit entry.
-func (p *Panel) guardObject(pattern string, h http.HandlerFunc) http.HandlerFunc {
-	rule := routeRules[pattern]
+func (p *Panel) guardObject(rule routeRule, h http.HandlerFunc) http.HandlerFunc {
 	if rule.object == "" {
 		return h
 	}
@@ -148,7 +164,7 @@ func (p *Panel) guardObject(pattern string, h http.HandlerFunc) http.HandlerFunc
 			forbid(w)
 			return
 		}
-		h(w, r.WithContext(context.WithValue(r.Context(), objectKey{}, ws)))
+		h(w, r.WithContext(context.WithValue(r.Context(), objectKey{}, guardedObject{ws, pr.scope(rule.perm)})))
 	}
 }
 

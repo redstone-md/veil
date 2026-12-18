@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -159,6 +160,73 @@ func TestWorkspaceAuditAndTokens(t *testing.T) {
 	}
 	if got := f.list(t, "/api/tokens", f.apiFixtureAuth()); len(got) != 1 {
 		t.Errorf("owner lists tokens %v", got)
+	}
+}
+
+// The user count covers the users the caller may read, narrowed by
+// ?workspace= as the list is.
+func TestCountUsersKeepsToTheScope(t *testing.T) {
+	f := newTenancy(t)
+	for _, c := range []struct {
+		path string
+		auth func(*http.Request)
+		want int
+	}{
+		{"/api/users/count", f.apiFixtureAuth(), 2},
+		{"/api/users/count?workspace=" + f.acme.ID, f.apiFixtureAuth(), 1},
+		{"/api/users/count", f.res, 1},
+		{"/api/users/count?workspace=" + store.DefaultWorkspace, f.res, 0},
+	} {
+		var got struct {
+			Total *int `json:"total"`
+		}
+		mustDecode(t, f.send("GET", c.path, nil, c.auth), http.StatusOK, &got)
+		if got.Total == nil || *got.Total != c.want {
+			t.Errorf("%s = %v, want %d", c.path, got.Total, c.want)
+		}
+	}
+}
+
+// A user's view carries the device limit that applies to them: their own,
+// or the panel default (3), held to their workspace's cap.
+func TestUserViewShowsEffectiveDeviceLimit(t *testing.T) {
+	f := newTenancy(t)
+	mustDecode(t, f.call("PATCH", "/api/workspaces/"+f.acme.ID, map[string]any{"quota": map[string]any{"max_device_limit": 2}}),
+		http.StatusOK, nil)
+	var capped, own userView
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "acme-2", "workspace": f.acme.ID}), http.StatusCreated, &capped)
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "panel-2", "device_limit": 5}), http.StatusCreated, &own)
+	if capped.DeviceLimit != nil || capped.EffectiveDeviceLimit != 2 || own.EffectiveDeviceLimit != 5 {
+		t.Errorf("created: capped %v/%d, own %d; want null/2 and 5", capped.DeviceLimit, capped.EffectiveDeviceLimit, own.EffectiveDeviceLimit)
+	}
+	var list []userView
+	mustDecode(t, f.call("GET", "/api/users", nil), http.StatusOK, &list)
+	want := map[string]int{f.defUser.ID: 3, capped.ID: 2, own.ID: 5}
+	for _, u := range list {
+		if limit, ok := want[u.ID]; ok && u.EffectiveDeviceLimit != limit {
+			t.Errorf("%s lists effective limit %d, want %d", u.Name, u.EffectiveDeviceLimit, limit)
+		}
+	}
+}
+
+// The token list shows what a workspace admin's role token can do, as the
+// token itself sees it, not the panel-wide permissions of its role.
+func TestWorkspaceRoleTokenListsWhatItCanDo(t *testing.T) {
+	f := newTenancy(t)
+	var created struct {
+		Token  tokenView `json:"token"`
+		Secret string    `json:"secret"`
+	}
+	mustDecode(t, f.send("POST", "/api/tokens", map[string]any{"name": "shop", "role": "operator"}, f.res), http.StatusCreated, &created)
+	var me meView
+	mustDecode(t, f.send("GET", "/api/me", nil, withToken(created.Secret)), http.StatusOK, &me)
+	var listed []tokenView
+	mustDecode(t, f.send("GET", "/api/tokens", nil, f.res), http.StatusOK, &listed)
+	if len(listed) != 1 || !slices.Equal(listed[0].Scopes, me.Permissions) || !slices.Equal(created.Token.Scopes, me.Permissions) {
+		t.Fatalf("listed %+v, created %v; the token holds %v", listed, created.Token.Scopes, me.Permissions)
+	}
+	if slices.Contains(me.Permissions, authz.NodesManage) {
+		t.Errorf("a workspace token holds %s", authz.NodesManage)
 	}
 }
 

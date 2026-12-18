@@ -57,7 +57,7 @@ func TestCopyMovesEverything(t *testing.T) {
 	if rows["users"] != 1 || rows["nodes"] != 1 || rows["admins"] != 1 || rows["usage_hourly"] != 3 || rows["groups"] != 1 {
 		t.Fatalf("copied rows %v", rows)
 	}
-	if got, err := dst.GetUser(ctx, u.ID); err != nil || got.Used != 4096 || string(got.PrivkeySealed) != "sealed-alice" {
+	if got, err := dst.GetUser(ctx, AllWorkspaces(), u.ID); err != nil || got.Used != 4096 || string(got.PrivkeySealed) != "sealed-alice" {
 		t.Fatalf("copied user %+v, %v", got, err)
 	}
 	if _, err := dst.AuthNode(ctx, node.ID, nodeSecret); err != nil {

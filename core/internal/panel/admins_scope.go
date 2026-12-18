@@ -1,7 +1,6 @@
 package panel
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -82,21 +81,6 @@ func (p *Panel) adminAccessOK(w http.ResponseWriter, op string, err error) bool 
 		return p.adminWriteOK(w, op, err)
 	}
 	return false
-}
-
-// visibleAdmins maps the usernames pr may see to true.
-func (p *Panel) visibleAdmins(ctx context.Context, pr principal) (map[string]bool, error) {
-	list, err := p.Store.ListAdmins(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]bool{pr.Admin: true}
-	for _, a := range list {
-		if adminVisible(pr, a) {
-			out[a.Username] = true
-		}
-	}
-	return out, nil
 }
 
 // checkAccess checks the access asked for an admin: a panel-wide role, or

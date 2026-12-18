@@ -27,24 +27,19 @@ func (f *apiFixture) audit(t *testing.T, query string) auditPage {
 	return page
 }
 
-// Every route that changes state records an action, so a new route cannot
-// slip past the audit log, and the table names no route that is not served.
+// Every route that changes state records an action in area.verb form.
+// post, put, patch and del take the action; this catches a route declared
+// another way.
 func TestEveryWriteRouteIsAudited(t *testing.T) {
 	code := regexp.MustCompile(`^[a-z]+\.[a-z0-9_]+$`)
-	served := map[string]bool{}
 	for _, rt := range (&Panel{}).apiRoutes() {
-		served[rt.pattern] = true
 		method, _, _ := strings.Cut(rt.pattern, " ")
-		if _, ok := auditActions[rt.pattern]; isStateChanging(method) && !ok {
+		a := rt.audit
+		switch {
+		case a.action == "" && isStateChanging(method):
 			t.Errorf("%s changes state but has no audit action", rt.pattern)
-		}
-	}
-	for pattern, a := range auditActions {
-		if !served[pattern] {
-			t.Errorf("audit action for %s, which no handler serves", pattern)
-		}
-		if !code.MatchString(a.action) {
-			t.Errorf("%s: action %q is not area.verb", pattern, a.action)
+		case a.action != "" && !code.MatchString(a.action):
+			t.Errorf("%s: action %q is not area.verb", rt.pattern, a.action)
 		}
 	}
 }
