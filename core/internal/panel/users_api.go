@@ -191,7 +191,7 @@ func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var before store.User
-	u, err := p.Store.UpdateUser(r.Context(), r.PathValue("id"), p.now(), func(u *store.User) error {
+	u, err := p.Store.UpdateUser(r.Context(), objectScope(r), r.PathValue("id"), p.now(), func(u *store.User) error {
 		before = *u
 		if req.Status != nil {
 			u.Status = *req.Status
@@ -220,7 +220,7 @@ func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 
 // handleResetUsage zeroes a user's traffic and starts a new usage period.
 func (p *Panel) handleResetUsage(w http.ResponseWriter, r *http.Request) {
-	u, err := p.Store.ResetUsage(r.Context(), r.PathValue("id"), p.now())
+	u, err := p.Store.ResetUsage(r.Context(), objectScope(r), r.PathValue("id"), p.now())
 	if p.storeOK(w, "reset usage", err) {
 		auditTarget(r, "user", u.ID, u.Name)
 		p.writeUser(w, r, http.StatusOK, u)
@@ -233,7 +233,7 @@ func (p *Panel) handleResetKey(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "generate user key", err)
 		return
 	}
-	u, err := p.Store.UpdateUser(r.Context(), r.PathValue("id"), p.now(), func(u *store.User) error {
+	u, err := p.Store.UpdateUser(r.Context(), objectScope(r), r.PathValue("id"), p.now(), func(u *store.User) error {
 		u.PubkeyB64, u.PrivkeySealed = pub, sealed
 		return nil
 	})
@@ -246,10 +246,10 @@ func (p *Panel) handleResetKey(w http.ResponseWriter, r *http.Request) {
 
 func (p *Panel) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if u, err := p.Store.GetUser(r.Context(), id); err == nil {
+	if u, err := p.Store.GetUser(r.Context(), objectScope(r), id); err == nil {
 		auditTarget(r, "user", id, u.Name)
 	}
-	if p.storeOK(w, "delete user", p.Store.DeleteUser(r.Context(), id)) {
+	if p.storeOK(w, "delete user", p.Store.DeleteUser(r.Context(), objectScope(r), id)) {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

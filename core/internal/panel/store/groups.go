@@ -50,9 +50,11 @@ func (s *Store) CreateGroup(ctx context.Context, name, workspace string, now tim
 	return g, nil
 }
 
-// RenameGroup changes a group's name. A taken name is ErrDuplicateName.
-func (s *Store) RenameGroup(ctx context.Context, id, name string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE groups SET name = ? WHERE id = ?`, name, id)
+// RenameGroup changes a group's name. A taken name is ErrDuplicateName; a
+// group outside sc is ErrNotFound, as an unknown one is.
+func (s *Store) RenameGroup(ctx context.Context, sc Scope, id, name string) error {
+	where, args := sc.where("workspace_id")
+	res, err := s.db.ExecContext(ctx, `UPDATE groups SET name = ? WHERE id = ? AND `+where, append([]any{name, id}, args...)...)
 	if err := classifyGroupErr(s.db.d, err, name); err != nil {
 		return err
 	}
@@ -62,10 +64,11 @@ func (s *Store) RenameGroup(ctx context.Context, id, name string) error {
 // DeleteGroup removes a group that no node is in. A group with nodes is
 // ErrGroupNotEmpty and the default group ErrDefaultGroup. Its users leave it
 // at a new revision each, and join tokens not yet redeemed for it are
-// deleted, so their commands stop working.
-func (s *Store) DeleteGroup(ctx context.Context, id string) error {
+// deleted, so their commands stop working. A group outside sc is
+// ErrNotFound, as an unknown one is.
+func (s *Store) DeleteGroup(ctx context.Context, sc Scope, id string) error {
 	return s.inTx(ctx, func(tx *sqlTx) error {
-		if err := requireGroup(ctx, tx, id); err != nil {
+		if err := requireGroupInScope(ctx, tx, sc, id); err != nil {
 			return err
 		}
 		d, err := getDefaults(ctx, tx)
@@ -136,8 +139,14 @@ func userGroups(ctx context.Context, q execer, userID string) ([]string, error) 
 
 // requireGroup returns ErrNotFound unless the group exists.
 func requireGroup(ctx context.Context, q execer, id string) error {
+	return requireGroupInScope(ctx, q, AllWorkspaces(), id)
+}
+
+// requireGroupInScope returns ErrNotFound unless group id exists in sc.
+func requireGroupInScope(ctx context.Context, q execer, sc Scope, id string) error {
+	where, args := sc.where("workspace_id")
 	var one int
-	err := q.QueryRowContext(ctx, `SELECT 1 FROM groups WHERE id = ?`, id).Scan(&one)
+	err := q.QueryRowContext(ctx, `SELECT 1 FROM groups WHERE id = ? AND `+where, append([]any{id}, args...)...).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%w: group %s", ErrNotFound, id)
 	}

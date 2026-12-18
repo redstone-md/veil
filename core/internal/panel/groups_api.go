@@ -151,7 +151,7 @@ func (p *Panel) handleRenameGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	name, id := req.Name, r.PathValue("id")
 	old := p.groupLabel(r, id)
-	if !p.groupNameOK(w, "rename group", p.Store.RenameGroup(r.Context(), id, name)) {
+	if !p.groupNameOK(w, "rename group", p.Store.RenameGroup(r.Context(), objectScope(r), id, name)) {
 		return
 	}
 	auditTarget(r, "group", id, name)
@@ -164,7 +164,7 @@ func (p *Panel) handleRenameGroup(w http.ResponseWriter, r *http.Request) {
 
 func (p *Panel) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 	auditTarget(r, "group", r.PathValue("id"), p.groupLabel(r, r.PathValue("id")))
-	err := p.Store.DeleteGroup(r.Context(), r.PathValue("id"))
+	err := p.Store.DeleteGroup(r.Context(), objectScope(r), r.PathValue("id"))
 	switch {
 	case errors.Is(err, store.ErrGroupNotEmpty):
 		writeError(w, http.StatusConflict, errGroupNotEmpty)
@@ -179,7 +179,7 @@ func (p *Panel) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 
 func (p *Panel) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if _, err := p.Store.GetUser(r.Context(), id); !p.storeOK(w, "get user", err) {
+	if _, err := p.Store.GetUser(r.Context(), objectScope(r), id); !p.storeOK(w, "get user", err) {
 		return
 	}
 	devices, err := p.Store.ListDevices(r.Context(), id)

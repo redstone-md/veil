@@ -104,7 +104,7 @@ func TestRemoveDeviceFreesSlotAndBumpsRevision(t *testing.T) {
 	if _, err := s.RecordDevices(ctx, "node-a", []panelsync.DeviceSeen{{UserID: u.ID, ID: "d1", Name: "Pixel"}}, now); err != nil {
 		t.Fatal(err)
 	}
-	before, err := s.GetUser(ctx, u.ID)
+	before, err := s.GetUser(ctx, AllWorkspaces(), u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestRemoveDeviceFreesSlotAndBumpsRevision(t *testing.T) {
 	if err := s.RemoveDevice(ctx, u.ID, "d1"); err != nil {
 		t.Fatal(err)
 	}
-	after, err := s.GetUser(ctx, u.ID)
+	after, err := s.GetUser(ctx, AllWorkspaces(), u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

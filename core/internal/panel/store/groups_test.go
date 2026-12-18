@@ -103,13 +103,13 @@ func TestDeleteGroupWithNodesIsRefused(t *testing.T) {
 		t.Fatalf("joined node groups = %v, want [%s]", n.GroupIDs, g.ID)
 	}
 
-	if err := s.DeleteGroup(ctx, g.ID); !errors.Is(err, ErrGroupNotEmpty) {
+	if err := s.DeleteGroup(ctx, AllWorkspaces(), g.ID); !errors.Is(err, ErrGroupNotEmpty) {
 		t.Fatalf("delete group with a node: %v, want ErrGroupNotEmpty", err)
 	}
 	if err := s.DeleteNode(ctx, n.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteGroup(ctx, g.ID); err != nil {
+	if err := s.DeleteGroup(ctx, AllWorkspaces(), g.ID); err != nil {
 		t.Fatalf("delete emptied group: %v", err)
 	}
 }
@@ -132,18 +132,18 @@ func TestDeleteGroupReleasesMembersAndWaitingNodes(t *testing.T) {
 	if _, err := s.CreateJoinToken(ctx, "fi-1", g.ID, time.Hour, now); err != nil {
 		t.Fatal(err)
 	}
-	before, err := s.GetUser(ctx, u.ID)
+	before, err := s.GetUser(ctx, AllWorkspaces(), u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := s.DeleteGroup(ctx, def); !errors.Is(err, ErrDefaultGroup) {
+	if err := s.DeleteGroup(ctx, AllWorkspaces(), def); !errors.Is(err, ErrDefaultGroup) {
 		t.Fatalf("delete default group: %v, want ErrDefaultGroup", err)
 	}
-	if err := s.DeleteGroup(ctx, g.ID); err != nil {
+	if err := s.DeleteGroup(ctx, AllWorkspaces(), g.ID); err != nil {
 		t.Fatal(err)
 	}
-	after, err := s.GetUser(ctx, u.ID)
+	after, err := s.GetUser(ctx, AllWorkspaces(), u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestNewUserGetsDefaultGroup(t *testing.T) {
 	if !slices.Equal(u.Groups, []string{d.GroupID}) {
 		t.Errorf("created user groups = %v, want [%s]", u.Groups, d.GroupID)
 	}
-	got, err := s.GetUser(ctx, u.ID)
+	got, err := s.GetUser(ctx, AllWorkspaces(), u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestNewUserGetsDefaultGroup(t *testing.T) {
 
 // setGroups replaces a user's groups through UpdateUser.
 func setGroups(s *Store, id string, groups ...string) error {
-	_, err := s.UpdateUser(context.Background(), id, time.Now(), func(u *User) error {
+	_, err := s.UpdateUser(context.Background(), AllWorkspaces(), id, time.Now(), func(u *User) error {
 		u.Groups = groups
 		return nil
 	})
@@ -196,7 +196,7 @@ func TestUpdateUserSetsGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.UpdateUser(ctx, u.ID, time.Now(), func(u *User) error {
+	got, err := s.UpdateUser(ctx, AllWorkspaces(), u.ID, time.Now(), func(u *User) error {
 		u.Groups, u.Name = []string{g.ID}, "alice-fi"
 		return nil
 	})
@@ -207,17 +207,17 @@ func TestUpdateUserSetsGroups(t *testing.T) {
 		t.Errorf("after the update: groups %v name %q rev %d, want [%s] alice-fi above %d",
 			got.Groups, got.Name, got.Revision, g.ID, u.Revision)
 	}
-	kept, err := s.UpdateUser(ctx, u.ID, time.Now(), func(u *User) error { u.Name = "alice"; return nil })
+	kept, err := s.UpdateUser(ctx, AllWorkspaces(), u.ID, time.Now(), func(u *User) error { u.Name = "alice"; return nil })
 	if err != nil || !slices.Equal(kept.Groups, []string{g.ID}) {
 		t.Fatalf("an edit leaving groups alone: groups %v, %v; want [%s]", kept.Groups, err, g.ID)
 	}
-	if _, err := s.UpdateUser(ctx, u.ID, time.Now(), func(u *User) error {
+	if _, err := s.UpdateUser(ctx, AllWorkspaces(), u.ID, time.Now(), func(u *User) error {
 		u.Groups, u.Name = []string{"grp-missing"}, "nobody"
 		return nil
 	}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown group: %v, want ErrNotFound", err)
 	}
-	if after, err := s.GetUser(ctx, u.ID); err != nil || after.Name != "alice" || !slices.Equal(after.Groups, []string{g.ID}) {
+	if after, err := s.GetUser(ctx, AllWorkspaces(), u.ID); err != nil || after.Name != "alice" || !slices.Equal(after.Groups, []string{g.ID}) {
 		t.Errorf("a refused update wrote %+v, %v", after, err)
 	}
 }
@@ -283,7 +283,7 @@ func TestChangesServesEveryGroupOfTheNode(t *testing.T) {
 	if err != nil || !slices.Equal(ids(changed), []string{def.ID, fin.ID}) {
 		t.Fatalf("Changes = %v, %v; want %s and %s", ids(changed), err, def.ID, fin.ID)
 	}
-	if err := s.DeleteGroup(ctx, fi.ID); !errors.Is(err, ErrGroupNotEmpty) {
+	if err := s.DeleteGroup(ctx, AllWorkspaces(), fi.ID); !errors.Is(err, ErrGroupNotEmpty) {
 		t.Errorf("delete a group a node is in: %v, want ErrGroupNotEmpty", err)
 	}
 }

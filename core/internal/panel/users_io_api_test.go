@@ -110,11 +110,11 @@ func TestImportRevokedUserInOneWrite(t *testing.T) {
 	if rep.Created != 2 {
 		t.Fatalf("import: %+v", rep)
 	}
-	sam, err := f.p.Store.GetUser(context.Background(), rep.Rows[0].ID)
+	sam, err := f.p.Store.GetUser(context.Background(), store.AllWorkspaces(), rep.Rows[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rita, err := f.p.Store.GetUser(context.Background(), rep.Rows[1].ID)
+	rita, err := f.p.Store.GetUser(context.Background(), store.AllWorkspaces(), rep.Rows[1].ID)
 	if err != nil {
 		t.Fatal(err)
 	}

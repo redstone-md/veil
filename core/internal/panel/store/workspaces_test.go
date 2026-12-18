@@ -49,7 +49,7 @@ func TestMigrationMovesDataIntoDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if u, err := s.GetUser(ctx, "u1"); err != nil || u.Workspace != DefaultWorkspace {
+	if u, err := s.GetUser(ctx, AllWorkspaces(), "u1"); err != nil || u.Workspace != DefaultWorkspace {
 		t.Errorf("user after migration: %+v, %v", u, err)
 	}
 	groups, err := s.ListGroups(ctx, InWorkspaces(DefaultWorkspace))
@@ -106,14 +106,14 @@ func TestWorkspaceQuotas(t *testing.T) {
 	if _, err := add("c", nil); !errors.Is(err, ErrQuotaUsers) {
 		t.Errorf("third user: %v; want ErrQuotaUsers", err)
 	}
-	if _, err := s.UpdateUser(ctx, a.ID, time.Now(), func(u *User) error { u.DeviceLimit = ptr(5); return nil }); !errors.Is(err, ErrQuotaDevices) {
+	if _, err := s.UpdateUser(ctx, AllWorkspaces(), a.ID, time.Now(), func(u *User) error { u.DeviceLimit = ptr(5); return nil }); !errors.Is(err, ErrQuotaDevices) {
 		t.Errorf("raise past the cap: %v", err)
 	}
 	if _, err := s.CreateGroup(ctx, "second", w.ID, time.Now()); !errors.Is(err, ErrQuotaGroups) {
 		t.Errorf("second group: %v; want ErrQuotaGroups", err)
 	}
 	other := defaultGroup(t, s)
-	if _, err := s.UpdateUser(ctx, a.ID, time.Now(), func(u *User) error { u.Groups = []string{other}; return nil }); !errors.Is(err, ErrGroupWorkspace) {
+	if _, err := s.UpdateUser(ctx, AllWorkspaces(), a.ID, time.Now(), func(u *User) error { u.Groups = []string{other}; return nil }); !errors.Is(err, ErrGroupWorkspace) {
 		t.Errorf("join another workspace's group: %v", err)
 	}
 	// Lowering the cap brings the explicit limits above it down, at a new
@@ -122,10 +122,10 @@ func TestWorkspaceQuotas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.GetUser(ctx, b.ID); *got.DeviceLimit != 1 || got.Revision <= b.Revision {
+	if got, _ := s.GetUser(ctx, AllWorkspaces(), b.ID); *got.DeviceLimit != 1 || got.Revision <= b.Revision {
 		t.Errorf("after lowering the cap: limit %d, revision %d (was %d)", *got.DeviceLimit, got.Revision, b.Revision)
 	}
-	if got, _ := s.GetUser(ctx, a.ID); got.DeviceLimit != nil {
+	if got, _ := s.GetUser(ctx, AllWorkspaces(), a.ID); got.DeviceLimit != nil {
 		t.Errorf("after lowering the cap: limit %d, want the panel default", *got.DeviceLimit)
 	}
 	if w.Usage.Users != 2 || w.Usage.Groups != 1 {
@@ -157,7 +157,7 @@ func TestDeviceCapHoldsTheDefault(t *testing.T) {
 	}
 	effective := func() int {
 		t.Helper()
-		got, err := s.GetUser(ctx, u.ID)
+		got, err := s.GetUser(ctx, AllWorkspaces(), u.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,21 +192,21 @@ func TestDeviceCapHoldsTheDefault(t *testing.T) {
 		t.Errorf("rejected %v, %v; want %v", rejected, err, want)
 	}
 
-	before, err := s.GetUser(ctx, u.ID)
+	before, err := s.GetUser(ctx, AllWorkspaces(), u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.UpdateWorkspace(ctx, w.ID, time.Now(), func(w *Workspace) { w.Name = "acme 2" }); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.GetUser(ctx, u.ID); got.Revision != before.Revision {
+	if got, _ := s.GetUser(ctx, AllWorkspaces(), u.ID); got.Revision != before.Revision {
 		t.Errorf("a rename moved the user to revision %d from %d", got.Revision, before.Revision)
 	}
 	// A cap change reaches the nodes: the user's effective limit moved.
 	if _, err := s.UpdateWorkspace(ctx, w.ID, time.Now(), func(w *Workspace) { w.Quota.MaxDeviceLimit = ptr(4) }); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.GetUser(ctx, u.ID); got.Revision <= before.Revision {
+	if got, _ := s.GetUser(ctx, AllWorkspaces(), u.ID); got.Revision <= before.Revision {
 		t.Errorf("lowering the cap left the user at revision %d", got.Revision)
 	}
 	if got := effective(); got != 4 {
@@ -214,10 +214,10 @@ func TestDeviceCapHoldsTheDefault(t *testing.T) {
 	}
 
 	// Going back to the default is allowed under a cap, as creating is.
-	if _, err := s.UpdateUser(ctx, u.ID, time.Now(), func(u *User) error { u.DeviceLimit = ptr(2); return nil }); err != nil {
+	if _, err := s.UpdateUser(ctx, AllWorkspaces(), u.ID, time.Now(), func(u *User) error { u.DeviceLimit = ptr(2); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.UpdateUser(ctx, u.ID, time.Now(), func(u *User) error { u.DeviceLimit = nil; return nil }); err != nil {
+	if _, err := s.UpdateUser(ctx, AllWorkspaces(), u.ID, time.Now(), func(u *User) error { u.DeviceLimit = nil; return nil }); err != nil {
 		t.Errorf("back to the panel default under a cap: %v", err)
 	}
 }
@@ -236,7 +236,7 @@ func TestWorkspaceTrafficQuota(t *testing.T) {
 	if _, err := s.RecordPoll(ctx, n.ID, panelsync.PollRequest{Seq: 1, Usage: map[string]int64{u.ID: 1500}}, "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeleteUser(ctx, u.ID); err != nil {
+	if err := s.DeleteUser(ctx, AllWorkspaces(), u.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.GetWorkspace(ctx, w.ID, time.Now()); err != nil || got.Usage.TrafficBytes != 1500 {

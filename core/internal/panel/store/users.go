@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"slices"
 	"time"
@@ -129,10 +130,11 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 // limit must keep within the workspace's cap (ErrQuotaDevices). A new
 // ResetStrategy starts a new usage period at now, without resetting Used.
 // If fn returns an error, or the result fails CheckMeta, nothing is written.
-func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn func(*User) error) (User, error) {
+// A user outside sc is ErrNotFound, as an unknown one is.
+func (s *Store) UpdateUser(ctx context.Context, sc Scope, id string, now time.Time, fn func(*User) error) (User, error) {
 	var out User
 	err := s.inTx(ctx, func(tx *sqlTx) error {
-		u, err := scanUser(tx.QueryRowContext(ctx, selectUserSQL+` WHERE id = ?`, id))
+		u, err := scanUser(queryUserIn(ctx, tx, sc, id))
 		if err != nil {
 			return err
 		}
@@ -187,10 +189,12 @@ UPDATE users SET name = ?, pubkey_b64 = ?, privkey_sealed = ?, expires_at = ?, q
 	return out, err
 }
 
-// DeleteUser removes the user and records a tombstone at a new revision.
-func (s *Store) DeleteUser(ctx context.Context, id string) error {
+// DeleteUser removes the user and records a tombstone at a new revision. A
+// user outside sc is ErrNotFound, as an unknown one is.
+func (s *Store) DeleteUser(ctx context.Context, sc Scope, id string) error {
 	return s.inTx(ctx, func(tx *sqlTx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
+		where, args := sc.where("workspace_id")
+		res, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ? AND `+where, append([]any{id}, args...)...)
 		if err != nil {
 			return fmt.Errorf("panel store: delete user: %w", err)
 		}
@@ -212,9 +216,10 @@ INSERT INTO tombstones(id, revision) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET
 	})
 }
 
-// GetUser fetches a user by ID.
-func (s *Store) GetUser(ctx context.Context, id string) (User, error) {
-	u, err := scanUser(s.db.QueryRowContext(ctx, selectUserSQL+` WHERE id = ?`, id))
+// GetUser fetches a user by ID. A user outside sc is ErrNotFound, as an
+// unknown one is.
+func (s *Store) GetUser(ctx context.Context, sc Scope, id string) (User, error) {
+	u, err := scanUser(queryUserIn(ctx, s.db, sc, id))
 	if err != nil {
 		return User{}, err
 	}
@@ -222,6 +227,12 @@ func (s *Store) GetUser(ctx context.Context, id string) (User, error) {
 		return User{}, err
 	}
 	return u, nil
+}
+
+// queryUserIn reads user id when its workspace is in sc.
+func queryUserIn(ctx context.Context, q execer, sc Scope, id string) *sql.Row {
+	where, args := sc.where("workspace_id")
+	return q.QueryRowContext(ctx, selectUserSQL+` WHERE id = ? AND `+where, append([]any{id}, args...)...)
 }
 
 // ListUsers returns the users of the workspaces in sc, oldest first.
