@@ -44,7 +44,7 @@ as "none assigned" and drop the one it runs. So:
 
 | Field | Meaning |
 |---|---|
-| `capabilities` | What the node does on command: `profile`, `restart`, `update`, `logs`, `drain` |
+| `capabilities` | What the node does on command: `profile`, `drain`, `logs`, `restart` where the process can re-execute itself (Unix), and `update` where it can also replace its binary (Unix, outside a container) |
 | `draining` | The node refuses new sessions. The panel leaves draining nodes out of the directory, so clients stop getting them |
 
 `PollRequest`:
@@ -96,9 +96,24 @@ Transports, when given, replace the YAML's except tunnel listeners; a
 WSS listener keeps the YAML WSS listener's certificate, key and ACME
 domain. A deny list that is absent keeps the YAML's; an empty one clears
 it. The panel validates settings before storing them and the node checks
-them again over its YAML. A revision that fails validation or does not
-bind is reported with its error and not retried; the node keeps its YAML
-until the panel sends another revision. See
+them again over its YAML. A revision that fails those checks leaves the
+node on the profile it had; one whose listeners do not bind sends it back
+to its YAML listeners. Either is reported with its error and not retried
+until the panel sends another revision. A stored profile that an edited
+YAML no longer takes is reported failed when the node starts.
+
+A Reality target in a profile must be public. The panel refuses a
+`target_addr` that is not; the node resolves the target names, the SNI
+on port 443 included, before it takes the profile and refuses one that
+leads to a private, loopback, link-local or carrier-grade NAT address,
+and the listeners a profile supplies check every address they splice to
+again, so a name repointed later cannot reach node-local services.
+Targets in the node's YAML are not restricted.
+
+The profile, the drain flag and unacknowledged results are kept in
+`node-state.json` for the node ID they belong to, and dropped when the
+node's credential names another node: a move to another panel or a new
+join after removal starts clean. See
 [ADR-0007](../../architecture/ADR-0007-node-profiles.md).
 
 ## Commands
@@ -106,8 +121,8 @@ until the panel sends another revision. See
 | Kind | Node action | Result |
 |---|---|---|
 | `restart` | Records the result, then re-executes itself | `ok` after the restart |
-| `update` | Installs the latest release over its binary (checksums verified) and restarts; refused in a container | `ok` with the tag installed, or "already on the latest release" |
-| `logs` | Returns the newest `lines` (200 by default, at most 2000) of its log, at most 64 KiB, with join tokens, credentials, client addresses and destinations redacted | `ok` with `output` |
+| `update` | Installs the latest release over its binary, only when it is newer than the one running (checksum and Sigstore release signature verified), and restarts; not offered in a container or on Windows | `ok` with "installed <tag>; restarting", or `ok` with "no release newer than <version>" |
+| `logs` | Returns the newest `lines` (200 by default, at most 2000) of its log, at most 64 KiB. Join tokens, the value of any key ending in `secret`, `token` or `password`, the values of `peer=`, `remote=`, `target=` and `dst=`, and every IPv4 and IPv6 address but the loopback and wildcard ones are redacted | `ok` with `output` |
 | `drain` / `undrain` | Stops or resumes accepting new connections; sessions in progress carry on. Kept across restarts | `ok` |
 
 The panel keeps a command `queued` until a poll answer carries it, then

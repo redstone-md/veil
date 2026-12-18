@@ -22,11 +22,26 @@ must never take a node off the air or cut it off from its panel.
   `public_host` are not part of it. The panel validates a profile with
   `Settings.Validate`; the node runs the same checks and then the
   server's own through `nodeprofile.Apply`.
+- Reality splices every unauthenticated probe to its target, so a
+  profile's target must be a public address. `Validate` refuses a target
+  address that is not (private, loopback, link-local, carrier-grade NAT
+  or otherwise not global unicast). The node resolves a new profile's
+  target names, the SNI on port 443 included, before it takes the
+  profile and refuses one that leads to such an address, and the
+  listeners a profile supplies dial through the same check on every
+  splice, so a name repointed later cannot reach node-local services.
+  Targets from the YAML are unrestricted: pointing Reality at a local web
+  server is a valid setup there, and the operator owns the host.
 - The node merges the profile over its YAML in memory. The YAML file is
-  never rewritten. The profile, the revision that failed and pending
-  command results live in `node-state.json` beside the panel credential,
-  so the profile also applies at the next start before the panel
-  answers.
+  never rewritten. The profile, the revision that failed, the drain flag
+  and pending command results live in `node-state.json` beside the panel
+  credential, so the profile also applies at the next start before the
+  panel answers. A stored profile that an edited YAML no longer takes is
+  reported failed as soon as the node starts, and the node runs its
+  YAML. The state records the node ID it was kept for and is dropped
+  whenever the node's credential names another node (a move to another
+  panel, or joining again after removal), so a drain or profile from one
+  panel never outlives the node's place there.
 - Applying means rebuilding the listeners inside the running process:
   the old listeners close, their sessions end, and the new ones bind.
   Users, the panel agent and bridge upstreams keep running. If a profile

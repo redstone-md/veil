@@ -41,7 +41,8 @@ gets `200 {"next":"2fa","totp":…,"passkey":…}` and a `veil_mfa` cookie
 /api/auth/2fa` with a TOTP or recovery code, or the passkey ceremony,
 finishes it. Codes are guesses like passwords: they take the login pace
 and the per-address limit, a limit per admin (from any address), and at
-most 5 tries per step.
+most 5 tries per step. The code that confirms a new TOTP secret is a
+guess under the same limits.
 
 Every multi-request step (the second factor, passkey ceremonies, the
 OIDC round trip) is a row in `auth_challenges`: a random token, stored
@@ -101,7 +102,8 @@ a cross-site redirect chain would not be sent on the next request.
 
 An account signs in as the admin it is linked to (issuer + subject); an
 admin links one from the Account page. Auto-create never attaches to an
-existing admin with the same name. With role rules, every sign-in sets
+existing admin with the same name; it creates the admin and links the
+account in one transaction. With role rules, every sign-in sets
 the admin's access from the groups and a sign-in that matches no rule is
 refused; the last owner, and while password sign-in is off the last
 owner with another way in, is never demoted this way. OIDC sessions are
@@ -150,4 +152,5 @@ scripts and do not take a second factor.
   passwords and TOTP.
 - The panel calls out to the OIDC provider (discovery, keys, token
   exchange) with a 10 second timeout; a provider outage blocks only OIDC
-  sign-ins.
+  sign-ins, and each of them waits for the provider at most until its
+  own deadline rather than behind another one in flight.

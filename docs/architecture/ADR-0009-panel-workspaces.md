@@ -48,16 +48,22 @@ write's transaction, so concurrent creates cannot overshoot:
 | `max_device_limit` | user create, import and edit | `workspace_device_limit` (400) |
 | `max_groups` | group create | `workspace_group_limit` (409) |
 
-- **Traffic** is the sum the workspace's users moved this UTC month. It
-  is recorded per workspace in the usage history (scope `w`), next to
-  the per-user rows, so deleting users does not hand the traffic back.
+- **Traffic** is the sum the workspace's users moved this UTC month, as
+  they are charged for it: bytes through a node count its consumption
+  multiplier times. It is recorded per workspace in the usage history
+  (scope `w`), next to the per-user rows, so deleting users does not hand
+  the traffic back.
   Past the cap the workspace cannot add users; its existing users keep
   working, each within their own limit. Cutting off every user of a
   tenant mid-month on one figure is too blunt; per-user quotas already
   stop a single user, and the owner sees the figure in the console.
-- **Device cap**: a user who follows the panel default gets the smaller
-  of the default and the cap. An explicit limit of 0 (unlimited) or above
-  the cap is refused. Lowering the cap clamps existing users at once.
+- **Device cap**: a user who follows the panel default stays on it and
+  gets the smaller of the default and the cap, worked out whenever the
+  user is read; the user API answers it as `effective_device_limit`, and
+  nodes apply the same figure. An explicit limit of 0 (unlimited) or
+  above the cap is refused, while going back to the default is allowed.
+  Changing the cap, and only a change (a rename leaves limits alone),
+  clamps explicit limits that are unlimited or above it at once.
 - **Allowed groups**: a workspace may use only its own groups, and at
   most `max_groups` of them. A user created without groups joins the
   panel default group when it is in the workspace, else the workspace's
@@ -77,8 +83,8 @@ write's transaction, so concurrent creates cannot overshoot:
   a `store.Scope` holding the workspaces where the principal holds that
   permission. A zero Scope matches nothing, so a forgotten scope fails
   closed.
-- Routes that act on one object name its kind in `routeRules`
-  (`object: user | group | channel`). One middleware, `guardObject`,
+- Routes that act on one object name its kind in their rule in the route
+  registry (`object: user | group | channel`). One middleware, `guardObject`,
   looks up the object's workspace, answers 404 outside the principal's
   workspaces (so existence stays hidden) and 403 inside them without the
   permission, and files the audit entry under that workspace. Routes
@@ -104,7 +110,9 @@ write's transaction, so concurrent creates cannot overshoot:
   than one workspace: a switcher in the sidebar header, a Workspace
   column on users and groups under "All", and a workspace choice in the
   create dialogs. Organization → Workspaces is open to holders of
-  `workspaces:manage`, since that is where the second one is created.
+  `workspaces:manage`, since that is where the second one is created; on
+  a single server with one workspace it stays out of the sidebar and is
+  reached through the command palette and the breadcrumbs.
 
 ## Alternatives considered
 
@@ -125,13 +133,19 @@ write's transaction, so concurrent creates cannot overshoot:
 
 - An install with one workspace behaves and looks as before; its admins
   are panel-wide.
-- Every user and group query takes a Scope, which is more ceremony in
-  the store but makes a cross-tenant read a compile error rather than a
-  review finding.
+- Every user, group and device query takes a Scope (getting, listing,
+  counting, editing, deleting and resetting users; renaming, deleting
+  and listing groups; listing, counting and removing devices), which is
+  more ceremony in the store but makes a cross-tenant read a compile
+  error rather than a review finding. Calls on a single notification
+  channel take none and rely on `guardObject`.
 - Node usage is per node, not per workspace, so a workspace admin sees
-  their workspace's traffic and the nodes their groups use, not those
-  nodes' rate or other tenants' share. Node costs (provider, price,
-  renewal, notes) are left out for them too; location and traffic cap
-  state are shown.
+  their workspace's traffic and the nodes their groups use, but nothing
+  of those nodes that is every tenant's. Their node view holds the ID,
+  name, state, join and last poll times, their own groups on it and the
+  location; the address, sessions, transports, rate, monthly bytes,
+  profile, consumption multiplier, traffic cap and costs are left out,
+  a node's usage history answers 404, and the overview gives them no
+  node rate.
 - Moving a user or group between workspaces is not supported; export
   and import into the other workspace does it.

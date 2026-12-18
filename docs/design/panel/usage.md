@@ -8,7 +8,7 @@ Prometheus.
 
 | Table | Key | Written by |
 |---|---|---|
-| `usage_hourly` | `scope` (`u` user, `n` node), `id`, `hour` (UTC hour start) | Every poll that carries usage, in the poll's transaction: one upsert per user and one per node. |
+| `usage_hourly` | `scope` (`u` user, `n` node, `w` workspace), `id`, `hour` (UTC hour start) | Every poll that carries usage, in the poll's transaction: one upsert per user, per node and per workspace. User and workspace rows count bytes times the node's consumption multiplier; node rows stay raw. |
 | `usage_daily` | `scope`, `id`, `day` (UTC day start) | Maintenance, once a UTC day has ended: the day's hourly rows summed. |
 | `rate_samples` | `node_id` (`''` = fleet), `at` (minute start) | The rate sampler, once a minute: the fleet's rate and each node's (0 when offline). |
 
@@ -46,8 +46,16 @@ fleet and node scopes over `24h`. The scope needs its own read
 permission (`overview:read`, `nodes:read`, `users:read`); an unknown
 node or user is 404, an unknown scope or range 400.
 
+The fleet scope follows the caller's workspaces (ADR-0009). A workspace
+admin, or anyone narrowing with `?workspace=`, gets the traffic of those
+workspaces from their per-workspace rows (scope `w`) instead of the node
+rows, and no `rate`, since a node's throughput is every tenant's. A node
+scope answers 404 to a workspace admin, and a user scope answers 404 for
+a user outside the workspaces where the caller reads users.
+
 `GET /api/usage/top?range=&limit=` (`users:read`, limit 1–100, default
-10) answers `{range, users: [{id, name, bytes}]}`, most traffic first.
+10) answers `{range, users: [{id, name, bytes}]}`, most traffic first,
+over the users the caller may read.
 
 `GET /api/overview` counts `bytes_used_month` from the node buckets of
 usage history for the calendar month, whatever each user's reset

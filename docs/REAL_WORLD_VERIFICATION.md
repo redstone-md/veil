@@ -26,11 +26,14 @@ through that bring-up.
 | Server hosting | Mid-tier shared VPS provider (~$5/mo class) |
 | Client | Local development machine, Central Europe |
 
-The Veil server ran as a `systemd` unit (`veil.service`) with the
-hardening flags from [`docs/INSTALL.md`](INSTALL.md):
+The Veil server ran as a `systemd` unit (`veil.service`) with these
+hardening flags:
 `AmbientCapabilities=CAP_NET_BIND_SERVICE`, `NoNewPrivileges=true`,
 `ProtectSystem=strict`, `ReadWritePaths=/var/lib/veil`,
-`ProtectHome=true`, `PrivateTmp=true`, `LimitNOFILE=65535`.
+`ProtectHome=true`, `PrivateTmp=true`, `LimitNOFILE=65535`. The
+installer's unit today keeps the binary in `/opt/veil/bin` and sets
+`ReadWritePaths=/var/lib/veil /opt/veil/bin`, so a panel's remote update
+can replace it.
 
 ## Server-side raw bandwidth
 
