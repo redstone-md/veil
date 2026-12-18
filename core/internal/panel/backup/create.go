@@ -31,10 +31,7 @@ func Create(ctx context.Context, st *store.Store, out string, o Options) (Manife
 	if o.Now.IsZero() {
 		o.Now = time.Now()
 	}
-	m := Manifest{Format: FormatVersion, CreatedAt: o.Now.UTC().Truncate(time.Second), PanelVersion: buildinfo.Version, Source: "sqlite"}
-	if st.Postgres() {
-		m.Source = "postgres"
-	}
+	m := Manifest{Format: FormatVersion, CreatedAt: o.Now.UTC().Truncate(time.Second), PanelVersion: buildinfo.Version, Source: st.Driver()}
 	dir := filepath.Dir(out)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return m, fmt.Errorf("backup: %w", err)

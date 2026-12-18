@@ -40,7 +40,7 @@ func (s *Store) Path() string { return s.path }
 // rows are copied (see Copy) from one repeatable-read snapshot into a new
 // SQLite file at dst, at this build's schema.
 func (s *Store) Snapshot(ctx context.Context, dst string) error {
-	if !s.Postgres() {
+	if s.db.d.vacuumInto {
 		if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, dst); err != nil {
 			return fmt.Errorf("panel store: snapshot: %w", err)
 		}

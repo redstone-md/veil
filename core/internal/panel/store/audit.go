@@ -174,7 +174,7 @@ func scanAuditRows(rows *sql.Rows) ([]AuditEntry, error) {
 // PruneAudit deletes the entries older than the retention setting at now
 // and returns how many it removed.
 func (s *Store) PruneAudit(ctx context.Context, now time.Time) (int64, error) {
-	days, err := auditRetention(ctx, s.db)
+	days, err := intSetting(ctx, s.db, "audit_retention_days", DefaultAuditRetentionDays)
 	if err != nil {
 		return 0, err
 	}
@@ -184,18 +184,6 @@ func (s *Store) PruneAudit(ctx context.Context, now time.Time) (int64, error) {
 		return 0, fmt.Errorf("panel store: prune audit: %w", err)
 	}
 	return res.RowsAffected()
-}
-
-// auditRetention reads how many days audit entries are kept.
-func auditRetention(ctx context.Context, q execer) (int, error) {
-	var days int
-	err := q.QueryRowContext(ctx,
-		`SELECT COALESCE(CAST((SELECT value FROM settings WHERE key = 'audit_retention_days') AS INTEGER), ?)`,
-		DefaultAuditRetentionDays).Scan(&days)
-	if err != nil {
-		return 0, fmt.Errorf("panel store: read audit retention: %w", err)
-	}
-	return days, nil
 }
 
 // statusChange is the detail of a status the panel changed on its own.

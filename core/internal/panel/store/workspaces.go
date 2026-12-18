@@ -105,7 +105,7 @@ func (s *Store) CreateWorkspace(ctx context.Context, name string, q WorkspaceQuo
 	_, err := s.db.ExecContext(ctx, `
 INSERT INTO workspaces(id, name, created_at, max_users, max_traffic_bytes, max_device_limit, max_groups)
 VALUES (?, ?, ?, ?, ?, ?, ?)`, w.ID, name, now.Unix(), q.MaxUsers, q.MaxTrafficBytes, q.MaxDeviceLimit, q.MaxGroups)
-	if err := classifyWorkspaceErr(s.db.d, err, name); err != nil {
+	if err := classifyNameErr(s.db.d, err, "workspaces.name", "workspace", name); err != nil {
 		return Workspace{}, err
 	}
 	return w, nil
@@ -130,7 +130,7 @@ func (s *Store) UpdateWorkspace(ctx context.Context, id string, now time.Time, f
 		_, err = tx.ExecContext(ctx, `
 UPDATE workspaces SET name = ?, max_users = ?, max_traffic_bytes = ?, max_device_limit = ?, max_groups = ? WHERE id = ?`,
 			w.Name, w.Quota.MaxUsers, w.Quota.MaxTrafficBytes, w.Quota.MaxDeviceLimit, w.Quota.MaxGroups, id)
-		if err := classifyWorkspaceErr(tx.d, err, w.Name); err != nil {
+		if err := classifyNameErr(tx.d, err, "workspaces.name", "workspace", w.Name); err != nil {
 			return err
 		}
 		if !sameLimit(oldCap, w.Quota.MaxDeviceLimit) {
@@ -273,15 +273,4 @@ func (s *Store) ObjectWorkspace(ctx context.Context, kind, id string) (string, e
 		return "", fmt.Errorf("panel store: object workspace: %w", err)
 	}
 	return ws, nil
-}
-
-func classifyWorkspaceErr(d *dialect, err error, name string) error {
-	switch {
-	case err == nil:
-		return nil
-	case d.isUnique(err, "workspaces.name"):
-		return fmt.Errorf("%w: %s", ErrDuplicateName, name)
-	default:
-		return fmt.Errorf("panel store: write workspace: %w", err)
-	}
 }

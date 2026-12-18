@@ -8,48 +8,37 @@ import (
 	"time"
 )
 
-// execer is the part of sqlDB and sqlTx the helpers need.
+// execer is the part of sqlDB and sqlTx the helpers need, and of the
+// *sql.DB and *sql.Tx they wrap.
 type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// sqlDB is the database handle with every statement passed through the
+// rebound passes every statement of raw, a *sql.DB or *sql.Tx, through the
 // dialect, so the store's SQL is written once with "?" placeholders.
-type sqlDB struct {
-	raw *sql.DB
+type rebound[R execer] struct {
+	raw R
 	d   *dialect
 }
 
-func (db *sqlDB) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	return db.raw.ExecContext(ctx, db.d.rebind(query), db.d.args(args)...)
+// sqlDB is the database handle and sqlTx a transaction, both rebound.
+type (
+	sqlDB = rebound[*sql.DB]
+	sqlTx = rebound[*sql.Tx]
+)
+
+func (h *rebound[R]) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return h.raw.ExecContext(ctx, h.d.rebind(query), h.d.args(args)...)
 }
 
-func (db *sqlDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	return db.raw.QueryContext(ctx, db.d.rebind(query), db.d.args(args)...)
+func (h *rebound[R]) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return h.raw.QueryContext(ctx, h.d.rebind(query), h.d.args(args)...)
 }
 
-func (db *sqlDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	return db.raw.QueryRowContext(ctx, db.d.rebind(query), db.d.args(args)...)
-}
-
-// sqlTx is a transaction with the same rewriting as sqlDB.
-type sqlTx struct {
-	raw *sql.Tx
-	d   *dialect
-}
-
-func (tx *sqlTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	return tx.raw.ExecContext(ctx, tx.d.rebind(query), tx.d.args(args)...)
-}
-
-func (tx *sqlTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	return tx.raw.QueryContext(ctx, tx.d.rebind(query), tx.d.args(args)...)
-}
-
-func (tx *sqlTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	return tx.raw.QueryRowContext(ctx, tx.d.rebind(query), tx.d.args(args)...)
+func (h *rebound[R]) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return h.raw.QueryRowContext(ctx, h.d.rebind(query), h.d.args(args)...)
 }
 
 // maxTxAttempts bounds how often inTx runs a transaction that keeps losing

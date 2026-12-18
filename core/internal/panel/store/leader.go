@@ -47,7 +47,7 @@ WHERE name IN (SELECT name FROM pg_settings)`
 // On PostgreSQL the leader holds a session advisory lock on a connection of
 // its own (see lockLeader), which it pings every leaderCheck.
 func (s *Store) Lead(ctx context.Context, log *slog.Logger, fn func(ctx context.Context)) {
-	if !s.Postgres() {
+	if !s.db.d.shared {
 		fn(ctx)
 		return
 	}

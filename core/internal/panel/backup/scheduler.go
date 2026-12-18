@@ -47,8 +47,8 @@ type Scheduler struct {
 }
 
 // Available reports whether the scheduler can take snapshots: only of a
-// SQLite database.
-func (s *Scheduler) Available() bool { return !s.Store.Postgres() }
+// SQLite database (see store.Store.ScheduledBackups).
+func (s *Scheduler) Available() bool { return s.Store.ScheduledBackups() }
 
 // Status returns the outcome of the latest scheduled or manual attempt.
 func (s *Scheduler) Status() Status {

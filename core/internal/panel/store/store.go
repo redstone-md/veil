@@ -111,6 +111,14 @@ func OpenSource(ctx context.Context, path string) (*Store, error) {
 // replicas may share it.
 func (s *Store) Postgres() bool { return s.db.d.postgres() }
 
+// ScheduledBackups reports whether the panel takes scheduled snapshots of
+// the store's database: a SQLite file does; PostgreSQL is left to pg_dump.
+func (s *Store) ScheduledBackups() bool { return s.db.d.scheduledBackups }
+
+// Driver names the store's database driver, "sqlite" or "postgres", as a
+// backup records its source.
+func (s *Store) Driver() string { return s.db.d.name }
+
 // restrictDBFiles creates the database file owner-only when it is missing
 // and sets an existing one, with its -wal and -shm files, to 0600. SQLite
 // would create the database under the umask, and creates the other two with
@@ -168,6 +176,44 @@ func notFoundIfZero(res sql.Result) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// classifyNameErr reads err from writing a row whose name is unique in
+// column ("table.name"): a unique violation there is ErrDuplicateName,
+// anything else a failed write of what (such as "group").
+func classifyNameErr(d *dialect, err error, column, what, name string) error {
+	switch {
+	case err == nil:
+		return nil
+	case d.isUnique(err, column):
+		return fmt.Errorf("%w: %s", ErrDuplicateName, name)
+	default:
+		return fmt.Errorf("panel store: write %s: %w", what, err)
+	}
+}
+
+// deletion is one DELETE statement of deleteAll with its arguments.
+type deletion struct {
+	sql  string
+	args []any
+}
+
+// deleteAll runs dels in tx and returns how many rows they removed. A
+// failure is wrapped as op, such as "prune usage".
+func deleteAll(ctx context.Context, tx *sqlTx, op string, dels ...deletion) (int64, error) {
+	var removed int64
+	for _, del := range dels {
+		res, err := tx.ExecContext(ctx, del.sql, del.args...)
+		if err != nil {
+			return 0, fmt.Errorf("panel store: %s: %w", op, err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, fmt.Errorf("panel store: %s: %w", op, err)
+		}
+		removed += n
+	}
+	return removed, nil
 }
 
 func unixOrNull(t *time.Time) any {
