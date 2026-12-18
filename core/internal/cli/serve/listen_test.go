@@ -26,7 +26,9 @@ func freeUDP(t *testing.T) string {
 	return addr
 }
 
-// bound reports whether something listens on the UDP address.
+// bound reports whether something listens on the UDP address. It binds
+// the address for a moment, so call it only for an address the server
+// holds or has let go, never while the server may be binding it.
 func bound(addr string) bool {
 	c, err := net.ListenPacket("udp", addr)
 	if err != nil {
@@ -73,10 +75,22 @@ func TestProfileRebindsListenersAndFallsBackToYAML(t *testing.T) {
 		cancel()
 		<-done
 	})
-	eventually(t, "the YAML listener binds", func() bool { return bound(yamlAddr) })
+	serving := func(addr string) func() bool {
+		return func() bool {
+			cfg := srv.current.Load()
+			return cfg != nil && cfg.Transports[0].Listen == addr
+		}
+	}
+	eventually(t, "the YAML listener binds", serving(yamlAddr))
+	if !bound(yamlAddr) {
+		t.Fatal("the YAML listener is not bound")
+	}
 
 	ctl.SetProfile(quicProfile(1, profAddr))
-	eventually(t, "the profile listener replaces the YAML one", func() bool { return bound(profAddr) && !bound(yamlAddr) })
+	eventually(t, "the profile listener replaces the YAML one", serving(profAddr))
+	if !bound(profAddr) || bound(yamlAddr) {
+		t.Fatal("the profile listener did not replace the YAML one")
+	}
 	eventually(t, "the profile is reported applied", func() bool { return ctl.Status().Revision == 1 })
 	if got := srv.current.Load().Transports[0].Listen; got != profAddr {
 		t.Fatalf("advertised listen = %s, want %s", got, profAddr)
@@ -89,7 +103,10 @@ func TestProfileRebindsListenersAndFallsBackToYAML(t *testing.T) {
 	defer busy.Close()
 	ctl.SetProfile(quicProfile(2, busyAddr))
 	eventually(t, "the failed profile is reported", func() bool { return ctl.Status().Error != "" })
-	eventually(t, "the YAML listener binds again", func() bool { return bound(yamlAddr) && !bound(profAddr) })
+	eventually(t, "the YAML listener binds again", serving(yamlAddr))
+	if !bound(yamlAddr) || bound(profAddr) {
+		t.Fatal("the YAML listener did not replace the profile one")
+	}
 	if st := ctl.Status(); st.Revision != 2 {
 		t.Fatalf("status = %+v, want revision 2 failed", st)
 	}
