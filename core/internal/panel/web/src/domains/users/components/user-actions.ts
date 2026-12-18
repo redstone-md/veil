@@ -30,7 +30,8 @@ export function useUserActions() {
   const report = async (label: string, users: User[], write: Promise<UserResult[]>) => {
     const results = await write;
     const names = new Map(users.map((u) => [u.id, u.name]));
-    const refused = results.filter((r) => r.error !== undefined);
+    // A request refused whole has been reported already, as a 403 is.
+    const refused = results.filter((r) => r.error !== undefined && !r.reported);
     const reached = results.filter((r) => r.error === undefined).map((r) => r.id);
     if (reached.length > 0) toast.success(t('bulk.done', { label, count: reached.length }));
     if (refused.length > 0) {

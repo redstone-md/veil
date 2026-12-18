@@ -1,6 +1,6 @@
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { api, json, refusal, withWorkspace } from '@/shared/api/client';
+import { api, ApiError, json, refusal, withWorkspace } from '@/shared/api/client';
 import { KEYS, LIST_POLL_MS } from '@/shared/api/keys';
 import type {
   CreateUserBody,
@@ -89,8 +89,12 @@ type UserPatch = PatchUserBody & { id: string };
 const patchUser = ({ id, ...body }: UserPatch) =>
   api<User>(path(id), { method: 'PATCH', ...json(body) });
 
-/** One user's part of a bulk write: refused when error is set, with the reason in the panel's words. */
-export type UserResult = { id: string; error?: string };
+/**
+ * One user's part of a bulk write: refused when error is set, with the
+ * reason in the panel's words. reported means the API client has already
+ * told the operator (the request was refused whole, as a 403 is).
+ */
+export type UserResult = { id: string; error?: string; reported?: boolean };
 
 /**
  * What POST /api/users/bulk does to each user it is given. Extending and
@@ -112,7 +116,8 @@ const BULK_LIMIT = 1000;
 /** Each of the users refused for the reason their whole request failed with. */
 function refuseAll(ids: readonly string[], e: unknown): UserResult[] {
   const error = e instanceof Error ? e.message : String(e);
-  return ids.map((id) => ({ id, error }));
+  const reported = e instanceof ApiError && e.reported;
+  return ids.map((id) => ({ id, error, reported }));
 }
 
 /** A bulk outcome with its refusal, if any, in the panel's words. */

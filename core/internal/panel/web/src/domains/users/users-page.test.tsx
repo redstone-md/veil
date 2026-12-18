@@ -307,6 +307,25 @@ describe('UsersPage', () => {
     expect(error).toHaveBeenCalledTimes(1);
   });
 
+  it('leaves a request refused whole to the one forbidden toast', async () => {
+    const error = vi.spyOn(toast, 'error');
+    server.use(
+      http.post('/api/users/bulk', () =>
+        HttpResponse.json({ error: 'forbidden' }, { status: 403 }),
+      ),
+    );
+    renderApp(<UsersPage />, '/users');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select alice' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select carol' }));
+    const bar = screen.getByText('2 selected').parentElement!;
+    fireEvent.click(within(bar).getByRole('button', { name: 'Disable' }));
+    await waitFor(() => expect(error).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls[0]?.[1]).toEqual({ id: 'forbidden' });
+    expect(screen.getByText('2 selected')).toBeTruthy();
+  });
+
   it('shows the device limit a user on the panel default really gets', async () => {
     server.use(
       http.get('/api/users', () =>
