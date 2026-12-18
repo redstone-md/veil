@@ -6,7 +6,7 @@
 //   save_compose   — pop a native file dialog and write a YAML blob.
 //   ssh_host_key   — read a server's host key for the operator to confirm.
 //   ssh_probe      — connect, read the architecture, OS and disk.
-//   ssh_install    — full bring-up (ssh::install), streaming each step
+//   ssh_install    — full bring-up (install::install), streaming each step
 //                    over a Channel and returning what it installed.
 //
 // All async commands return Result<_, String> because Tauri requires
@@ -22,6 +22,7 @@ use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
 mod edge_deploy;
+mod install;
 mod release;
 mod server_config;
 mod ssh;
@@ -63,16 +64,18 @@ async fn ssh_probe(target: ssh::SshTarget) -> Result<ssh::ExecResult, String> {
 
 #[tauri::command]
 async fn ssh_install(
-    plan: ssh::InstallPlan,
-    on_event: Channel<ssh::InstallEvent>,
-) -> Result<ssh::InstallReport, String> {
+    plan: install::InstallPlan,
+    on_event: Channel<install::InstallEvent>,
+) -> Result<install::InstallReport, String> {
     let emit = |event| {
         // A closed window drops the progress; the install itself goes on.
         if let Err(e) = on_event.send(event) {
             eprintln!("ssh_install: progress not delivered: {e}");
         }
     };
-    ssh::install(plan, emit).await.map_err(|e| format!("{e:#}"))
+    install::install(plan, emit)
+        .await
+        .map_err(|e| format!("{e:#}"))
 }
 
 /// Edge worker generation parameters supplied by the GUI.

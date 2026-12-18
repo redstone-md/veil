@@ -10,7 +10,7 @@ Tauri 2.
 Pre-alpha. Three workflows:
 
 - **VPS via SSH** installs the server on a Linux host with systemd,
-  signing in as root with a password. The Rust host (`ssh::install`)
+  signing in as root with a password. The Rust host (`install::install`)
   reads the architecture, downloads the latest release binary and
   checks it against the release's `checksums.txt`, writes
   `/etc/veil/server.yaml` from the chosen transports, domain and
@@ -27,8 +27,8 @@ The SSH flow pins the server's host key on first use. Probe reads the
 key before signing in and shows its type and SHA256 fingerprint;
 compare it with what
 `for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$f"; done`
-lists on the server before trusting it. Every later connect accepts that key alone and stops with
-"host key changed" on any other.
+lists on the server before trusting it. Every later connect accepts
+that key alone and stops with "host key changed" on any other.
 
 ## Prerequisites
 
@@ -83,7 +83,8 @@ installer/
     └── src/
         ├── main.rs           entry point
         ├── lib.rs            #[tauri::command] surface
-        ├── ssh.rs            SSH session and the install steps
+        ├── ssh.rs            SSH session, host key pinning
+        ├── install.rs        the install steps
         ├── server_config.rs  server.yaml from the wizard's choices
         ├── release.rs        release download and checksum check
         └── edge_deploy.rs    edge worker deploys
@@ -92,7 +93,7 @@ installer/
 ## What lands next
 
 - SSH: key-based sign-in in the wizard, remembering confirmed host
-  keys between runs, joining a panel with a join token (`ssh::install`
+  keys between runs, joining a panel with a join token (`install::install`
   takes one already), and a first user's `veil://` link on the done
   screen.
 - Edge: deploy straight from the wizard with a provider token.
