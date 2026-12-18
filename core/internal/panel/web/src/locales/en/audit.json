@@ -128,7 +128,6 @@
   "page": {
     "title": "Audit log",
     "summary": "Every change made in the console or through the API, failed sign-ins and requests a role refused.",
-    "export": "Export",
     "empty": "No entries match these filters.",
     "more": "Load older entries"
   },

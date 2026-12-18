@@ -8,7 +8,6 @@
   },
   "page": {
     "title": "Users",
-    "export": "Export",
     "import": "Import",
     "add": "Add user",
     "search": "Search users",
