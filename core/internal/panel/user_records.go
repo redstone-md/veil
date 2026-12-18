@@ -19,11 +19,15 @@ func (p *Panel) userRecords(ctx context.Context, us []store.User) ([]panelsync.U
 	if err != nil {
 		return nil, err
 	}
+	ids := make([]string, len(us))
+	for i, u := range us {
+		ids[i] = u.ID
+	}
+	devices, err := p.Store.UserDeviceIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	for _, u := range us {
-		devices, err := p.Store.ListDevices(ctx, u.ID)
-		if err != nil {
-			return nil, err
-		}
 		status := u.Status
 		if status == store.StatusOnHold {
 			// Nodes admit an on-hold user as active, so the first
@@ -35,14 +39,14 @@ func (p *Panel) userRecords(ctx context.Context, us []store.User) ([]panelsync.U
 			Status: string(status), Quota: u.Quota, Used: u.Used,
 			Groups:      u.Groups,
 			DeviceLimit: store.EffectiveLimit(u, defaults),
-			Devices:     make([]string, 0, len(devices)),
+			Devices:     devices[u.ID],
+		}
+		if rec.Devices == nil {
+			rec.Devices = []string{}
 		}
 		if u.ExpiresAt != nil {
 			t := u.ExpiresAt.Unix()
 			rec.ExpiresAt = &t
-		}
-		for _, d := range devices {
-			rec.Devices = append(rec.Devices, d.ID)
 		}
 		out = append(out, rec)
 	}

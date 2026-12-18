@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/users"
@@ -239,4 +240,40 @@ func queryUserIn(ctx context.Context, q execer, sc Scope, id string) *sql.Row {
 func (s *Store) ListUsers(ctx context.Context, sc Scope) ([]User, error) {
 	where, args := sc.where("workspace_id")
 	return queryUsers(ctx, s.db, selectUserSQL+` WHERE `+where+` ORDER BY created_at, id`, args...)
+}
+
+// maxQueryIDs bounds the IDs one IN list holds, well within SQLite's and
+// PostgreSQL's limits on bound parameters.
+const maxQueryIDs = 500
+
+// UserDeviceIDs returns the IDs of the listed users' devices, keyed by user
+// and first seen first as ListDevices orders them; a user without devices
+// is absent. It reads them in a few queries however many users there are.
+func (s *Store) UserDeviceIDs(ctx context.Context, userIDs []string) (map[string][]string, error) {
+	out := map[string][]string{}
+	for chunk := range slices.Chunk(userIDs, maxQueryIDs) {
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT user_id, id FROM devices WHERE user_id IN (`+
+			strings.TrimSuffix(strings.Repeat(`?, `, len(chunk)), `, `)+`) ORDER BY user_id, first_seen, id`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("panel store: list user devices: %w", err)
+		}
+		for rows.Next() {
+			var user, device string
+			if err := rows.Scan(&user, &device); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("panel store: scan user device: %w", err)
+			}
+			out[user] = append(out[user], device)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("panel store: list user devices: %w", err)
+		}
+	}
+	return out, nil
 }
