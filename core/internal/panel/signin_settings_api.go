@@ -55,9 +55,8 @@ func (p *Panel) handleGetSignInSettings(w http.ResponseWriter, r *http.Request) 
 		p.fail(w, "read sign-in settings", err)
 		return
 	}
-	origin, _, _ := p.consoleOrigin()
 	_, rpErr := p.relyingParty()
-	writeJSON(w, http.StatusOK, signInSettingsView{
+	view := signInSettingsView{
 		Require2FA: a.Require2FA, PasswordLogin: !a.PasswordLoginOff,
 		OIDC: oidcView{
 			Enabled: c.Enabled, Name: c.Name, Issuer: c.Issuer, ClientID: c.ClientID,
@@ -65,15 +64,21 @@ func (p *Panel) handleGetSignInSettings(w http.ResponseWriter, r *http.Request) 
 			AllowedDomains: orEmpty(c.AllowedDomains), GroupsClaim: c.GroupsClaim, RoleMap: orEmpty(c.RoleMap),
 			AutoCreate: c.AutoCreate,
 		},
-		ConsoleURL: origin, RedirectURL: p.oidcRedirectURL(), PasskeysAvailable: rpErr == nil,
-	})
+		PasskeysAvailable: rpErr == nil,
+	}
+	// Without a console URL there is nothing to register at the provider:
+	// both URLs stay empty and OIDC sign-ins do not start.
+	if origin, _, err := p.consoleOrigin(); err == nil {
+		view.ConsoleURL, view.RedirectURL = origin, origin+oidcCallbackPath
+	}
+	writeJSON(w, http.StatusOK, view)
 }
 
 // handlePutSignInSettings replaces the sign-in settings. Turning password
 // sign-in off needs an owner who can sign in otherwise; requiring a second
 // factor needs the caller to have one, and ends the sessions of admins who
-// have none, who must then set one up. An enabled provider is discovered
-// before it is saved.
+// have none in the same write (store.SaveAuthSettings), who must then set
+// one up. An enabled provider is discovered before it is saved.
 func (p *Panel) handlePutSignInSettings(w http.ResponseWriter, r *http.Request) {
 	var req signInSettingsView
 	if !readJSON(w, r, &req) {
@@ -112,17 +117,18 @@ func (p *Panel) handlePutSignInSettings(w http.ResponseWriter, r *http.Request) 
 		p.fail(w, "encode oidc settings", err)
 		return
 	}
-	if !p.storeOK(w, "save sign-in settings", p.Store.SetAuthSettings(ctx, after)) {
-		return
-	}
-	if after.Require2FA && !before.Require2FA && !p.endSessionsWithoutFactor(w, r) {
+	if !p.storeOK(w, "save sign-in settings", p.Store.SaveAuthSettings(ctx, after)) {
 		return
 	}
 	c := changes{}
 	c.add("require_2fa", before.Require2FA, after.Require2FA)
 	c.add("password_login", !before.PasswordLoginOff, !after.PasswordLoginOff)
 	c.add("oidc_enabled", old.Enabled, cfg.Enabled)
+	c.add("oidc_name", old.Name, cfg.Name)
 	c.add("oidc_issuer", old.Issuer, cfg.Issuer)
+	c.add("oidc_scopes", orEmpty(old.Scopes), orEmpty(cfg.Scopes))
+	c.add("oidc_username_claim", old.UsernameClaim, cfg.UsernameClaim)
+	c.add("oidc_groups_claim", old.GroupsClaim, cfg.GroupsClaim)
 	c.add("oidc_client_id", old.ClientID, cfg.ClientID)
 	c.fieldOnly("oidc_client_secret", string(old.SecretSealed), string(cfg.SecretSealed))
 	c.add("oidc_auto_create", old.AutoCreate, cfg.AutoCreate)
@@ -178,7 +184,7 @@ func (p *Panel) checkOIDC(w http.ResponseWriter, r *http.Request, in oidcView, o
 		return c, false
 	}
 	if c.Enabled {
-		if _, err := p.discoverOIDC(r.Context(), c, p.oidcRedirectURL()); err != nil {
+		if _, err := p.discoverOIDC(r.Context(), c); err != nil {
 			p.logger().Warn("OIDC discovery failed", "issuer", c.Issuer, "err", err)
 			writeError(w, http.StatusBadRequest, errOIDCDiscovery)
 			return c, false
@@ -199,28 +205,6 @@ func (p *Panel) callerHasFactor(w http.ResponseWriter, r *http.Request) bool {
 	case !f.Any():
 		writeError(w, http.StatusConflict, errEnrollFirst)
 		return false
-	}
-	return true
-}
-
-// endSessionsWithoutFactor signs out every admin without a second factor:
-// their next password sign-in opens an enrollment session.
-func (p *Panel) endSessionsWithoutFactor(w http.ResponseWriter, r *http.Request) bool {
-	ctx := r.Context()
-	admins, err := p.Store.ListAdmins(ctx)
-	if err != nil {
-		p.fail(w, "list admins", err)
-		return false
-	}
-	factors, err := p.Store.SecondFactors(ctx)
-	if err != nil {
-		p.fail(w, "list second factors", err)
-		return false
-	}
-	for _, a := range admins {
-		if !factors[a.Username].Any() && !p.storeOK(w, "revoke sessions", p.Store.RevokeSessions(ctx, a.Username, "")) {
-			return false
-		}
 	}
 	return true
 }

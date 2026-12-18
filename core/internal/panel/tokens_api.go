@@ -20,9 +20,12 @@ const (
 const maxTokenName = 64
 
 type tokenView struct {
-	ID         string             `json:"id"`
-	Name       string             `json:"name"`
-	Prefix     string             `json:"prefix"` // the token's public start, to recognise it by
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Prefix string `json:"prefix"` // the token's public start, to recognise it by
+	// Role is set for a token that stands for a role; Scopes are then that
+	// role's permissions a token may hold, as they are now.
+	Role       authz.Role         `json:"role,omitempty"`
 	Scopes     []authz.Permission `json:"scopes"`
 	CreatedBy  string             `json:"created_by"`
 	CreatedAt  int64              `json:"created_at"`
@@ -33,7 +36,8 @@ type tokenView struct {
 
 func toTokenView(t store.APIToken) tokenView {
 	return tokenView{
-		ID: t.ID, Name: t.Name, Prefix: store.APITokenPrefix + t.ID, Scopes: t.Scopes, CreatedBy: t.CreatedBy,
+		ID: t.ID, Name: t.Name, Prefix: store.APITokenPrefix + t.ID, Role: t.Role, Scopes: tokenPermissions(t).List(),
+		CreatedBy: t.CreatedBy,
 		CreatedAt: t.CreatedAt.Unix(), ExpiresAt: unixPtr(t.ExpiresAt), LastUsedAt: unixPtr(t.LastUsedAt),
 		LastUsedIP: t.LastUsedIP,
 	}
@@ -74,24 +78,39 @@ func (p *Panel) tokensVisible(r *http.Request) ([]store.APIToken, error) {
 	return out, nil
 }
 
-// tokenScopes turns a request's scopes or role into the permissions a
-// token gets, or returns an error code. A role stands for its permissions
-// that tokens may hold: for a workspace admin, those it grants in a
-// workspace.
-func tokenScopes(scopes []authz.Permission, role authz.Role, inWorkspace bool) (authz.Set, string) {
-	if role != "" {
-		perms := role.Permissions()
-		if inWorkspace {
-			perms = role.WorkspacePermissions()
+// tokenPermissions is what a token may do before its creator's roles
+// narrow it: the permissions its role grants that tokens may hold, or its
+// scopes.
+func tokenPermissions(t store.APIToken) authz.Set {
+	if t.Role == "" {
+		return authz.NewSet(t.Scopes...)
+	}
+	out := authz.Set{}
+	for perm := range t.Role.Permissions() {
+		if perm.TokenGrantable() {
+			out[perm] = true
 		}
-		if !role.Valid() || len(scopes) > 0 || len(perms) == 0 {
+	}
+	return out
+}
+
+// newTokenGrant checks what a new token is asked to stand for, a role or
+// a list of scopes, and returns the permissions it would hold now, or an
+// error code. For a workspace admin a role stands for what it grants in a
+// workspace.
+func newTokenGrant(scopes []authz.Permission, role authz.Role, inWorkspace bool) (authz.Set, string) {
+	if role != "" {
+		if !role.Valid() || len(scopes) > 0 {
 			return nil, errBadScopes
 		}
-		for perm := range perms {
-			if perm.TokenGrantable() {
-				scopes = append(scopes, perm)
-			}
+		perms := tokenPermissions(store.APIToken{Role: role})
+		if inWorkspace {
+			perms = perms.Intersect(role.WorkspacePermissions())
 		}
+		if len(perms) == 0 {
+			return nil, errBadScopes
+		}
+		return perms, ""
 	}
 	if len(scopes) == 0 {
 		return nil, errBadScopes
@@ -104,8 +123,9 @@ func tokenScopes(scopes []authz.Permission, role authz.Role, inWorkspace bool) (
 	return authz.NewSet(scopes...), ""
 }
 
-// handleCreateToken issues an API token for the caller. Its scopes must lie
-// within the caller's own role; the token is answered once.
+// handleCreateToken issues an API token for the caller, for a role or a
+// list of scopes. What it holds must lie within the caller's own role; the
+// token is answered once.
 func (p *Panel) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name      string             `json:"name"`
@@ -121,16 +141,19 @@ func (p *Panel) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pr := principalFrom(r.Context())
-	scopes, code := tokenScopes(req.Scopes, req.Role, pr.scoped())
+	perms, code := newTokenGrant(req.Scopes, req.Role, pr.scoped())
 	if code != "" {
 		writeError(w, http.StatusBadRequest, code)
 		return
 	}
-	if !pr.Perms.Covers(scopes) {
+	if !pr.Perms.Covers(perms) {
 		writeError(w, http.StatusForbidden, errScopeAbove)
 		return
 	}
-	t := store.APIToken{Name: req.Name, Scopes: scopes.List(), CreatedBy: pr.Admin}
+	t := store.APIToken{Name: req.Name, Role: req.Role, CreatedBy: pr.Admin}
+	if req.Role == "" {
+		t.Scopes = perms.List()
+	}
 	if req.ExpiresAt != nil {
 		exp := time.Unix(*req.ExpiresAt, 0)
 		if !exp.After(p.now()) {
@@ -145,7 +168,11 @@ func (p *Panel) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auditTarget(r, "token", t.ID, t.Name)
-	auditDetail(r, "scopes", t.Scopes)
+	if t.Role != "" {
+		auditDetail(r, "role", t.Role)
+	} else {
+		auditDetail(r, "scopes", t.Scopes)
+	}
 	auditDetail(r, "expires_at", unixPtr(t.ExpiresAt))
 	writeJSON(w, http.StatusCreated, map[string]any{"token": toTokenView(t), "secret": secret})
 }

@@ -20,14 +20,17 @@ import (
 const APITokenPrefix = "vpt_"
 
 // touchEvery bounds how often a token's last use is written: at most once a
-// minute per token unless the address changes.
+// minute per token, whatever address it comes from (ADR-0006).
 const touchEvery = time.Minute
 
 // APIToken is an issued API token. Only its secret's hash is stored, so the
-// token cannot be shown again.
+// token cannot be shown again. A token stands either for a Role, whose
+// permissions it holds as they are when it is used, or for a fixed list
+// of Scopes; the other is empty.
 type APIToken struct {
 	ID         string
 	Name       string
+	Role       authz.Role
 	Scopes     []authz.Permission
 	CreatedBy  string
 	CreatedAt  time.Time
@@ -54,15 +57,15 @@ func (s *Store) CreateAPIToken(ctx context.Context, t APIToken, now time.Time) (
 	}
 	t.ID, t.CreatedAt = hex.EncodeToString(id[:]), time.Unix(now.Unix(), 0)
 	_, err = s.db.ExecContext(ctx, `
-INSERT INTO api_tokens(id, secret_hash, name, scopes, created_by, created_at, expires_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)`, t.ID, hash, t.Name, string(scopes), t.CreatedBy, now.Unix(), unixOrNull(t.ExpiresAt))
+INSERT INTO api_tokens(id, secret_hash, name, role, scopes, created_by, created_at, expires_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, t.ID, hash, t.Name, string(t.Role), string(scopes), t.CreatedBy, now.Unix(), unixOrNull(t.ExpiresAt))
 	if err != nil {
 		return APIToken{}, "", fmt.Errorf("panel store: create api token: %w", err)
 	}
 	return t, APITokenPrefix + t.ID + "_" + secret, nil
 }
 
-const apiTokenCols = `id, name, scopes, created_by, created_at, expires_at, last_used_at, last_used_ip`
+const apiTokenCols = `id, name, role, scopes, created_by, created_at, expires_at, last_used_at, last_used_ip`
 
 // ListAPITokens returns every token, newest first.
 func (s *Store) ListAPITokens(ctx context.Context) ([]APIToken, error) {
@@ -119,12 +122,12 @@ func (s *Store) AuthAPIToken(ctx context.Context, token string, now time.Time) (
 }
 
 // TouchAPIToken records a use of the token from ip at now. It writes at most
-// once per touchEvery unless the address changed.
+// once per touchEvery, so the last use shown may be up to that old.
 func (s *Store) TouchAPIToken(ctx context.Context, id, ip string, now time.Time) error {
 	_, err := s.db.ExecContext(ctx, `
 UPDATE api_tokens SET last_used_at = ?, last_used_ip = ?
-WHERE id = ? AND (last_used_at IS NULL OR last_used_at <= ? OR last_used_ip != ?)`,
-		now.Unix(), ip, id, now.Add(-touchEvery).Unix(), ip)
+WHERE id = ? AND (last_used_at IS NULL OR last_used_at <= ?)`,
+		now.Unix(), ip, id, now.Add(-touchEvery).Unix())
 	if err != nil {
 		return fmt.Errorf("panel store: touch api token: %w", err)
 	}
@@ -136,11 +139,11 @@ WHERE id = ? AND (last_used_at IS NULL OR last_used_at <= ? OR last_used_ip != ?
 func scanAPIToken(r rowScanner, extra ...any) (APIToken, error) {
 	var (
 		t                 APIToken
-		scopes            string
+		role, scopes      string
 		created           int64
 		expires, lastUsed sql.NullInt64
 	)
-	err := r.Scan(append([]any{&t.ID, &t.Name, &scopes, &t.CreatedBy, &created, &expires, &lastUsed, &t.LastUsedIP}, extra...)...)
+	err := r.Scan(append([]any{&t.ID, &t.Name, &role, &scopes, &t.CreatedBy, &created, &expires, &lastUsed, &t.LastUsedIP}, extra...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return APIToken{}, ErrNotFound
 	}
@@ -150,6 +153,7 @@ func scanAPIToken(r rowScanner, extra ...any) (APIToken, error) {
 	if err := json.Unmarshal([]byte(scopes), &t.Scopes); err != nil {
 		return APIToken{}, fmt.Errorf("panel store: decode scopes: %w", err)
 	}
+	t.Role = authz.Role(role)
 	t.CreatedAt, t.ExpiresAt, t.LastUsedAt = time.Unix(created, 0), timeOrNil(expires), timeOrNil(lastUsed)
 	return t, nil
 }

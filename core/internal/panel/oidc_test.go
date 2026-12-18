@@ -2,11 +2,14 @@ package panel
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
 	"github.com/redstone-md/veil/core/internal/panel/store"
@@ -203,5 +206,110 @@ func TestOIDCSameWorkspaceRolesKeepSessions(t *testing.T) {
 	}
 	if rec := f.request("GET", "/api/me", nil, first); rec.Code != http.StatusOK {
 		t.Fatalf("the first session ended: %d", rec.Code)
+	}
+}
+
+// A database failure while creating an admin for a new account is
+// answered as the provider step being unavailable, not as an account
+// without a role.
+func TestOIDCAutoCreateStoreFailure(t *testing.T) {
+	f := newAPIFixture(t)
+	if err := f.p.Store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/api/auth/oidc/callback", nil)
+	claims := oidcClaims{Subject: "dave-1", Username: "dave"}
+	if _, ok := f.p.createOIDCAdmin(rec, req, "https://idp.example", claims, authz.RoleViewer, nil); ok {
+		t.Fatal("created an admin with the database closed")
+	}
+	if !strings.Contains(rec.Body.String(), "error="+errOIDCUnavailable) {
+		t.Fatalf("answer %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The audit entry of a settings change names every provider field that
+// changed, the claims and scopes included, and never the client secret.
+func TestOIDCSettingsChangesAreAudited(t *testing.T) {
+	idp := newFakeIdP(t)
+	f := newAPIFixture(t)
+	f.login(t)
+	f.setupOIDC(t, idp, nil)
+	f.setupOIDC(t, idp, map[string]any{
+		"name": "Staff SSO", "username_claim": "email", "groups_claim": "roles",
+		"scopes": []string{"email", "groups"}, "client_secret": "n3w",
+	})
+	page := f.audit(t, "action=auth.settings_update")
+	var detail struct {
+		Changes map[string]json.RawMessage `json:"changes"`
+	}
+	if len(page.Items) == 0 || json.Unmarshal(page.Items[0].Detail, &detail) != nil {
+		t.Fatalf("settings entries = %+v", page.Items)
+	}
+	for _, field := range []string{"oidc_name", "oidc_username_claim", "oidc_groups_claim", "oidc_scopes"} {
+		if detail.Changes[field] == nil {
+			t.Errorf("%s not recorded: %s", field, page.Items[0].Detail)
+		}
+	}
+	if string(detail.Changes["oidc_client_secret"]) != "true" || strings.Contains(string(page.Items[0].Detail), "n3w") {
+		t.Errorf("client secret in the entry: %s", page.Items[0].Detail)
+	}
+}
+
+// Without a console URL there is no address for the provider to send the
+// browser back to, so an OIDC sign-in does not start; the settings still
+// read, with no URLs to register.
+func TestOIDCNeedsAConsoleURL(t *testing.T) {
+	idp := newFakeIdP(t)
+	f := newAPIFixture(t)
+	f.login(t)
+	f.setupOIDC(t, idp, nil)
+	f.p.ConsoleURL = ""
+	var body map[string]string
+	mustDecode(t, f.request("POST", "/api/auth/oidc/start", nil), http.StatusConflict, &body)
+	if body["error"] != errOIDCUnavailable {
+		t.Fatalf("start without a console URL: %v", body)
+	}
+	var view signInSettingsView
+	mustDecode(t, f.call("GET", "/api/auth/settings", nil), http.StatusOK, &view)
+	if view.ConsoleURL != "" || view.RedirectURL != "" || !view.OIDC.Enabled {
+		t.Fatalf("settings = %+v", view)
+	}
+}
+
+// A slow provider holds back only the requests that wait for it: while
+// one sign-in waits for discovery, another gives up at its own deadline
+// rather than queueing behind the first.
+func TestOIDCDiscoveryDoesNotQueueSignIns(t *testing.T) {
+	idp := newFakeIdP(t)
+	f := newAPIFixture(t)
+	f.login(t)
+	f.setupOIDC(t, idp, nil)
+	arrived, release := idp.holdDiscovery(t)
+
+	first := make(chan error, 1)
+	go func() {
+		_, err := f.p.oidcClient(context.Background())
+		first <- err
+	}()
+	<-arrived
+	second := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		_, err := f.p.oidcClient(ctx)
+		second <- err
+	}()
+	select {
+	case err := <-second:
+		if err == nil {
+			t.Fatal("the second sign-in got a client past its deadline")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second sign-in waited for the first one's discovery")
+	}
+	release()
+	if err := <-first; err != nil {
+		t.Fatalf("first sign-in: %v", err)
 	}
 }

@@ -105,6 +105,6 @@ func (p *Panel) handleLogout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	auditTarget(r, "admin", principalFrom(r.Context()).Admin, "")
-	setSessionCookie(w, r, "")
+	sessionTokenCookie.set(w, r, "")
 	w.WriteHeader(http.StatusNoContent)
 }

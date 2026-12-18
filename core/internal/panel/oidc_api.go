@@ -2,9 +2,7 @@ package panel
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -25,10 +23,37 @@ const (
 	oidcKind   = "oidc"
 	oidcCookie = "veil_oidc"
 	oidcPath   = "/api/auth/oidc/"
-	oidcTTL    = 10 * time.Minute
+	// oidcCallbackPath is the redirect URI's path at the console origin.
+	oidcCallbackPath = oidcPath + "callback"
+	oidcTTL          = 10 * time.Minute
 
-	errOIDCUnavailable = "oidc_unavailable"
-	errNoOwnerSignIn   = "no_owner_sign_in"
+	errNoOwnerSignIn = "no_owner_sign_in"
+)
+
+// Reasons a provider step failed, as the sign-in or account page gets
+// them in ?error=.
+const (
+	errOIDCUnavailable     = "oidc_unavailable"
+	errOIDCExpired         = "oidc_expired"
+	errOIDCDenied          = "oidc_denied"
+	errOIDCState           = "oidc_state"
+	errOIDCExchange        = "oidc_exchange"
+	errOIDCToken           = "oidc_token"
+	errOIDCNonce           = "oidc_nonce"
+	errOIDCDomain          = "oidc_domain"
+	errOIDCNoRole          = "oidc_no_role"
+	errOIDCNotLinked       = "oidc_not_linked"
+	errOIDCDisabled        = "oidc_disabled"
+	errOIDCBadUsername     = "oidc_bad_username"
+	errOIDCUsernameTaken   = "oidc_username_taken"
+	errOIDCLinkedElsewhere = "oidc_linked_elsewhere"
+)
+
+// Audit actions of the provider callback, which has no route action.
+const (
+	actionOIDCLogin  = "auth.oidc_login"
+	actionOIDCLinked = "auth.oidc_linked"
+	actionOIDCFailed = "auth.oidc_failed"
 )
 
 // oidcStep is what the callback needs from the start of a sign-in or a
@@ -40,14 +65,8 @@ type oidcStep struct {
 	Link     bool   `json:"link,omitempty"`
 }
 
-// randomToken is 256 random bits, URL-safe.
-func randomToken() (string, error) {
-	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b[:]), nil
-}
+// oidcNonceSize is the size of the state and nonce: 256 random bits.
+const oidcNonceSize = 32
 
 // handleOIDCStart is POST /api/auth/oidc/start: the provider's sign-in
 // URL to send the browser to.
@@ -75,14 +94,18 @@ func (p *Panel) startOIDC(w http.ResponseWriter, r *http.Request, linkTo string)
 		return
 	}
 	step := oidcStep{Verifier: oauth2.GenerateVerifier(), Link: linkTo != ""}
-	if step.State, err = randomToken(); err == nil {
-		step.Nonce, err = randomToken()
+	if step.State, err = randomToken(oidcNonceSize); err == nil {
+		step.Nonce, err = randomToken(oidcNonceSize)
 	}
 	if err != nil {
 		p.fail(w, "generate oidc state", err)
 		return
 	}
-	data, _ := json.Marshal(step)
+	data, err := json.Marshal(step)
+	if err != nil {
+		p.fail(w, "encode oidc step", err)
+		return
+	}
 	now := p.now()
 	token, err := p.Store.NewChallenge(r.Context(), store.Challenge{Kind: oidcKind, Admin: linkTo, Data: data}, now, now.Add(oidcTTL))
 	if err != nil {
@@ -90,7 +113,7 @@ func (p *Panel) startOIDC(w http.ResponseWriter, r *http.Request, linkTo string)
 		return
 	}
 	skipAudit(r)
-	stepCookie(w, r, oidcCookie, token, oidcPath, oidcTTL, http.SameSiteLaxMode)
+	oidcTokenCookie.set(w, r, token)
 	url := client.oauth.AuthCodeURL(step.State, oidc.Nonce(step.Nonce), oauth2.S256ChallengeOption(step.Verifier))
 	writeJSON(w, http.StatusOK, map[string]string{"url": url})
 }
@@ -105,32 +128,33 @@ func (p *Panel) startOIDC(w http.ResponseWriter, r *http.Request, linkTo string)
 func (p *Panel) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	token := cookieValue(r, oidcCookie)
-	stepCookie(w, r, oidcCookie, "", oidcPath, 0, http.SameSiteLaxMode)
+	oidcTokenCookie.set(w, r, "")
 	c, err := p.Store.TakeChallenge(ctx, token, oidcKind, p.now())
+	if errors.Is(err, store.ErrNotFound) {
+		p.oidcFailed(w, r, false, errOIDCExpired)
+		return
+	}
 	if err != nil {
-		if !errors.Is(err, store.ErrNotFound) {
-			p.logger().Error("take oidc step", "err", err)
-		}
-		p.oidcFailed(w, r, false, "oidc_expired")
+		p.oidcUnavailable(w, r, false, "take oidc step", err)
 		return
 	}
 	var step oidcStep
 	if err := json.Unmarshal(c.Data, &step); err != nil {
-		p.oidcFailed(w, r, false, "oidc_expired")
+		p.oidcUnavailable(w, r, false, "decode oidc step", err)
 		return
 	}
 	q := r.URL.Query()
 	switch {
 	case q.Get("error") != "":
-		p.oidcFailed(w, r, step.Link, "oidc_denied")
+		p.oidcFailed(w, r, step.Link, errOIDCDenied)
 		return
 	case subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(step.State)) != 1:
-		p.oidcFailed(w, r, step.Link, "oidc_state")
+		p.oidcFailed(w, r, step.Link, errOIDCState)
 		return
 	}
 	client, err := p.oidcClient(ctx)
 	if err != nil {
-		p.oidcFailed(w, r, step.Link, errOIDCUnavailable)
+		p.oidcUnavailable(w, r, step.Link, "OIDC provider unavailable", err)
 		return
 	}
 	claims, issuer, reason := p.exchangeOIDC(ctx, client, q.Get("code"), step)
@@ -154,24 +178,24 @@ func (p *Panel) exchangeOIDC(ctx context.Context, client *oidcClient, code strin
 	tok, err := client.oauth.Exchange(ctx, code, oauth2.VerifierOption(step.Verifier))
 	if err != nil {
 		p.logger().Warn("OIDC code exchange failed", "err", err)
-		return oidcClaims{}, "", "oidc_exchange"
+		return oidcClaims{}, "", errOIDCExchange
 	}
 	raw, _ := tok.Extra("id_token").(string)
 	id, err := client.verifier.Verify(ctx, raw)
 	if err != nil {
 		p.logger().Warn("OIDC ID token refused", "err", err)
-		return oidcClaims{}, "", "oidc_token"
+		return oidcClaims{}, "", errOIDCToken
 	}
 	if subtle.ConstantTimeCompare([]byte(id.Nonce), []byte(step.Nonce)) != 1 {
-		return oidcClaims{}, "", "oidc_nonce"
+		return oidcClaims{}, "", errOIDCNonce
 	}
 	var all map[string]any
 	if err := id.Claims(&all); err != nil {
-		return oidcClaims{}, "", "oidc_token"
+		return oidcClaims{}, "", errOIDCToken
 	}
 	claims := readClaims(client.cfg, id.Subject, all)
 	if !domainAllowed(client.cfg, claims) {
-		return claims, "", "oidc_domain"
+		return claims, "", errOIDCDomain
 	}
 	return claims, id.Issuer, ""
 }
@@ -196,16 +220,23 @@ func (p *Panel) handleOIDCUnlink(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// oidcUnavailable logs a server-side failure of an OIDC step as what,
+// and answers it as oidcFailed does with errOIDCUnavailable.
+func (p *Panel) oidcUnavailable(w http.ResponseWriter, r *http.Request, link bool, what string, err error) {
+	p.logger().Error(what, "err", err)
+	p.oidcFailed(w, r, link, errOIDCUnavailable)
+}
+
 // oidcFailed records a failed OIDC step and sends the browser to the
 // sign-in page, or for a link to the account page, with the reason.
 func (p *Panel) oidcFailed(w http.ResponseWriter, r *http.Request, link bool, reason string) {
 	auditDetail(r, "reason", reason)
-	auditEvent(r, "auth.oidc_failed")
+	auditEvent(r, actionOIDCFailed)
 	if link {
-		movePage(w, "/account?error="+reason)
+		p.movePage(w, "/account?error="+reason)
 		return
 	}
-	movePage(w, loginPage+"?error="+reason)
+	p.movePage(w, loginPage+"?error="+reason)
 }
 
 var movePageHTML = template.Must(template.New("move").Parse(`<!doctype html>
@@ -214,10 +245,13 @@ var movePageHTML = template.Must(template.New("move").Parse(`<!doctype html>
 `))
 
 // movePage answers a page that sends the browser to the same-origin path
-// to, as a same-site navigation.
-func movePage(w http.ResponseWriter, to string) {
+// to, as a same-site navigation. The status is sent by then, so a failed
+// write is only logged.
+func (p *Panel) movePage(w http.ResponseWriter, to string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(http.StatusOK)
-	_ = movePageHTML.Execute(w, to)
+	if err := movePageHTML.Execute(w, to); err != nil {
+		p.logger().Warn("write OIDC redirect page", "err", err)
+	}
 }

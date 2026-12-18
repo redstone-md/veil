@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/base32"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -83,7 +84,7 @@ func newRecoveryCodes() ([]string, error) {
 	for i := range out {
 		var b [10]byte
 		if _, err := rand.Read(b[:]); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("generate recovery code: %w", err)
 		}
 		s := recoveryEncoding.EncodeToString(b[:])
 		out[i] = s[0:4] + "-" + s[4:8] + "-" + s[8:12] + "-" + s[12:16]

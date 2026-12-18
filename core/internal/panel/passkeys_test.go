@@ -1,9 +1,12 @@
 package panel
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
+
+	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
 const testConsole = "https://panel.example"
@@ -107,5 +110,45 @@ func TestPasskeysNeedASecureConsole(t *testing.T) {
 	mustDecode(t, f.call("GET", "/api/auth/methods", nil), http.StatusOK, &methods)
 	if methods["passkey"] != false || methods["password"] != true {
 		t.Fatalf("methods = %v", methods)
+	}
+}
+
+// A passkey sign-in that fails on the server's side, here a stored
+// passkey that cannot be read, is a server error: not a wrong passkey,
+// not a guess and not a failed sign-in in the audit log.
+func TestPasskeySignInStoreFailureIsNotAGuess(t *testing.T) {
+	noDelay(t)
+	f := newAPIFixture(t)
+	f.p.ConsoleURL = testConsole
+	f.login(t)
+	key := f.addSoftKey(t)
+	type ceremony struct {
+		Ceremony string          `json:"ceremony"`
+		Options  json.RawMessage `json:"options"`
+	}
+	mfa := f.passwordStep(t)
+	begun := map[string][]*http.Cookie{"passwordless": nil, "second factor": {mfa}}
+	ceremonies := map[string]ceremony{}
+	for name, cookies := range begun {
+		var c ceremony
+		mustDecode(t, f.request("POST", "/api/auth/passkey/begin", nil, cookies...), http.StatusOK, &c)
+		ceremonies[name] = c
+	}
+	bad := store.Passkey{Admin: "root", CredentialID: []byte("unreadable"), Name: "Broken", Credential: []byte("{")}
+	if _, err := f.p.Store.AddPasskey(context.Background(), bad, f.now); err != nil {
+		t.Fatal(err)
+	}
+	for name, cookies := range begun {
+		c := ceremonies[name]
+		rec := f.request("POST", "/api/auth/passkey", map[string]any{"ceremony": c.Ceremony, "credential": key.get(t, c.Options)}, cookies...)
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("%s: %d, want 500", name, rec.Code)
+		}
+	}
+	if got := f.p.pace.tokens; got != loginFailBurst {
+		t.Errorf("pace holds %v tokens, want the full %v", got, float64(loginFailBurst))
+	}
+	if page := f.audit(t, "action="+actionLoginFailed); len(page.Items) != 0 {
+		t.Errorf("failed sign-ins recorded: %+v", page.Items)
 	}
 }

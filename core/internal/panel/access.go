@@ -73,10 +73,11 @@ func (p *Panel) authenticate(r *http.Request) (principal, error) {
 	return pr, nil
 }
 
-// authenticateToken checks an API token. Its permissions are its scopes
-// within what its creator's role or workspace roles grant today, so
-// demoting the creator also narrows the token, and never include what
-// tokens cannot hold. A token of a workspace admin has their workspaces.
+// authenticateToken checks an API token. Its permissions are its role's or
+// its scopes (tokenPermissions) within what its creator's role or
+// workspace roles grant today, so demoting the creator also narrows the
+// token, and never include what tokens cannot hold. A token of a
+// workspace admin has their workspaces.
 func (p *Panel) authenticateToken(r *http.Request, token string) (principal, error) {
 	now := p.now()
 	t, admin, err := p.Store.AuthAPIToken(r.Context(), token, now)
@@ -86,11 +87,13 @@ func (p *Panel) authenticateToken(r *http.Request, token string) (principal, err
 	if err != nil {
 		return principal{}, err
 	}
+	// The last use is bookkeeping: failing to record it does not refuse a
+	// valid token.
 	if err := p.Store.TouchAPIToken(r.Context(), t.ID, clientIP(r), now); err != nil {
-		return principal{}, err
+		p.logger().Warn("record api token use", "token", t.ID, "err", err)
 	}
-	scopes := authz.NewSet(t.Scopes...)
-	keep := func(p authz.Permission) bool { return scopes.Has(p) && p.TokenGrantable() }
+	held := tokenPermissions(t)
+	keep := func(p authz.Permission) bool { return held.Has(p) && p.TokenGrantable() }
 	pr := newPrincipal(admin.Username, admin.Role, admin.Grants, keep)
 	pr.TokenID, pr.TokenName = t.ID, t.Name
 	return pr, nil
