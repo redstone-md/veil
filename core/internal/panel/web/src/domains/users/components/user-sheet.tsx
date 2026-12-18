@@ -21,7 +21,7 @@ import {
   SheetTitle,
 } from '@/shared/ui/sheet';
 
-import { resetStrategyLabel } from '../labels';
+import { panelDefaultLabel, resetStrategyLabel } from '../labels';
 import { useResetKey } from '../api';
 import { EditUserDialog } from './edit-user-dialog';
 import { TagBadges } from './tag-badges';
@@ -116,7 +116,7 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
                     [
                       t('col.devices'),
                       user.device_limit === null
-                        ? t('form.panelDefault')
+                        ? panelDefaultLabel(user.effective_device_limit)
                         : user.device_limit === 0
                           ? t('form.unlimited')
                           : formatNumber(user.device_limit),

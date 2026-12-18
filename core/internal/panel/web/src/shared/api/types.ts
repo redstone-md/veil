@@ -25,6 +25,8 @@ export type User = {
   groups: string[];
   /** Null follows the panel default; 0 is unlimited. */
   device_limit: number | null;
+  /** The device limit the user really gets, 0 for unlimited: on the panel default, the default under their workspace's cap. */
+  effective_device_limit: number;
   /** How many devices have connected with this user's key. */
   devices: number;
   note: string;

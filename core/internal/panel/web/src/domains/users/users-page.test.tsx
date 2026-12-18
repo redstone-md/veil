@@ -21,6 +21,7 @@ const user = (id: string, name: string, status: User['status'], tags: string[] =
   usage_by_node: [],
   groups: ['g1'],
   device_limit: null,
+  effective_device_limit: 0,
   devices: 0,
   note: '',
   tags,
@@ -260,6 +261,23 @@ describe('UsersPage', () => {
       }),
     );
     expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the device limit a user on the panel default really gets', async () => {
+    server.use(
+      http.get('/api/users', () =>
+        HttpResponse.json([{ ...USERS[0], devices: 1, effective_device_limit: 3 }]),
+      ),
+      http.get('/api/users/:id/link', () => HttpResponse.json({ link: 'veil://alice' })),
+      http.get('/api/users/:id/devices', () => HttpResponse.json([])),
+      http.get('/api/usage', () =>
+        HttpResponse.json({ scope: 'user', range: '7d', step: 3600, series: [], total_bytes: 0 }),
+      ),
+      http.get('/api/audit', () => HttpResponse.json({ items: [], next_cursor: null })),
+    );
+    renderApp(<UsersPage />, '/users?user=00000001');
+    expect(await screen.findByText('1 of 3')).toBeTruthy();
+    expect(within(await screen.findByRole('dialog')).getByText('Panel default (3)')).toBeTruthy();
   });
 
   it('keeps the user sheet open when the delete is refused', async () => {

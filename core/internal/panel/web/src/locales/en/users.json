@@ -127,6 +127,8 @@
     "fromFirst": "From first connection",
     "holdDays": "Days after first connection",
     "panelDefault": "Panel default",
+    "panelDefaultOf": "Panel default ({{limit}})",
+    "panelDefaultUnlimited": "Panel default (unlimited)",
     "unlimited": "Unlimited",
     "custom": "Set a number",
     "howMany": "How many",

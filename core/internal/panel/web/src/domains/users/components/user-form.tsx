@@ -26,7 +26,7 @@ import { Input } from '@/shared/ui/input';
 import { Label } from '@/shared/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 
-import { RESET_STRATEGIES, resetStrategyLabel } from '../labels';
+import { panelDefaultLabel, RESET_STRATEGIES, resetStrategyLabel } from '../labels';
 import { parseTags, UserNotesFields } from './user-notes-fields';
 
 const DEVICE_MODES = ['default', 'unlimited', 'custom'] as const;
@@ -221,7 +221,11 @@ export function UserFormFields({ user, groups, defaultGroup, defaultStrategy, fl
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="default">{t('form.panelDefault')}</SelectItem>
+              <SelectItem value="default">
+                {user?.device_limit === null
+                  ? panelDefaultLabel(user.effective_device_limit)
+                  : t('form.panelDefault')}
+              </SelectItem>
               <SelectItem value="unlimited">{t('form.unlimited')}</SelectItem>
               <SelectItem value="custom">{t('form.custom')}</SelectItem>
             </SelectContent>

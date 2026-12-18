@@ -24,6 +24,7 @@ const alice: User = {
   usage_by_node: [],
   groups: ['g1'],
   device_limit: null,
+  effective_device_limit: 0,
   devices: 0,
   note: '',
   tags: [],
