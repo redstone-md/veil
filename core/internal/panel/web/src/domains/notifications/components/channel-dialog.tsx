@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { useMe } from '@/domains/access/api';
+import { useCan } from '@/domains/access/api';
 import { FormDialog } from '@/shared/components/form-dialog';
 import { LANGUAGE_NAMES } from '@/shared/components/language-menu';
 import { SecretOnce } from '@/shared/components/secret-once';
@@ -39,7 +39,9 @@ function parseChats(raw: string): string[] {
 export function ChannelDialog({ kind, channel, open, onOpenChange }: Props) {
   const create = useCreateChannel({ inline: true });
   const patch = usePatchChannel({ inline: true });
-  const owner = useMe().data?.role === 'owner';
+  // Only owners may let a webhook reach private networks, or move one that may.
+  const can = useCan();
+  const owner = can('owners:manage');
   const [events, setEvents] = useState<EventChoice>(fromEvents(channel?.events ?? []));
   const [enabled, setEnabled] = useState(channel?.enabled ?? true);
   const [allowPrivate, setAllowPrivate] = useState(channel?.allow_private ?? false);
