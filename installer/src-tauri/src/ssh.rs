@@ -13,7 +13,8 @@
 //   * upload_file: SCP-like upload via SFTP (russh's sftp client).
 //   * install: a higher-level helper that uploads the bundled
 //     `veil` binary, writes /etc/veil/server.yaml + a systemd unit,
-//     optionally joins the node to a panel, and starts the service.
+//     optionally joins the node to a panel or runs one on it, and
+//     starts the service.
 //
 // All futures spawn on the Tauri runtime's tokio executor; the
 // Tauri command handlers are async and propagate Result<_, String>
@@ -226,13 +227,16 @@ fn upload_cmd(remote_path: &str, mode: u32) -> String {
 ///   4. write /etc/veil/server.yaml with the provided contents.
 ///   4b. (with a panel join token) write the token to /etc/veil/join.env.
 ///   5. write a systemd unit (`veil.service`) that runs `veil serve`,
-///      loading that file into its environment when there is one.
+///      loading that file into its environment when there is one, or
+///      with `--panel` to run a panel on the server.
 ///   5b. (optional, default on) kernel network tuning — BBR + fq and
 ///       socket buffers sized for long-haul paths. Best-effort: hosts
 ///       that forbid sysctl writes (OpenVZ / LXC) just skip it.
 ///   6. systemctl daemon-reload && systemctl enable --now veil.
 ///   7. tail journalctl for ~3 seconds to confirm the listener
 ///      message appears.
+///   8. (with the panel) say how to create the admin login and reach
+///      the console.
 ///
 /// Returns a structured progress trail the frontend can render
 /// step-by-step.
@@ -257,6 +261,10 @@ pub struct InstallPlan {
     /// its first start and syncs its users from it.
     #[serde(default)]
     pub panel_join_token: Option<String>,
+    /// Run a panel on the server (`veil serve --panel`) and manage its users
+    /// there. Excludes panel_join_token.
+    #[serde(default)]
+    pub with_panel: bool,
 }
 
 fn default_true() -> bool {
@@ -291,8 +299,8 @@ net.ipv4.ip_local_port_range = 10240 65535
 pub async fn install(plan: InstallPlan) -> Result<Vec<InstallStep>> {
     use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 
-    let join_env = join_env(plan.panel_join_token.as_deref())?;
-    let server_yaml = node_config(&plan.server_yaml, join_env.is_some());
+    let users = Users::from_plan(plan.panel_join_token.as_deref(), plan.with_panel)?;
+    let server_yaml = node_config(&plan.server_yaml, &users, &plan.target.host)?;
 
     let mut session = connect(&plan.target).await?;
     let mut steps: Vec<InstallStep> = Vec::new();
@@ -361,7 +369,7 @@ pub async fn install(plan: InstallPlan) -> Result<Vec<InstallStep>> {
     });
 
     // 4b. panel join token, readable by root only
-    if let Some(env) = &join_env {
+    if let Users::Join(env) = &users {
         upload_file(&mut session, JOIN_ENV_PATH, env.as_bytes(), 0o600).await?;
         steps.push(InstallStep {
             label: "write panel join token".to_string(),
@@ -371,7 +379,7 @@ pub async fn install(plan: InstallPlan) -> Result<Vec<InstallStep>> {
     }
 
     // 5. systemd unit
-    let unit = systemd_unit(join_env.is_some());
+    let unit = systemd_unit(&users);
     upload_file(
         &mut session,
         "/etc/systemd/system/veil.service",
@@ -442,6 +450,15 @@ pub async fn install(plan: InstallPlan) -> Result<Vec<InstallStep>> {
         detail: log.stdout.trim().to_string(),
     });
 
+    // 8. how to reach the panel
+    if let Users::Panel = users {
+        steps.push(InstallStep {
+            label: "panel console".to_string(),
+            ok: true,
+            detail: console_help(&plan.target),
+        });
+    }
+
     let _ = session
         .disconnect(Disconnect::ByApplication, "", "en")
         .await;
@@ -462,7 +479,7 @@ const BIN_PATH: &str = "/opt/veil/bin/veil";
 /// Where operators and the unit run `veil` from: a symlink to BIN_PATH.
 const BIN_LINK: &str = "/usr/local/bin/veil";
 
-/// Where a joined node keeps its panel credential.
+/// Where a node with a panel, joined or its own, keeps its credential.
 const PANEL_CREDENTIAL_PATH: &str = "/var/lib/veil/panel.json";
 
 /// Holds the join token as VEIL_JOIN_TOKEN, which `veil serve` reads from its
@@ -470,9 +487,49 @@ const PANEL_CREDENTIAL_PATH: &str = "/var/lib/veil/panel.json";
 /// local user; this file is root-only.
 const JOIN_ENV_PATH: &str = "/etc/veil/join.env";
 
-/// The user database a joined node keeps the panel's users in, when
+/// The user database a node with a panel keeps the panel's users in, when
 /// server.yaml names none.
 const USER_DB_PATH: &str = "/var/lib/veil/users.db";
+
+/// Where the console of a panel run on the server listens: loopback only,
+/// reached through an SSH tunnel. The panel's public port then answers nodes
+/// and nothing else.
+const CONSOLE_LISTEN: &str = "127.0.0.1:8080";
+
+/// Where the node's users come from.
+enum Users {
+    /// `veil user` on the server.
+    Own,
+    /// The panel a join token names; holds the env file line (see join_env).
+    Join(String),
+    /// A panel the server runs itself (`veil serve --panel`).
+    Panel,
+}
+
+impl Users {
+    fn from_plan(token: Option<&str>, with_panel: bool) -> Result<Self> {
+        match (join_env(token)?, with_panel) {
+            (Some(_), true) => {
+                bail!("a server that runs its own panel joins no other: leave the join token empty")
+            }
+            (Some(env), false) => Ok(Users::Join(env)),
+            (None, true) => Ok(Users::Panel),
+            (None, false) => Ok(Users::Own),
+        }
+    }
+}
+
+/// How to sign in to a panel run on target: create the admin login, whose
+/// password `veil` prompts for, then tunnel to the console.
+fn console_help(target: &SshTarget) -> String {
+    let ssh = format!("-p {} {}@{}", target.port, target.username, target.host);
+    let port = CONSOLE_LISTEN.rsplit(':').next().unwrap_or_default();
+    format!(
+        "Create the admin login: ssh -t {ssh} veil panel admin create --username admin\n\
+         Open the console through an SSH tunnel: ssh -N -L {port}:{CONSOLE_LISTEN} {ssh}\n\
+         then browse http://localhost:{port}/"
+    )
+}
 
 /// The env file line for a join token, after checking it is one: `vjt1.`
 /// then base64url, so it cannot break out of the line. A missing or blank
@@ -494,13 +551,15 @@ fn join_env(token: Option<&str>) -> Result<Option<String>> {
     Ok(Some(format!("VEIL_JOIN_TOKEN={token}\n")))
 }
 
-/// server.yaml for the node. A node joining a panel needs somewhere to keep
-/// its credential and the users it syncs; keys the operator set stay as they
-/// are.
-fn node_config(server_yaml: &str, join: bool) -> String {
+/// server.yaml for the node. A node with a panel, joined or its own, keeps
+/// its credential and the users it syncs in the state directory, which the
+/// unit lets it write; one running the panel also names host, the address
+/// the installer reached it at, as the host clients reach. Keys the operator
+/// set stay as they are.
+fn node_config(server_yaml: &str, users: &Users, host: &str) -> Result<String> {
     let mut yaml = server_yaml.to_string();
-    if !join {
-        return yaml;
+    if let Users::Own = users {
+        return Ok(yaml);
     }
     let has_key = |key: &str| {
         server_yaml
@@ -516,19 +575,41 @@ fn node_config(server_yaml: &str, join: bool) -> String {
     if !has_key("panel_credential_path") {
         yaml.push_str(&format!("panel_credential_path: {PANEL_CREDENTIAL_PATH}\n"));
     }
-    yaml
+    if let Users::Panel = users {
+        if !has_key("public_host") {
+            yaml.push_str(&format!("public_host: \"{}\"\n", yaml_host(host)?));
+        }
+    }
+    Ok(yaml)
+}
+
+/// host after checking it is a host name or an IP address, so it cannot
+/// break out of its YAML line.
+fn yaml_host(host: &str) -> Result<&str> {
+    let ok = !host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'));
+    if !ok {
+        bail!("server address {host:?}: expected a host name or an IP address");
+    }
+    Ok(host)
 }
 
 /// The systemd unit, in the same shape as the manual deployment recipe. A
 /// joining node loads its token from JOIN_ENV_PATH into the environment, so it
 /// stays off the command line; once joined, `veil serve` keeps its saved
-/// credential and ignores the spent token on later starts. The file system is
+/// credential and ignores the spent token on later starts. A server running
+/// the panel keeps its console on CONSOLE_LISTEN. The file system is
 /// read-only to the service but for STATE_DIR and BIN_DIR.
-fn systemd_unit(join: bool) -> String {
-    let env = if join {
-        format!("EnvironmentFile={JOIN_ENV_PATH}\n")
-    } else {
-        String::new()
+fn systemd_unit(users: &Users) -> String {
+    let env = match users {
+        Users::Join(_) => format!("EnvironmentFile={JOIN_ENV_PATH}\n"),
+        _ => String::new(),
+    };
+    let panel = match users {
+        Users::Panel => format!(" --panel --panel-ui-listen {CONSOLE_LISTEN}"),
+        _ => String::new(),
     };
     format!(
         r#"[Unit]
@@ -537,7 +618,7 @@ After=network.target
 
 [Service]
 Type=simple
-{env}ExecStart={BIN_LINK} serve --config /etc/veil/server.yaml
+{env}ExecStart={BIN_LINK} serve --config /etc/veil/server.yaml{panel}
 Restart=on-failure
 RestartSec=5s
 AmbientCapabilities=CAP_NET_BIND_SERVICE
@@ -567,15 +648,16 @@ mod tests {
     #[test]
     fn standalone_node_is_unchanged() {
         let yaml = "transports: []\n";
-        assert_eq!(node_config(yaml, false), yaml);
-        let unit = systemd_unit(false);
+        assert_eq!(node_config(yaml, &Users::Own, "vpn.example").unwrap(), yaml);
+        let unit = systemd_unit(&Users::Own);
         assert!(unit.contains("ExecStart=/usr/local/bin/veil serve --config /etc/veil/server.yaml\n"));
         assert!(!unit.contains("EnvironmentFile") && !unit.contains("--join"));
+        assert!(!unit.contains("--panel"));
     }
 
     #[test]
     fn joining_node_reads_its_token_from_the_root_only_file() {
-        let unit = systemd_unit(true);
+        let unit = systemd_unit(&Users::Join(format!("VEIL_JOIN_TOKEN={TOKEN}\n")));
         assert!(unit.contains("EnvironmentFile=/etc/veil/join.env\n"));
         assert!(unit.contains("ExecStart=/usr/local/bin/veil serve --config /etc/veil/server.yaml\n"));
         assert!(!unit.contains("--join"), "the token must stay out of argv");
@@ -611,7 +693,7 @@ mod tests {
 
     #[test]
     fn unit_lets_an_update_replace_the_binary_and_nothing_else_outside_state() {
-        let unit = systemd_unit(false);
+        let unit = systemd_unit(&Users::Own);
         assert!(unit.contains("ProtectSystem=strict\n"), "{unit}");
         assert!(unit.contains(&format!("ExecStart={BIN_LINK} serve ")), "{unit}");
         let writable: Vec<&str> = unit
@@ -636,7 +718,9 @@ mod tests {
 
     #[test]
     fn joining_node_config_gets_credential_and_user_db() {
-        let yaml = node_config("static_key_path: /var/lib/veil/server.key", true);
+        let join = Users::Join(String::new());
+        let key = "static_key_path: /var/lib/veil/server.key";
+        let yaml = node_config(key, &join, "vpn.example").unwrap();
         assert_eq!(
             yaml,
             "static_key_path: /var/lib/veil/server.key\n\
@@ -644,6 +728,63 @@ mod tests {
              panel_credential_path: /var/lib/veil/panel.json\n"
         );
         let own = "user_db_path: /srv/users.db\npanel_credential_path: /srv/panel.json\n";
-        assert_eq!(node_config(own, true), own);
+        assert_eq!(node_config(own, &join, "vpn.example").unwrap(), own);
+    }
+
+    #[test]
+    fn panel_server_keeps_its_console_on_loopback() {
+        let unit = systemd_unit(&Users::Panel);
+        assert!(
+            unit.contains(&format!(
+                "ExecStart={BIN_LINK} serve --config /etc/veil/server.yaml \
+                 --panel --panel-ui-listen {CONSOLE_LISTEN}\n"
+            )),
+            "{unit}"
+        );
+        assert!(CONSOLE_LISTEN.starts_with("127.0.0.1:"));
+        assert!(!unit.contains("EnvironmentFile"));
+    }
+
+    #[test]
+    fn panel_server_config_names_the_host_clients_reach() {
+        let key = "static_key_path: /var/lib/veil/server.key\n";
+        let yaml = node_config(key, &Users::Panel, "203.0.113.7").unwrap();
+        assert_eq!(
+            yaml,
+            "static_key_path: /var/lib/veil/server.key\n\
+             user_db_path: /var/lib/veil/users.db\n\
+             panel_credential_path: /var/lib/veil/panel.json\n\
+             public_host: \"203.0.113.7\"\n"
+        );
+        let own = node_config("public_host: vpn.example\n", &Users::Panel, "203.0.113.7").unwrap();
+        assert!(own.contains("public_host: vpn.example\n") && !own.contains("203.0.113.7"), "{own}");
+        for bad in ["", "evil\nacme: x", "a b", "host\"", "h#x"] {
+            assert!(node_config("", &Users::Panel, bad).is_err(), "{bad:?} accepted");
+        }
+    }
+
+    #[test]
+    fn panel_and_join_token_exclude_each_other() {
+        assert!(Users::from_plan(Some(TOKEN), true).is_err());
+        assert!(matches!(Users::from_plan(None, true).unwrap(), Users::Panel));
+        assert!(matches!(Users::from_plan(Some(TOKEN), false).unwrap(), Users::Join(_)));
+        assert!(matches!(Users::from_plan(Some(" "), false).unwrap(), Users::Own));
+    }
+
+    #[test]
+    fn console_help_tunnels_to_the_loopback_console() {
+        let target = SshTarget {
+            host: "203.0.113.7".into(),
+            port: 2222,
+            username: "root".into(),
+            password: None,
+            private_key_pem: None,
+            timeout_secs: 20,
+        };
+        let help = console_help(&target);
+        let create = "ssh -t -p 2222 root@203.0.113.7 veil panel admin create --username admin";
+        assert!(help.contains(create), "{help}");
+        assert!(help.contains("ssh -N -L 8080:127.0.0.1:8080 -p 2222 root@203.0.113.7"), "{help}");
+        assert!(help.contains("http://localhost:8080/"), "{help}");
     }
 }
