@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
@@ -161,21 +160,23 @@ func (p *Panel) handleExportAudit(w http.ResponseWriter, r *http.Request) {
 	cw := csv.NewWriter(w)
 	_ = cw.Write(auditCSVColumns)
 	for _, e := range all {
-		_ = cw.Write([]string{
-			e.At.UTC().Format(time.RFC3339), e.Actor, e.TokenID, e.TokenName, e.IP, e.Action,
-			e.TargetType, e.TargetID, csvSafe(e.TargetLabel), string(e.Detail), e.Workspace,
-		})
+		_ = cw.Write(auditCSVRecord(e))
 	}
 	if cw.Flush(); cw.Error() != nil {
 		p.logger().Error("write audit csv", "err", cw.Error())
 	}
 }
 
-// csvSafe keeps a cell a spreadsheet would run as a formula as plain text.
-// Labels are names operators typed, so one could start with "=".
-func csvSafe(s string) string {
-	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
-		return "'" + s
+// auditCSVRecord is e as a CSV row in auditCSVColumns order. Every text
+// cell is escaped: a failed sign-in logs the name it was given before
+// anyone is authenticated, so any of them may hold a formula.
+func auditCSVRecord(e store.AuditEntry) []string {
+	row := []string{
+		e.Actor, e.TokenID, e.TokenName, e.IP, e.Action,
+		e.TargetType, e.TargetID, e.TargetLabel, string(e.Detail), e.Workspace,
 	}
-	return s
+	for i := range row {
+		row[i] = escapeCell(row[i])
+	}
+	return append([]string{e.At.UTC().Format(time.RFC3339)}, row...)
 }

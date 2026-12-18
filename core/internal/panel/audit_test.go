@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"encoding/csv"
 	"net/http"
 	"regexp"
 	"strings"
@@ -145,5 +146,37 @@ func TestAuditPagination(t *testing.T) {
 	}
 	if got := strings.Join(names, ""); got != "edcba" {
 		t.Errorf("pages = %q, want newest first without repeats", got)
+	}
+}
+
+// A sign-in name is written to the log before anyone is authenticated, so
+// the CSV export must keep every cell that a spreadsheet would run as a
+// formula as text, not only the labels operators type.
+func TestAuditCSVExportEscapesFormulas(t *testing.T) {
+	failedLoginDelay = 0
+	t.Cleanup(func() { failedLoginDelay = time.Second })
+	f := newAPIFixture(t)
+	const evil = `=HYPERLINK("http://evil.example","x")`
+	if rec := f.call("POST", "/api/login", map[string]string{"username": evil, "password": "wrong"}); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("bad login: %d", rec.Code)
+	}
+	f.login(t)
+
+	rec := f.call("GET", "/api/audit/export?format=csv", nil)
+	recs, err := csv.NewReader(rec.Body).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, rec := range recs[1:] {
+		for i, cell := range rec {
+			if cell != "" && strings.ContainsRune("=+-@\t\r", rune(cell[0])) {
+				t.Errorf("column %s starts a formula: %q", auditCSVColumns[i], cell)
+			}
+			found = found || cell == "'"+evil
+		}
+	}
+	if !found {
+		t.Errorf("the export lacks the escaped sign-in name:\n%v", recs)
 	}
 }
