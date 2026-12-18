@@ -33,6 +33,22 @@ describe('api', () => {
     expect(err).toMatchObject({ status: 400, message: 'name is required' });
   });
 
+  it("reads a refusal's code in the panel's words over its English sentence", async () => {
+    server.use(
+      http.post('/api/nodes/n1/commands', () =>
+        HttpResponse.json(
+          { code: 'command_unsupported', error: 'de-1 cannot restart: update it first' },
+          { status: 409 },
+        ),
+      ),
+    );
+    const err = await api('/api/nodes/n1/commands', { method: 'POST' }).catch((e: unknown) => e);
+    expect(err).toMatchObject({
+      status: 409,
+      message: 'This node runs an older release. Update it by hand first.',
+    });
+  });
+
   it('tells a refusal (4xx) from a failure worth retrying', () => {
     expect(isRefusal(new ApiError(401, 'unauthorized'))).toBe(true);
     expect(isRefusal(new ApiError(409, 'no node can serve links yet'))).toBe(true);

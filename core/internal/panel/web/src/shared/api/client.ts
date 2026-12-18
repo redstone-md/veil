@@ -10,18 +10,20 @@ const CODE = /^[a-z0-9_]+$/;
 /** The toast that says a request was outside the admin's role; one at a time. */
 const FORBIDDEN_TOAST = 'forbidden';
 
-/**
- * The panel's words for an API error code (the `errors` namespace); an
- * unknown code, or free text, is returned as it is.
- */
-export function reason(code: string): string {
+/** The panel's words for an API error code (the `errors` namespace), when it has some. */
+function words(code: string): string | undefined {
   const key = `errors:${code}`;
-  return CODE.test(code) && i18n.exists(key) ? tKey(key) : code;
+  return CODE.test(code) && i18n.exists(key) ? tKey(key) : undefined;
+}
+
+/** The panel's words for an API error code; an unknown code, or free text, is returned as it is. */
+export function reason(code: string): string {
+  return words(code) ?? code;
 }
 
 /**
- * A non-2xx answer: the HTTP status plus the server's `{error}` text when it
- * sent one, in the panel's words when it is one of the codes above.
+ * A non-2xx answer: the HTTP status plus the server's `{code}` or `{error}`,
+ * in the panel's words when it is one of the codes above.
  */
 export class ApiError extends Error {
   readonly status: number;
@@ -52,8 +54,11 @@ async function errorMessage(res: Response): Promise<string> {
   const fallback = i18n.t('errors:requestFailed', { status: res.status });
   try {
     const body: unknown = await res.json();
-    if (typeof body === 'object' && body !== null && 'error' in body) {
-      return typeof body.error === 'string' ? reason(body.error) : fallback;
+    if (typeof body === 'object' && body !== null) {
+      // Some refusals name a code beside an English sentence for API users.
+      const known = 'code' in body && typeof body.code === 'string' ? words(body.code) : undefined;
+      if (known) return known;
+      if ('error' in body && typeof body.error === 'string') return reason(body.error);
     }
   } catch {
     // Empty or non-JSON body.

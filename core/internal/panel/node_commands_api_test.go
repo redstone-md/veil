@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// A refused command answers a stable code the console translates, and the
-// bulk answer keeps a sentence for API users beside it.
+// A refused command answers a stable code the console translates, with a
+// sentence for API users beside it, alone or in bulk.
 func TestNodeCommandRefusalsCarryCodes(t *testing.T) {
 	f := newAPIFixture(t)
 	f.login(t)
@@ -16,11 +16,12 @@ func TestNodeCommandRefusalsCarryCodes(t *testing.T) {
 	old := f.addNode(t, "old", realityNode(), 0)
 
 	var refused struct {
+		Code  string `json:"code"`
 		Error string `json:"error"`
 	}
 	mustDecode(t, f.call("POST", "/api/nodes/"+old.ID+"/commands", map[string]any{"kind": "restart"}), http.StatusConflict, &refused)
-	if refused.Error != "command_unsupported" {
-		t.Fatalf("single refusal = %q, want command_unsupported", refused.Error)
+	if refused.Code != "command_unsupported" || !strings.Contains(refused.Error, "old cannot restart") {
+		t.Fatalf("single refusal = %+v, want command_unsupported and a sentence", refused)
 	}
 
 	mustDecode(t, f.call("POST", "/api/nodes/"+n.id+"/commands", map[string]any{"kind": "logs"}), http.StatusCreated, nil)
