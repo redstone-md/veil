@@ -16,7 +16,7 @@ import (
 func TestConcurrentFactorRemovalKeepsOne(t *testing.T) {
 	ctx, s, now := context.Background(), openStore(t), time.Unix(1_800_000_000, 0)
 	mustAdmin(t, s, "root", authz.RoleOwner)
-	if err := s.SetAuthSettings(ctx, AuthSettings{Require2FA: true}); err != nil {
+	if err := s.SaveAuthSettings(ctx, AuthSettings{Require2FA: true}); err != nil {
 		t.Fatal(err)
 	}
 	for range 20 {
@@ -63,7 +63,7 @@ func TestLastFactorRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetAuthSettings(ctx, AuthSettings{Require2FA: true}); err != nil {
+	if err := s.SaveAuthSettings(ctx, AuthSettings{Require2FA: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RemovePasskey(ctx, "root", pk.ID, PasswordlessGuard{}); !errors.Is(err, ErrLastFactor) {
@@ -72,10 +72,49 @@ func TestLastFactorRemoval(t *testing.T) {
 	if err := s.RemovePasskey(ctx, "root", "missing", PasswordlessGuard{}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown passkey: %v", err)
 	}
-	if err := s.SetAuthSettings(ctx, AuthSettings{}); err != nil {
+	if err := s.SaveAuthSettings(ctx, AuthSettings{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RemovePasskey(ctx, "root", pk.ID, PasswordlessGuard{}); err != nil {
 		t.Fatalf("last passkey while not required: %v", err)
+	}
+}
+
+// Requiring a second factor ends, with the same write, every session of
+// the admins who have none; saving the settings again while it is
+// required leaves the enrollment sessions opened since.
+func TestRequiringSecondFactorEndsFactorlessSessions(t *testing.T) {
+	ctx, s, now := context.Background(), openStore(t), time.Unix(1_800_000_000, 0)
+	mustAdmin(t, s, "root", authz.RoleOwner)
+	mustAdmin(t, s, "ops", authz.RoleOperator)
+	if _, err := s.AddPasskey(ctx, Passkey{Admin: "root", CredentialID: []byte{1}, Name: "key", Credential: []byte("{}")}, now); err != nil {
+		t.Fatal(err)
+	}
+	open := func(admin string, stage SessionStage) string {
+		tok, err := s.OpenSession(ctx, admin, authz.RoleOwner, stage, now, now.Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	rootTok, opsTok := open("root", StageFull), open("ops", StageFull)
+	if err := s.SaveAuthSettings(ctx, AuthSettings{Require2FA: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Session(ctx, rootTok, now); err != nil {
+		t.Fatalf("session of an admin with a factor: %v", err)
+	}
+	if _, err := s.Session(ctx, opsTok, now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("session of an admin without one: %v", err)
+	}
+	enroll := open("ops", StageEnroll)
+	if err := s.SaveAuthSettings(ctx, AuthSettings{Require2FA: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Session(ctx, enroll, now); err != nil {
+		t.Fatalf("enrollment session after saving again: %v", err)
+	}
+	if a, err := s.GetAuthSettings(ctx); err != nil || !a.Require2FA {
+		t.Fatalf("settings = %+v, %v", a, err)
 	}
 }

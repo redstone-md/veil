@@ -77,8 +77,8 @@ func (p *Panel) handleGetSignInSettings(w http.ResponseWriter, r *http.Request) 
 // handlePutSignInSettings replaces the sign-in settings. Turning password
 // sign-in off needs an owner who can sign in otherwise; requiring a second
 // factor needs the caller to have one, and ends the sessions of admins who
-// have none, who must then set one up. An enabled provider is discovered
-// before it is saved.
+// have none in the same write (store.SaveAuthSettings), who must then set
+// one up. An enabled provider is discovered before it is saved.
 func (p *Panel) handlePutSignInSettings(w http.ResponseWriter, r *http.Request) {
 	var req signInSettingsView
 	if !readJSON(w, r, &req) {
@@ -117,10 +117,7 @@ func (p *Panel) handlePutSignInSettings(w http.ResponseWriter, r *http.Request) 
 		p.fail(w, "encode oidc settings", err)
 		return
 	}
-	if !p.storeOK(w, "save sign-in settings", p.Store.SetAuthSettings(ctx, after)) {
-		return
-	}
-	if after.Require2FA && !before.Require2FA && !p.endSessionsWithoutFactor(w, r) {
+	if !p.storeOK(w, "save sign-in settings", p.Store.SaveAuthSettings(ctx, after)) {
 		return
 	}
 	c := changes{}
@@ -208,28 +205,6 @@ func (p *Panel) callerHasFactor(w http.ResponseWriter, r *http.Request) bool {
 	case !f.Any():
 		writeError(w, http.StatusConflict, errEnrollFirst)
 		return false
-	}
-	return true
-}
-
-// endSessionsWithoutFactor signs out every admin without a second factor:
-// their next password sign-in opens an enrollment session.
-func (p *Panel) endSessionsWithoutFactor(w http.ResponseWriter, r *http.Request) bool {
-	ctx := r.Context()
-	admins, err := p.Store.ListAdmins(ctx)
-	if err != nil {
-		p.fail(w, "list admins", err)
-		return false
-	}
-	factors, err := p.Store.SecondFactors(ctx)
-	if err != nil {
-		p.fail(w, "list second factors", err)
-		return false
-	}
-	for _, a := range admins {
-		if !factors[a.Username].Any() && !p.storeOK(w, "revoke sessions", p.Store.RevokeSessions(ctx, a.Username, "")) {
-			return false
-		}
 	}
 	return true
 }

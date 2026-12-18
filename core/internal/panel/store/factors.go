@@ -63,3 +63,30 @@ SELECT EXISTS (SELECT 1 FROM admin_totp WHERE admin = ? AND enabled = 1)
 	}
 	return nil
 }
+
+// SaveAuthSettings replaces the sign-in settings. When they come to
+// require a second factor, the same transaction ends every session of the
+// admins who have none, so the requirement never stands while their full
+// sessions survive.
+func (s *Store) SaveAuthSettings(ctx context.Context, a AuthSettings) error {
+	return s.inTx(ctx, func(tx *sqlTx) error {
+		required, err := intSetting(ctx, tx, "require_2fa", 0)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO settings(key, value) VALUES ('require_2fa', ?), ('password_login_off', ?), ('oidc', ?)
+ON CONFLICT(key) DO UPDATE SET value = excluded.value`, flag(a.Require2FA), flag(a.PasswordLoginOff), string(a.OIDC)); err != nil {
+			return fmt.Errorf("panel store: set auth settings: %w", err)
+		}
+		if !a.Require2FA || required != 0 {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `
+DELETE FROM admin_sessions WHERE admin NOT IN (
+    SELECT admin FROM admin_totp WHERE enabled = 1 UNION SELECT admin FROM admin_passkeys)`); err != nil {
+			return fmt.Errorf("panel store: end sessions without a second factor: %w", err)
+		}
+		return nil
+	})
+}
