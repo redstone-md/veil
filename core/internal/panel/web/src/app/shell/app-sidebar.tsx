@@ -4,10 +4,10 @@ import { NavLink as RouterLink, useLocation, useNavigate } from 'react-router';
 
 import { roleName } from '@/domains/access/labels';
 import { useLogout } from '@/domains/auth/api';
-import { useVersion } from '@/domains/overview/api';
 import { WorkspaceSwitcher } from '@/domains/workspaces/components/workspace-switcher';
 import { useMe } from '@/shared/api/me';
 import type { Me } from '@/shared/api/types';
+import { useVersion } from '@/shared/api/version';
 import { LanguageMenu } from '@/shared/components/language-menu';
 import { VeilMark } from '@/shared/components/veil-mark';
 import { i18n } from '@/shared/i18n';

@@ -5,6 +5,7 @@ import { useFleetBilling, useSeesCosts } from '@/domains/nodes/details/api';
 import { TopUsersCard } from '@/domains/usage/components/top-users-card';
 import { useUsers } from '@/domains/users/api';
 import { useCan } from '@/shared/api/me';
+import { useVersion } from '@/shared/api/version';
 import { KpiCard } from '@/shared/components/kpi-card';
 import { PageTitle } from '@/shared/components/page-title';
 import { useClock } from '@/shared/lib/clock';
@@ -13,7 +14,7 @@ import { cn } from '@/shared/lib/utils';
 import { useUi } from '@/shared/state/ui';
 import { Skeleton } from '@/shared/ui/skeleton';
 
-import { useOverview, useVersion } from './api';
+import { useOverview } from './api';
 import { attentionItems } from './components/attention';
 import { AttentionCard } from './components/attention-card';
 import { BillingCard } from './components/billing-card';
