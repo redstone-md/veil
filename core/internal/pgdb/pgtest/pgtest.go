@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"net/url"
 	"os"
+	"path/filepath"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver
@@ -56,4 +57,15 @@ func URL(t testing.TB) string {
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+// DSN returns URL(t) or, when no server is configured, the path of a
+// SQLite file named file in the test's temporary directory: the database a
+// test that runs on either opens.
+func DSN(t testing.TB, file string) string {
+	t.Helper()
+	if u := URL(t); u != "" {
+		return u
+	}
+	return filepath.Join(t.TempDir(), file)
 }
