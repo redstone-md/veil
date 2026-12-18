@@ -51,7 +51,7 @@ function TextField({
 /** Where a node is, how much it may move, how its traffic counts, and what it costs. */
 export function NodeDetailsDialog({ node, open, onOpenChange }: Props) {
   const { t } = useTranslation(['nodes', 'common']);
-  const save = useSetNodeDetails();
+  const save = useSetNodeDetails({ inline: true });
   const [country, setCountry] = useState(node.country || NO_COUNTRY);
   const f = initialFields(node);
   return (

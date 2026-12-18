@@ -1,7 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { toast } from 'sonner';
 
 import { useCan } from '@/domains/access/api';
 import { useWorkspaceChrome } from '@/domains/workspaces/api';
@@ -78,9 +77,7 @@ export function GroupsPage() {
                         title={t('deleteTitle', { name: g.name })}
                         description={t('deleteText')}
                         action={t('common:delete')}
-                        onConfirm={() =>
-                          remove.mutate(g.id, { onError: (e) => toast.error(e.message) })
-                        }
+                        onConfirm={() => remove.mutate(g.id)}
                       />
                     </div>
                   )}

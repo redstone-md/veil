@@ -2,6 +2,9 @@ import { screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
 
+import type { ReactNode } from 'react';
+
+import { useMe } from '@/domains/access/api';
 import { GroupsPage } from '@/domains/groups/groups-page';
 import type { Group, MeWorkspace } from '@/shared/api/types';
 import { useWorkspaceFilter } from '@/shared/state/workspace';
@@ -69,4 +72,22 @@ describe('workspace chrome', () => {
     await waitFor(() => expect(groupQueries).toContain('?workspace=ws-acme'));
     expect(screen.queryByRole('columnheader', { name: 'Workspace' })).toBeNull();
   });
+
+  it('drops a stored workspace the admin no longer sees, with no switcher on screen', async () => {
+    server.use(meHandler(undefined, undefined, TWO));
+    useWorkspaceFilter.setState({ workspace: 'ws-deleted' });
+    // As the console does: nothing under the shell asks before /api/me answers.
+    renderApp(
+      <AfterMe>
+        <GroupsPage />
+      </AfterMe>,
+    );
+    expect(await screen.findByText('Resold')).toBeTruthy();
+    expect(groupQueries).toEqual(['']);
+    expect(useWorkspaceFilter.getState().workspace).toBe('');
+  });
 });
+
+function AfterMe({ children }: { children: ReactNode }) {
+  return useMe().data ? children : null;
+}

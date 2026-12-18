@@ -12,7 +12,7 @@ import { Input } from '@/shared/ui/input';
 
 /** How long the audit log keeps entries; maintenance drops older ones. */
 export function RetentionCard({ defaults, canSave }: { defaults: Defaults; canSave: boolean }) {
-  const save = useSetDefaults();
+  const save = useSetDefaults({ inline: true });
   const { t } = useTranslation(['audit', 'common']);
   return (
     <Card className="max-w-xl">

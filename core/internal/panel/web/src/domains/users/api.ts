@@ -10,7 +10,7 @@ import type {
   User,
   UserLink,
 } from '@/shared/api/types';
-import { useWrite } from '@/shared/api/use-write';
+import { useWrite, type WriteOptions } from '@/shared/api/use-write';
 import { useWorkspaceFilter } from '@/shared/state/workspace';
 
 const path = (id: string) => `/api/users/${encodeURIComponent(id)}`;
@@ -61,30 +61,53 @@ export function useUserLink(id: string) {
 
 const AFFECTED = [KEYS.users, KEYS.overview, KEYS.groups];
 
-export function useCreateUser() {
+export function useCreateUser(options?: WriteOptions) {
   return useWrite(
     (body: CreateUserBody) => api<User>('/api/users', { method: 'POST', ...json(body) }),
     AFFECTED,
+    options,
   );
 }
 
-export function usePatchUser() {
-  return useWrite(
-    ({ id, ...body }: PatchUserBody & { id: string }) =>
-      api<User>(path(id), { method: 'PATCH', ...json(body) }),
-    AFFECTED,
+type UserPatch = PatchUserBody & { id: string };
+
+const patchUser = ({ id, ...body }: UserPatch) =>
+  api<User>(path(id), { method: 'PATCH', ...json(body) });
+const resetUsage = (id: string) => api<User>(`${path(id)}/reset-usage`, { method: 'POST' });
+const deleteUser = (id: string) => api<void>(path(id), { method: 'DELETE' });
+
+/** One user's part of a bulk write: refused when error is set, with the reason. */
+export type UserResult = { id: string; error?: string };
+
+/**
+ * Writes to each user, one request each, and answers every user's outcome
+ * rather than stopping at the first refusal, so the lists always refresh. A
+ * server bulk endpoint can take its place without changing what callers get.
+ */
+function eachUser<T>(
+  items: readonly T[],
+  idOf: (item: T) => string,
+  write: (item: T) => Promise<unknown>,
+): Promise<UserResult[]> {
+  return Promise.all(
+    items.map(async (item): Promise<UserResult> => {
+      const id = idOf(item);
+      try {
+        await write(item);
+        return { id };
+      } catch (e) {
+        return { id, error: e instanceof Error ? e.message : String(e) };
+      }
+    }),
   );
 }
 
-/** Patches many users, one request each; the lists refresh once at the end. */
+export function usePatchUser(options?: WriteOptions) {
+  return useWrite(patchUser, AFFECTED, options);
+}
+
 export function usePatchUsers() {
-  return useWrite(
-    (patches: (PatchUserBody & { id: string })[]) =>
-      Promise.all(
-        patches.map(({ id, ...body }) => api<User>(path(id), { method: 'PATCH', ...json(body) })),
-      ),
-    AFFECTED,
-  );
+  return useWrite((patches: UserPatch[]) => eachUser(patches, (p) => p.id, patchUser), AFFECTED);
 }
 
 /** Resets the user's key pair; the users key also covers their cached links. */
@@ -95,13 +118,13 @@ export function useResetKey() {
   );
 }
 
-/** Zeroes each user's traffic and starts a new usage period, one request each. */
+/** Zeroes a user's traffic and starts a new usage period. */
 export function useResetUsage() {
-  return useWrite(
-    (ids: string[]) =>
-      Promise.all(ids.map((id) => api<User>(`${path(id)}/reset-usage`, { method: 'POST' }))),
-    AFFECTED,
-  );
+  return useWrite(resetUsage, AFFECTED);
+}
+
+export function useResetUsages() {
+  return useWrite((ids: string[]) => eachUser(ids, (id) => id, resetUsage), AFFECTED);
 }
 
 /** The file formats of export and import. */
@@ -115,21 +138,26 @@ export const exportUrl = (format: UserFileFormat) =>
  * Creates a user for each row of a CSV or JSON file; a dry run only checks
  * the rows. The users go in the workspace the console is filtered to.
  */
-export function useImportUsers() {
-  return useWrite((body: { format: UserFileFormat; data: string; dry_run: boolean }) => {
-    const workspace = useWorkspaceFilter.getState().workspace || undefined;
-    return api<ImportReport>('/api/users/import', {
-      method: 'POST',
-      ...json({ ...body, workspace }),
-    });
-  }, AFFECTED);
+export function useImportUsers(options?: WriteOptions) {
+  return useWrite(
+    (body: { format: UserFileFormat; data: string; dry_run: boolean }) => {
+      const workspace = useWorkspaceFilter.getState().workspace || undefined;
+      return api<ImportReport>('/api/users/import', {
+        method: 'POST',
+        ...json({ ...body, workspace }),
+      });
+    },
+    AFFECTED,
+    options,
+  );
+}
+
+export function useDeleteUser() {
+  return useWrite(deleteUser, AFFECTED);
 }
 
 export function useDeleteUsers() {
-  return useWrite(
-    (ids: string[]) => Promise.all(ids.map((id) => api<void>(path(id), { method: 'DELETE' }))),
-    AFFECTED,
-  );
+  return useWrite((ids: string[]) => eachUser(ids, (id) => id, deleteUser), AFFECTED);
 }
 
 /** Forgets one of the user's devices; its row leaves the list as soon as the server agrees. */
@@ -139,9 +167,11 @@ export function useRemoveDevice(userId: string) {
     (deviceId: string) =>
       api<void>(`${path(userId)}/devices/${encodeURIComponent(deviceId)}`, { method: 'DELETE' }),
     [KEYS.users],
-    (_, deviceId) =>
-      client.setQueryData<Device[]>(devicesKey(userId), (list) =>
-        list?.filter((d) => d.id !== deviceId),
-      ),
+    {
+      done: (_, deviceId) =>
+        client.setQueryData<Device[]>(devicesKey(userId), (list) =>
+          list?.filter((d) => d.id !== deviceId),
+        ),
+    },
   );
 }

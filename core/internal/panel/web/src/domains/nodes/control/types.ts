@@ -53,4 +53,5 @@ export type NodeCommand = {
   error?: string;
 };
 
-export type BulkResult = { node_id: string; command?: NodeCommand; error?: string };
+/** One node's answer to a bulk command: the queued command, or a refusal's code and sentence. */
+export type BulkResult = { node_id: string; command?: NodeCommand; code?: string; error?: string };

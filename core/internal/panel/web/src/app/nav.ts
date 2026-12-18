@@ -9,7 +9,7 @@ import {
 
 import { useCan, useMe } from '@/domains/access/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
-import { useUsers } from '@/domains/users/api';
+import { useUserCount } from '@/domains/overview/api';
 import type { Permission } from '@/shared/api/types';
 import { i18n } from '@/shared/i18n';
 import { formatNumber } from '@/shared/lib/format';
@@ -24,6 +24,8 @@ export type NavLink = {
   /** A count or a short status shown at the end of the row. */
   badge?: string;
   tone?: Tone;
+  /** Left out of the sidebar until the panel grows into it; the palette and breadcrumbs still know it. */
+  quiet?: boolean;
 };
 
 export type NavCategory = {
@@ -39,20 +41,35 @@ function count(n: number | undefined): string | undefined {
   return n === undefined ? undefined : formatNumber(n);
 }
 
+/** What the navigation depends on. */
+type NavFacts = {
+  mode: Mode;
+  users?: number;
+  nodes?: number;
+  /** Joined nodes that are offline. */
+  down: number;
+  can: (perm: Permission) => boolean;
+  workspaceAdmin: boolean;
+  /** How many workspaces the admin sees. */
+  workspaces: number;
+};
+
 /**
  * The navigation: categories in the rail, their pages in the second column.
  * Only pages the panel serves are listed; fleet-only pages (groups, the node
- * list) appear once a second node joins. Organization pages appear for the
- * admins whose role may use them; Roles is open to everyone.
+ * list) appear once a second node joins, and Workspaces once the panel is a
+ * fleet or has a second workspace. Organization pages appear for the admins
+ * whose role may use them; Roles is open to everyone.
  */
-export function buildNav(
-  mode: Mode,
-  users?: number,
-  nodes?: number,
-  down = 0,
-  can: (perm: Permission) => boolean = () => false,
-  workspaceAdmin = false,
-): NavCategory[] {
+export function buildNav({
+  mode,
+  users,
+  nodes,
+  down,
+  can,
+  workspaceAdmin,
+  workspaces,
+}: NavFacts): NavCategory[] {
   const fleet = mode === 'fleet';
   const t = i18n.getFixedT(null, 'nav');
   const downBadge = down > 0 ? t('badge.down', { count: down }) : count(nodes);
@@ -116,7 +133,9 @@ export function buildNav(
       icon: ShieldCheck,
       links: [
         ...(can('admins:manage') ? [{ label: t('admins'), to: '/admins' }] : []),
-        ...(can('workspaces:manage') ? [{ label: t('workspaces'), to: '/workspaces' }] : []),
+        ...(can('workspaces:manage')
+          ? [{ label: t('workspaces'), to: '/workspaces', quiet: !fleet && workspaces <= 1 }]
+          : []),
         ...(can('tokens:manage') ? [{ label: t('apiTokens'), to: '/api-tokens' }] : []),
         ...(can('audit:read') ? [{ label: t('audit'), to: '/audit' }] : []),
         { label: t('roles'), to: '/roles' },
@@ -128,12 +147,19 @@ export function buildNav(
 /** The navigation with live counts. */
 export function useNav(): NavCategory[] {
   const mode = useMode();
-  const users = useUsers().data;
-  const nodes = useNodes().data?.filter(isJoined);
   const can = useCan();
-  const down = nodes?.filter((n) => n.state === 'offline').length ?? 0;
-  const workspaceAdmin = useMe().data?.workspace_admin ?? false;
-  return buildNav(mode, users?.length, nodes?.length, down, can, workspaceAdmin);
+  const users = useUserCount(can('overview:read'));
+  const nodes = useNodes().data?.filter(isJoined);
+  const me = useMe().data;
+  return buildNav({
+    mode,
+    users,
+    nodes: nodes?.length,
+    down: nodes?.filter((n) => n.state === 'offline').length ?? 0,
+    can,
+    workspaceAdmin: me?.workspace_admin ?? false,
+    workspaces: me?.workspaces.length ?? 0,
+  });
 }
 
 /** The category and page a path belongs to. */

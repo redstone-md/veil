@@ -20,7 +20,7 @@ type Props = { open: boolean; onOpenChange: (open: boolean) => void };
 
 /** Changes the signed-in admin's password; their other sessions end. */
 export function ChangePasswordDialog({ open, onOpenChange }: Props) {
-  const change = useChangeOwnPassword();
+  const change = useChangeOwnPassword({ inline: true });
   const { t } = useTranslation(['access', 'common']);
   const close = () => {
     onOpenChange(false);

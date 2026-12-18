@@ -23,7 +23,7 @@ export function UsageRetentionCard({
   defaults: Defaults;
   canSave: boolean;
 }) {
-  const save = useSetDefaults();
+  const save = useSetDefaults({ inline: true });
   const { t } = useTranslation(['usage', 'common']);
   return (
     <Card className="max-w-xl">

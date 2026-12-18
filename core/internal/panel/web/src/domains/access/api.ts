@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api, json } from '@/shared/api/client';
 import { KEYS, LIST_POLL_MS } from '@/shared/api/keys';
@@ -15,13 +15,27 @@ import type {
   TokenCreated,
   WorkspaceGrant,
 } from '@/shared/api/types';
-import { useWrite } from '@/shared/api/use-write';
+import { useWrite, type WriteOptions } from '@/shared/api/use-write';
+import { keepUsableWorkspace } from '@/shared/state/workspace';
 
 const adminPath = (username: string) => `/api/admins/${encodeURIComponent(username)}`;
 
-/** The signed-in admin, their role and permissions. */
+/**
+ * The signed-in admin, their role, permissions and workspaces. Each answer
+ * first drops a stored workspace filter the admin can no longer use, so no
+ * list is read under it, whatever is on screen.
+ */
 export function useMe() {
-  return useQuery({ queryKey: KEYS.me, queryFn: () => api<Me>('/api/me'), staleTime: 60_000 });
+  const client = useQueryClient();
+  return useQuery({
+    queryKey: KEYS.me,
+    queryFn: async () => {
+      const me = await api<Me>('/api/me');
+      keepUsableWorkspace(client, me.workspaces);
+      return me;
+    },
+    staleTime: 60_000,
+  });
 }
 
 /**
@@ -51,15 +65,16 @@ export function useAdmins(enabled = true) {
   });
 }
 
-export function useCreateAdmin() {
+export function useCreateAdmin(options?: WriteOptions) {
   return useWrite(
     (body: CreateAdminBody) =>
       api<PasswordAnswer>('/api/admins', { method: 'POST', ...json(body) }),
     [KEYS.admins],
+    options,
   );
 }
 
-export function usePatchAdmin() {
+export function usePatchAdmin(options?: WriteOptions) {
   return useWrite(
     ({
       username,
@@ -71,6 +86,7 @@ export function usePatchAdmin() {
       disabled?: boolean;
     }) => api<Admin>(adminPath(username), { method: 'PATCH', ...json(body) }),
     [KEYS.admins],
+    options,
   );
 }
 
@@ -90,11 +106,12 @@ export function useDeleteAdmin() {
   );
 }
 
-export function useChangeOwnPassword() {
+export function useChangeOwnPassword(options?: WriteOptions) {
   return useWrite(
     (body: { current_password: string; new_password: string }) =>
       api<void>('/api/me/password', { method: 'POST', ...json(body) }),
     [],
+    options,
   );
 }
 
@@ -107,10 +124,11 @@ export function useTokens(enabled = true) {
   });
 }
 
-export function useCreateToken() {
+export function useCreateToken(options?: WriteOptions) {
   return useWrite(
     (body: CreateTokenBody) => api<TokenCreated>('/api/tokens', { method: 'POST', ...json(body) }),
     [KEYS.tokens],
+    options,
   );
 }
 

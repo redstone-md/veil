@@ -38,7 +38,7 @@ function CodeField() {
 
 /** Turns the authenticator app off; it takes the password and a current code. */
 export function DisableTotpDialog({ open, onOpenChange }: Props) {
-  const disable = useDisableTotp();
+  const disable = useDisableTotp({ inline: true });
   const close = () => (onOpenChange(false), disable.reset());
   const { t } = useTranslation(['account', 'common']);
   return (
@@ -95,7 +95,7 @@ export function DisableTotpDialog({ open, onOpenChange }: Props) {
 
 /** Replaces every recovery code with new ones, shown once. */
 export function RenewCodesDialog({ open, onOpenChange }: Props) {
-  const renew = useRenewRecoveryCodes();
+  const renew = useRenewRecoveryCodes({ inline: true });
   const [codes, setCodes] = useState<string[] | null>(null);
   const close = () => (onOpenChange(false), setCodes(null), renew.reset());
   const { t } = useTranslation(['account', 'common']);

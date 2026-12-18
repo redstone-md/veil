@@ -60,8 +60,8 @@ type Props = { workspace?: Workspace; open: boolean; onOpenChange: (open: boolea
 
 /** Creates a workspace, or edits the name and limits of the one given. */
 export function WorkspaceDialog({ workspace, open, onOpenChange }: Props) {
-  const create = useCreateWorkspace();
-  const patch = usePatchWorkspace();
+  const create = useCreateWorkspace({ inline: true });
+  const patch = usePatchWorkspace({ inline: true });
   const write = workspace ? patch : create;
   const q = workspace?.quota;
   const { t } = useTranslation(['workspaces', 'common']);

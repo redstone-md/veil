@@ -10,7 +10,7 @@ import type {
   SignInSettings,
   TotpSetup,
 } from '@/shared/api/types';
-import { useWrite } from '@/shared/api/use-write';
+import { useWrite, type WriteOptions } from '@/shared/api/use-write';
 
 const post = <T>(path: string, body: unknown = {}) =>
   api<T>(path, { method: 'POST', ...json(body) });
@@ -24,8 +24,8 @@ export function useMySignIn() {
 }
 
 /** A new authenticator app secret; it only counts once a code confirms it. */
-export function useStartTotp() {
-  return useWrite(() => post<TotpSetup>('/api/me/2fa/totp'), []);
+export function useStartTotp(options?: WriteOptions) {
+  return useWrite(() => post<TotpSetup>('/api/me/2fa/totp'), [], options);
 }
 
 /**
@@ -33,29 +33,32 @@ export function useStartTotp() {
  * one would swap the page before the recovery codes are read. The dialog
  * refreshes it when it closes.
  */
-export function useConfirmTotp() {
+export function useConfirmTotp(options?: WriteOptions) {
   return useWrite(
     (code: string) => post<RecoveryCodes>('/api/me/2fa/totp/confirm', { code }),
     [KEYS.signIn],
+    options,
   );
 }
 
-export function useDisableTotp() {
+export function useDisableTotp(options?: WriteOptions) {
   return useWrite(
     (body: { password: string; code: string }) => post<void>('/api/me/2fa/totp/disable', body),
     MINE,
+    options,
   );
 }
 
-export function useRenewRecoveryCodes() {
+export function useRenewRecoveryCodes(options?: WriteOptions) {
   return useWrite(
     (code: string) => post<RecoveryCodes>('/api/me/2fa/recovery-codes', { code }),
     MINE,
+    options,
   );
 }
 
-export function useAddPasskey() {
-  return useWrite((name: string) => addPasskey<Passkey>(name), MINE);
+export function useAddPasskey(options?: WriteOptions) {
+  return useWrite((name: string) => addPasskey<Passkey>(name), MINE, options);
 }
 
 export function useRemovePasskey() {
@@ -66,12 +69,11 @@ export function useRemovePasskey() {
 }
 
 /** Leaves for the OIDC provider; the callback links the account and returns to /account. */
-export function useLinkOidc() {
-  return useWrite(
-    () => post<{ url: string }>('/api/me/oidc/link'),
-    [],
-    ({ url }) => window.location.assign(url),
-  );
+export function useLinkOidc(options?: WriteOptions) {
+  return useWrite(() => post<{ url: string }>('/api/me/oidc/link'), [], {
+    ...options,
+    done: ({ url }) => window.location.assign(url),
+  });
 }
 
 export function useUnlinkOidc() {
@@ -90,11 +92,12 @@ export function useSignInSettings(enabled = true) {
   });
 }
 
-export function useSaveSignInSettings() {
+export function useSaveSignInSettings(options?: WriteOptions) {
   return useWrite(
     (body: SignInSettings) =>
       api<SignInSettings>('/api/auth/settings', { method: 'PUT', ...json(body) }),
     [KEYS.signInSettings, KEYS.signIn, ['auth-methods']],
+    options,
   );
 }
 

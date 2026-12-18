@@ -1,8 +1,10 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { beforeEach, describe, expect, it } from 'vite-plus/test';
+import { toast } from 'sonner';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import type { User } from '@/shared/api/types';
+import { Toaster } from '@/shared/ui/sonner';
 import { meHandler, mockApi, renderApp } from '@/test/render';
 
 import { UsersPage } from './users-page';
@@ -62,6 +64,8 @@ beforeEach(() => {
   );
 });
 
+afterEach(() => vi.restoreAllMocks());
+
 describe('UsersPage', () => {
   it('shows only the users of the status in the URL', async () => {
     renderApp(<UsersPage />, '/users?status=quota_exceeded');
@@ -83,6 +87,97 @@ describe('UsersPage', () => {
     ]);
   });
 
+  it('acts only on the selected users the filters still show', async () => {
+    renderApp(<UsersPage />, '/users');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select alice' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select carol' }));
+    fireEvent.change(screen.getByLabelText('Search users'), { target: { value: 'car' } });
+    await waitFor(() => expect(screen.queryByText('alice')).toBeNull());
+    const bar = screen.getByText('1 selected').parentElement!;
+    fireEvent.click(within(bar).getByRole('button', { name: 'Disable' }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]?.id).toBe('00000003');
+  });
+
+  it('reports who a bulk action reached and keeps only the refused selected', async () => {
+    let lists = 0;
+    server.use(
+      http.get('/api/users', () => {
+        lists++;
+        return HttpResponse.json(USERS);
+      }),
+      http.patch('/api/users/:id', ({ params }) =>
+        params.id === '00000003'
+          ? HttpResponse.json({ error: 'duplicate_name' }, { status: 409 })
+          : HttpResponse.json(USERS.find((u) => u.id === params.id)),
+      ),
+    );
+    renderApp(
+      <>
+        <UsersPage />
+        <Toaster />
+      </>,
+      '/users',
+    );
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select alice' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select carol' }));
+    const listed = lists;
+    fireEvent.click(
+      within(screen.getByText('2 selected').parentElement!).getByRole('button', {
+        name: 'Disable',
+      }),
+    );
+    expect(await screen.findByText('Disabled: 1 user')).toBeTruthy();
+    expect(await screen.findByText('1 user refused: Disabled')).toBeTruthy();
+    expect(await screen.findByText('carol: A user with this name already exists.')).toBeTruthy();
+    expect(screen.getByText('1 selected')).toBeTruthy();
+    await waitFor(() => expect(lists).toBeGreaterThan(listed));
+  });
+
+  it('reports a bulk action that takes every selected user out of the filter', async () => {
+    let served = USERS;
+    let refreshed = () => {};
+    const refetched = new Promise<void>((resolve) => (refreshed = resolve));
+    server.use(
+      http.get('/api/users', () => {
+        if (served !== USERS) refreshed();
+        return HttpResponse.json(served);
+      }),
+      // Answers after the refreshed list, which no longer shows the selection.
+      http.get('/api/groups', async () => {
+        if (served !== USERS) {
+          await refetched;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        return HttpResponse.json([
+          { id: 'g1', name: 'Home', workspace: 'default', nodes: 1, users: 3 },
+        ]);
+      }),
+      http.patch('/api/users/:id', ({ params }) => {
+        served = served.map((u) => (u.id === params.id ? { ...u, status: 'revoked' } : u));
+        return HttpResponse.json(served.find((u) => u.id === params.id));
+      }),
+    );
+    renderApp(
+      <>
+        <UsersPage />
+        <Toaster />
+      </>,
+      '/users?status=active',
+    );
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select alice' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select carol' }));
+    fireEvent.click(
+      within(screen.getByText('2 selected').parentElement!).getByRole('button', {
+        name: 'Disable',
+      }),
+    );
+    expect(await screen.findByText('Disabled: 2 users')).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'All' }));
+    expect(await screen.findByText('alice')).toBeTruthy();
+    expect(screen.queryByText('2 selected')).toBeNull();
+  });
+
   it('shows only the users with the tag in the URL', async () => {
     renderApp(<UsersPage />, '/users?tag=family');
     expect(await screen.findByText('carol')).toBeTruthy();
@@ -102,6 +197,33 @@ describe('UsersPage', () => {
     expect(imports[1]).toMatchObject({ dry_run: false });
   });
 
+  it('keeps the import open with the rows the import itself refused', async () => {
+    server.use(
+      http.post('/api/users/import', async ({ request }) => {
+        const body = (await request.json()) as { dry_run: boolean };
+        return HttpResponse.json({
+          dry_run: body.dry_run,
+          created: body.dry_run ? 0 : 1,
+          rows: [
+            { row: 1, name: 'dave', id: body.dry_run ? undefined : 'd1' },
+            body.dry_run
+              ? { row: 2, name: 'erin' }
+              : { row: 2, name: 'erin', error: 'workspace_user_limit' },
+          ],
+        });
+      }),
+    );
+    renderApp(<UsersPage />, '/users');
+    fireEvent.click(await screen.findByRole('button', { name: 'Import' }));
+    const file = new File(['name\ndave\nerin\n'], 'users.csv', { type: 'text/csv' });
+    fireEvent.change(screen.getByLabelText('CSV or JSON file'), { target: { files: [file] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 users' }));
+    expect(await screen.findByText('This workspace has reached its user limit.')).toBeTruthy();
+    expect(screen.getByText('Imported 1 of 2 users')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('hides the writes a viewer cannot make', async () => {
     server.use(meHandler('viewer', ['overview:read', 'users:read', 'groups:read', 'nodes:read']));
     renderApp(<UsersPage />, '/users');
@@ -109,5 +231,23 @@ describe('UsersPage', () => {
     expect(screen.getByRole('button', { name: 'Export' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Add user' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
+  });
+
+  it('says so when a write from the user sheet fails', async () => {
+    const error = vi.spyOn(toast, 'error');
+    server.use(
+      http.patch('/api/users/:id', () => HttpResponse.json({ error: 'boom' }, { status: 500 })),
+      http.get('/api/users/:id/link', () => HttpResponse.json({ link: 'veil://alice' })),
+      http.get('/api/users/:id/devices', () => HttpResponse.json([])),
+      http.get('/api/usage', () =>
+        HttpResponse.json({ scope: 'user', range: '7d', step: 3600, series: [], total_bytes: 0 }),
+      ),
+      http.get('/api/audit', () => HttpResponse.json({ items: [], next_cursor: null })),
+    );
+    renderApp(<UsersPage />, '/users?user=00000001');
+    const sheet = await screen.findByRole('dialog');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Disable' }));
+    await waitFor(() => expect(error).toHaveBeenCalledWith('boom'));
+    expect(error).toHaveBeenCalledTimes(1);
   });
 });

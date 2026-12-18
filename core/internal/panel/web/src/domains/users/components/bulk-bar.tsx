@@ -16,7 +16,7 @@ import {
 import { Input } from '@/shared/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
 
-import { useDeleteUsers, usePatchUsers, useResetUsage } from '../api';
+import { useDeleteUsers, usePatchUsers, useResetUsages, type UserResult } from '../api';
 
 const MONTH = 30 * 86_400;
 
@@ -38,32 +38,53 @@ function withTag(u: User, tag: string): string[] {
   return has ? u.tags : [...u.tags, tag];
 }
 
-type Props = { selected: User[]; groups: Group[]; fleet: boolean; now: number; onDone: () => void };
+type Props = {
+  selected: User[];
+  groups: Group[];
+  fleet: boolean;
+  now: number;
+  /** The users an action reached; they leave the selection, the refused stay for another try. */
+  onApplied: (ids: string[]) => void;
+  onClear: () => void;
+};
 
 /** Actions on every selected user at once. */
-export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
+export function BulkBar({ selected, groups: all, fleet, now, onApplied, onClear }: Props) {
   // Users join only groups of their own workspace, so only groups of the
   // one workspace every selected user is in are offered.
   const groups = all.filter((g) => selected.every((u) => u.workspace === g.workspace));
   const { t } = useTranslation(['users', 'common']);
   const patch = usePatchUsers();
   const remove = useDeleteUsers();
-  const resetUsage = useResetUsage();
+  const resetUsage = useResetUsages();
   const [tag, setTag] = useState('');
   const can = useCan();
   const write = can('users:write');
   const billing = can('users:billing');
   const n = selected.length;
   const busy = patch.isPending || remove.isPending || resetUsage.isPending;
+  const names = new Map(selected.map((u) => [u.id, u.name]));
 
-  const apply = (label: string, patches: Parameters<typeof patch.mutate>[0]) =>
-    patch.mutate(patches, {
-      onSuccess: () => {
-        toast.success(t('bulk.done', { label, count: n }));
-        onDone();
-      },
-      onError: (e) => toast.error(e.message),
+  /**
+   * Says how many users an action reached and which refused it, and why. It
+   * waits on the write itself, not on an onSuccess of this bar: the action
+   * can take every selected user out of the filter, and the bar with them.
+   */
+  const report = (label: string, write: Promise<UserResult[]>) =>
+    void write.then((results) => {
+      const refused = results.filter((r) => r.error !== undefined);
+      const reached = results.filter((r) => r.error === undefined).map((r) => r.id);
+      if (reached.length > 0) toast.success(t('bulk.done', { label, count: reached.length }));
+      if (refused.length > 0) {
+        toast.error(t('bulk.refused', { label, count: refused.length }), {
+          description: refused.map((r) => `${names.get(r.id) ?? r.id}: ${r.error}`).join('\n'),
+        });
+      }
+      onApplied(reached);
     });
+
+  const apply = (label: string, patches: Parameters<typeof patch.mutateAsync>[0]) =>
+    report(label, patch.mutateAsync(patches));
 
   return (
     <div
@@ -165,16 +186,7 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
             description={t('bulk.resetDescription')}
             action={t('bulk.reset')}
             onConfirm={() =>
-              resetUsage.mutate(
-                selected.map((u) => u.id),
-                {
-                  onSuccess: () => {
-                    toast.success(t('bulk.done', { label: t('bulk.resetDone'), count: n }));
-                    onDone();
-                  },
-                  onError: (e) => toast.error(e.message),
-                },
-              )
+              report(t('bulk.resetDone'), resetUsage.mutateAsync(selected.map((u) => u.id)))
             }
           />
         </>
@@ -221,21 +233,12 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
             description={t('bulk.deleteDescription')}
             action={t('common:delete')}
             onConfirm={() =>
-              remove.mutate(
-                selected.map((u) => u.id),
-                {
-                  onSuccess: () => {
-                    toast.success(t('bulk.done', { label: t('bulk.deleted'), count: n }));
-                    onDone();
-                  },
-                  onError: (e) => toast.error(e.message),
-                },
-              )
+              report(t('bulk.deleted'), remove.mutateAsync(selected.map((u) => u.id)))
             }
           />
         </>
       )}
-      <Button size="sm" variant="ghost" className="ml-auto" onClick={onDone}>
+      <Button size="sm" variant="ghost" className="ml-auto" onClick={onClear}>
         {t('bulk.clear')}
       </Button>
     </div>

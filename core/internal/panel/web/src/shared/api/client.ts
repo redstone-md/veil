@@ -10,26 +10,31 @@ const CODE = /^[a-z0-9_]+$/;
 /** The toast that says a request was outside the admin's role; one at a time. */
 const FORBIDDEN_TOAST = 'forbidden';
 
-/**
- * The panel's words for an API error code (the `errors` namespace); an
- * unknown code, or free text, is returned as it is.
- */
-export function reason(code: string): string {
+/** The panel's words for an API error code (the `errors` namespace), when it has some. */
+function words(code: string): string | undefined {
   const key = `errors:${code}`;
-  return CODE.test(code) && i18n.exists(key) ? tKey(key) : code;
+  return CODE.test(code) && i18n.exists(key) ? tKey(key) : undefined;
+}
+
+/** The panel's words for an API error code; an unknown code, or free text, is returned as it is. */
+export function reason(code: string): string {
+  return words(code) ?? code;
 }
 
 /**
- * A non-2xx answer: the HTTP status plus the server's `{error}` text when it
- * sent one, in the panel's words when it is one of the codes above.
+ * A non-2xx answer: the HTTP status plus the server's `{code}` or `{error}`,
+ * in the panel's words when it is one of the codes above.
  */
 export class ApiError extends Error {
   readonly status: number;
+  /** The client already told the operator (a 403 toast, a sign-out), so nothing repeats it. */
+  readonly reported: boolean;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, reported = false) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.reported = reported;
   }
 }
 
@@ -49,8 +54,11 @@ async function errorMessage(res: Response): Promise<string> {
   const fallback = i18n.t('errors:requestFailed', { status: res.status });
   try {
     const body: unknown = await res.json();
-    if (typeof body === 'object' && body !== null && 'error' in body) {
-      return typeof body.error === 'string' ? reason(body.error) : fallback;
+    if (typeof body === 'object' && body !== null) {
+      // Some refusals name a code beside an English sentence for API users.
+      const known = 'code' in body && typeof body.code === 'string' ? words(body.code) : undefined;
+      if (known) return known;
+      if ('error' in body && typeof body.error === 'string') return reason(body.error);
     }
   } catch {
     // Empty or non-JSON body.
@@ -72,14 +80,16 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   const url = read ? withWorkspace(path) : path;
   const res = await fetch(url, { ...init, headers, credentials: 'same-origin' });
-  if (res.status === 401 && path !== LOGIN_PATH) {
+  const expired = res.status === 401 && path !== LOGIN_PATH;
+  if (expired) {
     useUi.getState().setSignedIn(false);
   }
   if (!res.ok) {
-    const error = new ApiError(res.status, await errorMessage(res));
     // The console hides what the role cannot do, so a 403 means the role
     // changed under an open page; say so wherever the request came from.
-    if (res.status === 403) toast.error(error.message, { id: FORBIDDEN_TOAST });
+    const forbidden = res.status === 403;
+    const error = new ApiError(res.status, await errorMessage(res), expired || forbidden);
+    if (forbidden) toast.error(error.message, { id: FORBIDDEN_TOAST });
     throw error;
   }
   if (res.status === 204) {

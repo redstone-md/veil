@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 
-import { api } from '@/shared/api/client';
+import { api, withWorkspace } from '@/shared/api/client';
 import { KEYS } from '@/shared/api/keys';
 import type { AuditFilter, AuditPage } from '@/shared/api/types';
 
@@ -40,6 +40,6 @@ export function useRecentActivity(target: string, enabled: boolean, limit = 5) {
   });
 }
 
-/** Where the browser downloads the filtered log. */
+/** Where the browser downloads the filtered log, narrowed to the console's workspace as the list is. */
 export const auditExportUrl = (filter: AuditFilter, format: 'csv' | 'json') =>
-  `/api/audit/export?${auditParams(filter, { format })}`;
+  withWorkspace(`/api/audit/export?${auditParams(filter, { format })}`);

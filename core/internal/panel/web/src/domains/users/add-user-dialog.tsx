@@ -27,7 +27,7 @@ export function AddUserDialog() {
   const close = useUi((s) => s.close);
   const fleet = useMode() === 'fleet';
   const defaults = useDefaults().data;
-  const create = useCreateUser();
+  const create = useCreateUser({ inline: true });
   const { shown } = useWorkspaceChrome();
   const start = useStartWorkspace();
   const [picked, setPicked] = useState('');

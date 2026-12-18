@@ -29,8 +29,6 @@ import { useAccessChoice } from './access-fields';
 import { useGrantableRoles } from './role-select';
 import { SecretOnce } from './secret-once';
 
-const failed = (e: Error) => toast.error(e.message);
-
 /** The row menu of another admin: role, sign-in on or off, a new password, removal. */
 export function AdminActions({ admin }: { admin: Admin }) {
   const roles = useGrantableRoles();
@@ -73,7 +71,6 @@ export function AdminActions({ admin }: { admin: Admin }) {
                       {
                         onSuccess: () =>
                           toast.success(t('roleChanged', { name, role: roleName(role as Role) })),
-                        onError: failed,
                       },
                     )
                   }
@@ -88,9 +85,7 @@ export function AdminActions({ admin }: { admin: Admin }) {
             </DropdownMenuSub>
           )}
           <DropdownMenuItem
-            onSelect={() =>
-              patch.mutate({ username: name, disabled: !admin.disabled }, { onError: failed })
-            }
+            onSelect={() => patch.mutate({ username: name, disabled: !admin.disabled })}
           >
             {admin.disabled ? t('enable') : t('disable')}
           </DropdownMenuItem>
@@ -118,7 +113,6 @@ export function AdminActions({ admin }: { admin: Admin }) {
         onConfirm={() =>
           reset.mutate(name, {
             onSuccess: (res) => setPassword(res.password ?? null),
-            onError: failed,
           })
         }
       />
@@ -131,7 +125,6 @@ export function AdminActions({ admin }: { admin: Admin }) {
         onConfirm={() =>
           reset2fa.mutate(name, {
             onSuccess: () => toast.success(t('reset2faDone', { name })),
-            onError: failed,
           })
         }
       />
@@ -144,7 +137,6 @@ export function AdminActions({ admin }: { admin: Admin }) {
         onConfirm={() =>
           remove.mutate(name, {
             onSuccess: () => toast.success(t('removed', { name })),
-            onError: failed,
           })
         }
       />

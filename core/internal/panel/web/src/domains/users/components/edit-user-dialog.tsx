@@ -27,9 +27,14 @@ type Props = {
 /** Changes a user's limits and groups. */
 export function EditUserDialog({ user, groups, fleet, open, onOpenChange }: Props) {
   const { t } = useTranslation(['users', 'common']);
-  const patch = usePatchUser();
+  const patch = usePatchUser({ inline: true });
+  // Closing forgets the last attempt, so the next opening starts clean.
+  const openChange = (next: boolean) => {
+    if (!next) patch.reset();
+    onOpenChange(next);
+  };
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={openChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="font-mono">{user.name}</DialogTitle>
@@ -44,7 +49,7 @@ export function EditUserDialog({ user, groups, fleet, open, onOpenChange }: Prop
               {
                 onSuccess: () => {
                   toast.success(t('common:saved'));
-                  onOpenChange(false);
+                  openChange(false);
                 },
               },
             );
@@ -58,7 +63,7 @@ export function EditUserDialog({ user, groups, fleet, open, onOpenChange }: Prop
         </form>
         {patch.error && <FieldError role="alert">{patch.error.message}</FieldError>}
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={() => openChange(false)}>
             {t('common:cancel')}
           </Button>
           <Button type="submit" form="edit-user" disabled={patch.isPending}>

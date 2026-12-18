@@ -17,8 +17,8 @@ type Props = { group?: Group; open: boolean; onOpenChange: (open: boolean) => vo
 
 /** Creates a group, in a workspace when there are several, or renames the one given. */
 export function GroupNameDialog({ group, open, onOpenChange }: Props) {
-  const create = useCreateGroup();
-  const rename = useRenameGroup();
+  const create = useCreateGroup({ inline: true });
+  const rename = useRenameGroup({ inline: true });
   const write = group ? rename : create;
   const { shown } = useWorkspaceChrome();
   const start = useStartWorkspace();

@@ -6,8 +6,8 @@ import { useMe } from '@/domains/access/api';
 import { api, json } from '@/shared/api/client';
 import { KEYS, LIST_POLL_MS } from '@/shared/api/keys';
 import type { MeWorkspace, Workspace, WorkspaceQuota } from '@/shared/api/types';
-import { useWrite } from '@/shared/api/use-write';
-import { useWorkspaceFilter } from '@/shared/state/workspace';
+import { useWrite, type WriteOptions } from '@/shared/api/use-write';
+import { applyWorkspace, usableWorkspace, useWorkspaceFilter } from '@/shared/state/workspace';
 
 const path = (id: string) => `/api/workspaces/${encodeURIComponent(id)}`;
 
@@ -25,20 +25,22 @@ export function useWorkspaces(enabled = true) {
 // console shows workspace controls at all.
 const AFFECTED = [KEYS.workspaces, KEYS.me];
 
-export function useCreateWorkspace() {
+export function useCreateWorkspace(options?: WriteOptions) {
   return useWrite(
     (body: { name: string; quota: WorkspaceQuota }) =>
       api<Workspace>('/api/workspaces', { method: 'POST', ...json(body) }),
     AFFECTED,
+    options,
   );
 }
 
 /** A quota replaces all four limits; null removes one. */
-export function usePatchWorkspace() {
+export function usePatchWorkspace(options?: WriteOptions) {
   return useWrite(
     ({ id, ...body }: { id: string; name?: string; quota?: WorkspaceQuota }) =>
       api<Workspace>(path(id), { method: 'PATCH', ...json(body) }),
     AFFECTED,
+    options,
   );
 }
 
@@ -70,7 +72,7 @@ export type WorkspaceChrome = {
 /**
  * What the console needs to know about workspaces. Small installs have one
  * and see none of this; a stored filter for a workspace the caller no
- * longer sees counts as "all".
+ * longer sees counts as "all" until /api/me drops it.
  */
 export function useWorkspaceChrome(): WorkspaceChrome {
   const list = useMe().data?.workspaces;
@@ -78,7 +80,7 @@ export function useWorkspaceChrome(): WorkspaceChrome {
   return useMemo(() => {
     const workspaces = (list ?? []).map((w) => ({ ...w, name: workspaceName(w) }));
     const shown = workspaces.length > 1;
-    const current = shown && workspaces.some((w) => w.id === stored) ? stored : '';
+    const current = usableWorkspace(stored, workspaces);
     const names = new Map(workspaces.map((w) => [w.id, w.name]));
     return {
       shown,
@@ -93,13 +95,5 @@ export function useWorkspaceChrome(): WorkspaceChrome {
 /** Switches the console's workspace filter and refetches everything under it. */
 export function useSwitchWorkspace(): (id: string) => void {
   const client = useQueryClient();
-  const set = useWorkspaceFilter((s) => s.setWorkspace);
-  return useCallback(
-    (id) => {
-      set(id);
-      // /api/me does not depend on the filter; the rest drop their old answers.
-      void client.resetQueries({ predicate: (q) => q.queryKey[0] !== KEYS.me[0] });
-    },
-    [client, set],
-  );
+  return useCallback((id) => applyWorkspace(client, id), [client]);
 }

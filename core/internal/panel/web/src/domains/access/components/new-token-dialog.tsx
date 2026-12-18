@@ -27,7 +27,7 @@ type Props = { open: boolean; onOpenChange: (open: boolean) => void };
 
 /** Issues an API token and shows it once, with a request to try it. */
 export function NewTokenDialog({ open, onOpenChange }: Props) {
-  const create = useCreateToken();
+  const create = useCreateToken({ inline: true });
   const { t } = useTranslation('access', { keyPrefix: 'newToken' });
   const { t: tc } = useTranslation();
   const [scope, setScope] = useState<ScopeChoice>({ kind: 'role', role: 'viewer' });

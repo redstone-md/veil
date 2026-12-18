@@ -1,7 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { toast } from 'sonner';
 
 import { useCan } from '@/domains/access/api';
 import { i18n } from '@/shared/i18n';
@@ -107,9 +106,7 @@ export function ProfilesPage() {
                         title={t('profiles.deleteTitle', { name: p.name })}
                         description={t('profiles.deleteDescription')}
                         action={t('common:delete')}
-                        onConfirm={() =>
-                          remove.mutate(p.id, { onError: (e) => toast.error(e.message) })
-                        }
+                        onConfirm={() => remove.mutate(p.id)}
                       />
                     </div>
                   )}

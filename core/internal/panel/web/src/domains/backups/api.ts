@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { api, json } from '@/shared/api/client';
 import { KEYS } from '@/shared/api/keys';
-import { useWrite } from '@/shared/api/use-write';
+import { useWrite, type WriteOptions } from '@/shared/api/use-write';
 
 import type { BackupFile, Backups, BackupSettings } from './types';
 
@@ -14,11 +14,12 @@ export function useBackups() {
   return useQuery({ queryKey: KEYS.backups, queryFn: () => api<Backups>('/api/backups') });
 }
 
-export function useSetBackupSettings() {
+export function useSetBackupSettings(options?: WriteOptions) {
   return useWrite(
     (body: BackupSettings) =>
       api<BackupSettings>('/api/backups/settings', { method: 'PUT', ...json(body) }),
     [KEYS.backups],
+    options,
   );
 }
 

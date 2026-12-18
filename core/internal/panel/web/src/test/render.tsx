@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterAll, afterEach, beforeAll } from 'vite-plus/test';
 
+import { createQueryClient } from '@/shared/api/query-client';
 import type { Me, MeWorkspace, Permission, Role } from '@/shared/api/types';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 
@@ -61,9 +62,10 @@ export function mockApi() {
   return server;
 }
 
-/** Renders with the app's providers, a fresh query cache and a router at `route`. */
+/** Renders with the app's providers, a fresh query cache (without retries) and a router at `route`. */
 export function renderApp(ui: ReactNode, route = '/') {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { retry: false } });
   return render(
     <QueryClientProvider client={client}>
       <TooltipProvider>

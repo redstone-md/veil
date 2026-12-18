@@ -3,7 +3,7 @@ import { queryOptions, useQuery } from '@tanstack/react-query';
 import { api, json } from '@/shared/api/client';
 import { KEYS, LIST_POLL_MS } from '@/shared/api/keys';
 import type { JoinCommand, JoinedNode, Node } from '@/shared/api/types';
-import { useWrite } from '@/shared/api/use-write';
+import { useWrite, type WriteOptions } from '@/shared/api/use-write';
 
 const path = (id: string) => `/api/nodes/${encodeURIComponent(id)}`;
 
@@ -21,20 +21,22 @@ export function useNodes() {
 export const isJoined = (node: Node): node is JoinedNode => node.state !== 'waiting';
 
 /** A join command for a new node; the node joins group_id when it connects. */
-export function useCreateNode() {
+export function useCreateNode(options?: WriteOptions) {
   return useWrite(
     (body: { name: string; group_id: string }) =>
       api<JoinCommand>('/api/nodes', { method: 'POST', ...json(body) }),
     [KEYS.nodes, KEYS.overview],
+    options,
   );
 }
 
 /** Sets the groups a joined node serves. */
-export function useSetNodeGroups() {
+export function useSetNodeGroups(options?: WriteOptions) {
   return useWrite(
     ({ id, group_ids }: { id: string; group_ids: string[] }) =>
       api<JoinedNode>(path(id), { method: 'PATCH', ...json({ group_ids }) }),
     [KEYS.nodes, KEYS.groups],
+    options,
   );
 }
 

@@ -54,6 +54,8 @@
   "bulk": {
     "done_one": "{{label}}: {{count}} user",
     "done_other": "{{label}}: {{count}} users",
+    "refused_one": "{{count}} user refused: {{label}}",
+    "refused_other": "{{count}} users refused: {{label}}",
     "toolbar": "Selected users",
     "selected_one": "{{count}} selected",
     "selected_other": "{{count}} selected",
@@ -94,6 +96,8 @@
     "noName": "No name",
     "imported_one": "Imported {{count}} user",
     "imported_other": "Imported {{count}} users",
+    "result_one": "Imported {{created}} of {{count}} user",
+    "result_other": "Imported {{created}} of {{count}} users",
     "submit_one": "Import {{count}} user",
     "submit_other": "Import {{count}} users"
   },

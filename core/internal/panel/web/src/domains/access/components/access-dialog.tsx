@@ -21,7 +21,7 @@ type Props = { admin: Admin; open: boolean; onOpenChange: (open: boolean) => voi
 
 /** Changes an admin between a panel-wide role and roles in workspaces. */
 export function AccessDialog({ admin, open, onOpenChange }: Props) {
-  const patch = usePatchAdmin();
+  const patch = usePatchAdmin({ inline: true });
   const { t } = useTranslation(['access', 'common']);
   const [access, setAccess] = useState<Access>({
     role: admin.role || 'operator',

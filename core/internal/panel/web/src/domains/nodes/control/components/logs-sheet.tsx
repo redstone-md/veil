@@ -26,7 +26,7 @@ type Props = { node: JoinedNode; open: boolean; onOpenChange: (open: boolean) =>
  */
 export function LogsSheet({ node, open, onOpenChange }: Props) {
   const { t } = useTranslation('nodes', { keyPrefix: 'logs' });
-  const queue = useQueueCommand();
+  const queue = useQueueCommand({ inline: true });
   const [commandId, setCommandId] = useState<string>();
   const [error, setError] = useState<string>();
   const command = useCommand(node.id, commandId).data;

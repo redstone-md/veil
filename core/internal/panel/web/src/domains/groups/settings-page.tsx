@@ -25,7 +25,7 @@ export function SettingsPage() {
   const fleet = useMode() === 'fleet';
   const defaults = useDefaults().data;
   const groups = useGroups().data ?? [];
-  const save = useSetDefaults();
+  const save = useSetDefaults({ inline: true });
   const can = useCan();
   const canSave = can('settings:write');
   const { t } = useTranslation(['groups', 'common']);

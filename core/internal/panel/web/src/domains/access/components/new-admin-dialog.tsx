@@ -23,7 +23,7 @@ type Props = { open: boolean; onOpenChange: (open: boolean) => void };
 
 /** Adds an admin; without a password the panel makes a one-time one and shows it here once. */
 export function NewAdminDialog({ open, onOpenChange }: Props) {
-  const create = useCreateAdmin();
+  const create = useCreateAdmin({ inline: true });
   const start = useStartAccess();
   const { t } = useTranslation(['access', 'common']);
   const [access, setAccess] = useState<Access | null>(null);
