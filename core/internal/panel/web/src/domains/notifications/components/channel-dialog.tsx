@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { useMe } from '@/domains/access/api';
-import { SecretOnce } from '@/domains/access/components/secret-once';
 import { LANGUAGE_NAMES } from '@/shared/components/language-menu';
+import { SecretOnce } from '@/shared/components/secret-once';
 import { type Language, LANGUAGES, language as currentLanguage } from '@/shared/i18n';
 import { text } from '@/shared/lib/form';
 import { oneOf } from '@/shared/lib/one-of';

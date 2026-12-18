@@ -89,8 +89,7 @@
     "removeText": "They are signed out at once, and the API tokens they made stop working.",
     "removed": "{{name}} removed",
     "newPasswordTitle": "New password for {{name}}",
-    "oneTimePassword": "One-time password",
-    "done": "Done"
+    "oneTimePassword": "One-time password"
   },
   "accessDialog": {
     "title": "Access for {{name}}",
@@ -116,7 +115,6 @@
     "current": "Current password",
     "next": "New password"
   },
-  "secretOnce": "Copy it now. It will not be shown again.",
   "newAdmin": {
     "description": "They sign in at this panel with the username and password.",
     "oneTimePassword": "One-time password for {{name}}",

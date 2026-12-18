@@ -5,9 +5,9 @@ import { toast } from 'sonner';
 
 import type { Admin } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
+import { SecretOnceDialog } from '@/shared/components/secret-once';
 import { oneOf } from '@/shared/lib/one-of';
 import { Button } from '@/shared/ui/button';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -28,7 +28,6 @@ import { roleName } from '../labels';
 import { AccessDialog } from './access-dialog';
 import { useAccessChoice } from './access-fields';
 import { useGrantableRoles } from './role-select';
-import { SecretOnce } from './secret-once';
 
 /** The row menu of another admin: role, sign-in on or off, a new password, removal. */
 export function AdminActions({ admin }: { admin: Admin }) {
@@ -143,17 +142,12 @@ export function AdminActions({ admin }: { admin: Admin }) {
           })
         }
       />
-      <Dialog open={password !== null} onOpenChange={(o) => !o && setPassword(null)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t('newPasswordTitle', { name })}</DialogTitle>
-          </DialogHeader>
-          {password && <SecretOnce title={t('oneTimePassword')} secret={password} />}
-          <DialogFooter>
-            <Button onClick={() => setPassword(null)}>{t('done')}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <SecretOnceDialog
+        title={t('newPasswordTitle', { name })}
+        label={t('oneTimePassword')}
+        secret={password}
+        onClose={() => setPassword(null)}
+      />
     </>
   );
 }

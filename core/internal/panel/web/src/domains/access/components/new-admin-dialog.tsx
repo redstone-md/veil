@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
+import { SecretOnce } from '@/shared/components/secret-once';
 import { text } from '@/shared/lib/form';
 import { Button } from '@/shared/ui/button';
 import {
@@ -17,7 +18,6 @@ import { Input } from '@/shared/ui/input';
 
 import { useCreateAdmin } from '../api';
 import { type Access, accessBody, AccessFields, useStartAccess } from './access-fields';
-import { SecretOnce } from './secret-once';
 
 type Props = { open: boolean; onOpenChange: (open: boolean) => void };
 

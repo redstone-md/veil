@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { CommandBlock } from '@/shared/components/command-block';
+import { SecretOnce } from '@/shared/components/secret-once';
 import { text } from '@/shared/lib/form';
 import { Button } from '@/shared/ui/button';
 import {
@@ -17,7 +18,6 @@ import { Input } from '@/shared/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 
 import { useCreateToken } from '../api';
-import { SecretOnce } from './secret-once';
 import { type ScopeChoice, TokenScopes } from './token-scopes';
 
 const DAY = 86_400;
