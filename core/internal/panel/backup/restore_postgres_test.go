@@ -3,7 +3,6 @@ package backup
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -79,6 +78,10 @@ func TestRestoreIntoPostgresWaitsForTheReplicas(t *testing.T) {
 		t.Fatal(err)
 	}
 	url := postgresURL(t)
+	tmp := t.TempDir() // where the restore stages the snapshot
+	for _, v := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(v, tmp)
+	}
 	replica := openStore(t, url)
 	release, err := replica.LockOut(ctx)
 	if err != nil {
@@ -94,7 +97,7 @@ func TestRestoreIntoPostgresWaitsForTheReplicas(t *testing.T) {
 	if got := countUsers(t, replica); got != 1 {
 		t.Errorf("the refused restore left %d users, want 1", got)
 	}
-	if left, _ := filepath.Glob(filepath.Join(os.TempDir(), "veil-restore-*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(tmp, "veil-restore-*")); len(left) != 0 {
 		t.Errorf("staging left behind: %v", left)
 	}
 }
