@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
+	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
 // send is call with the credentials auth puts on the request instead of
@@ -174,5 +176,36 @@ func TestTokenFollowsCreatorRole(t *testing.T) {
 	}
 	if rec := f.send("POST", "/api/tokens", map[string]any{"name": "x", "scopes": []string{"admins:manage"}}, withCookie(f.cookie)); rec.Code != http.StatusBadRequest {
 		t.Fatalf("token with admins:manage: %d, want 400", rec.Code)
+	}
+}
+
+// A token made for a role stands for that role: the store keeps the role,
+// not a copy of its permissions, so the token holds what the role grants
+// tokens at each request. A token made with scopes keeps those scopes.
+func TestRoleTokenStandsForItsRole(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	var created struct {
+		Token  tokenView `json:"token"`
+		Secret string    `json:"secret"`
+	}
+	mustDecode(t, f.call("POST", "/api/tokens", map[string]any{"name": "ops", "role": "operator"}), http.StatusCreated, &created)
+	want := tokenPermissions(store.APIToken{Role: authz.RoleOperator}).List()
+	if created.Token.Role != authz.RoleOperator || !slices.Equal(created.Token.Scopes, want) {
+		t.Fatalf("token = %+v, want role operator with %v", created.Token, want)
+	}
+	list, err := f.p.Store.ListAPITokens(context.Background())
+	if err != nil || len(list) != 1 || list[0].Role != authz.RoleOperator || len(list[0].Scopes) != 0 {
+		t.Fatalf("stored = %+v, %v", list, err)
+	}
+	var me meView
+	mustDecode(t, f.send("GET", "/api/me", nil, withToken(created.Secret)), http.StatusOK, &me)
+	if !slices.Equal(me.Permissions, want) {
+		t.Fatalf("token permissions %v, want %v", me.Permissions, want)
+	}
+	for _, perm := range want {
+		if !perm.TokenGrantable() || !authz.RoleOperator.Can(perm) {
+			t.Errorf("%s is not the operator's to give a token", perm)
+		}
 	}
 }
