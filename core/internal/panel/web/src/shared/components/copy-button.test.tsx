@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vite-plus/test';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { Toaster } from '@/shared/ui/sonner';
 
@@ -23,6 +23,24 @@ describe('CopyButton', () => {
 
     rerender(<CopyButton text="veil://fra" />);
     expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy();
+  });
+
+  it('keeps saying Copied for the full moment after a second click', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<CopyButton text="veil://ams" />);
+      const click = () => act(async () => fireEvent.click(screen.getByRole('button')));
+      const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
+      await click();
+      await wait(1000);
+      await click();
+      await wait(1000);
+      expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy();
+      await wait(1000);
+      expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says so when the browser refuses to copy', async () => {
