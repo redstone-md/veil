@@ -1,6 +1,5 @@
 import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
-import { toast } from 'sonner';
 
 import { RecentActivity } from '@/domains/audit/components/recent-activity';
 import { UserUsageHistory } from '@/domains/usage/components/usage-history-card';
@@ -22,8 +21,8 @@ import {
 } from '@/shared/ui/sheet';
 
 import { panelDefaultLabel, resetStrategyLabel } from '../labels';
-import { useResetKey } from '../api';
 import { EditUserDialog } from './edit-user-dialog';
+import { ResetKeyButton } from './reset-key-button';
 import { TagBadges } from './tag-badges';
 import { UserDevices } from './user-devices';
 import { useUserActions } from './user-actions';
@@ -50,7 +49,6 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
   const { t } = useTranslation(['users', 'common']);
   const [editing, setEditing] = useState(false);
-  const reset = useResetKey();
   const actions = useUserActions();
   const can = useCan();
   const groupName = new Map(groups.map((g) => [g.id, g.name]));
@@ -167,15 +165,7 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
                   <Button variant="outline" onClick={() => setEditing(true)}>
                     {t('common:edit')}
                   </Button>
-                  <Confirm
-                    trigger={<Button variant="outline">{t('sheet.resetKey')}</Button>}
-                    title={t('sheet.resetKeyTitle')}
-                    description={t('sheet.resetKeyDescription')}
-                    action={t('sheet.resetKey')}
-                    onConfirm={() =>
-                      reset.mutate(user.id, { onSuccess: () => toast.success(t('sheet.newKey')) })
-                    }
-                  />
+                  <ResetKeyButton id={user.id} />
                 </>
               )}
               {can('users:billing') && (

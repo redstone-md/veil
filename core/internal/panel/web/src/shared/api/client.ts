@@ -36,13 +36,16 @@ export function refusal(code: string): string {
  */
 export class ApiError extends Error {
   readonly status: number;
+  /** The error code the server named, for callers that answer one refusal differently. */
+  readonly code: string | undefined;
   /** The client already told the operator (a 403 toast, a sign-out), so nothing repeats it. */
   readonly reported: boolean;
 
-  constructor(status: number, message: string, reported = false) {
+  constructor(status: number, message: string, reported = false, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
     this.reported = reported;
   }
 }
@@ -59,15 +62,22 @@ export function isRefusal(error: Error): boolean {
 export const LOGIN_PATH = '/api/login';
 const SAFE_METHODS = new Set(['GET', 'HEAD']);
 
-async function errorMessage(res: Response): Promise<string> {
-  const fallback = i18n.t('errors:requestFailed', { status: res.status });
+/** A refusal's words and, when it names one, its code. */
+type Refusal = { message: string; code?: string };
+
+async function refusalOf(res: Response): Promise<Refusal> {
+  const fallback = { message: i18n.t('errors:requestFailed', { status: res.status }) };
   try {
     const body: unknown = await res.json();
     if (typeof body === 'object' && body !== null) {
       // Some refusals name a code beside an English sentence for API users.
-      const known = 'code' in body && typeof body.code === 'string' ? words(body.code) : undefined;
-      if (known) return known;
-      if ('error' in body && typeof body.error === 'string') return reason(body.error);
+      const code = 'code' in body && typeof body.code === 'string' ? body.code : undefined;
+      const known = code === undefined ? undefined : words(code);
+      if (known) return { message: known, code };
+      if ('error' in body && typeof body.error === 'string') {
+        const { error } = body;
+        return { message: reason(error), code: CODE.test(error) ? error : code };
+      }
     }
   } catch {
     // Empty or non-JSON body.
@@ -97,7 +107,8 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     // The console hides what the role cannot do, so a 403 means the role
     // changed under an open page; say so wherever the request came from.
     const forbidden = res.status === 403;
-    const error = new ApiError(res.status, await errorMessage(res), expired || forbidden);
+    const { message, code } = await refusalOf(res);
+    const error = new ApiError(res.status, message, expired || forbidden, code);
     if (forbidden) toast.error(error.message, { id: FORBIDDEN_TOAST });
     throw error;
   }

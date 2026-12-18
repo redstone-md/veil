@@ -1,22 +1,32 @@
 import { useTranslation } from 'react-i18next';
+
 import { ApiError } from '@/shared/api/client';
+import { useCan } from '@/shared/api/me';
 import { CopyButton } from '@/shared/components/copy-button';
 import { shortenLink } from '@/shared/lib/format';
 import { Skeleton } from '@/shared/ui/skeleton';
 
 import { useUserLink } from '../api';
+import { ResetKeyButton } from './reset-key-button';
 
-/** The user's QR code and link; fetched while shown, then forgotten, since it carries their key. */
+/**
+ * The user's QR code and link; fetched while shown, then forgotten, since it
+ * carries their key. A user without a stored key gets the reset that makes one.
+ */
 export function UserLink({ id }: { id: string }) {
   const { t } = useTranslation('users');
   const link = useUserLink(id);
+  const can = useCan();
   if (link.isPending) return <Skeleton className="h-28" />;
   if (link.error) {
-    const noNodes = link.error instanceof ApiError && link.error.status === 409;
+    const code = link.error instanceof ApiError ? link.error.code : undefined;
     return (
-      <p className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">
-        {noNodes ? t('link.noNodes') : link.error.message}
-      </p>
+      <div className="grid gap-2 rounded-md border border-dashed p-3">
+        <p className="text-xs text-muted-foreground">
+          {code === 'no_nodes' ? t('link.noNodes') : link.error.message}
+        </p>
+        {code === 'no_private_key' && can('users:write') && <ResetKeyButton id={id} size="sm" />}
+      </div>
     );
   }
   return (

@@ -49,6 +49,21 @@ describe('api', () => {
     });
   });
 
+  it('keeps the code a refusal names, but not free text', async () => {
+    server.use(
+      http.get('/api/users/u1/link', () =>
+        HttpResponse.json({ error: 'no_private_key' }, { status: 409 }),
+      ),
+      http.post('/api/users', () =>
+        HttpResponse.json({ error: 'name is required' }, { status: 400 }),
+      ),
+    );
+    const coded = await api('/api/users/u1/link').catch((e: unknown) => e);
+    const prose = await api('/api/users', { method: 'POST' }).catch((e: unknown) => e);
+    expect(coded).toMatchObject({ status: 409, code: 'no_private_key' });
+    expect(prose).toMatchObject({ status: 400, code: undefined });
+  });
+
   it('tells a refusal (4xx) from a failure worth retrying', () => {
     expect(isRefusal(new ApiError(401, 'unauthorized'))).toBe(true);
     expect(isRefusal(new ApiError(409, 'no node can serve links yet'))).toBe(true);

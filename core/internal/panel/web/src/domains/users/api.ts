@@ -60,7 +60,8 @@ export function useUserDevices(id: string) {
 /**
  * The user's link, carrying every node of their groups. Dropped from memory
  * as soon as nothing shows it, since it carries the user's private key. A
- * refusal (409: their groups have no nodes) is the answer, not a failure.
+ * refusal (409: their groups have no nodes, or the panel holds no key of
+ * theirs) is the answer, not a failure.
  */
 export function useUserLink(id: string) {
   return useQuery({
