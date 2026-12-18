@@ -23,6 +23,11 @@ func TestRebindNumbersPlaceholdersOutsideQuotes(t *testing.T) {
 	if got != want {
 		t.Fatalf("rebind:\n got %q\nwant %q", got, want)
 	}
+	// A doubled quote inside a literal reads as two adjacent literals, so
+	// the question mark between them stays text.
+	if got := postgresDialect.rebind("SELECT 'a''?b', ?"); got != "SELECT 'a''?b', $1" {
+		t.Fatalf("rebind of an escaped quote: got %q", got)
+	}
 	if q := "SELECT ?"; sqliteDialect.rebind(q) != q {
 		t.Fatal("SQLite placeholders must stay as they are")
 	}
