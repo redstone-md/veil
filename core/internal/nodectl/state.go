@@ -11,10 +11,11 @@ import (
 )
 
 // state is what a node keeps across restarts: the node it was kept for
-// (Controller.Joined), the profile the panel last assigned, the revision that failed to apply, whether it drains, and the
-// command results the panel has not acknowledged yet. A restart command's
-// result is written here before the process restarts, so the panel learns
-// of it from the restarted node.
+// (Controller.Joined), the profile the panel last assigned, the revision
+// that failed to apply, whether it drains, and the command results the
+// panel has not acknowledged yet. A restart command's result is written
+// here before the process restarts, so the panel learns of it from the
+// restarted node.
 type state struct {
 	Node    string                    `json:"node,omitempty"`
 	Profile *panelsync.Profile        `json:"profile,omitempty"`
