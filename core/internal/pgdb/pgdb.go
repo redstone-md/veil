@@ -33,11 +33,21 @@ func IsURL(dsn string) bool {
 	return strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://")
 }
 
-// Open connects to the database at url and applies every migration not yet
-// recorded in its migrations table. migrations[i] is schema version i+1;
-// entries are applied once, in order, and must never be edited after
-// release.
+// Open connects to the database at url and migrates it (see Migrate).
 func Open(ctx context.Context, url string, migrations []string) (*sql.DB, error) {
+	db, err := Connect(url)
+	if err != nil {
+		return nil, err
+	}
+	if err := Migrate(ctx, db, migrations); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	return db, nil
+}
+
+// Connect returns a pool for the database at url, as is: nothing is
+// migrated, and no connection is made until one is needed.
+func Connect(url string) (*sql.DB, error) {
 	db, err := sql.Open("pgx", url)
 	if err != nil {
 		return nil, fmt.Errorf("pgdb: open db: %w", err)
@@ -45,18 +55,17 @@ func Open(ctx context.Context, url string, migrations []string) (*sql.DB, error)
 	db.SetMaxOpenConns(maxOpenConns)
 	db.SetMaxIdleConns(maxIdleConns)
 	db.SetConnMaxIdleTime(connMaxIdleTime)
-	if err := migrate(ctx, db, migrations); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
 	return db, nil
 }
 
-// migrate applies the pending migrations in one transaction under an
-// advisory lock, so replicas opening the database at once take turns and
-// each applies only what the one before it left. DDL is transactional in
-// PostgreSQL: a failed migration leaves the schema as it was.
-func migrate(ctx context.Context, db *sql.DB, migrations []string) error {
+// Migrate applies every migration not yet recorded in the database's
+// migrations table: migrations[i] is schema version i+1; entries are
+// applied once, in order, and must never be edited after release. The
+// pending ones go in one transaction under an advisory lock, so replicas
+// opening the database at once take turns and each applies only what the
+// one before it left. DDL is transactional in PostgreSQL: a failed
+// migration leaves the schema as it was.
+func Migrate(ctx context.Context, db *sql.DB, migrations []string) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("pgdb: begin migrations: %w", err)

@@ -159,6 +159,16 @@ func (p *Panel) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 
 // --- devices ---
 
+// deviceView is one of a user's devices; last_node is the node it was last
+// seen on.
+type deviceView struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	FirstSeen int64  `json:"first_seen"`
+	LastSeen  int64  `json:"last_seen"`
+	LastNode  string `json:"last_node"`
+}
+
 func (p *Panel) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if _, err := p.Store.GetUser(r.Context(), objectScope(r), id); !p.storeOK(w, "get user", err) {
@@ -168,13 +178,6 @@ func (p *Panel) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		p.fail(w, "list devices", err)
 		return
-	}
-	type deviceView struct {
-		ID        string `json:"id"`
-		Name      string `json:"name"`
-		FirstSeen int64  `json:"first_seen"`
-		LastSeen  int64  `json:"last_seen"`
-		LastNode  string `json:"last_node"`
 	}
 	out := make([]deviceView, 0, len(devices))
 	for _, d := range devices {
@@ -193,11 +196,15 @@ func (p *Panel) handleRemoveDevice(w http.ResponseWriter, r *http.Request) {
 
 // --- node groups ---
 
+// nodeGroups is the body of PATCH /api/nodes/{id}: the groups the node is
+// in, one at least.
+type nodeGroups struct {
+	GroupIDs []string `json:"group_ids"`
+}
+
 // handlePatchNode sets the groups a node is in.
 func (p *Panel) handlePatchNode(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		GroupIDs []string `json:"group_ids"`
-	}
+	var req nodeGroups
 	if !readJSON(w, r, &req) {
 		return
 	}

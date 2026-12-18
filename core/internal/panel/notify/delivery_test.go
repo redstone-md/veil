@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redstone-md/veil/core/internal/forward"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
@@ -24,7 +25,7 @@ func TestGuardRefusesLoopbackUnlessAllowed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got[0].OK() || !strings.Contains(got[0].Error, ErrPrivateAddress.Error()) {
+	if got[0].OK() || !strings.Contains(got[0].Error, forward.ErrNonPublic.Error()) {
 		t.Errorf("attempt to %s = %+v, want refused as private", rc.URL, got[0])
 	}
 	if n := len(rc.types(t)); n != 0 {

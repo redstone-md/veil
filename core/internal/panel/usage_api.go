@@ -146,6 +146,13 @@ func (p *Panel) usageTargetExists(w http.ResponseWriter, r *http.Request, scope 
 	return p.storeOK(w, "get usage target", err)
 }
 
+// topUsersView is the answer of GET /api/usage/top: the range and its
+// users with the most traffic, most first.
+type topUsersView struct {
+	Range string            `json:"range"`
+	Users []store.UserUsage `json:"users"`
+}
+
 func (p *Panel) handleTopUsers(w http.ResponseWriter, r *http.Request) {
 	name, rg, ok := rangeParam(w, r)
 	if !ok {
@@ -166,5 +173,5 @@ func (p *Panel) handleTopUsers(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "top users", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"range": name, "users": top})
+	writeJSON(w, http.StatusOK, topUsersView{name, top})
 }

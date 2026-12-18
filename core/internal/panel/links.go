@@ -13,8 +13,25 @@ import (
 	"github.com/boombuler/barcode/qr"
 
 	"github.com/redstone-md/veil/core/internal/config"
+	"github.com/redstone-md/veil/core/internal/panel/store"
 	"github.com/redstone-md/veil/core/internal/sharelink"
 )
+
+// errNoKey: the panel holds no private key for a user, as for the users a
+// server hands over when it starts running its panel (see
+// store.ImportLocalUsers), until the key is reset. errNoPrivateKey is its
+// code.
+var errNoKey = errors.New("the panel holds no private key for the user")
+
+const errNoPrivateKey = "no_private_key"
+
+// privateKey unseals u's private key, or is errNoKey.
+func (p *Panel) privateKey(u store.User) ([]byte, error) {
+	if len(u.PrivkeySealed) == 0 {
+		return nil, errNoKey
+	}
+	return Unseal(p.Secret, u.PrivkeySealed)
+}
 
 // linkFor builds the veil:// link for a user's private key carrying nodes,
 // each with its own endpoints and key.
@@ -54,16 +71,16 @@ func qrPNG(text string) ([]byte, error) {
 
 // handleUserLink answers GET /api/users/{id}/link: one link carrying every
 // node of the user's groups that clients can connect through, in group order
-// and then node order. 409 no_nodes when there is none.
+// and then node order. 409 no_private_key for a user the panel holds no key
+// of, and no_nodes when there is no node.
 func (p *Panel) handleUserLink(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	u, err := p.Store.GetUser(ctx, objectScope(r), r.PathValue("id"))
 	if !p.storeOK(w, "get user", err) {
 		return
 	}
-	priv, err := Unseal(p.Secret, u.PrivkeySealed)
-	if err != nil {
-		p.fail(w, "unseal user key", err)
+	priv, err := p.privateKey(u)
+	if !p.writeOK(w, "unseal user key", err) {
 		return
 	}
 	dir, err := p.directory(ctx)
@@ -85,8 +102,12 @@ func (p *Panel) handleUserLink(w http.ResponseWriter, r *http.Request) {
 	if err != nil { // the link text is still usable without its QR
 		p.logger().Warn("link QR code failed", "err", err, "link_len", len(link))
 	}
-	writeJSON(w, http.StatusOK, struct {
-		Link  string `json:"link"`
-		QRPNG []byte `json:"qr_png,omitempty"`
-	}{link, img})
+	writeJSON(w, http.StatusOK, userLink{link, img})
+}
+
+// userLink is a user's link and its QR code, a PNG, absent when the link
+// is too long for one.
+type userLink struct {
+	Link  string `json:"link"`
+	QRPNG []byte `json:"qr_png,omitempty"`
 }

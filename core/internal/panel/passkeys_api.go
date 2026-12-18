@@ -120,15 +120,19 @@ func (p *Panel) handleBeginPasskey(w http.ResponseWriter, r *http.Request) {
 	p.saveCeremony(w, r, registerKind, admin, session, creation.Response)
 }
 
+// passkeyRegistration is the body of POST /api/me/passkeys: the ceremony,
+// the passkey's name and the browser's new credential, as WebAuthn's JSON.
+type passkeyRegistration struct {
+	Ceremony   string          `json:"ceremony"`
+	Name       string          `json:"name"`
+	Credential json.RawMessage `json:"credential"`
+}
+
 // handleAddPasskey is POST /api/me/passkeys: the browser's new credential
 // for the ceremony begun above. It is verified and stored under name. An
 // enrollment session becomes a full one.
 func (p *Panel) handleAddPasskey(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Ceremony   string          `json:"ceremony"`
-		Name       string          `json:"name"`
-		Credential json.RawMessage `json:"credential"`
-	}
+	var req passkeyRegistration
 	if !readJSON(w, r, &req) {
 		return
 	}

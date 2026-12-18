@@ -25,6 +25,17 @@ type route struct {
 	// documentation; nil when there is none or it has no named type.
 	request, response reflect.Type
 	status            int // the success status; 0 is 200
+	// alternate is a second success answer, as login's 200 beside its 204;
+	// nil for a route with one.
+	alternate *alternateAnswer
+}
+
+// alternateAnswer is a route's second success answer, for API
+// documentation: its status, the type of its body and when it is given.
+type alternateAnswer struct {
+	status int
+	body   reflect.Type
+	when   string
 }
 
 // routeRule is who may call a route. public admits anyone, with no
@@ -109,6 +120,13 @@ func (rt route) returns(body any) route { rt.response = reflect.TypeOf(body); re
 // answers declares rt's success status when it is not 200.
 func (rt route) answers(status int) route { rt.status = status; return rt }
 
+// orAnswers declares rt's second success answer: status with a body of
+// body's type, given when the sentence when says.
+func (rt route) orAnswers(status int, body any, when string) route {
+	rt.alternate = &alternateAnswer{status, reflect.TypeOf(body), when}
+	return rt
+}
+
 func (rt route) successStatus() int {
 	if rt.status == 0 {
 		return http.StatusOK
@@ -135,35 +153,39 @@ func (p *Panel) accountRoutes() []route {
 	workspaces := routeRule{perm: authz.WorkspacesManage, panelOnly: true}
 	return []route{
 		post("/api/login", p.handleLogin, publicRule, records("auth.login", "admin"), "Sign in with a username and password").
-			answers(http.StatusNoContent),
+			accepts(loginRequest{}).answers(http.StatusNoContent).orAnswers(http.StatusOK, secondStepView{},
+			`Signed in only part way: next is "2fa" for an admin with a second factor, who finishes at POST /api/auth/2fa `+
+				`or with a passkey, or "enroll" (and nothing else) when the panel requires a second factor the admin has yet to set up.`),
 		post("/api/logout", p.handleLogout, routeRule{signedIn: true, consoleOnly: true, enroll: true},
 			records("auth.logout", "admin"), "Sign out of the console").answers(http.StatusNoContent),
-		get("/api/version", p.handleVersion, publicRule, "The panel's version"),
+		get("/api/version", p.handleVersion, publicRule, "The panel's version").returns(versionView{}),
 		get("/api/openapi.json", p.handleOpenAPI, signedInRule, "This API described as OpenAPI 3.1"),
 		get("/api/me", p.handleMe, routeRule{signedIn: true, enroll: true}, "The caller, their role and workspaces").returns(meView{}),
 		post("/api/me/password", p.handleChangeOwnPassword, routeRule{signedIn: true, consoleOnly: true},
-			records("admin.password_change", "admin"), "Change the caller's password").answers(http.StatusNoContent),
-		get("/api/roles", p.handleRoles, signedInRule, "The roles and the permissions each grants"),
+			records("admin.password_change", "admin"), "Change the caller's password").accepts(passwordChange{}).
+			answers(http.StatusNoContent),
+		get("/api/roles", p.handleRoles, signedInRule, "The roles and the permissions each grants").returns(rolesView{}),
 
 		get("/api/admins", p.handleListAdmins, admins, "List admins; a workspace admin sees theirs").returns([]adminView{}),
-		post("/api/admins", p.handleCreateAdmin, admins, records("admin.create", "admin"), "Add an admin").returns(passwordAnswer{}).
-			answers(http.StatusCreated),
+		post("/api/admins", p.handleCreateAdmin, admins, records("admin.create", "admin"), "Add an admin").
+			accepts(adminRequest{}).returns(passwordAnswer{}).answers(http.StatusCreated),
 		patch("/api/admins/{username}", p.handlePatchAdmin, admins, records("admin.update", "admin"),
-			"Change an admin's role, workspaces or status").returns(adminView{}),
+			"Change an admin's role, workspaces or status").accepts(adminPatch{}).returns(adminView{}),
 		post("/api/admins/{username}/password", p.handleResetAdminPassword, admins, records("admin.reset_password", "admin"),
-			"Set or generate another admin's password").returns(passwordAnswer{}),
+			"Set or generate another admin's password").accepts(passwordRequest{}).returns(passwordAnswer{}),
 		del("/api/admins/{username}", p.handleDeleteAdmin, admins, records("admin.delete", "admin"), "Remove an admin"),
 		get("/api/tokens", p.handleListTokens, tokens, "List the API tokens the caller may see").returns([]tokenView{}),
 		post("/api/tokens", p.handleCreateToken, tokens, records("token.create", "token"),
-			"Issue an API token for a role or a list of scopes; the secret is answered once").answers(http.StatusCreated),
+			"Issue an API token for a role or a list of scopes; the secret is answered once").
+			accepts(tokenRequest{}).returns(tokenIssued{}).answers(http.StatusCreated),
 		del("/api/tokens/{id}", p.handleDeleteToken, tokens, records("token.delete", "token"), "Revoke an API token"),
 
 		get("/api/workspaces", p.handleListWorkspaces, signedInRule, "List the caller's workspaces with quotas and usage").
 			returns([]workspaceView{}),
 		post("/api/workspaces", p.handleCreateWorkspace, workspaces, records("workspace.create", "workspace"),
-			"Create a workspace").returns(workspaceView{}).answers(http.StatusCreated),
+			"Create a workspace").accepts(workspaceRequest{}).returns(workspaceView{}).answers(http.StatusCreated),
 		patch("/api/workspaces/{id}", p.handlePatchWorkspace, workspaces, records("workspace.update", "workspace"),
-			"Rename a workspace or replace its quota").returns(workspaceView{}),
+			"Rename a workspace or replace its quota").accepts(workspacePatch{}).returns(workspaceView{}),
 		del("/api/workspaces/{id}", p.handleDeleteWorkspace, workspaces, records("workspace.delete", "workspace"),
 			"Delete an empty workspace"),
 	}
@@ -178,15 +200,16 @@ func (p *Panel) userRoutes() []route {
 			returns(overviewView{}),
 		// The scope's read permission is checked by the handler.
 		get("/api/usage", p.handleUsage, signedInRule, "Traffic history of the fleet, a node or a user").returns(usageView{}),
-		get("/api/usage/top", p.handleTopUsers, routeRule{perm: authz.UsersRead}, "The users with the most traffic in a range"),
+		get("/api/usage/top", p.handleTopUsers, routeRule{perm: authz.UsersRead}, "The users with the most traffic in a range").
+			returns(topUsersView{}),
 		get("/api/users", p.handleListUsers, routeRule{perm: authz.UsersRead}, "List users").returns([]userView{}),
 		post("/api/users", p.handleCreateUser, routeRule{perm: authz.UsersWrite}, records("user.create", "user"),
-			"Create a user with a fresh key").returns(userView{}).answers(http.StatusCreated),
+			"Create a user with a fresh key").accepts(userRequest{}).returns(userView{}).answers(http.StatusCreated),
 		get("/api/users/count", p.handleCountUsers, routeRule{perm: authz.UsersRead}, "Count users without listing them").
 			returns(userCount{}),
 		get("/api/users/export", p.handleExportUsers, routeRule{perm: authz.UsersRead}, "Export users as CSV or JSON"),
 		post("/api/users/import", p.handleImportUsers, routeRule{perm: authz.UsersWrite}, records("users.import", ""),
-			"Import users from CSV or JSON, or check an import without writing"),
+			"Import users from CSV or JSON, or check an import without writing").accepts(importRequest{}).returns(importReport{}),
 		// The action's permission is checked by the handler, per user in
 		// the user's workspace, and each user's change is recorded as its
 		// own route records it.
@@ -195,14 +218,15 @@ func (p *Panel) userRoutes() []route {
 			accepts(bulkUsersRequest{}).returns(bulkUsersAnswer{}),
 		// Fields past billing need users:write, checked by the handler.
 		patch("/api/users/{id}", p.handlePatchUser, user(authz.UsersBilling), records("user.update", "user"),
-			"Change a user's settings").returns(userView{}),
+			"Change a user's settings").accepts(userPatch{}).returns(userView{}),
 		post("/api/users/{id}/reset-key", p.handleResetKey, user(authz.UsersWrite), records("user.reset_key", "user"),
 			"Give a user a new key, invalidating their links").returns(userView{}),
 		post("/api/users/{id}/reset-usage", p.handleResetUsage, user(authz.UsersBilling), records("user.reset_usage", "user"),
 			"Zero a user's traffic and start a new usage period").returns(userView{}),
 		del("/api/users/{id}", p.handleDeleteUser, user(authz.UsersDelete), records("user.delete", "user"), "Delete a user"),
-		get("/api/users/{id}/link", p.handleUserLink, user(authz.UsersLinks), "A user's connection link and its QR code"),
-		get("/api/users/{id}/devices", p.handleListDevices, user(authz.UsersRead), "List a user's devices"),
+		get("/api/users/{id}/link", p.handleUserLink, user(authz.UsersLinks), "A user's connection link and its QR code").
+			returns(userLink{}),
+		get("/api/users/{id}/devices", p.handleListDevices, user(authz.UsersRead), "List a user's devices").returns([]deviceView{}),
 		del("/api/users/{id}/devices/{device}", p.handleRemoveDevice, user(authz.UsersWrite), records("user.remove_device", "user"),
 			"Free a device's slot"),
 		get("/api/groups", p.handleListGroups, routeRule{perm: authz.GroupsRead}, "List groups with their node and user counts").
@@ -227,18 +251,19 @@ func (p *Panel) nodeRoutes() []route {
 		// A workspace admin sees the nodes of their groups.
 		get("/api/nodes", p.handleListNodes, routeRule{perm: authz.NodesRead}, "List nodes and the nodes waiting to join"),
 		post("/api/nodes", p.handleCreateNode, nodes(authz.NodesWrite), records("node.create", "node"),
-			"Add a node and answer its join command").answers(http.StatusCreated),
+			"Add a node and answer its join command").accepts(nodeRequest{}).returns(joinCommandView{}).answers(http.StatusCreated),
 		patch("/api/nodes/{id}", p.handlePatchNode, nodes(authz.NodesWrite), records("node.update", "node"),
-			"Set the groups a node is in").returns(nodeView{}),
+			"Set the groups a node is in").accepts(nodeGroups{}).returns(nodeView{}),
 		put("/api/nodes/{id}/details", p.handleSetNodeDetails, nodes(authz.NodesManage), records("node.set_details", "node"),
 			"Set a node's location, costs and traffic cap").accepts(nodeDetailsRequest{}).returns(nodeView{}),
 		// Costs are the panel's.
-		get("/api/nodes/billing", p.handleNodeBilling, nodes(authz.NodesRead), "The fleet's costs and coming renewals"),
+		get("/api/nodes/billing", p.handleNodeBilling, nodes(authz.NodesRead), "The fleet's costs and coming renewals").
+			returns(fleetBillingView{}),
 		del("/api/nodes/{id}", p.handleDeleteNode, nodes(authz.NodesWrite), records("node.delete", "node"), "Remove a node"),
 		post("/api/nodes/{id}/join-command", p.handleNewJoinCommand, nodes(authz.NodesWrite), records("node.join_command", "node"),
-			"Issue a new join command for a node"),
+			"Issue a new join command for a node").returns(joinCommandView{}),
 		put("/api/nodes/{id}/profile", p.handleSetNodeProfile, nodes(authz.NodesManage), records("node.set_profile", "node"),
-			"Apply a profile to a node").returns(nodeView{}),
+			"Apply a profile to a node").accepts(profileChoice{}).returns(nodeView{}),
 		get("/api/nodes/{id}/commands", p.handleListCommands, nodes(authz.NodesManage), "List the commands sent to a node").
 			returns([]commandView{}),
 		post("/api/nodes/{id}/commands", p.handleQueueCommand, nodes(authz.NodesManage), records("node.command", "node"),
@@ -247,7 +272,7 @@ func (p *Panel) nodeRoutes() []route {
 		get("/api/nodes/{id}/commands/{command}", p.handleGetCommand, nodes(authz.NodesManage), "A command and its output").
 			returns(commandView{}),
 		post("/api/nodes/commands", p.handleBulkCommand, nodes(authz.NodesManage), records("nodes.command", ""),
-			"Send a command to several nodes"),
+			"Send a command to several nodes").accepts(bulkCommandRequest{}).returns(bulkCommandAnswer{}),
 		get("/api/node-profiles", p.handleListProfiles, nodes(authz.NodesRead), "List node profiles").returns([]profileView{}),
 		post("/api/node-profiles", p.handleCreateProfile, nodes(authz.NodesManage), records("profile.create", "profile"),
 			"Create a node profile").accepts(profileRequest{}).returns(profileView{}).answers(http.StatusCreated),
@@ -263,9 +288,11 @@ func (p *Panel) nodeRoutes() []route {
 func (p *Panel) logRoutes() []route {
 	channels := routeRule{perm: authz.NotificationsManage, consoleOnly: true}
 	channel := routeRule{perm: authz.NotificationsManage, consoleOnly: true, object: store.ObjectChannel}
+	// The thresholds are the panel's: a workspace admin reads the ones
+	// their channels fire at, and only a panel-wide admin changes them.
 	notifySettings := routeRule{perm: authz.NotificationsManage, consoleOnly: true, panelOnly: true}
 	return []route{
-		get("/api/audit", p.handleListAudit, routeRule{perm: authz.AuditRead}, "Page through the audit log"),
+		get("/api/audit", p.handleListAudit, routeRule{perm: authz.AuditRead}, "Page through the audit log").returns(auditPage{}),
 		get("/api/audit/export", p.handleExportAudit, routeRule{perm: authz.AuditRead}, "Export the audit log as CSV or JSON"),
 
 		get("/api/notifications/channels", p.handleListChannels, channels, "List notification channels").returns([]channelView{}),
@@ -278,12 +305,12 @@ func (p *Panel) logRoutes() []route {
 		post("/api/notifications/channels/{id}/secret", p.handleRotateSecret, channel, records("channel.rotate_secret", "channel"),
 			"Replace a webhook's signing secret; the new one is answered once").returns(channelView{}),
 		post("/api/notifications/channels/{id}/test", p.handleTestChannel, channel, records("channel.test", "channel"),
-			"Send a test message through a channel"),
+			"Send a test message through a channel").returns(testAttempts{}),
 		get("/api/notifications/channels/{id}/attempts", p.handleListAttempts, channel, "A channel's recent deliveries").
 			returns([]attemptView{}),
 		get("/api/notifications/events", p.handleEventTypes, channels, "The event types a channel can subscribe to").
 			returns([]notify.EventType{}),
-		get("/api/notifications/settings", p.handleGetNotifySettings, notifySettings, "The panel's notification thresholds").
+		get("/api/notifications/settings", p.handleGetNotifySettings, channels, "The panel's notification thresholds").
 			returns(notifySettingsBody{}),
 		put("/api/notifications/settings", p.handlePutNotifySettings, notifySettings, records("notifications.settings_update", ""),
 			"Change the notification thresholds").accepts(notifySettingsBody{}).returns(notifySettingsBody{}),

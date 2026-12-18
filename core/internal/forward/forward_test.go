@@ -19,6 +19,13 @@ func TestIsPublic(t *testing.T) {
 		"127.0.0.1": false, "10.1.2.3": false, "192.168.1.1": false, "172.16.0.1": false,
 		"169.254.169.254": false, "100.64.0.1": false, "0.0.0.0": false, "::1": false,
 		"fe80::1": false, "fd00::1": false, "224.0.0.1": false, "::ffff:127.0.0.1": false,
+		"0.1.2.3": false, "192.0.0.8": false, "198.18.0.1": false, "240.0.0.1": false, "255.255.255.255": false,
+		// IPv6 addresses that carry an IPv4 one: NAT64 is as public as the
+		// address it reaches; 6to4, Teredo, local NAT64 and IPv4-compatible
+		// addresses are refused whatever they carry.
+		"64:ff9b::808:808": true, "64:ff9b::a00:1": false, "64:ff9b::7f00:1": false,
+		"64:ff9b:1::a00:1": false, "2002:7f00:1::1": false, "2002:808:808::1": false,
+		"2001:0:4136:e378:8000:63bf:3fff:fdd2": false, "::a00:1": false, "::808:808": false,
 	} {
 		if got := IsPublic(netip.MustParseAddr(addr)); got != want {
 			t.Errorf("%s: got %v want %v", addr, got, want)
@@ -43,7 +50,7 @@ func TestDialGuard(t *testing.T) {
 			return ok && d.rule == rule
 		}
 	}
-	nonPublic := func(err error) bool { return errors.Is(err, errNonPublic) }
+	nonPublic := func(err error) bool { return errors.Is(err, ErrNonPublic) }
 	passes := func(err error) bool { return err == nil }
 	for _, tc := range []struct {
 		allowPrivate bool

@@ -115,7 +115,13 @@ func (p *Panel) startOIDC(w http.ResponseWriter, r *http.Request, linkTo string)
 	skipAudit(r)
 	oidcTokenCookie.set(w, r, token)
 	url := client.oauth.AuthCodeURL(step.State, oidc.Nonce(step.Nonce), oauth2.S256ChallengeOption(step.Verifier))
-	writeJSON(w, http.StatusOK, map[string]string{"url": url})
+	writeJSON(w, http.StatusOK, providerRedirect{url})
+}
+
+// providerRedirect is where the console sends the browser to sign in at
+// the identity provider.
+type providerRedirect struct {
+	URL string `json:"url"`
 }
 
 // handleOIDCCallback is GET /api/auth/oidc/callback, where the provider

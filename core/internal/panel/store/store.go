@@ -57,16 +57,14 @@ func Open(dsn string) (*Store, error) {
 	if pgdb.IsURL(dsn) {
 		ctx, cancel := context.WithTimeout(context.Background(), openTimeout)
 		defer cancel()
-		db, err := pgdb.Open(ctx, dsn, pgMigrations)
+		s, err := connectPostgres(dsn)
 		if err != nil {
-			return nil, fmt.Errorf("panel store: %w", err)
+			return nil, err
 		}
-		d := *postgresDialect
-		if d.uniques, err = pgdb.UniqueKeys(ctx, db); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("panel store: %w", err)
+		if err := s.migratePostgres(ctx); err != nil {
+			return nil, errors.Join(err, s.Close())
 		}
-		return &Store{db: &sqlDB{raw: db, d: &d}}, nil
+		return s, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(dsn), 0o700); err != nil {
 		return nil, fmt.Errorf("panel store: %w", err)
@@ -79,6 +77,52 @@ func Open(dsn string) (*Store, error) {
 		return nil, fmt.Errorf("panel store: %w", err)
 	}
 	return &Store{db: &sqlDB{raw: db, d: sqliteDialect}, path: dsn}, nil
+}
+
+// OpenLockedOut opens the PostgreSQL panel database at url, as Open does,
+// for a tool that rewrites it while the panel is stopped, and holds the
+// leader lock (see LockOut) until release. The lock is taken before the
+// schema is migrated: while a replica leads, whatever build it runs, the
+// database is ErrReplicaRunning and left as it was.
+func OpenLockedOut(ctx context.Context, url string) (_ *Store, release func(), err error) {
+	s, err := connectPostgres(url)
+	if err != nil {
+		return nil, nil, err
+	}
+	if release, err = s.LockOut(ctx); err == nil {
+		if err = s.migratePostgres(ctx); err != nil {
+			release()
+		}
+	}
+	if err != nil {
+		return nil, nil, errors.Join(err, s.Close())
+	}
+	return s, release, nil
+}
+
+// connectPostgres opens the PostgreSQL database at url without migrating
+// it; migratePostgres makes it usable.
+func connectPostgres(url string) (*Store, error) {
+	db, err := pgdb.Connect(url)
+	if err != nil {
+		return nil, fmt.Errorf("panel store: %w", err)
+	}
+	d := *postgresDialect
+	return &Store{db: &sqlDB{raw: db, d: &d}}, nil
+}
+
+// migratePostgres brings a store connectPostgres opened to this build's
+// schema and reads that schema's unique keys, which name the constraint a
+// write breaks.
+func (s *Store) migratePostgres(ctx context.Context) error {
+	if err := pgdb.Migrate(ctx, s.db.raw, pgMigrations); err != nil {
+		return fmt.Errorf("panel store: %w", err)
+	}
+	var err error
+	if s.db.d.uniques, err = pgdb.UniqueKeys(ctx, s.db.raw); err != nil {
+		return fmt.Errorf("panel store: %w", err)
+	}
+	return nil
 }
 
 // ErrSchemaVersion is returned by OpenSource for a database at another

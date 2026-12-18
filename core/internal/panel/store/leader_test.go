@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redstone-md/veil/core/internal/pgdb"
 	"github.com/redstone-md/veil/core/internal/pgdb/pgtest"
 )
 
@@ -90,6 +91,55 @@ func TestLeaderLockIsPerSchema(t *testing.T) {
 	}
 	if _, err := stores[1].LockOut(ctx); !errors.Is(err, ErrReplicaRunning) {
 		t.Errorf("a second session in the same schema: %v, want ErrReplicaRunning", err)
+	}
+}
+
+// A tool opening a database a replica of an older build leads on is
+// refused before it migrates the schema under that replica; once the
+// replica stops, it opens the database at this build's schema.
+func TestOpenLockedOutChecksTheLockFirst(t *testing.T) {
+	if !pgtest.Enabled() {
+		t.Skip(pgtest.EnvURL + " not set")
+	}
+	ctx := context.Background()
+	dsn := pgtest.URL(t)
+	raw, err := pgdb.Open(ctx, dsn, pgMigrations[:1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { raw.Close() })
+	old := &Store{db: &sqlDB{raw: raw, d: postgresDialect}}
+	release, err := old.LockOut(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := func() int {
+		t.Helper()
+		var v int
+		if err := raw.QueryRowContext(ctx, `SELECT MAX(version) FROM migrations`).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+
+	if _, _, err := OpenLockedOut(ctx, dsn); !errors.Is(err, ErrReplicaRunning) {
+		t.Fatalf("open under a leading replica = %v, want ErrReplicaRunning", err)
+	}
+	if v := version(); v != 1 {
+		t.Fatalf("the refused open migrated the schema to v%d, want it left at v1", v)
+	}
+	release()
+	s, unlock, err := OpenLockedOut(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	defer unlock()
+	if v := version(); v != len(pgMigrations) {
+		t.Errorf("schema at v%d, want v%d", v, len(pgMigrations))
+	}
+	if _, err := old.LockOut(ctx); !errors.Is(err, ErrReplicaRunning) {
+		t.Errorf("a replica while the tool holds the database: %v, want ErrReplicaRunning", err)
 	}
 }
 

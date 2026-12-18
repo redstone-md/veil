@@ -167,25 +167,22 @@ func restoreSQLite(ctx context.Context, o RestoreOptions, staged, stagedKey, suf
 
 // restorePostgres copies the staged snapshot into the PostgreSQL panel at
 // o.DB, holding the leader lock so no replica leads meanwhile (ErrInUse
-// while one does; every replica should be stopped). An empty schema is
+// while one does; every replica should be stopped). The lock comes first:
+// a refused restore has not migrated the schema either. An empty schema is
 // migrated and filled; one that holds a panel is replaced only with
 // o.Force, after a snapshot of it is kept beside the key (in the working
 // directory when o.SecretPath is "") as panel-postgres+suffix, whose name
 // is returned. The copy is one transaction, so on failure the database is
 // as it was, and so is the key.
 func restorePostgres(ctx context.Context, o RestoreOptions, staged, stagedKey, suffix string) (kept string, err error) {
-	dst, err := store.Open(o.DB)
-	if err != nil {
-		return "", err
-	}
-	defer func() { err = errors.Join(err, dst.Close()) }()
-	release, err := dst.LockOut(ctx)
+	dst, release, err := store.OpenLockedOut(ctx, o.DB)
 	if errors.Is(err, store.ErrReplicaRunning) {
 		return "", ErrInUse
 	}
 	if err != nil {
 		return "", err
 	}
+	defer func() { err = errors.Join(err, dst.Close()) }()
 	defer release()
 	// Opening migrates the staged copy of an older snapshot to this build's
 	// schema, which the target is at.

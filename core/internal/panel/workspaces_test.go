@@ -120,11 +120,16 @@ func TestWorkspaceAdminIsIsolated(t *testing.T) {
 	}
 	for _, r := range []struct{ method, path string }{
 		{"POST", "/api/workspaces"}, {"PUT", "/api/defaults"}, {"GET", "/api/node-profiles"},
-		{"PATCH", "/api/nodes/" + n.ID}, {"GET", "/api/notifications/settings"},
+		{"PATCH", "/api/nodes/" + n.ID}, {"PUT", "/api/notifications/settings"},
 	} {
 		if rec := f.send(r.method, r.path, map[string]any{}, f.res); rec.Code != http.StatusForbidden {
 			t.Errorf("%s %s: %d, want 403", r.method, r.path, rec.Code)
 		}
+	}
+	// The panel's notification thresholds, which their channels fire at,
+	// they read but do not change.
+	if rec := f.send("GET", "/api/notifications/settings", nil, f.res); rec.Code != http.StatusOK {
+		t.Errorf("read notification thresholds: %d", rec.Code)
 	}
 	// Their own objects work as usual.
 	if rec := f.send("PATCH", "/api/users/"+f.acmeUser.ID, map[string]any{"note": "vip"}, f.res); rec.Code != http.StatusOK {

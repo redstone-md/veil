@@ -61,14 +61,17 @@ func (p *Panel) handleStartTOTP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, totpSetupView{key.Secret(), key.URL(), base64.StdEncoding.EncodeToString(png)})
 }
 
+// recoveryCodesView answers new recovery codes, shown once.
+type recoveryCodesView struct {
+	RecoveryCodes []string `json:"recovery_codes" nullable:"false"`
+}
+
 // handleConfirmTOTP is POST /api/me/2fa/totp/confirm: the first code from
 // the app turns TOTP on and answers the recovery codes, shown once. An
 // enrollment session becomes a full one. The code is a guess under the
 // sign-in limits, as the other codes are.
 func (p *Panel) handleConfirmTOTP(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Code string `json:"code"`
-	}
+	var req codeRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -112,7 +115,13 @@ func (p *Panel) handleConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 	if !p.upgradeSession(w, r) {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string][]string{"recovery_codes": codes})
+	writeJSON(w, http.StatusOK, recoveryCodesView{codes})
+}
+
+// totpDisableRequest is the body of POST /api/me/2fa/totp/disable.
+type totpDisableRequest struct {
+	Password string `json:"password"`
+	Code     string `json:"code"`
 }
 
 // handleDisableTOTP is POST /api/me/2fa/totp/disable: with the password and
@@ -120,10 +129,7 @@ func (p *Panel) handleConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 // recovery codes. When the panel requires a second factor, the last one
 // cannot go (see factorRemoved).
 func (p *Panel) handleDisableTOTP(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Password string `json:"password"`
-		Code     string `json:"code"`
-	}
+	var req totpDisableRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -153,9 +159,7 @@ func (p *Panel) handleDisableTOTP(w http.ResponseWriter, r *http.Request) {
 // TOTP code from a recent sign-in replaces every recovery code with ten
 // new ones, shown once.
 func (p *Panel) handleRenewRecoveryCodes(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Code string `json:"code"`
-	}
+	var req codeRequest
 	if !readJSON(w, r, &req) || !p.recent(w, r) {
 		return
 	}
@@ -188,7 +192,7 @@ func (p *Panel) handleRenewRecoveryCodes(w http.ResponseWriter, r *http.Request)
 	if !p.storeOK(w, "renew recovery codes", p.Store.ReplaceRecoveryCodes(ctx, pr.Admin, normalizeCodes(codes))) {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string][]string{"recovery_codes": codes})
+	writeJSON(w, http.StatusOK, recoveryCodesView{codes})
 }
 
 // factorRemoved reports whether removing a second factor, as what,

@@ -29,6 +29,11 @@ type openAPIOperation struct {
 		Name string `json:"name"`
 		In   string `json:"in"`
 	} `json:"parameters"`
+	RequestBody struct {
+		Content map[string]struct {
+			Schema openAPISchema `json:"schema"`
+		} `json:"content"`
+	} `json:"requestBody"`
 	Responses map[string]struct {
 		Description string `json:"description"`
 		Content     map[string]struct {
@@ -39,6 +44,7 @@ type openAPIOperation struct {
 
 type openAPISchema struct {
 	Type       any                      `json:"type"`
+	Enum       []string                 `json:"enum"`
 	Ref        string                   `json:"$ref"`
 	Items      *openAPISchema           `json:"items"`
 	Properties map[string]openAPISchema `json:"properties"`
@@ -118,6 +124,54 @@ func TestOpenAPIListUsers(t *testing.T) {
 	}
 }
 
+// schemaOf is the component schema s refers to.
+func (doc openAPIDoc) schemaOf(t *testing.T, s openAPISchema) openAPISchema {
+	t.Helper()
+	got, ok := doc.Components.Schemas[strings.TrimPrefix(s.Ref, "#/components/schemas/")]
+	if !ok {
+		t.Fatalf("schema %+v names no component", s)
+	}
+	return got
+}
+
+// Creating and editing a user describe their bodies, the settings the two
+// share included, and answer the user, whose lists are never null.
+func TestOpenAPIUserWrites(t *testing.T) {
+	doc := buildTestOpenAPI(t)
+	for _, c := range []struct {
+		method, path, status string
+		fields               []string
+	}{
+		{"post", "/api/users", "201", []string{"name", "workspace", "quota_bytes", "groups", "tags", "on_hold_days"}},
+		{"patch", "/api/users/{id}", "200", []string{"status", "quota_bytes", "groups", "clear_quota", "clear_on_hold"}},
+	} {
+		op := doc.Paths[c.path][c.method]
+		body := doc.schemaOf(t, op.RequestBody.Content["application/json"].Schema)
+		for _, field := range c.fields {
+			if _, ok := body.Properties[field]; !ok {
+				t.Errorf("%s %s: request lacks %q: %v", c.method, c.path, field, body.Properties)
+			}
+		}
+		user := doc.schemaOf(t, op.Responses[c.status].Content["application/json"].Schema)
+		if groups := user.Properties["groups"]; groups.Type != "array" {
+			t.Errorf("%s %s: groups typed %v, want a list that is never null", c.method, c.path, groups.Type)
+		}
+	}
+}
+
+// Signing in answers 204 with a session, or 200 naming the step left.
+func TestOpenAPILoginSteps(t *testing.T) {
+	doc := buildTestOpenAPI(t)
+	login := doc.Paths["/api/login"]["post"]
+	if _, ok := login.Responses["204"]; !ok {
+		t.Errorf("login answers %v, want a 204", login.Responses)
+	}
+	step := doc.schemaOf(t, login.Responses["200"].Content["application/json"].Schema)
+	if next := step.Properties["next"]; !slices.Equal(next.Enum, []string{"2fa", "enroll"}) {
+		t.Errorf("next step %+v, want 2fa or enroll", next)
+	}
+}
+
 // A console-only route takes a session alone and says why; a public route
 // takes no credentials; path values are parameters.
 func TestOpenAPIRulesAndParameters(t *testing.T) {
@@ -132,8 +186,8 @@ func TestOpenAPIRulesAndParameters(t *testing.T) {
 	if deleted, ok := tokens.Responses["204"]; !ok || deleted.Content != nil {
 		t.Errorf("delete answers %+v, want 204 with no body", tokens.Responses)
 	}
-	if issued := doc.Paths["/api/tokens"]["post"].Responses["201"]; !strings.Contains(issued.Description, "not described") {
-		t.Errorf("token issue's untyped 201 reads %q, as if it had no body", issued.Description)
+	if export := doc.Paths["/api/users/export"]["get"].Responses["200"]; !strings.Contains(export.Description, "not described") {
+		t.Errorf("the export's untyped 200 reads %q, as if it had no body", export.Description)
 	}
 	if login := doc.Paths["/api/login"]["post"]; len(login.Security) != 0 {
 		t.Errorf("public route asks for %v", login.Security)

@@ -85,6 +85,12 @@ func parseAuditFilter(w http.ResponseWriter, q url.Values) (store.AuditFilter, b
 	return f, true
 }
 
+// auditPage is one page of the audit log and the cursor of the next.
+type auditPage struct {
+	Items      []auditView `json:"items" nullable:"false"`
+	NextCursor *string     `json:"next_cursor"`
+}
+
 // handleListAudit answers one page of audit entries, newest first, and the
 // cursor of the next page (null on the last).
 func (p *Panel) handleListAudit(w http.ResponseWriter, r *http.Request) {
@@ -98,10 +104,7 @@ func (p *Panel) handleListAudit(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "list audit", err)
 		return
 	}
-	out := struct {
-		Items      []auditView `json:"items"`
-		NextCursor *string     `json:"next_cursor"`
-	}{Items: make([]auditView, 0, len(entries))}
+	out := auditPage{Items: make([]auditView, 0, len(entries))}
 	for _, e := range entries {
 		out.Items = append(out.Items, toAuditView(e))
 	}
