@@ -826,3 +826,116 @@ of this specification.
 - RFC 9298 — HTTP/3 MASQUE CONNECT-UDP
 - BCP 14 — Key words for use in RFCs
 - The Veil [threat model](THREAT_MODEL.md)
+
+---
+
+## Appendix A. Panel sync protocol
+
+A panel (the web console that keeps users for many servers) and its
+nodes speak a separate HTTP/JSON protocol, not VWP. It is summarised
+here so the panel side can be implemented from this document;
+[design/panel/sync.md](design/panel/sync.md) gives the operational
+detail and the Go types are in `core/internal/panelsync`.
+
+### A.1 Transport and endpoints
+
+The node always connects to the panel over HTTPS; the panel never
+connects to a node. A self-signed panel is trusted by the SPKI pin its
+join token carries, any other by the system roots.
+
+| Request | Body | Answer |
+|---|---|---|
+| `POST /sync/v1/join` | `{"secret": "<join token secret>"}` | `{"node_id": "…", "node_secret": "…"}`; 410 for a used or expired token |
+| `POST /sync/v1/poll` | `PollRequest` | `PollResponse`; 409 `{"last_seq": n}` when the request's usage batch number is below what the panel accepted |
+
+Polls carry `Authorization: Bearer <node_id>.<node_secret>`. A request
+without a valid credential or token is answered with an empty 404, as
+an unknown path is. The node polls again after `poll_after_s` seconds
+and backs off from 5 to 60 seconds on failures.
+
+### A.2 Versions
+
+Both sides MUST ignore fields they do not know, so every change is
+additive and the paths keep `v1`. `protocol` carries the version a side
+speaks; an absent value means 1.
+
+- Version 1: users changed since a revision, usage batches, devices,
+  the node directory and per-node load.
+- Version 2: node capabilities and draining, profiles, commands and
+  their results.
+
+The panel MUST send `profile` and `commands` only to a node whose
+request carried `protocol` 2 or more, and ignores `profile` and
+`results` from any other. The node MUST treat a missing `profile` as
+"none assigned", and drop the results it sent, only in an answer whose
+`protocol` is 2 or more; from an older panel it keeps its profile and
+sends its results again.
+
+### A.3 Version 2 fields
+
+In `PollRequest.info` (sent with every poll):
+
+```json
+{
+  "capabilities": ["profile", "drain", "logs", "restart", "update"],
+  "draining": true
+}
+```
+
+`capabilities` lists what the node does on command; `restart` and
+`update` are present only where the process can replace itself (Unix,
+outside a container). `draining` is present while the node refuses new
+sessions; the panel then leaves it out of the client directory.
+
+In `PollRequest`:
+
+```json
+{
+  "protocol": 2,
+  "profile": {"id": "…", "revision": 7, "error": "…"},
+  "results": [{"id": "…", "status": "ok", "output": "…", "error": "…"}]
+}
+```
+
+`profile` is the profile revision the node runs (`""` and 0 for its own
+configuration alone), or the one it could not apply, with `error`.
+`status` is `ok`, `failed` or `unsupported`; a node sends a result in
+every poll until an answer with `protocol` 2 acknowledges the poll that
+carried it.
+
+In `PollResponse`:
+
+```json
+{
+  "protocol": 2,
+  "profile": {
+    "id": "…",
+    "revision": 7,
+    "settings": {
+      "transports": [
+        {"type": "reality", "listen": ":443", "target_sni": "www.example.com", "target_addr": "www.example.com:443"},
+        {"type": "quic", "listen": ":443"},
+        {"type": "wss", "listen": ":8443", "path": "/ws"}
+      ],
+      "deny_domains": ["preset:ru"],
+      "deny_cidrs": []
+    }
+  },
+  "commands": [{"id": "…", "kind": "logs", "lines": 200}]
+}
+```
+
+`protocol` is 2 in every answer. `profile` is absent when none is
+assigned. In `settings`, absent `transports` keep the node's own; an
+absent deny list keeps the node's, an empty one clears it. A Reality
+`target_addr` defaults to `<target_sni>:443` and MUST resolve to a
+public address: the node refuses a profile whose target resolves to a
+private, loopback, link-local or carrier-grade NAT address, and checks
+each address it splices to again. A revision that fails the node's
+checks leaves the node on the profile it had; one whose listeners do
+not bind sends it back to its own listeners. Either is reported with
+its error and not retried until a new revision arrives.
+
+`kind` is one of `restart`, `update`, `logs` (with `lines`), `drain`
+and `undrain`, and each command is sent once. A node answers a kind it
+lacks the capability for with `unsupported`.
