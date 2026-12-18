@@ -78,6 +78,13 @@ type ServerTransport struct {
 	// (handled locally), and routes each tunnel client to the exit
 	// whose key it authenticated against. Requires upstreams.
 	Tunnel bool `yaml:"tunnel"`
+
+	// PublicTargetOnly makes Reality splice probes to public addresses
+	// only, vetting every connection rather than the target name once.
+	// Set on the listeners a panel profile supplies (nodeprofile.Apply),
+	// whose target the node's operator did not choose; never read from
+	// YAML.
+	PublicTargetOnly bool `yaml:"-"`
 }
 
 // Addrs lists the addresses the transport binds: Listens, or Listen when

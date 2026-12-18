@@ -6,10 +6,12 @@
 //
 // Keys, file paths, certificates, the panel credential, bridge upstreams and
 // tunnel listeners are never part of a profile, and a Reality target must
-// lie outside the node's own networks (CheckTargets): a profile cannot read
-// secrets off a node, or reach its local services through the probes
-// Reality splices to the target, or cut the node off from its panel, which
-// it reaches with outbound polls that no listener setting affects.
+// lie outside the node's own networks, checked when the profile arrives
+// (CheckTargets) and on every connection to it (PublicTargetOnly on the
+// listeners Apply returns): a profile cannot read secrets off a node, or
+// reach its local services through the probes Reality splices to the
+// target, or cut the node off from its panel, which it reaches with
+// outbound polls that no listener setting affects.
 package nodeprofile
 
 import (
@@ -135,7 +137,11 @@ type LookupNetIP func(ctx context.Context, network, host string) ([]netip.Addr, 
 // refuses as a literal: probes are spliced to the target, so a name of a
 // node-local or private service would expose it to anyone who connects.
 // The node runs it before taking a profile; Validate stays free of DNS,
-// since the panel resolves names differently than the node does.
+// since the panel resolves names differently than the node does. A name
+// can be pointed elsewhere after this check, so the listeners Apply
+// returns also refuse such addresses on every connection
+// (config.ServerTransport.PublicTargetOnly); this check reports the
+// target to the panel up front.
 func (s Settings) CheckTargets(ctx context.Context, lookup LookupNetIP) error {
 	for i, t := range s.Transports {
 		if t.Type != string(config.TransportReality) {
@@ -209,7 +215,7 @@ func (s Settings) serverTransports() []config.ServerTransport {
 	for _, t := range s.Transports {
 		out = append(out, config.ServerTransport{
 			Type: config.TransportType(t.Type), Listen: t.Listen, Path: t.Path,
-			TargetSNI: t.TargetSNI, TargetAddr: t.TargetAddr,
+			TargetSNI: t.TargetSNI, TargetAddr: t.TargetAddr, PublicTargetOnly: true,
 		})
 	}
 	return out
@@ -218,7 +224,8 @@ func (s Settings) serverTransports() []config.ServerTransport {
 // Apply returns base with s merged over it. Profile transports replace the
 // YAML's, except tunnel listeners, which bridges configure in YAML and which
 // stay; a profile WSS listener takes the certificate, key and ACME domain of
-// the YAML's first WSS listener. The result passes Validate and the server's
+// the YAML's first WSS listener, and every profile listener has
+// PublicTargetOnly set. The result passes Validate and the server's
 // own config checks, or Apply returns the error and base is untouched.
 func Apply(base *config.ServerConfig, s Settings) (*config.ServerConfig, error) {
 	if err := s.Validate(); err != nil {
