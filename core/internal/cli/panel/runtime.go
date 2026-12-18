@@ -79,13 +79,13 @@ func (c Config) backupDir() string {
 	return filepath.Join(filepath.Dir(c.stateFile()), "backups")
 }
 
-// displayDB is the database as it may be logged: a PostgreSQL URL without
-// its password.
-func (c Config) displayDB() string {
-	if pgdb.IsURL(c.DB) {
-		return pgdb.Redact(c.DB)
+// displayDB is the database dsn names as it may be logged: a PostgreSQL
+// URL without its password.
+func displayDB(dsn string) string {
+	if pgdb.IsURL(dsn) {
+		return pgdb.Redact(dsn)
 	}
-	return c.DB
+	return dsn
 }
 
 // Runtime is an opened panel, ready to serve.
@@ -130,7 +130,7 @@ func Open(ctx context.Context, c Config) (*Runtime, error) {
 		return nil, err
 	} else if !ok {
 		slog.Warn("the panel has no admin login yet; create one to sign in",
-			"command", "veil panel admin create --db "+c.displayDB()+" --username admin")
+			"command", "veil panel admin create --db "+displayDB(c.DB)+" --username admin")
 	}
 	if c.UIListen != "" && !loopbackListen(c.UIListen) {
 		slog.Warn("the UI listen address is not a loopback address: the web interface, the admin password and users' links travel as plain HTTP to anyone who can reach it",
