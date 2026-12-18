@@ -30,17 +30,19 @@ function Waiting({ children }: { children: string }) {
 /**
  * The fleet's throughput: live over the panel's two-minute sampling window,
  * then per-minute throughput over a day and traffic per hour or day from the
- * usage history.
+ * usage history. Without `live` (a workspace-scoped caller, who is given no
+ * node's load) only the history is offered.
  */
-export function TrafficCard({ live, scope }: { live: RatePoint[]; scope: string }) {
-  const [view, setView] = useState<View>('live');
+export function TrafficCard({ live, scope }: { live?: RatePoint[]; scope: string }) {
+  const views = live ? VIEWS : VIEWS.filter((v) => v !== 'live');
+  const [view, setView] = useState<View>(live ? 'live' : '24h');
   const history = useUsage('fleet', view === 'live' ? '24h' : view, '', view !== 'live').data;
   const rate = history?.rate ?? [];
   const { t } = useTranslation('overview');
 
   let description = t('traffic.live', { scope });
   let body =
-    live.length < 2 ? (
+    !live || live.length < 2 ? (
       <Waiting>{t('traffic.collecting')}</Waiting>
     ) : (
       <ThroughputChart series={live} />
@@ -68,9 +70,9 @@ export function TrafficCard({ live, scope }: { live: RatePoint[]; scope: string 
             size="sm"
             aria-label={t('traffic.range')}
             value={view}
-            onValueChange={(v) => setView((current) => oneOf(VIEWS, v) ?? current)}
+            onValueChange={(v) => setView((current) => oneOf(views, v) ?? current)}
           >
-            {VIEWS.map((v) => (
+            {views.map((v) => (
               <ToggleGroupItem key={v} value={v}>
                 {t(`traffic.view.${v}`)}
               </ToggleGroupItem>

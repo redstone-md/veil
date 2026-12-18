@@ -60,11 +60,12 @@ export function OverviewPage() {
     ? `${t('summary.online', { online: overview.nodes_online, count: nodes.length })} · ${atLimit}`
     : `${t('summary.active', { count: overview.users_active })} · ${atLimit}`;
   const scope = fleet ? t('scope.fleet') : t('scope.single');
+  // A workspace-scoped caller gets no throughput: a node's load is every tenant's.
+  const live = overview.rate_bps === undefined ? undefined : overview.rate_series;
 
   return (
     <div className="grid gap-4 p-4 md:p-6">
       <PageTitle title={t('title')} summary={summary} />
-      {/* A workspace admin gets no throughput: a node's load is every tenant's. */}
       <div
         className={cn(
           'grid gap-4 sm:grid-cols-2',
@@ -123,11 +124,11 @@ export function OverviewPage() {
       </div>
       {can('users:read') ? (
         <div className="grid gap-4 xl:grid-cols-[2fr_1fr]">
-          <TrafficCard live={overview.rate_series} scope={scope} />
+          <TrafficCard live={live} scope={scope} />
           <TopUsersCard />
         </div>
       ) : (
-        <TrafficCard live={overview.rate_series} scope={scope} />
+        <TrafficCard live={live} scope={scope} />
       )}
       <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
         {fleet ? <NodesCard nodes={nodes} /> : <ServerCard node={nodes[0]} />}

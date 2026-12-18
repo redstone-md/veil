@@ -39,4 +39,25 @@ describe('TrafficCard', () => {
     ).toBeTruthy();
     expect(asked).toEqual(['fleet 7d']);
   });
+
+  it('leaves out the live view for a caller the panel gives no throughput', async () => {
+    const asked: string[] = [];
+    server.use(
+      http.get('/api/usage', ({ request }) => {
+        asked.push(new URL(request.url).searchParams.get('range') ?? '');
+        const usage: Usage = {
+          scope: 'fleet',
+          range: '24h',
+          step: 3600,
+          series: [],
+          total_bytes: 0,
+        };
+        return HttpResponse.json(usage);
+      }),
+    );
+    renderApp(<TrafficCard scope="All nodes" />);
+    expect(await screen.findByText(/^All nodes, last 24 hours · .* carried$/)).toBeTruthy();
+    expect(screen.queryByRole('radio', { name: '2 min' })).toBeNull();
+    expect(asked).toEqual(['24h']);
+  });
 });
