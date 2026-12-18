@@ -25,12 +25,8 @@ const localTokenTTL = time.Minute
 // through a join token, except that the token is issued and redeemed in p's
 // store, so no one copies it: a first start, a lost panel database and a
 // node removed in the panel all end with one fresh node in the default group.
+// A server that managed its own users hands them to the panel first.
 func enrollLocal(ctx context.Context, p *panel.Panel, us *users.Store, path, name string) (panelsync.Credential, error) {
-	// A replica's users may be another panel's.
-	held := nodesync.KeepHeldUsers
-	if us.Replica() {
-		held = nodesync.DropHeldUsers
-	}
 	cred, err := panelsync.LoadCredential(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -45,10 +41,18 @@ func enrollLocal(ctx context.Context, p *panel.Panel, us *users.Store, path, nam
 			return panelsync.Credential{}, err
 		}
 		// The credential is another panel's, or this panel no longer knows
-		// the node: the users held now may not be this panel's.
-		held = nodesync.DropHeldUsers
+		// the node: it joins again below.
 	}
 
+	// A replica's users may be another panel's: they are dropped. A server's
+	// own users move into the panel and are kept.
+	held := nodesync.DropHeldUsers
+	if !us.Replica() {
+		if err := importOwnUsers(ctx, p.Store, us); err != nil {
+			return panelsync.Credential{}, err
+		}
+		held = nodesync.KeepHeldUsers
+	}
 	now := time.Now()
 	defaults, err := p.Store.GetDefaults(ctx)
 	if err != nil {
@@ -68,6 +72,50 @@ func enrollLocal(ctx context.Context, p *panel.Panel, us *users.Store, path, nam
 	}
 	slog.Info("joined the panel in this process", "url", cred.URL, "node_id", cred.NodeID, "name", name)
 	return cred, nil
+}
+
+// importOwnUsers hands the users a server managed on its own (`veil user`)
+// to the panel it now runs, before the node becomes the panel's replica: the
+// first sync would otherwise replace them with the panel's, none on a fresh
+// panel. A panel that already has users keeps only its own. The import
+// carries each user's usage this month, so the node settles what it counted
+// first and does not report it a second time; settling first also lets a
+// start that stopped half way import again.
+func importOwnUsers(ctx context.Context, ps *store.Store, us *users.Store) error {
+	own, err := us.ListUsers(ctx)
+	if err != nil || len(own) == 0 {
+		return err
+	}
+	if err := settleUsage(ctx, us); err != nil {
+		return err
+	}
+	err = ps.ImportLocalUsers(ctx, own, time.Now())
+	if errors.Is(err, store.ErrPanelHasUsers) {
+		slog.Warn("the panel already has users, so this server's own users are not added to it; the panel's users replace them",
+			"server_users", len(own))
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("add this server's users to the panel: %w", err)
+	}
+	slog.Info("added this server's users to the panel; reset a user's key there to get them a link",
+		"users", len(own))
+	return nil
+}
+
+// settleUsage drops the usage us holds for a panel, a standalone store
+// counting all it ever served there, once the users' totals have been
+// carried over otherwise.
+func settleUsage(ctx context.Context, us *users.Store) error {
+	for {
+		batch, err := us.TakeUsageBatch(ctx)
+		if err != nil || len(batch.Bytes) == 0 {
+			return err
+		}
+		if err := us.AckUsageBatch(ctx, batch.Seq); err != nil {
+			return err
+		}
+	}
 }
 
 // keepLocal saves cred again when the panel's URL or pin changed since it was
