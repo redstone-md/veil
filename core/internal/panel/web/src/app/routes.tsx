@@ -23,7 +23,7 @@ const ProfilesPage = lazy(() =>
   import('@/domains/nodes/profiles/profiles-page').then((m) => ({ default: m.ProfilesPage })),
 );
 const SettingsPage = lazy(() =>
-  import('@/domains/groups/settings-page').then((m) => ({ default: m.SettingsPage })),
+  import('@/domains/settings/settings-page').then((m) => ({ default: m.SettingsPage })),
 );
 const NotificationsPage = lazy(() =>
   import('@/domains/notifications/notifications-page').then((m) => ({
