@@ -232,7 +232,8 @@ fn upload_cmd(remote_path: &str, mode: u32) -> String {
 ///   5b. (optional, default on) kernel network tuning — BBR + fq and
 ///       socket buffers sized for long-haul paths. Best-effort: hosts
 ///       that forbid sysctl writes (OpenVZ / LXC) just skip it.
-///   6. systemctl daemon-reload && systemctl enable --now veil.
+///   6. systemctl daemon-reload, enable veil and restart it, so a server
+///      installed before runs the new binary and unit.
 ///   7. tail journalctl for ~3 seconds to confirm the listener
 ///      message appears.
 ///   8. (with the panel) say how to create the admin login and reach
@@ -421,11 +422,11 @@ pub async fn install(plan: InstallPlan) -> Result<Vec<InstallStep>> {
     // 6. enable + start
     let start = exec_capture(
         &mut session,
-        "systemctl daemon-reload && systemctl enable --now veil.service",
+        "systemctl daemon-reload && systemctl enable veil.service && systemctl restart veil.service",
     )
     .await?;
     steps.push(InstallStep {
-        label: "systemctl enable --now".to_string(),
+        label: "systemctl enable + restart".to_string(),
         ok: start.status == 0,
         detail: if start.status == 0 {
             "service running".to_string()
@@ -553,9 +554,11 @@ fn join_env(token: Option<&str>) -> Result<Option<String>> {
 
 /// server.yaml for the node. A node with a panel, joined or its own, keeps
 /// its credential and the users it syncs in the state directory, which the
-/// unit lets it write; one running the panel also names host, the address
-/// the installer reached it at, as the host clients reach. Keys the operator
-/// set stay as they are.
+/// unit lets it write. One running the panel also names host, the address
+/// the installer reached it at, as the host clients reach, unless a
+/// transport's domain does; and it refuses to swap keys in
+/// authorized_keys_path for an empty user database, as `veil serve --panel`
+/// does. Keys the operator set stay as they are.
 fn node_config(server_yaml: &str, users: &Users, host: &str) -> Result<String> {
     let mut yaml = server_yaml.to_string();
     if let Users::Own = users {
@@ -566,6 +569,14 @@ fn node_config(server_yaml: &str, users: &Users, host: &str) -> Result<String> {
             .lines()
             .any(|l| l.strip_prefix(key).is_some_and(|rest| rest.starts_with(':')))
     };
+    if let Users::Panel = users {
+        if has_key("authorized_keys_path") && !has_key("user_db_path") {
+            bail!(
+                "keys in authorized_keys_path do not move to the panel: \
+                 set user_db_path in server.yaml, or drop authorized_keys_path"
+            );
+        }
+    }
     if !yaml.is_empty() && !yaml.ends_with('\n') {
         yaml.push('\n');
     }
@@ -575,8 +586,11 @@ fn node_config(server_yaml: &str, users: &Users, host: &str) -> Result<String> {
     if !has_key("panel_credential_path") {
         yaml.push_str(&format!("panel_credential_path: {PANEL_CREDENTIAL_PATH}\n"));
     }
+    let has_domain = server_yaml
+        .lines()
+        .any(|l| l.trim_start().trim_start_matches("- ").starts_with("domain:"));
     if let Users::Panel = users {
-        if !has_key("public_host") {
+        if !has_key("public_host") && !has_domain {
             yaml.push_str(&format!("public_host: \"{}\"\n", yaml_host(host)?));
         }
     }
@@ -756,11 +770,22 @@ mod tests {
              panel_credential_path: /var/lib/veil/panel.json\n\
              public_host: \"203.0.113.7\"\n"
         );
+        let domain = "transports:\n  - type: wss\n    domain: vpn.example\n";
+        let derived = node_config(domain, &Users::Panel, "10.0.0.5").unwrap();
+        assert!(!derived.contains("public_host"), "the transport domain names the host: {derived}");
         let own = node_config("public_host: vpn.example\n", &Users::Panel, "203.0.113.7").unwrap();
         assert!(own.contains("public_host: vpn.example\n") && !own.contains("203.0.113.7"), "{own}");
         for bad in ["", "evil\nacme: x", "a b", "host\"", "h#x"] {
             assert!(node_config("", &Users::Panel, bad).is_err(), "{bad:?} accepted");
         }
+    }
+
+    #[test]
+    fn panel_server_refuses_to_drop_authorized_keys() {
+        let keys = "authorized_keys_path: /etc/veil/authorized_keys\n";
+        assert!(node_config(keys, &Users::Panel, "vpn.example").is_err());
+        let both = format!("{keys}user_db_path: /var/lib/veil/users.db\n");
+        assert!(node_config(&both, &Users::Panel, "vpn.example").is_ok());
     }
 
     #[test]
