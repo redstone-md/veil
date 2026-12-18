@@ -1,10 +1,11 @@
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
-import type { User } from '@/shared/api/types';
+import type { PatchUserBody, User } from '@/shared/api/types';
 
 import {
   useDeleteUsers,
+  usePatchEachUser,
   usePatchUsers,
   useResetUsages,
   type UserPatch,
@@ -12,15 +13,16 @@ import {
 } from '../api';
 
 /**
- * The writes on users that the bulk bar and the user sheet share. Each runs
- * per user and says in a toast how many users it reached and which refused
- * it, and why; it answers the IDs it reached. It waits on the write itself,
+ * The writes on users that the bulk bar and the user sheet share. Each says
+ * in a toast how many users it reached and which refused it, and why; it
+ * answers the IDs it reached. It waits on the write itself,
  * not on an onSuccess of the caller: the action can take every selected
  * user out of the filter, and the bar with them.
  */
 export function useUserActions() {
   const { t } = useTranslation('users');
   const patch = usePatchUsers();
+  const patchEach = usePatchEachUser();
   const remove = useDeleteUsers();
   const resetUsage = useResetUsages();
 
@@ -40,15 +42,18 @@ export function useUserActions() {
   const ids = (users: User[]) => users.map((u) => u.id);
 
   return {
-    busy: patch.isPending || remove.isPending || resetUsage.isPending,
+    busy: patch.isPending || patchEach.isPending || remove.isPending || resetUsage.isPending,
+    /** Gives every user the same patch, under one label. */
+    apply: (label: string, users: User[], body: PatchUserBody) =>
+      report(label, users, patch.mutateAsync({ ids: ids(users), patch: body })),
     /** Sends each user their own patch, under one label. */
-    apply: (label: string, users: User[], patches: UserPatch[]) =>
-      report(label, users, patch.mutateAsync(patches)),
+    applyEach: (label: string, users: User[], patches: UserPatch[]) =>
+      report(label, users, patchEach.mutateAsync(patches)),
     setStatus: (users: User[], status: 'active' | 'revoked') =>
       report(
         status === 'active' ? t('bulk.enabled') : t('bulk.disabled'),
         users,
-        patch.mutateAsync(users.map((u) => ({ id: u.id, status }))),
+        patch.mutateAsync({ ids: ids(users), patch: { status } }),
       ),
     resetUsage: (users: User[]) =>
       report(t('bulk.resetDone'), users, resetUsage.mutateAsync(ids(users))),

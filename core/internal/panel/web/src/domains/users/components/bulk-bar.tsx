@@ -62,8 +62,8 @@ export function BulkBar({ selected, groups: all, fleet, now, onApplied, onClear 
   const n = selected.length;
   const busy = actions.busy;
   const applied = (reached: Promise<string[]>) => void reached.then(onApplied);
-  const apply = (label: string, patches: UserPatch[]) =>
-    applied(actions.apply(label, selected, patches));
+  const applyEach = (label: string, patches: UserPatch[]) =>
+    applied(actions.applyEach(label, selected, patches));
 
   return (
     <div
@@ -81,7 +81,7 @@ export function BulkBar({ selected, groups: all, fleet, now, onApplied, onClear 
             variant="outline"
             disabled={busy}
             onClick={() =>
-              apply(
+              applyEach(
                 t('bulk.extended'),
                 selected.map((u) => extendPatch(u, now)),
               )
@@ -104,9 +104,8 @@ export function BulkBar({ selected, groups: all, fleet, now, onApplied, onClear 
               <DropdownMenuItem
                 key={g.id}
                 onSelect={() =>
-                  apply(
-                    t('bulk.moved', { group: g.name }),
-                    selected.map((u) => ({ id: u.id, groups: [g.id] })),
+                  applied(
+                    actions.apply(t('bulk.moved', { group: g.name }), selected, { groups: [g.id] }),
                   )
                 }
               >
@@ -131,7 +130,7 @@ export function BulkBar({ selected, groups: all, fleet, now, onApplied, onClear 
                   e.preventDefault();
                   const name = tag.trim();
                   if (!name) return;
-                  apply(
+                  applyEach(
                     t('bulk.tagged', { tag: name }),
                     selected.map((u) => ({ id: u.id, tags: withTag(u, name) })),
                   );

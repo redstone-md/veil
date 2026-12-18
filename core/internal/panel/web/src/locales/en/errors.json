@@ -96,5 +96,6 @@
   "command_unsupported": "This node runs an older release. Update it by hand first.",
   "command_in_flight": "A command of this kind is already waiting for this node.",
   "unknown_node": "That node no longer exists.",
+  "not_found": "It no longer exists or is outside your workspaces.",
   "requestFailed": "Request failed ({{status}})"
 }
