@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -103,7 +104,7 @@ func TestLocalPanelKeepsTheServersOwnUsers(t *testing.T) {
 	defer fail(nil)
 	dir := t.TempDir()
 	us, alice := ownUsers(t, dir)
-	cfg := &config.ServerConfig{UserDBPath: us.Path(), PanelCredentialPath: filepath.Join(dir, "panel.json")}
+	cfg := &config.ServerConfig{UserDBPath: us.Path(), PanelCredentialPath: filepath.Join(dir, "panel.json"), PublicHost: "127.0.0.1"}
 	listen := freePort(t)
 	lp, err := startLocalPanel(ctx, fail, cfg, clipanel.Config{
 		DB: filepath.Join(dir, "panel.db"), Secret: filepath.Join(dir, "panel.key"),
@@ -144,6 +145,23 @@ func TestLocalPanelKeepsTheServersOwnUsers(t *testing.T) {
 	}
 	if inPanel.Used != 5000 {
 		t.Fatalf("panel counts %d bytes for alice, want the server's 5000 once", inPanel.Used)
+	}
+}
+
+// The node reaches its own panel over loopback, so the panel cannot learn
+// from the connection where clients reach the server: --panel without
+// public_host refuses to start, even with the panel's own URL given.
+func TestLocalPanelNeedsPublicHost(t *testing.T) {
+	ctx, fail := context.WithCancelCause(context.Background())
+	defer fail(nil)
+	dir := t.TempDir()
+	cfg := &config.ServerConfig{UserDBPath: filepath.Join(dir, "users.db"), PanelCredentialPath: filepath.Join(dir, "panel.json")}
+	_, err := startLocalPanel(ctx, fail, cfg, clipanel.Config{
+		DB: filepath.Join(dir, "panel.db"), Secret: filepath.Join(dir, "panel.key"),
+		Listen: ":8443", PublicURL: "https://panel.example:8443",
+	}, "")
+	if err == nil || !strings.Contains(err.Error(), "public_host") {
+		t.Fatalf("start without public_host: %v, want an error naming public_host", err)
 	}
 }
 

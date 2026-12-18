@@ -57,8 +57,10 @@ func startLocalPanel(ctx context.Context, fail context.CancelCauseFunc, cfg *con
 	if joinToken != "" {
 		return nil, errors.New("--panel and --join exclude each other: with --panel the node joins the panel it runs")
 	}
-	if cfg.PanelCredentialPath == "" {
-		return nil, errors.New("--panel needs panel_credential_path and user_db_path in the config")
+	// A remote node's host is where it polls from; this one polls over
+	// loopback, so clients' links need it named.
+	if cfg.PublicHost == "" {
+		return nil, errors.New("--panel needs public_host in the config, the host clients reach this server at, unless a transport sets domain")
 	}
 	if pc.PublicURL == "" {
 		u, err := derivePublicURL(pc.Listen, cfg.PublicHost)
@@ -96,9 +98,6 @@ func (lp *localPanel) Close() {
 // derivePublicURL builds the panel URL from the server's public_host and the
 // panel's port, for setups that name the host once.
 func derivePublicURL(listen, host string) (string, error) {
-	if host == "" {
-		return "", errors.New("--panel needs --panel-public-url, or public_host in the config to build it from")
-	}
 	_, port, err := net.SplitHostPort(listen)
 	if err != nil {
 		return "", fmt.Errorf("--panel-listen %q: %w", listen, err)
