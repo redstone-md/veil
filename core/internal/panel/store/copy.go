@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -52,13 +51,7 @@ func Copy(ctx context.Context, src, dst *Store) ([]TableCount, error) {
 			return nil, fmt.Errorf("panel store: copy does not know table %s", t)
 		}
 	}
-	// A PostgreSQL source may be live (a backup): read every table in one
-	// snapshot. A SQLite read transaction is one already.
-	var opts *sql.TxOptions
-	if src.Postgres() {
-		opts = &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
-	}
-	rtx, err := src.db.raw.BeginTx(ctx, opts)
+	rtx, err := src.db.raw.BeginTx(ctx, src.db.d.readTxOptions)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: begin source: %w", err)
 	}
@@ -87,12 +80,9 @@ func Copy(ctx context.Context, src, dst *Store) ([]TableCount, error) {
 			}
 			counts = append(counts, TableCount{Table: t, Rows: n})
 		}
-		if dst.Postgres() {
-			for _, t := range identityTables {
-				if _, err := tx.ExecContext(ctx, `SELECT setval(pg_get_serial_sequence('`+t+`', 'id'),
-    COALESCE((SELECT MAX(id) FROM `+t+`), 0) + 1, false)`); err != nil {
-					return fmt.Errorf("panel store: move %s ids: %w", t, err)
-				}
+		for _, t := range identityTables {
+			if err := dst.db.d.moveIdentity(ctx, tx, t); err != nil {
+				return fmt.Errorf("panel store: move %s ids: %w", t, err)
 			}
 		}
 		return nil
@@ -214,15 +204,10 @@ func (c column) adapt(v any) any {
 	return v
 }
 
-// columns lists a table's columns in schema order. A SQLite primary key
-// column counts as NOT NULL, as PostgreSQL makes it.
+// columns lists a table's columns in schema order, read through q. A
+// SQLite primary key column counts as NOT NULL, as PostgreSQL makes it.
 func (s *Store) columns(ctx context.Context, q execer, table string) ([]column, error) {
-	query := `SELECT name, upper(type), "notnull" = 1 OR pk > 0, COALESCE(dflt_value, '') FROM pragma_table_info(?)`
-	if s.Postgres() {
-		query = `SELECT column_name, data_type, is_nullable = 'NO', COALESCE(column_default, '') FROM information_schema.columns
-WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_position`
-	}
-	rows, err := q.QueryContext(ctx, query, table)
+	rows, err := q.QueryContext(ctx, s.db.d.columnsSQL, table)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: columns of %s: %w", table, err)
 	}
@@ -247,13 +232,8 @@ WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_positi
 
 // tables lists the store's tables other than the migrations bookkeeping.
 func (s *Store) tables(ctx context.Context) ([]string, error) {
-	query := `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('migrations', 'sqlite_sequence')`
-	if s.Postgres() {
-		query = `SELECT table_name FROM information_schema.tables
-WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name <> 'migrations'`
-	}
 	var out []string
-	rows, err := s.db.QueryContext(ctx, query)
+	rows, err := s.db.QueryContext(ctx, s.db.d.tablesSQL)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: list tables: %w", err)
 	}

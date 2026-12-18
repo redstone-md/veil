@@ -111,6 +111,10 @@ func OpenSource(ctx context.Context, path string) (*Store, error) {
 // replicas may share it.
 func (s *Store) Postgres() bool { return s.db.d.postgres() }
 
+// Driver names the store's database driver, "sqlite" or "postgres", as a
+// backup records its source.
+func (s *Store) Driver() string { return s.db.d.name }
+
 // restrictDBFiles creates the database file owner-only when it is missing
 // and sets an existing one, with its -wal and -shm files, to 0600. SQLite
 // would create the database under the umask, and creates the other two with
