@@ -26,7 +26,10 @@ type userView struct {
 	UsageByNode []store.NodeBytes `json:"usage_by_node"`
 	Groups      []string          `json:"groups"`
 	DeviceLimit *int              `json:"device_limit"` // null = the panel default
-	Devices     int               `json:"devices"`
+	// EffectiveDeviceLimit is the limit nodes hold the user to: DeviceLimit
+	// or the panel default, within the workspace's cap; 0 = unlimited.
+	EffectiveDeviceLimit int `json:"effective_device_limit"`
+	Devices              int `json:"devices"`
 
 	Note          string              `json:"note"`
 	Tags          []string            `json:"tags"`
@@ -44,7 +47,9 @@ func unixPtr(t *time.Time) *int64 {
 	return &s
 }
 
-func toUserView(u store.User, usage []store.NodeBytes, devices int, now time.Time) userView {
+// toUserView describes u with its per-node usage and device count, under
+// the panel defaults d.
+func toUserView(u store.User, usage []store.NodeBytes, devices int, d store.Defaults, now time.Time) userView {
 	if usage == nil {
 		usage = []store.NodeBytes{}
 	}
@@ -57,7 +62,8 @@ func toUserView(u store.User, usage []store.NodeBytes, devices int, now time.Tim
 	return userView{
 		ID: u.ID, Name: u.Name, CreatedAt: u.CreatedAt.Unix(), ExpiresAt: unixPtr(u.ExpiresAt),
 		QuotaBytes: u.Quota, UsedBytes: u.Used, LastSeen: unixPtr(u.LastSeen),
-		Status: u.Status, UsageByNode: usage, Groups: u.Groups, DeviceLimit: u.DeviceLimit, Devices: devices,
+		Status: u.Status, UsageByNode: usage, Groups: u.Groups, DeviceLimit: u.DeviceLimit,
+		EffectiveDeviceLimit: store.EffectiveLimit(u, d), Devices: devices,
 		Note: u.Note, Tags: u.Tags, ResetStrategy: u.ResetStrategy, NextResetAt: unixPtr(store.NextReset(u, now)),
 		OnHoldDays: u.OnHoldDays, Workspace: u.Workspace,
 	}
@@ -80,7 +86,12 @@ func (p *Panel) writeUser(w http.ResponseWriter, r *http.Request, status int, u 
 		p.fail(w, "list devices", err)
 		return
 	}
-	writeJSON(w, status, toUserView(u, usage[u.ID], len(devices), p.now()))
+	d, err := p.Store.GetDefaults(r.Context())
+	if err != nil {
+		p.fail(w, "get defaults", err)
+		return
+	}
+	writeJSON(w, status, toUserView(u, usage[u.ID], len(devices), d, p.now()))
 }
 
 func (p *Panel) handleListUsers(w http.ResponseWriter, r *http.Request) {
@@ -100,9 +111,14 @@ func (p *Panel) handleListUsers(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "count devices", err)
 		return
 	}
+	d, err := p.Store.GetDefaults(r.Context())
+	if err != nil {
+		p.fail(w, "get defaults", err)
+		return
+	}
 	out := make([]userView, 0, len(list))
 	for _, u := range list {
-		out = append(out, toUserView(u, usage[u.ID], devices[u.ID], p.now()))
+		out = append(out, toUserView(u, usage[u.ID], devices[u.ID], d, p.now()))
 	}
 	writeJSON(w, http.StatusOK, out)
 }

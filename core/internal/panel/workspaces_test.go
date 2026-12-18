@@ -163,6 +163,28 @@ func TestWorkspaceAuditAndTokens(t *testing.T) {
 	}
 }
 
+// A user's view carries the device limit that applies to them: their own,
+// or the panel default (3), held to their workspace's cap.
+func TestUserViewShowsEffectiveDeviceLimit(t *testing.T) {
+	f := newTenancy(t)
+	mustDecode(t, f.call("PATCH", "/api/workspaces/"+f.acme.ID, map[string]any{"quota": map[string]any{"max_device_limit": 2}}),
+		http.StatusOK, nil)
+	var capped, own userView
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "acme-2", "workspace": f.acme.ID}), http.StatusCreated, &capped)
+	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "panel-2", "device_limit": 5}), http.StatusCreated, &own)
+	if capped.DeviceLimit != nil || capped.EffectiveDeviceLimit != 2 || own.EffectiveDeviceLimit != 5 {
+		t.Errorf("created: capped %v/%d, own %d; want null/2 and 5", capped.DeviceLimit, capped.EffectiveDeviceLimit, own.EffectiveDeviceLimit)
+	}
+	var list []userView
+	mustDecode(t, f.call("GET", "/api/users", nil), http.StatusOK, &list)
+	want := map[string]int{f.defUser.ID: 3, capped.ID: 2, own.ID: 5}
+	for _, u := range list {
+		if limit, ok := want[u.ID]; ok && u.EffectiveDeviceLimit != limit {
+			t.Errorf("%s lists effective limit %d, want %d", u.Name, u.EffectiveDeviceLimit, limit)
+		}
+	}
+}
+
 // The token list shows what a workspace admin's role token can do, as the
 // token itself sees it, not the panel-wide permissions of its role.
 func TestWorkspaceRoleTokenListsWhatItCanDo(t *testing.T) {
