@@ -60,14 +60,14 @@ func openAPIJSON(routes []route) ([]byte, error) {
 		"The console's session. State-changing requests must be sent as application/json.")
 	for _, rt := range routes {
 		if err := addOperation(r, rt); err != nil {
-			return nil, fmt.Errorf("%s: %w", rt.pattern, err)
+			return nil, fmt.Errorf("%s: %w", rt.pattern(), err)
 		}
 	}
 	return r.Spec.MarshalJSON()
 }
 
 func addOperation(r *openapi31.Reflector, rt route) error {
-	method, path, _ := strings.Cut(rt.pattern, " ")
+	method, path := rt.method, rt.path
 	params, err := pathParams(path)
 	if err != nil {
 		return err

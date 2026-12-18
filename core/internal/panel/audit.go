@@ -115,7 +115,7 @@ func (p *Panel) serveAudited(h http.Handler, w http.ResponseWriter, r *http.Requ
 	case rec.action != "":
 		p.writeAudit(r, rec, rec.action)
 	case sw.status == http.StatusForbidden:
-		auditDetail(r, "route", rt.pattern)
+		auditDetail(r, "route", rt.pattern())
 		p.writeAudit(r, rec, actionAccessDenied)
 	case a.action != "" && sw.status >= 200 && sw.status < 300 && !rec.skip:
 		if rec.targetType == "" {

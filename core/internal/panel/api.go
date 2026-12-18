@@ -39,8 +39,8 @@ func (p *Panel) apiHandler() http.Handler {
 	mux := http.NewServeMux()
 	routes := map[string]route{}
 	for _, rt := range p.apiRoutes() {
-		routes[rt.pattern] = rt
-		mux.HandleFunc(rt.pattern, p.guardObject(rt.rule, rt.handler))
+		routes[rt.pattern()] = rt
+		mux.HandleFunc(rt.pattern(), p.guardObject(rt.rule, rt.handler))
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Answers carry user data and private-key links; errors too stay

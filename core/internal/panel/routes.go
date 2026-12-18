@@ -11,12 +11,14 @@ import (
 	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
-// route is one operator API endpoint, declared once: its ServeMux pattern
-// and handler, who may call it, what a successful call records in the
-// audit log, and what it does. apiHandler serves the routes apiRoutes
-// declares and takes the access check and the audit entry from them.
+// route is one operator API endpoint, declared once: its method and
+// ServeMux path and its handler, who may call it, what a successful call
+// records in the audit log, and what it does. apiHandler serves the routes
+// apiRoutes declares and takes the access check and the audit entry from
+// them.
 type route struct {
-	pattern string
+	method  string
+	path    string
 	handler http.HandlerFunc
 	rule    routeRule
 	audit   auditAction // zero for a route whose success is not recorded
@@ -76,8 +78,11 @@ func records(action, target string) auditAction {
 }
 
 func newRoute(method, path string, h http.HandlerFunc, rule routeRule, summary string) route {
-	return route{pattern: method + " " + path, handler: h, rule: rule, summary: summary}
+	return route{method: method, path: path, handler: h, rule: rule, summary: summary}
 }
+
+// pattern is rt's ServeMux pattern, "METHOD /path".
+func (rt route) pattern() string { return rt.method + " " + rt.path }
 
 // get declares a read, whose success is recorded only when audited says so.
 func get(path string, h http.HandlerFunc, rule routeRule, summary string) route {
@@ -103,9 +108,9 @@ func del(path string, h http.HandlerFunc, rule routeRule, a auditAction, summary
 }
 
 // audited records a successful call of rt as a, naming the target by the
-// pattern's first path value.
+// path's first path value.
 func (rt route) audited(a auditAction) route {
-	if _, rest, ok := strings.Cut(rt.pattern, "{"); ok {
+	if _, rest, ok := strings.Cut(rt.path, "{"); ok {
 		a.idParam, _, _ = strings.Cut(rest, "}")
 	}
 	rt.audit = a
@@ -191,9 +196,32 @@ func (p *Panel) accountRoutes() []route {
 	}
 }
 
+// userRule is the rule of a route on the user its {id} names.
+func userRule(perm authz.Permission) routeRule {
+	return routeRule{perm: perm, object: store.ObjectUser}
+}
+
+// userWriteRoutes are the single-user writes the bulk route also applies,
+// each as its own route serves it (see bulkUserActions).
+type userWriteRoutes struct {
+	patch, resetUsage, delete route
+}
+
+func (p *Panel) userWriteRoutes() userWriteRoutes {
+	return userWriteRoutes{
+		// Fields past billing need users:write, checked by the handler.
+		patch: patch("/api/users/{id}", p.handlePatchUser, userRule(authz.UsersBilling), records("user.update", "user"),
+			"Change a user's settings").accepts(userPatch{}).returns(userView{}),
+		resetUsage: post("/api/users/{id}/reset-usage", p.handleResetUsage, userRule(authz.UsersBilling),
+			records("user.reset_usage", "user"), "Zero a user's traffic and start a new usage period").returns(userView{}),
+		delete: del("/api/users/{id}", p.handleDeleteUser, userRule(authz.UsersDelete), records("user.delete", "user"),
+			"Delete a user"),
+	}
+}
+
 // userRoutes are the routes of users, groups and the defaults for them.
 func (p *Panel) userRoutes() []route {
-	user := func(perm authz.Permission) routeRule { return routeRule{perm: perm, object: store.ObjectUser} }
+	writes := p.userWriteRoutes()
 	group := routeRule{perm: authz.GroupsWrite, object: store.ObjectGroup}
 	return []route{
 		get("/api/overview", p.handleOverview, routeRule{perm: authz.OverviewRead}, "Fleet or workspace figures for the dashboard").
@@ -216,18 +244,15 @@ func (p *Panel) userRoutes() []route {
 		post("/api/users/bulk", p.handleBulkUsers, signedInRule, records("users.bulk", ""),
 			"Edit, reset the usage of, or delete many users; each user answers on its own").
 			accepts(bulkUsersRequest{}).returns(bulkUsersAnswer{}),
-		// Fields past billing need users:write, checked by the handler.
-		patch("/api/users/{id}", p.handlePatchUser, user(authz.UsersBilling), records("user.update", "user"),
-			"Change a user's settings").accepts(userPatch{}).returns(userView{}),
-		post("/api/users/{id}/reset-key", p.handleResetKey, user(authz.UsersWrite), records("user.reset_key", "user"),
+		writes.patch,
+		post("/api/users/{id}/reset-key", p.handleResetKey, userRule(authz.UsersWrite), records("user.reset_key", "user"),
 			"Give a user a new key, invalidating their links").returns(userView{}),
-		post("/api/users/{id}/reset-usage", p.handleResetUsage, user(authz.UsersBilling), records("user.reset_usage", "user"),
-			"Zero a user's traffic and start a new usage period").returns(userView{}),
-		del("/api/users/{id}", p.handleDeleteUser, user(authz.UsersDelete), records("user.delete", "user"), "Delete a user"),
-		get("/api/users/{id}/link", p.handleUserLink, user(authz.UsersLinks), "A user's connection link and its QR code").
+		writes.resetUsage,
+		writes.delete,
+		get("/api/users/{id}/link", p.handleUserLink, userRule(authz.UsersLinks), "A user's connection link and its QR code").
 			returns(userLink{}),
-		get("/api/users/{id}/devices", p.handleListDevices, user(authz.UsersRead), "List a user's devices").returns([]deviceView{}),
-		del("/api/users/{id}/devices/{device}", p.handleRemoveDevice, user(authz.UsersWrite), records("user.remove_device", "user"),
+		get("/api/users/{id}/devices", p.handleListDevices, userRule(authz.UsersRead), "List a user's devices").returns([]deviceView{}),
+		del("/api/users/{id}/devices/{device}", p.handleRemoveDevice, userRule(authz.UsersWrite), records("user.remove_device", "user"),
 			"Free a device's slot"),
 		get("/api/groups", p.handleListGroups, routeRule{perm: authz.GroupsRead}, "List groups with their node and user counts").
 			returns([]groupView{}),

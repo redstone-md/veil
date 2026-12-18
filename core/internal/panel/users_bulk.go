@@ -48,14 +48,11 @@ type bulkUserAction struct {
 
 // bulkUserActions are the bulk route's actions by name.
 func (p *Panel) bulkUserActions() map[string]bulkUserAction {
-	routes := map[string]route{}
-	for _, rt := range p.userRoutes() {
-		routes[rt.pattern] = rt
-	}
+	routes := p.userWriteRoutes()
 	return map[string]bulkUserAction{
-		"patch":       {routes["PATCH /api/users/{id}"], answerNothing(p.patchUser)},
-		"reset_usage": {routes["POST /api/users/{id}/reset-usage"], answerNothing(p.resetUsage)},
-		"delete":      {routes["DELETE /api/users/{id}"], p.handleDeleteUser},
+		"patch":       {routes.patch, answerNothing(p.patchUser)},
+		"reset_usage": {routes.resetUsage, answerNothing(p.resetUsage)},
+		"delete":      {routes.delete, p.handleDeleteUser},
 	}
 }
 
@@ -138,7 +135,7 @@ func (p *Panel) handleBulkUsers(w http.ResponseWriter, r *http.Request) {
 // body, and returns the user's outcome.
 func (p *Panel) bulkItem(r *http.Request, act bulkUserAction, id string, body []byte) bulkUserResult {
 	one := r.Clone(r.Context())
-	one.Method, _, _ = strings.Cut(act.route.pattern, " ")
+	one.Method = act.route.method
 	one.Body, one.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	one.SetPathValue("id", id)
 	var answer itemRecorder

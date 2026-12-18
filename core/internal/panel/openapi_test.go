@@ -72,14 +72,13 @@ func TestOpenAPIDescribesEveryRoute(t *testing.T) {
 	}
 	routes := (&Panel{}).apiRoutes()
 	for _, rt := range routes {
-		method, path, _ := strings.Cut(rt.pattern, " ")
-		op, ok := doc.Paths[path][strings.ToLower(method)]
+		op, ok := doc.Paths[rt.path][strings.ToLower(rt.method)]
 		if !ok {
-			t.Errorf("%s missing from the document", rt.pattern)
+			t.Errorf("%s missing from the document", rt.pattern())
 			continue
 		}
 		if op.Summary != rt.summary {
-			t.Errorf("%s: summary %q, want %q", rt.pattern, op.Summary, rt.summary)
+			t.Errorf("%s: summary %q, want %q", rt.pattern(), op.Summary, rt.summary)
 		}
 	}
 	ids := map[string]bool{}

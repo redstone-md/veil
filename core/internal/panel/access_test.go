@@ -62,16 +62,16 @@ func TestEveryRouteHasARule(t *testing.T) {
 		}
 		switch {
 		case kinds != 1:
-			t.Errorf("%s: want exactly one of public, signedIn or a permission", rt.pattern)
+			t.Errorf("%s: want exactly one of public, signedIn or a permission", rt.pattern())
 		case rule.perm != "" && !rule.perm.Valid():
-			t.Errorf("%s requires unknown permission %q", rt.pattern, rule.perm)
+			t.Errorf("%s requires unknown permission %q", rt.pattern(), rule.perm)
 		case rule.public && rule != (routeRule{public: true}):
-			t.Errorf("%s: a public route takes no other rule", rt.pattern)
+			t.Errorf("%s: a public route takes no other rule", rt.pattern())
 		case rule.object != "" && rule.perm == "":
-			t.Errorf("%s: an object route needs a permission to check in its workspace", rt.pattern)
+			t.Errorf("%s: an object route needs a permission to check in its workspace", rt.pattern())
 		}
 		if rt.summary == "" {
-			t.Errorf("%s has no summary", rt.pattern)
+			t.Errorf("%s has no summary", rt.pattern())
 		}
 	}
 }

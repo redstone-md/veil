@@ -28,13 +28,12 @@ func (f *apiFixture) audit(t *testing.T, query string) auditPage {
 func TestEveryWriteRouteIsAudited(t *testing.T) {
 	code := regexp.MustCompile(`^[a-z]+\.[a-z0-9_]+$`)
 	for _, rt := range (&Panel{}).apiRoutes() {
-		method, _, _ := strings.Cut(rt.pattern, " ")
 		a := rt.audit
 		switch {
-		case a.action == "" && isStateChanging(method):
-			t.Errorf("%s changes state but has no audit action", rt.pattern)
+		case a.action == "" && isStateChanging(rt.method):
+			t.Errorf("%s changes state but has no audit action", rt.pattern())
 		case a.action != "" && !code.MatchString(a.action):
-			t.Errorf("%s: action %q is not area.verb", rt.pattern, a.action)
+			t.Errorf("%s: action %q is not area.verb", rt.pattern(), a.action)
 		}
 	}
 }
