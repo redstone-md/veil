@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api, json } from '@/shared/api/client';
 import { KEYS, LIST_POLL_MS } from '@/shared/api/keys';
@@ -16,12 +16,26 @@ import type {
   WorkspaceGrant,
 } from '@/shared/api/types';
 import { useWrite, type WriteOptions } from '@/shared/api/use-write';
+import { keepUsableWorkspace } from '@/shared/state/workspace';
 
 const adminPath = (username: string) => `/api/admins/${encodeURIComponent(username)}`;
 
-/** The signed-in admin, their role and permissions. */
+/**
+ * The signed-in admin, their role, permissions and workspaces. Each answer
+ * first drops a stored workspace filter the admin can no longer use, so no
+ * list is read under it, whatever is on screen.
+ */
 export function useMe() {
-  return useQuery({ queryKey: KEYS.me, queryFn: () => api<Me>('/api/me'), staleTime: 60_000 });
+  const client = useQueryClient();
+  return useQuery({
+    queryKey: KEYS.me,
+    queryFn: async () => {
+      const me = await api<Me>('/api/me');
+      keepUsableWorkspace(client, me.workspaces);
+      return me;
+    },
+    staleTime: 60_000,
+  });
 }
 
 /**
