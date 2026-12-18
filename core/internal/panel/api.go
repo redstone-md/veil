@@ -78,8 +78,18 @@ func (p *Panel) apiHandler() http.Handler {
 	})
 }
 
+// errorBody is what the API answers a refused or failed request with:
+// error is the code the console turns into a message, or an English
+// sentence. Only the routes that refuse with a code beside a sentence fill
+// code. 401 and 404 answer with no body.
+type errorBody struct {
+	Code  string `json:"code,omitempty"`
+	Error string `json:"error" required:"true"`
+}
+
+// writeError answers status with msg as the error body.
 func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
+	writeJSON(w, status, errorBody{Error: msg})
 }
 
 // fail logs err and answers 500 without leaking it.

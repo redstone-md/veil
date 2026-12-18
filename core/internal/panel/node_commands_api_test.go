@@ -19,7 +19,11 @@ func TestNodeCommandRefusalsCarryCodes(t *testing.T) {
 		Code  string `json:"code"`
 		Error string `json:"error"`
 	}
-	mustDecode(t, f.call("POST", "/api/nodes/"+old.ID+"/commands", map[string]any{"kind": "restart"}), http.StatusConflict, &refused)
+	rec := f.call("POST", "/api/nodes/"+old.ID+"/commands", map[string]any{"kind": "restart"})
+	if body := rec.Body.String(); !strings.HasPrefix(body, `{"code":"command_unsupported","error":"`) {
+		t.Errorf("single refusal body %s, want the code first", body)
+	}
+	mustDecode(t, rec, http.StatusConflict, &refused)
 	if refused.Code != "command_unsupported" || !strings.Contains(refused.Error, "old cannot restart") {
 		t.Fatalf("single refusal = %+v, want command_unsupported and a sentence", refused)
 	}

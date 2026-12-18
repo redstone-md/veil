@@ -107,7 +107,7 @@ func (p *Panel) handleQueueCommand(w http.ResponseWriter, r *http.Request) {
 	c, node, err := p.queueCommand(r, r.PathValue("id"), req)
 	var refused errCommandRefused
 	if errors.As(err, &refused) {
-		writeJSON(w, http.StatusConflict, map[string]string{"code": refused.code, "error": refused.msg})
+		writeJSON(w, http.StatusConflict, errorBody{Code: refused.code, Error: refused.msg})
 		return
 	}
 	if p.storeOK(w, "queue command", err) {

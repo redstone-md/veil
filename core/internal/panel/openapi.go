@@ -19,15 +19,6 @@ const (
 	sessionScheme  = "session"
 )
 
-// errorBody is what the API answers a refused or failed request with:
-// error is the code the console turns into a message, or an English
-// sentence. Only the routes that refuse with a code beside a sentence fill
-// code. It documents writeError; 401 and 404 answer with no body.
-type errorBody struct {
-	Error string `json:"error" required:"true"`
-	Code  string `json:"code,omitempty"`
-}
-
 // servedOpenAPI is the document GET /api/openapi.json answers. The route
 // registry does not depend on the panel's state, so it is built once. It is
 // set in init because the registry names the handler that serves it.

@@ -138,6 +138,15 @@ func TestAPIRequiresSession(t *testing.T) {
 	}
 }
 
+// A refusal's body is the documented error JSON, the sentence or code alone.
+func TestRefusalBody(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeError(rec, http.StatusBadRequest, errBadTags)
+	if got, want := rec.Body.String(), `{"error":"bad_tags"}`+"\n"; got != want {
+		t.Errorf("body %q, want %q", got, want)
+	}
+}
+
 func TestLoginCookieAttributes(t *testing.T) {
 	f := newAPIFixture(t)
 	f.login(t)
