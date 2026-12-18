@@ -35,7 +35,11 @@ func run(ctx context.Context, cfgPath, joinToken string, embedded *clipanel.Conf
 		}
 		fail(nil)
 	}()
-	cfg, err := config.LoadServer(cfgPath)
+	load := config.LoadServer
+	if embedded != nil {
+		load = config.LoadPanelServer
+	}
+	cfg, err := load(cfgPath)
 	if err != nil {
 		return err
 	}

@@ -6,9 +6,10 @@
 //   - First run: full-bleed Welcome chooser (VPS / Edge / Docker compose).
 //   - Deploy flows render with shared wizard chrome (header eyebrow + step nav).
 //
-// Users are managed in the Veil panel (`veil panel serve`), not here. The
-// wizard does not join a node to a panel yet: ssh_install takes a join token,
-// but the wizard does not call it (see sshInstall).
+// Users are managed in the Veil panel, not here. ssh_install can join the
+// server to a panel (a join token) or run one on it (with_panel), but the
+// wizard does not call it yet (see sshInstall): the panel toggle only
+// shapes the done screen.
 
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -413,6 +414,19 @@ function renderDeploySSHConfig(host) {
   });
   host.append(tg);
 
+  host.append(el("div", { class: "eyebrow", style: "margin-top:6px" }, "USERS"));
+  host.append(el("div", { class: "card tight", style: "display:flex;align-items:center;gap:10px" },
+    el("div", { style: "flex:1;min-width:0" },
+      el("div", { style: "font-size:12.5px;font-weight:600" }, "Run the panel on this server"),
+      el("div", { style: "font-size:11px;color:var(--textDim);margin-top:2px" },
+        "Manage users in a web console instead of with veil user. More servers can join it later."),
+    ),
+    el("div", {
+      class: "toggle" + (ssh.with_panel ? " on" : ""),
+      onclick: () => { ssh.with_panel = !ssh.with_panel; render(); },
+    }),
+  ));
+
   host.append(el("div", { class: "eyebrow", style: "margin-top:6px" }, "REALITY DECOY ORIGIN"));
   host.append(el("div", { class: "card tight" },
     configField("decoy", "Splice target", ssh.decoy, "www.microsoft.com:443"),
@@ -445,7 +459,7 @@ function renderDeploySSHProgress(host) {
       { l: "Probe remote architecture", s: "done" },
       { l: "Download veil v0.1.0-alpha.1 · linux/amd64", s: "active" },
       { l: "Verify signature", s: "pending" },
-      { l: "Upload to /usr/local/bin/veil", s: "pending" },
+      { l: "Upload to /opt/veil/bin/veil", s: "pending" },
       { l: "Write /etc/veil/server.yaml", s: "pending" },
       { l: "Install systemd unit · enable + start", s: "pending" },
       { l: "Issue Let's Encrypt certificate", s: "pending" },
@@ -533,9 +547,15 @@ function renderDeployDone(host, kind) {
   );
 
   if (kind === "ssh") {
+    const login = "-p " + (ssh.port || "22") + " " + (ssh.user || "root") + "@" + (ssh.host || "host");
     host.append(el("div", { class: "eyebrow", style: "margin-top:6px" }, "USERS"));
-    host.append(el("div", { class: "card tight" },
-      el("p", { class: "subtitle" },
+    host.append(el("div", { class: "card tight" }, ssh.with_panel
+      ? el("p", { class: "subtitle" },
+        "The panel's console listens on the server's loopback only. Create the admin login with ",
+        el("code", null, "ssh -t " + login + " veil panel admin create --username admin"),
+        ", open a tunnel with ", el("code", null, "ssh -N -L 8080:127.0.0.1:8080 " + login),
+        " and browse ", el("code", null, "http://localhost:8080/"), ".")
+      : el("p", { class: "subtitle" },
         "Add users on the server with ", el("code", null, "veil user add"),
         ", or join it to a panel and manage them there."),
     ));

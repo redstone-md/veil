@@ -13,7 +13,8 @@
 # `veil-state` volume so it survives `docker compose down`.
 #
 # The `panel` service runs the Veil panel instead of a server and stays
-# off unless its profile is enabled; see README.md.
+# off unless its profile is enabled. To run the panel inside this server
+# instead, add compose.panel.yml; see README.md for both.
 
 services:
   veil:

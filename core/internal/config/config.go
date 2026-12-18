@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 
 	"gopkg.in/yaml.v3"
 
@@ -188,7 +189,8 @@ type ServerConfig struct {
 	// UserDBPath is the SQLite-backed user store. When set, it
 	// supersedes AuthorizedKeysPath: clients are authenticated
 	// against the database, quotas are enforced, and the admin
-	// HTTP API operates on the same store.
+	// HTTP API operates on the same store. With --panel and no
+	// AuthorizedKeysPath it defaults to users.db beside StaticKeyPath.
 	UserDBPath string `yaml:"user_db_path"`
 
 	// Upstreams turns this server into a bridge: flows of locally
@@ -221,12 +223,15 @@ type ServerConfig struct {
 	DenyCIDRs []string `yaml:"deny_cidrs"`
 
 	// PanelCredentialPath is where this node keeps the credential it got
-	// by joining a panel (`veil serve --join`). When the file exists the
-	// node syncs its users from that panel. Requires UserDBPath.
+	// by joining a panel (`veil serve --join`, or the panel it runs with
+	// --panel). When the file exists the node syncs its users from that
+	// panel. Requires UserDBPath. With --panel it defaults to panel.json
+	// beside StaticKeyPath.
 	PanelCredentialPath string `yaml:"panel_credential_path"`
 
 	// PublicHost is the host clients reach this server at; it replaces a
-	// wildcard listen host in the addresses advertised to a panel.
+	// wildcard listen host in the addresses advertised to a panel. With
+	// --panel it defaults to a transport's Domain.
 	PublicHost string `yaml:"public_host"`
 }
 
@@ -495,6 +500,42 @@ func (c *ClientConfig) Validate() error {
 
 // LoadServer reads and validates a server configuration from path.
 func LoadServer(path string) (*ServerConfig, error) {
+	return loadServer(path, func(*ServerConfig) {})
+}
+
+// LoadPanelServer is LoadServer for a server that runs a panel in its own
+// process (`veil serve --panel`), which needs less spelled out: see
+// panelDefaults.
+func LoadPanelServer(path string) (*ServerConfig, error) {
+	return loadServer(path, (*ServerConfig).panelDefaults)
+}
+
+// panelDefaults fills what a server running its own panel can work out: the
+// user database and the panel credential live beside the static key, with
+// the server's other state, and the host clients reach is a transport's
+// domain. A server that authenticates against authorized_keys_path gets no
+// user database: its keys do not move into a panel, so swapping them for an
+// empty database is left to the operator.
+func (c *ServerConfig) panelDefaults() {
+	if c.StaticKeyPath != "" {
+		dir := filepath.Dir(c.StaticKeyPath)
+		if c.UserDBPath == "" && c.AuthorizedKeysPath == "" {
+			c.UserDBPath = filepath.Join(dir, "users.db")
+		}
+		if c.PanelCredentialPath == "" {
+			c.PanelCredentialPath = filepath.Join(dir, "panel.json")
+		}
+	}
+	for _, t := range c.Transports {
+		if c.PublicHost == "" {
+			c.PublicHost = t.Domain
+		}
+	}
+}
+
+// loadServer reads the configuration at path, lets defaults fill it, and
+// validates the result.
+func loadServer(path string, defaults func(*ServerConfig)) (*ServerConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
@@ -503,6 +544,7 @@ func LoadServer(path string) (*ServerConfig, error) {
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
+	defaults(&cfg)
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}

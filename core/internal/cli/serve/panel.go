@@ -27,7 +27,7 @@ func checkPanelConfig(cfg *config.ServerConfig, joinToken string) error {
 		return nil
 	}
 	if cfg.UserDBPath == "" {
-		return errors.New("panel_credential_path requires user_db_path")
+		return errors.New("a node joined to a panel keeps its users in user_db_path: set it in the config (keys in authorized_keys_path do not move to the panel)")
 	}
 	return nil
 }
