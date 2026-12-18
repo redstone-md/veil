@@ -33,7 +33,7 @@ type Status struct {
 // Scheduler takes the panel's snapshots into Dir on the schedule stored in
 // the database (store.BackupSettings) and keeps the newest of them. It
 // takes no key: snapshots never hold the sealing key. Failed is called
-// after each failed scheduled snapshot, to notify.
+// after each failed scheduled attempt (see tick), to notify.
 type Scheduler struct {
 	Store  *store.Store
 	Dir    string
@@ -55,6 +55,22 @@ func (s *Scheduler) Status() Status {
 	s.statusMu.Lock()
 	defer s.statusMu.Unlock()
 	return s.status
+}
+
+// record sets the status to the outcome of an attempt at at. An attempt
+// cut short by ctx, as on shutdown or a lost leadership, is not recorded:
+// it is no failure to wait out.
+func (s *Scheduler) record(ctx context.Context, at time.Time, err error) {
+	if err != nil && ctx.Err() != nil {
+		return
+	}
+	st := Status{LastAttempt: at}
+	if err != nil {
+		st.LastError = err.Error()
+	}
+	s.statusMu.Lock()
+	s.status = st
+	s.statusMu.Unlock()
 }
 
 // Run takes due snapshots until ctx is done. On PostgreSQL it logs that
@@ -81,27 +97,38 @@ func (s *Scheduler) Run(ctx context.Context) {
 	}
 }
 
-// tick takes a snapshot when one is due: scheduled snapshots are on, the
-// newest is at least the interval old, and the last failure, if any, is
-// at least retryAfter old.
+// tick takes a snapshot when one is due: scheduled snapshots are on and
+// the newest is at least the interval old. After a failure, of the
+// snapshot or of reading the schedule, it does nothing until retryAfter
+// has passed, so Run announces each failure once per retry window.
 func (s *Scheduler) tick(ctx context.Context) error {
-	set, err := s.Store.GetBackupSettings(ctx)
-	if err != nil || !set.Enabled {
-		return err
-	}
-	files, err := List(s.Dir)
-	if err != nil {
-		return err
-	}
 	now := s.now()
-	if len(files) > 0 && now.Sub(files[0].CreatedAt) < time.Duration(set.IntervalHours)*time.Hour {
+	if st := s.Status(); st.LastError != "" && now.Sub(st.LastAttempt) < retryAfter {
 		return nil
 	}
-	if st := s.Status(); st.LastError != "" && now.Sub(st.LastAttempt) < retryAfter {
+	due, err := s.due(ctx, now)
+	if err != nil {
+		s.record(ctx, now, err)
+		return err
+	}
+	if !due {
 		return nil
 	}
 	_, err = s.BackUp(ctx)
 	return err
+}
+
+// due reports whether a scheduled snapshot is due at now.
+func (s *Scheduler) due(ctx context.Context, now time.Time) (bool, error) {
+	set, err := s.Store.GetBackupSettings(ctx)
+	if err != nil || !set.Enabled {
+		return false, err
+	}
+	files, err := List(s.Dir)
+	if err != nil {
+		return false, err
+	}
+	return len(files) == 0 || now.Sub(files[0].CreatedAt) >= time.Duration(set.IntervalHours)*time.Hour, nil
 }
 
 // BackUp takes a snapshot now and then deletes the ones past the number
@@ -114,13 +141,7 @@ func (s *Scheduler) BackUp(ctx context.Context) (File, error) {
 	defer s.mu.Unlock()
 	now := s.now()
 	f, err := s.backUp(ctx, now)
-	st := Status{LastAttempt: now}
-	if err != nil {
-		st.LastError = err.Error()
-	}
-	s.statusMu.Lock()
-	s.status = st
-	s.statusMu.Unlock()
+	s.record(ctx, now, err)
 	return f, err
 }
 
