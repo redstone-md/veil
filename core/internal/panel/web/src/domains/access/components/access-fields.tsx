@@ -132,6 +132,7 @@ export function AccessFields({ value, onChange }: Props) {
                 </SelectContent>
               </Select>
               <Button
+                type="button"
                 variant="ghost"
                 size="icon"
                 aria-label={t('removeWorkspaceRole')}
@@ -146,6 +147,7 @@ export function AccessFields({ value, onChange }: Props) {
           ))}
           {value.grants.length < workspaces.length && (
             <Button
+              type="button"
               variant="outline"
               size="sm"
               className="w-fit"
