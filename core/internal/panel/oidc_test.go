@@ -254,3 +254,24 @@ func TestOIDCSettingsChangesAreAudited(t *testing.T) {
 		t.Errorf("client secret in the entry: %s", page.Items[0].Detail)
 	}
 }
+
+// Without a console URL there is no address for the provider to send the
+// browser back to, so an OIDC sign-in does not start; the settings still
+// read, with no URLs to register.
+func TestOIDCNeedsAConsoleURL(t *testing.T) {
+	idp := newFakeIdP(t)
+	f := newAPIFixture(t)
+	f.login(t)
+	f.setupOIDC(t, idp, nil)
+	f.p.ConsoleURL = ""
+	var body map[string]string
+	mustDecode(t, f.request("POST", "/api/auth/oidc/start", nil), http.StatusConflict, &body)
+	if body["error"] != errOIDCUnavailable {
+		t.Fatalf("start without a console URL: %v", body)
+	}
+	var view signInSettingsView
+	mustDecode(t, f.call("GET", "/api/auth/settings", nil), http.StatusOK, &view)
+	if view.ConsoleURL != "" || view.RedirectURL != "" || !view.OIDC.Enabled {
+		t.Fatalf("settings = %+v", view)
+	}
+}

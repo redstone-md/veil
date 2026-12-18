@@ -25,7 +25,9 @@ const (
 	oidcKind   = "oidc"
 	oidcCookie = "veil_oidc"
 	oidcPath   = "/api/auth/oidc/"
-	oidcTTL    = 10 * time.Minute
+	// oidcCallbackPath is the redirect URI's path at the console origin.
+	oidcCallbackPath = oidcPath + "callback"
+	oidcTTL          = 10 * time.Minute
 
 	errNoOwnerSignIn = "no_owner_sign_in"
 )
@@ -107,7 +109,11 @@ func (p *Panel) startOIDC(w http.ResponseWriter, r *http.Request, linkTo string)
 		p.fail(w, "generate oidc state", err)
 		return
 	}
-	data, _ := json.Marshal(step)
+	data, err := json.Marshal(step)
+	if err != nil {
+		p.fail(w, "encode oidc step", err)
+		return
+	}
 	now := p.now()
 	token, err := p.Store.NewChallenge(r.Context(), store.Challenge{Kind: oidcKind, Admin: linkTo, Data: data}, now, now.Add(oidcTTL))
 	if err != nil {
@@ -235,10 +241,10 @@ func (p *Panel) oidcFailed(w http.ResponseWriter, r *http.Request, link bool, re
 	auditDetail(r, "reason", reason)
 	auditEvent(r, actionOIDCFailed)
 	if link {
-		movePage(w, "/account?error="+reason)
+		p.movePage(w, "/account?error="+reason)
 		return
 	}
-	movePage(w, loginPage+"?error="+reason)
+	p.movePage(w, loginPage+"?error="+reason)
 }
 
 var movePageHTML = template.Must(template.New("move").Parse(`<!doctype html>
@@ -247,10 +253,13 @@ var movePageHTML = template.Must(template.New("move").Parse(`<!doctype html>
 `))
 
 // movePage answers a page that sends the browser to the same-origin path
-// to, as a same-site navigation.
-func movePage(w http.ResponseWriter, to string) {
+// to, as a same-site navigation. The status is sent by then, so a failed
+// write is only logged.
+func (p *Panel) movePage(w http.ResponseWriter, to string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(http.StatusOK)
-	_ = movePageHTML.Execute(w, to)
+	if err := movePageHTML.Execute(w, to); err != nil {
+		p.logger().Warn("write OIDC redirect page", "err", err)
+	}
 }

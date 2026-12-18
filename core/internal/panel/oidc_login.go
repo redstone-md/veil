@@ -21,7 +21,7 @@ func (p *Panel) finishOIDCLink(w http.ResponseWriter, r *http.Request, admin, is
 		p.oidcUnavailable(w, r, true, "link identity", err)
 	default:
 		auditEvent(r, actionOIDCLinked)
-		movePage(w, "/account")
+		p.movePage(w, "/account")
 	}
 }
 
@@ -62,7 +62,7 @@ func (p *Panel) finishOIDCLogin(w http.ResponseWriter, r *http.Request, cfg oidc
 	}
 	auditEvent(r, actionOIDCLogin)
 	if p.completeSignIn(w, r, admin, methodOIDC, store.StageFull) {
-		movePage(w, "/")
+		p.movePage(w, "/")
 	}
 }
 

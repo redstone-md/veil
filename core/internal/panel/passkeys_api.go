@@ -3,6 +3,7 @@ package panel
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -42,17 +43,17 @@ func (u webAuthnUser) WebAuthnCredentials() []webauthn.Credential { return u.cre
 func (p *Panel) loadWebAuthnUser(r *http.Request, admin string) (webAuthnUser, error) {
 	handle, err := p.Store.WebAuthnHandle(r.Context(), admin)
 	if err != nil {
-		return webAuthnUser{}, err
+		return webAuthnUser{}, fmt.Errorf("webauthn handle of %s: %w", admin, err)
 	}
 	keys, err := p.Store.Passkeys(r.Context(), admin)
 	if err != nil {
-		return webAuthnUser{}, err
+		return webAuthnUser{}, fmt.Errorf("passkeys of %s: %w", admin, err)
 	}
 	u := webAuthnUser{handle: handle, name: admin}
 	for _, k := range keys {
 		var c webauthn.Credential
 		if err := json.Unmarshal(k.Credential, &c); err != nil {
-			return webAuthnUser{}, err
+			return webAuthnUser{}, fmt.Errorf("decode passkey %s of %s: %w", k.ID, admin, err)
 		}
 		u.creds = append(u.creds, c)
 	}

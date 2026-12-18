@@ -3,6 +3,7 @@ package panel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
@@ -123,13 +124,18 @@ func (p *Panel) checkAccess(w http.ResponseWriter, r *http.Request, role *authz.
 
 // auditLoginWorkspace records the sign-in of an admin who works in one
 // workspace in that workspace, so its admins see it.
-func (p *Panel) auditLoginWorkspace(r *http.Request, a store.Admin) {
+func (p *Panel) auditLoginWorkspace(r *http.Request, a store.Admin) error {
 	if a.Role != "" {
-		return
+		return nil
 	}
-	if grants, err := p.Store.AdminGrants(r.Context(), a.Username); err == nil && len(grants) == 1 {
+	grants, err := p.Store.AdminGrants(r.Context(), a.Username)
+	if err != nil {
+		return fmt.Errorf("workspace roles of %s: %w", a.Username, err)
+	}
+	if len(grants) == 1 {
 		auditWorkspace(r, grants[0].Workspace)
 	}
+	return nil
 }
 
 // auditGrants adds an admin's workspace roles to the audit detail and,

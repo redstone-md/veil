@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -109,8 +110,17 @@ func (p *Panel) oidcClient(ctx context.Context) (*oidcClient, error) {
 	if !cfg.Enabled {
 		return nil, errOIDCOff
 	}
-	redirect := p.oidcRedirectURL()
-	raw, _ := json.Marshal(cfg)
+	// The provider sends the browser back to the console, so there is no
+	// sign-in without a console URL.
+	origin, _, err := p.consoleOrigin()
+	if err != nil {
+		return nil, err
+	}
+	redirect := origin + oidcCallbackPath
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("encode oidc settings: %w", err)
+	}
 	sum := sha256.Sum256(append(raw, redirect...))
 	key := hex.EncodeToString(sum[:])
 	p.oidc.mu.Lock()
@@ -118,18 +128,18 @@ func (p *Panel) oidcClient(ctx context.Context) (*oidcClient, error) {
 	if c := p.oidc.client; c != nil && c.key == key {
 		return c, nil
 	}
-	c, err := p.discoverOIDC(ctx, cfg, redirect)
+	c, err := p.discoverOIDC(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
-	c.key = key
+	c.key, c.oauth.RedirectURL = key, redirect
 	p.oidc.client = c
 	return c, nil
 }
 
 // discoverOIDC reads the provider's discovery document and builds its
-// client.
-func (p *Panel) discoverOIDC(ctx context.Context, cfg oidcConfig, redirect string) (*oidcClient, error) {
+// client, without the redirect URL.
+func (p *Panel) discoverOIDC(ctx context.Context, cfg oidcConfig) (*oidcClient, error) {
 	secret, err := Unseal(p.Secret, cfg.SecretSealed)
 	if len(cfg.SecretSealed) == 0 {
 		secret, err = nil, nil
@@ -147,20 +157,11 @@ func (p *Panel) discoverOIDC(ctx context.Context, cfg oidcConfig, redirect strin
 		cfg: cfg,
 		oauth: oauth2.Config{
 			ClientID: cfg.ClientID, ClientSecret: string(secret), Endpoint: provider.Endpoint(),
-			RedirectURL: redirect, Scopes: cfg.Scopes,
+			Scopes: cfg.Scopes,
 		},
 		verifier: provider.VerifierContext(oidc.ClientContext(context.Background(), oidcHTTP),
 			&oidc.Config{ClientID: cfg.ClientID}),
 	}, nil
-}
-
-// oidcRedirectURL is where the provider sends the browser back to.
-func (p *Panel) oidcRedirectURL() string {
-	origin, _, err := p.consoleOrigin()
-	if err != nil {
-		return ""
-	}
-	return origin + "/api/auth/oidc/callback"
 }
 
 // issuerAllowed reports whether issuer may be used: https://, or http://

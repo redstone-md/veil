@@ -55,9 +55,8 @@ func (p *Panel) handleGetSignInSettings(w http.ResponseWriter, r *http.Request) 
 		p.fail(w, "read sign-in settings", err)
 		return
 	}
-	origin, _, _ := p.consoleOrigin()
 	_, rpErr := p.relyingParty()
-	writeJSON(w, http.StatusOK, signInSettingsView{
+	view := signInSettingsView{
 		Require2FA: a.Require2FA, PasswordLogin: !a.PasswordLoginOff,
 		OIDC: oidcView{
 			Enabled: c.Enabled, Name: c.Name, Issuer: c.Issuer, ClientID: c.ClientID,
@@ -65,8 +64,14 @@ func (p *Panel) handleGetSignInSettings(w http.ResponseWriter, r *http.Request) 
 			AllowedDomains: orEmpty(c.AllowedDomains), GroupsClaim: c.GroupsClaim, RoleMap: orEmpty(c.RoleMap),
 			AutoCreate: c.AutoCreate,
 		},
-		ConsoleURL: origin, RedirectURL: p.oidcRedirectURL(), PasskeysAvailable: rpErr == nil,
-	})
+		PasskeysAvailable: rpErr == nil,
+	}
+	// Without a console URL there is nothing to register at the provider:
+	// both URLs stay empty and OIDC sign-ins do not start.
+	if origin, _, err := p.consoleOrigin(); err == nil {
+		view.ConsoleURL, view.RedirectURL = origin, origin+oidcCallbackPath
+	}
+	writeJSON(w, http.StatusOK, view)
 }
 
 // handlePutSignInSettings replaces the sign-in settings. Turning password
@@ -182,7 +187,7 @@ func (p *Panel) checkOIDC(w http.ResponseWriter, r *http.Request, in oidcView, o
 		return c, false
 	}
 	if c.Enabled {
-		if _, err := p.discoverOIDC(r.Context(), c, p.oidcRedirectURL()); err != nil {
+		if _, err := p.discoverOIDC(r.Context(), c); err != nil {
 			p.logger().Warn("OIDC discovery failed", "issuer", c.Issuer, "err", err)
 			writeError(w, http.StatusBadRequest, errOIDCDiscovery)
 			return c, false

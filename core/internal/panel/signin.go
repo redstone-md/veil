@@ -117,6 +117,10 @@ func (p *Panel) completeSignIn(w http.ResponseWriter, r *http.Request, admin sto
 		w.WriteHeader(http.StatusUnauthorized)
 		return false
 	}
+	if err := p.auditLoginWorkspace(r, admin); err != nil {
+		p.fail(w, "read admin workspaces", err)
+		return false
+	}
 	if err := p.Store.RecordAdminLogin(ctx, admin.Username, p.now()); err != nil {
 		p.fail(w, "record admin login", err)
 		return false
@@ -129,7 +133,6 @@ func (p *Panel) completeSignIn(w http.ResponseWriter, r *http.Request, admin sto
 	if stage == store.StageEnroll {
 		auditDetail(r, "enrollment_required", true)
 	}
-	p.auditLoginWorkspace(r, admin)
 	setSessionCookie(w, r, token)
 	return true
 }
