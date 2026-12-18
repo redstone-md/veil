@@ -7,7 +7,7 @@
     "perTb": "{{cost}} per TB served this month"
   },
   "country": {
-    "filter": "Filter by country",
+    "filter": "Filter by location",
     "any": "Every country"
   },
   "details": {
