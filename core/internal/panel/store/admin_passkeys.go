@@ -137,18 +137,3 @@ UPDATE admin_passkeys SET credential = ?, last_used = ? WHERE admin = ? AND cred
 	}
 	return notFoundIfZero(res)
 }
-
-// DeletePasskey removes admin's passkey id within guard, or answers
-// ErrNotFound.
-func (s *Store) DeletePasskey(ctx context.Context, admin, id string, guard PasswordlessGuard) error {
-	return s.inTx(ctx, func(tx *sqlTx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM admin_passkeys WHERE admin = ? AND id = ?`, admin, id)
-		if err != nil {
-			return fmt.Errorf("panel store: delete passkey: %w", err)
-		}
-		if err := notFoundIfZero(res); err != nil {
-			return err
-		}
-		return guard.check(ctx, tx)
-	})
-}

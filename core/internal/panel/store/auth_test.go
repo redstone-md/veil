@@ -76,7 +76,7 @@ func TestTOTPStepsAndRecoveryCodes(t *testing.T) {
 	if f, err := s.SecondFactorsOf(ctx, "root"); err != nil || !f.TOTP {
 		t.Fatalf("factors = %+v, %v", f, err)
 	}
-	if err := s.DisableTOTP(ctx, "root"); err != nil {
+	if err := s.RemoveTOTP(ctx, "root"); err != nil {
 		t.Fatal(err)
 	}
 	if ok, _ := s.UseRecoveryCode(ctx, "root", "code-b", now); ok {
@@ -115,10 +115,10 @@ func TestPasskeysAndHandles(t *testing.T) {
 		t.Error("an owner with a passkey can sign in without a password")
 	}
 	guard := PasswordlessGuard{Active: true}
-	if err := s.DeletePasskey(ctx, "root", pk.ID, guard); !errors.Is(err, ErrNoOwnerSignIn) {
+	if err := s.RemovePasskey(ctx, "root", pk.ID, guard); !errors.Is(err, ErrNoOwnerSignIn) {
 		t.Fatalf("delete the last owner passkey with passwords off: %v", err)
 	}
-	if err := s.DeletePasskey(ctx, "root", pk.ID, PasswordlessGuard{}); err != nil {
+	if err := s.RemovePasskey(ctx, "root", pk.ID, PasswordlessGuard{}); err != nil {
 		t.Fatal(err)
 	}
 	if ok, _ := s.OwnerCanSignInWithoutPassword(ctx, ""); ok {
@@ -163,7 +163,7 @@ func TestAuthSettingsRoundTrip(t *testing.T) {
 		t.Fatalf("defaults = %+v, %v", a, err)
 	}
 	want := AuthSettings{Require2FA: true, PasswordLoginOff: true, OIDC: []byte(`{"enabled":true}`)}
-	if err := s.SetAuthSettings(ctx, want); err != nil {
+	if err := s.SaveAuthSettings(ctx, want); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.AllowPasswordLogin(ctx); err != nil {

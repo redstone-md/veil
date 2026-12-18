@@ -40,17 +40,6 @@ func (s *Store) GetAuthSettings(ctx context.Context) (AuthSettings, error) {
 	return a, nil
 }
 
-// SetAuthSettings replaces the sign-in settings.
-func (s *Store) SetAuthSettings(ctx context.Context, a AuthSettings) error {
-	_, err := s.db.ExecContext(ctx, `
-INSERT INTO settings(key, value) VALUES ('require_2fa', ?), ('password_login_off', ?), ('oidc', ?)
-ON CONFLICT(key) DO UPDATE SET value = excluded.value`, flag(a.Require2FA), flag(a.PasswordLoginOff), string(a.OIDC))
-	if err != nil {
-		return fmt.Errorf("panel store: set auth settings: %w", err)
-	}
-	return nil
-}
-
 // AllowPasswordLogin turns password sign-ins back on: the break-glass for
 // a panel whose other sign-in methods stopped working.
 func (s *Store) AllowPasswordLogin(ctx context.Context) error {

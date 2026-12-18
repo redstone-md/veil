@@ -27,7 +27,7 @@ func TestBreakGlassCommands(t *testing.T) {
 	if err := s.ConfirmTOTP(ctx, "root", 1, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetAuthSettings(ctx, store.AuthSettings{PasswordLoginOff: true}); err != nil {
+	if err := s.SaveAuthSettings(ctx, store.AuthSettings{PasswordLoginOff: true}); err != nil {
 		t.Fatal(err)
 	}
 	_ = s.Close()
