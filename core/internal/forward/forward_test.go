@@ -8,6 +8,7 @@ package forward
 import (
 	"errors"
 	"net/netip"
+	"strings"
 	"testing"
 
 	"github.com/redstone-md/veil/core/internal/route"
@@ -41,7 +42,7 @@ func TestDialGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dialGuard(true, nil) != nil {
+	if dialGuard(nil, nil) != nil {
 		t.Error("guard installed with nothing to check")
 	}
 	denied := func(rule string) func(error) bool {
@@ -53,22 +54,36 @@ func TestDialGuard(t *testing.T) {
 	nonPublic := func(err error) bool { return errors.Is(err, ErrNonPublic) }
 	passes := func(err error) bool { return err == nil }
 	for _, tc := range []struct {
-		allowPrivate bool
-		deny         *route.Rules
-		address      string
-		want         func(error) bool
+		refuse  error
+		deny    *route.Rules
+		address string
+		want    func(error) bool
 	}{
-		{false, nil, "127.0.0.1:22", nonPublic},
-		{false, nil, "1.1.1.1:443", passes},
-		{false, deny, "10.0.0.1:22", nonPublic},
-		{false, deny, "203.0.113.9:443", denied("203.0.113.0/24")},
-		{false, deny, "1.1.1.1:443", passes},
-		{true, deny, "127.0.0.1:22", denied("127.0.0.1/32")},
-		{true, deny, "127.0.0.2:22", passes},
-		{true, deny, "[::ffff:203.0.113.9]:443", denied("203.0.113.0/24")},
+		{errPrivateTarget, nil, "127.0.0.1:22", nonPublic},
+		{errPrivateTarget, nil, "1.1.1.1:443", passes},
+		{errPrivateTarget, deny, "10.0.0.1:22", nonPublic},
+		{errPrivateTarget, deny, "203.0.113.9:443", denied("203.0.113.0/24")},
+		{errPrivateTarget, deny, "1.1.1.1:443", passes},
+		{nil, deny, "127.0.0.1:22", denied("127.0.0.1/32")},
+		{nil, deny, "127.0.0.2:22", passes},
+		{nil, deny, "[::ffff:203.0.113.9]:443", denied("203.0.113.0/24")},
 	} {
-		if err := dialGuard(tc.allowPrivate, tc.deny)("tcp", tc.address, nil); !tc.want(err) {
-			t.Errorf("allowPrivate=%v deny=%v %s: err %v", tc.allowPrivate, tc.deny != nil, tc.address, err)
+		if err := dialGuard(tc.refuse, tc.deny)("tcp", tc.address, nil); !tc.want(err) {
+			t.Errorf("refuse=%v deny=%v %s: err %v", tc.refuse, tc.deny != nil, tc.address, err)
 		}
+	}
+}
+
+// A client's dial to a non-public address names the setting that allows
+// it; PublicOnly, which webhooks and Reality splices dial through and
+// which no setting relaxes, does not.
+func TestNonPublicRefusalNamesItsSetting(t *testing.T) {
+	addr := "[2002:7f00:1::1]:22" // 6to4 carrying 127.0.0.1
+	client := dialGuard(errPrivateTarget, nil)("tcp", addr, nil)
+	if !errors.Is(client, ErrNonPublic) || !strings.Contains(client.Error(), "allow_private_targets") {
+		t.Errorf("client egress: %v, want ErrNonPublic naming allow_private_targets", client)
+	}
+	if err := PublicOnly("tcp", addr, nil); !errors.Is(err, ErrNonPublic) || strings.Contains(err.Error(), "allow_private_targets") {
+		t.Errorf("PublicOnly: %v, want ErrNonPublic alone", err)
 	}
 }

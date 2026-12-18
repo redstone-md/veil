@@ -125,7 +125,11 @@ func NewServer(sess *session.Session, opts Options) *Server {
 		opts.Dialer = &net.Dialer{Timeout: DialTimeout}
 	}
 	d := opts.Dialer
-	if control := dialGuard(opts.AllowPrivateTargets, opts.Deny); control != nil {
+	refuse := errPrivateTarget
+	if opts.AllowPrivateTargets {
+		refuse = nil
+	}
+	if control := dialGuard(refuse, opts.Deny); control != nil {
 		guarded := *d
 		guarded.Control = control
 		d = &guarded
@@ -396,6 +400,10 @@ func counter(acc Accountant, dir string) relay.Counter {
 // ErrNonPublic is returned for a dial to non-public address space.
 var ErrNonPublic = errors.New("dial refused: the address is not public")
 
+// errPrivateTarget refuses a client's dial to non-public address space,
+// naming the setting that allows it.
+var errPrivateTarget = fmt.Errorf("%w (allow_private_targets is off)", ErrNonPublic)
+
 // deniedError is a dial the deny policy refused: the resolved address
 // and the network rule it falls in.
 type deniedError struct {
@@ -409,13 +417,12 @@ func (e *deniedError) Error() string {
 
 // dialGuard returns a net.Dialer Control hook that vets the resolved
 // address of every connection attempt, so names pointing at private
-// space (DNS rebinding) or at a denied network are caught too. Unless
-// allowPrivate, it rejects every address IsPublic does with ErrNonPublic;
-// it rejects
-// addresses in deny's networks with a *deniedError. nil means there is
-// nothing to check.
-func dialGuard(allowPrivate bool, deny *route.Rules) func(network, address string, c syscall.RawConn) error {
-	if allowPrivate && deny.Empty() {
+// space (DNS rebinding) or at a denied network are caught too. It
+// rejects every address IsPublic does with refuse, which wraps
+// ErrNonPublic (nil lets them through), and addresses in deny's networks
+// with a *deniedError. nil means there is nothing to check.
+func dialGuard(refuse error, deny *route.Rules) func(network, address string, c syscall.RawConn) error {
+	if refuse == nil && deny.Empty() {
 		return nil
 	}
 	return func(_, address string, _ syscall.RawConn) error {
@@ -424,8 +431,8 @@ func dialGuard(allowPrivate bool, deny *route.Rules) func(network, address strin
 			return err
 		}
 		ip := ap.Addr()
-		if !allowPrivate && !IsPublic(ip) {
-			return ErrNonPublic
+		if refuse != nil && !IsPublic(ip) {
+			return refuse
 		}
 		if rule, ok := deny.MatchAddr(ip); ok {
 			return &deniedError{addr: ip, rule: rule}
@@ -438,7 +445,7 @@ func dialGuard(allowPrivate bool, deny *route.Rules) func(network, address strin
 // IsPublic rejects. It vets the address each connection goes to, not a
 // name checked once, so a name later pointed at the dialing host or its
 // networks (DNS rebinding) is refused too.
-var PublicOnly = dialGuard(false, nil)
+var PublicOnly = dialGuard(ErrNonPublic, nil)
 
 // logDialError logs a failed dial of st: as a denial when the deny
 // policy refused it, at debug otherwise (not Warn: destinations are
