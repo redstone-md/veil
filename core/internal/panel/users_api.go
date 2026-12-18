@@ -1,0 +1,252 @@
+package panel
+
+import (
+	"context"
+	"encoding/base64"
+	"net/http"
+	"time"
+
+	"github.com/redstone-md/veil/core/internal/crypto"
+	"github.com/redstone-md/veil/core/internal/panel/authz"
+	"github.com/redstone-md/veil/core/internal/panel/store"
+	"github.com/redstone-md/veil/core/internal/users"
+)
+
+// --- users ---
+
+type userView struct {
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	CreatedAt   int64             `json:"created_at"`
+	ExpiresAt   *int64            `json:"expires_at,omitempty"`
+	QuotaBytes  *int64            `json:"quota_bytes,omitempty"`
+	UsedBytes   int64             `json:"used_bytes"`
+	LastSeen    *int64            `json:"last_seen,omitempty"`
+	Status      users.Status      `json:"status"`
+	UsageByNode []store.NodeBytes `json:"usage_by_node"`
+	Groups      []string          `json:"groups"`
+	DeviceLimit *int              `json:"device_limit"` // null = the panel default
+	Devices     int               `json:"devices"`
+
+	Note          string              `json:"note"`
+	Tags          []string            `json:"tags"`
+	ResetStrategy store.ResetStrategy `json:"reset_strategy"`
+	NextResetAt   *int64              `json:"next_reset_at,omitempty"` // absent for a lifetime quota
+	OnHoldDays    *int                `json:"on_hold_days,omitempty"`  // set while on hold
+	Workspace     string              `json:"workspace"`
+}
+
+func unixPtr(t *time.Time) *int64 {
+	if t == nil {
+		return nil
+	}
+	s := t.Unix()
+	return &s
+}
+
+func toUserView(u store.User, usage []store.NodeBytes, devices int, now time.Time) userView {
+	if usage == nil {
+		usage = []store.NodeBytes{}
+	}
+	if u.Groups == nil {
+		u.Groups = []string{}
+	}
+	if u.Tags == nil {
+		u.Tags = []string{}
+	}
+	return userView{
+		ID: u.ID, Name: u.Name, CreatedAt: u.CreatedAt.Unix(), ExpiresAt: unixPtr(u.ExpiresAt),
+		QuotaBytes: u.Quota, UsedBytes: u.Used, LastSeen: unixPtr(u.LastSeen),
+		Status: u.Status, UsageByNode: usage, Groups: u.Groups, DeviceLimit: u.DeviceLimit, Devices: devices,
+		Note: u.Note, Tags: u.Tags, ResetStrategy: u.ResetStrategy, NextResetAt: unixPtr(store.NextReset(u, now)),
+		OnHoldDays: u.OnHoldDays, Workspace: u.Workspace,
+	}
+}
+
+// currentUsage is this month's per-node usage, keyed by user.
+func (p *Panel) currentUsage(ctx context.Context) (map[string][]store.NodeBytes, error) {
+	return p.Store.UsageByNode(ctx, p.now().UTC().Format("2006-01"))
+}
+
+// writeUser answers with u and its per-node usage.
+func (p *Panel) writeUser(w http.ResponseWriter, r *http.Request, status int, u store.User) {
+	usage, err := p.currentUsage(r.Context())
+	if err != nil {
+		p.fail(w, "usage by node", err)
+		return
+	}
+	devices, err := p.Store.ListDevices(r.Context(), u.ID)
+	if err != nil {
+		p.fail(w, "list devices", err)
+		return
+	}
+	writeJSON(w, status, toUserView(u, usage[u.ID], len(devices), p.now()))
+}
+
+func (p *Panel) handleListUsers(w http.ResponseWriter, r *http.Request) {
+	list, err := p.Store.ListUsers(r.Context(), listScope(r, authz.UsersRead))
+	if err != nil {
+		p.fail(w, "list users", err)
+		return
+	}
+	usage, err := p.currentUsage(r.Context())
+	if err != nil {
+		p.fail(w, "usage by node", err)
+		return
+	}
+	out := make([]userView, 0, len(list))
+	for _, u := range list {
+		devices, err := p.Store.ListDevices(r.Context(), u.ID)
+		if err != nil {
+			p.fail(w, "list devices", err)
+			return
+		}
+		out = append(out, toUserView(u, usage[u.ID], len(devices), p.now()))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// newKeyPair returns a fresh client key pair: the public half as base64 and
+// the private half sealed for storage.
+func (p *Panel) newKeyPair() (pubB64 string, privSealed []byte, err error) {
+	kp, err := crypto.GenerateKeypair()
+	if err != nil {
+		return "", nil, err
+	}
+	sealed, err := Seal(p.Secret, kp.Private)
+	if err != nil {
+		return "", nil, err
+	}
+	return base64.StdEncoding.EncodeToString(kp.Public), sealed, nil
+}
+
+func (p *Panel) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name      string `json:"name"`
+		Workspace string `json:"workspace"` // "" = the caller's only workspace, or the default one
+		userFields
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Name == "" {
+		writeError(w, http.StatusBadRequest, "name is required")
+		return
+	}
+	ws, ok := p.newObjectWorkspace(w, r, req.Workspace, authz.UsersWrite)
+	if !ok || !p.checkUserFields(w, r.Context(), ws, req.userFields) {
+		return
+	}
+	u, err := p.createUser(r.Context(), req.Name, ws, req.userFields)
+	if p.userWriteOK(w, "create user", err) {
+		auditTarget(r, "user", u.ID, u.Name)
+		auditChanges(r, userChanges(store.User{}, u))
+		p.writeUser(w, r, http.StatusCreated, u)
+	}
+}
+
+// createUser stores a new user called name in workspace ws with a fresh key
+// pair and the given settings, which the caller has checked.
+func (p *Panel) createUser(ctx context.Context, name, ws string, f userFields) (store.User, error) {
+	pub, sealed, err := p.newKeyPair()
+	if err != nil {
+		return store.User{}, err
+	}
+	u := store.User{Name: name, PubkeyB64: pub, PrivkeySealed: sealed, Workspace: ws}
+	f.apply(&u)
+	// Settled as an edit is: a user created past expiry or at quota is not
+	// admitted until maintenance runs.
+	u.Status = store.SettleStatus(u, p.now())
+	return p.Store.CreateUser(ctx, u)
+}
+
+func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Status *users.Status `json:"status"`
+		userFields
+		ClearQuota       bool `json:"clear_quota"`
+		ClearExpiry      bool `json:"clear_expiry"`
+		ClearDeviceLimit bool `json:"clear_device_limit"`
+		ClearOnHold      bool `json:"clear_on_hold"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Status != nil && *req.Status != users.StatusActive && *req.Status != users.StatusRevoked {
+		writeError(w, http.StatusBadRequest, `status must be "active" or "revoked"`)
+		return
+	}
+	// The route admits users:billing; anything past the billing fields is a
+	// full edit.
+	beyondBilling := req.Status != nil || req.Groups != nil || req.DeviceLimit != nil || req.Note != nil ||
+		req.Tags != nil || req.ClearDeviceLimit
+	if beyondBilling && !can(w, r, authz.UsersWrite) {
+		return
+	}
+	ws, _ := objectWorkspace(r.Context())
+	if !p.checkUserFields(w, r.Context(), ws, req.userFields) {
+		return
+	}
+	var before store.User
+	u, err := p.Store.UpdateUser(r.Context(), r.PathValue("id"), p.now(), func(u *store.User) error {
+		before = *u
+		if req.Status != nil {
+			u.Status = *req.Status
+		}
+		if req.ClearQuota {
+			u.Quota = nil
+		}
+		if req.ClearExpiry {
+			u.ExpiresAt = nil
+		}
+		if req.ClearDeviceLimit {
+			u.DeviceLimit = nil
+		}
+		if req.ClearOnHold {
+			u.OnHoldDays = nil
+		}
+		req.apply(u)
+		return nil
+	})
+	if p.userWriteOK(w, "update user", err) {
+		auditTarget(r, "user", u.ID, u.Name)
+		auditChanges(r, userChanges(before, u))
+		p.writeUser(w, r, http.StatusOK, u)
+	}
+}
+
+// handleResetUsage zeroes a user's traffic and starts a new usage period.
+func (p *Panel) handleResetUsage(w http.ResponseWriter, r *http.Request) {
+	u, err := p.Store.ResetUsage(r.Context(), r.PathValue("id"), p.now())
+	if p.storeOK(w, "reset usage", err) {
+		auditTarget(r, "user", u.ID, u.Name)
+		p.writeUser(w, r, http.StatusOK, u)
+	}
+}
+
+func (p *Panel) handleResetKey(w http.ResponseWriter, r *http.Request) {
+	pub, sealed, err := p.newKeyPair()
+	if err != nil {
+		p.fail(w, "generate user key", err)
+		return
+	}
+	u, err := p.Store.UpdateUser(r.Context(), r.PathValue("id"), p.now(), func(u *store.User) error {
+		u.PubkeyB64, u.PrivkeySealed = pub, sealed
+		return nil
+	})
+	if !p.storeOK(w, "reset user key", err) {
+		return
+	}
+	auditTarget(r, "user", u.ID, u.Name)
+	p.writeUser(w, r, http.StatusOK, u)
+}
+
+func (p *Panel) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if u, err := p.Store.GetUser(r.Context(), id); err == nil {
+		auditTarget(r, "user", id, u.Name)
+	}
+	if p.storeOK(w, "delete user", p.Store.DeleteUser(r.Context(), id)) {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}

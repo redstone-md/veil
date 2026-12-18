@@ -57,8 +57,10 @@ func (c *sessionControl) user(ctx context.Context) (*users.User, error) {
 // reconnects to take it. A node holding no directory (no panel, or none
 // received yet) answers with digest itself, so the client keeps the nodes it
 // has; so does a tunneled session, whose client would otherwise trade its
-// bridge for the nodes' own addresses.
-func (c *sessionControl) Hello(ctx context.Context, digest string) (control.Hello, error) {
+// bridge for the nodes' own addresses. The nodes leave out the optional
+// fields the client did not announce (control.HelloRequest.Nodes).
+func (c *sessionControl) Hello(ctx context.Context, req control.HelloRequest) (control.Hello, error) {
+	digest := req.NodesDigest
 	h := control.Hello{State: control.StateFull, NodesDigest: digest}
 	u, err := c.user(ctx)
 	if err != nil {
@@ -76,6 +78,7 @@ func (c *sessionControl) Hello(ctx context.Context, digest string) (control.Hell
 		return h, nil
 	}
 	h.Load = c.directory.Load(nodes)
+	nodes = req.Nodes(nodes)
 	h.NodesDigest = control.NodesDigest(nodes)
 	if h.NodesDigest != digest {
 		h.Nodes = nodes

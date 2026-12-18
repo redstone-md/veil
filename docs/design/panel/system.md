@@ -1,5 +1,7 @@
 # Veil panel design system
 
+> **Superseded** by [console.md](console.md) for the React console. Kept as the record of the first panel's mockups.
+
 Source of truth for the mockups in this folder (`styles.css`, `_tools/build.mjs`, `shots/`). Build the panel from these values; where this file and a screenshot disagree, the screenshot is the bug.
 
 ## Direction

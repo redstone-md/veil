@@ -12,6 +12,7 @@ import (
 
 	"github.com/redstone-md/veil/core/internal/buildinfo"
 	"github.com/redstone-md/veil/core/internal/config"
+	"github.com/redstone-md/veil/core/internal/nodectl"
 	"github.com/redstone-md/veil/core/internal/nodesync"
 	"github.com/redstone-md/veil/core/internal/panelsync"
 	"github.com/redstone-md/veil/core/internal/users"
@@ -97,9 +98,9 @@ func samePanel(cred panelsync.Credential, token panelsync.JoinToken) bool {
 		strings.EqualFold(cred.PinSHA256, token.PinSHA256)
 }
 
-// startPanelAgent begins syncing with the panel when the node has joined one.
-// rejoin, when set, is redeemed if the panel refuses the saved credential.
-func startPanelAgent(ctx context.Context, cfg *config.ServerConfig, srv *server, staticPub []byte, rejoin *panelsync.JoinToken) error {
+// startPanelAgent begins syncing with the panel when the node has joined one,
+// reaching it the way link says.
+func startPanelAgent(ctx context.Context, cfg *config.ServerConfig, srv *server, staticPub []byte, link panelLink, ctl *nodectl.Controller) error {
 	if cfg.PanelCredentialPath == "" {
 		return nil
 	}
@@ -110,6 +111,7 @@ func startPanelAgent(ctx context.Context, cfg *config.ServerConfig, srv *server,
 	if err != nil {
 		return fmt.Errorf("load panel credential: %w", err)
 	}
+	journal.Redact(cred.NodeSecret)
 	started := time.Now()
 	agent := &nodesync.Agent{
 		Store:     srv.store,
@@ -117,14 +119,22 @@ func startPanelAgent(ctx context.Context, cfg *config.ServerConfig, srv *server,
 		Devices:   srv.devices,
 		Directory: srv.directory,
 		Cred:      cred,
+		Client:    link.client,
 		Logger:    slog.Default(),
 		Info: func() panelsync.NodeInfo {
-			return nodeInfo(cfg, staticPub, srv.sessions, started)
+			info := nodeInfo(srv.current.Load(), staticPub, srv.sessions, started)
+			if ctl != nil {
+				info.Capabilities, info.Draining = ctl.Capabilities(), ctl.Draining()
+			}
+			return info
 		},
 	}
-	if rejoin != nil {
+	if ctl != nil {
+		agent.Control = ctl
+	}
+	if link.rejoin != nil {
 		agent.Rejoin = func(ctx context.Context) (panelsync.Credential, error) {
-			return nodesync.Enroll(ctx, *rejoin, srv.store, cfg.PanelCredentialPath)
+			return nodesync.Enroll(ctx, *link.rejoin, srv.store, cfg.PanelCredentialPath)
 		}
 	}
 	slog.Info("syncing users with panel", "url", cred.URL, "node_id", cred.NodeID)

@@ -1,14 +1,19 @@
-import { render } from 'preact';
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
 
-// Shared styles first, so component styles that follow can refine them. The
-// UI SDK's layer comes before all: unlayered panel styles win over it.
-import '@ui-sdk/core/layer.css';
-import './styles/tokens.css';
-import './styles/controls.css';
-import { App } from './app';
+import './index.css';
+import { App } from './app/app';
+import { i18nReady } from './shared/i18n';
 
 const root = document.getElementById('app');
 if (!root) {
   throw new Error('index.html is missing the #app element');
 }
-render(<App />, root);
+// The first paint is already in the operator's language.
+void i18nReady.then(() =>
+  createRoot(root).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  ),
+);

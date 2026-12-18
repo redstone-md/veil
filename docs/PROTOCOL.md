@@ -526,7 +526,7 @@ of an internal error. Success answers are the values below.
 
 | Request | Answer |
 |---------|--------|
-| `{"op":"hello","nodes_digest":"<hex>"}` | `{"state":"full"\|"limited","nodes":[...],"nodes_digest":"<hex>","load":{"<node id>":<n>}}`; `nodes` only when the digest differs |
+| `{"op":"hello","nodes_digest":"<hex>","fields":["country"]}` | `{"state":"full"\|"limited","nodes":[...],"nodes_digest":"<hex>","load":{"<node id>":<n>}}`; `nodes` only when the digest differs |
 | `{"op":"devices"}` | `[{"id":"<hex>","name":"...","last_seen":<unix>,"current":<bool>}]` |
 | `{"op":"remove_device","id":"<hex>"}` | `{}` |
 
@@ -545,7 +545,16 @@ Any other `op` is answered `{"error":"unknown op"}`.
 - `nodes` is the nodes of the user's groups, group by group, and its
   digest is that of the list. A node in several of them is listed
   once, where it first appears, with `Groups` naming each and `Group`
-  the first. `load` covers those nodes only, whether
+  the first. A node may carry `Country`, its ISO 3166-1 alpha-2 code,
+  for the client to show; it is left out when the panel has none.
+- `fields` names the optional node fields the client keeps; it is
+  optional and its one defined value is `country`. The server leaves
+  out of `nodes`, and out of the list its digest covers, every optional
+  field the client did not name. A client that predates `Country` sends
+  no `fields` and drops the field when it stores its nodes, so its
+  digest still matches the server's and it receives `nodes` only when
+  the list changes. A server that predates `fields` ignores it.
+- `load` covers the user's nodes only, whether
   `nodes` is sent or not. An empty list is left out like an
   unchanged one, so a new digest without `nodes` means no nodes. A
   server that holds no node directory (no panel, or none received yet)

@@ -50,7 +50,7 @@ WHERE user_id = ? ORDER BY first_seen, id`, userID)
 // sessions. It is not a ban: the device can take a free slot again. An
 // unknown device is ErrNotFound.
 func (s *Store) RemoveDevice(ctx context.Context, userID, deviceID string) error {
-	return s.inTx(ctx, func(tx *sql.Tx) error {
+	return s.inTx(ctx, func(tx *sqlTx) error {
 		res, err := tx.ExecContext(ctx, `DELETE FROM devices WHERE user_id = ? AND id = ?`, userID, deviceID)
 		if err != nil {
 			return fmt.Errorf("panel store: remove device: %w", err)
@@ -70,7 +70,8 @@ func (s *Store) RemoveDevice(ctx context.Context, userID, deviceID string) error
 // the device's SeenAt, or now when the node sent none. Unknown users are
 // skipped.
 func (s *Store) RecordDevices(ctx context.Context, nodeID string, seen []panelsync.DeviceSeen, now time.Time) (rejected []panelsync.DeviceRef, err error) {
-	err = s.inTx(ctx, func(tx *sql.Tx) error {
+	err = s.inTx(ctx, func(tx *sqlTx) error {
+		rejected = nil
 		defaults, err := getDefaults(ctx, tx)
 		if err != nil {
 			return err
@@ -81,8 +82,9 @@ func (s *Store) RecordDevices(ctx context.Context, nodeID string, seen []panelsy
 				at = now.Unix()
 			}
 			res, err := tx.ExecContext(ctx, `
-UPDATE devices SET name = ?, last_seen = MAX(last_seen, ?), last_node = ? WHERE user_id = ? AND id = ?`,
-				dev.Name, at, nodeID, dev.UserID, dev.ID)
+UPDATE devices SET name = ?, last_seen = CASE WHEN last_seen > ? THEN last_seen ELSE ? END, last_node = ?
+WHERE user_id = ? AND id = ?`,
+				dev.Name, at, at, nodeID, dev.UserID, dev.ID)
 			if err != nil {
 				return fmt.Errorf("panel store: update device: %w", err)
 			}

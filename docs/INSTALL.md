@@ -105,6 +105,52 @@ received while the panel is down. Usage is added up across nodes, so a
 50 GB quota is 50 GB in total. If you run a single node and prefer the
 command line, skip this step and step 2d.
 
+#### One server: the panel inside `veil serve`
+
+On a single server, run the panel in the server's own process. Add the
+user store and the panel credential to `server.yaml`, with the host
+clients and the panel are reached at:
+
+```yaml
+user_db_path:          "/var/lib/veil/users.db"
+panel_credential_path: "/var/lib/veil/panel.json"
+public_host:           "vpn.example.net"
+```
+
+Create the admin login, then start the server with `--panel`:
+
+```bash
+veil panel admin create --username admin
+veil serve --config /etc/veil/server.yaml --panel
+```
+
+The panel listens on `--panel-listen` (`:8443` by default, so it does
+not take 443 from Reality) at `https://<public_host>:8443`; set
+`--panel-public-url` when it is reached at another address. The other
+`veil panel serve` flags below exist here with a `panel-` prefix:
+`--panel-db`, `--panel-secret`, `--panel-acme-email`,
+`--panel-tls-cert`, `--panel-tls-key` and `--panel-ui-listen`, with the
+same defaults and certificate rules. If the panel has no admin yet,
+the server logs the `veil panel admin create` command to run.
+
+On its first start the node joins its own panel without a join token:
+it logs `joined the panel in this process`, saves its credential to
+`panel_credential_path` and syncs with the panel over loopback like any
+other node. Later starts reuse that credential, so the Nodes page lists
+the server once. If the panel no longer knows the node (its database was
+replaced, or the node was removed on the Nodes page), the next start
+joins it again as a new node. The first sync replaces the server's own
+users with the panel's, as in step 2d.
+
+To grow into a fleet later, keep this server as it is and add the next
+node from the panel's Nodes page as in step 2d; open the panel port in
+the firewall so other nodes reach it. From the second node on the
+console shows the node list and groups. In step 2c start this server
+with `--panel` as above; step 2d is for the other nodes. `--panel` and
+`--join` exclude each other.
+
+#### Several servers: a panel on its own host
+
 The panel is best run on a host of its own, since it needs an HTTPS
 port and a node usually holds 443 for Reality. Create the admin login
 first; the password is read from a prompt, or from
@@ -125,11 +171,24 @@ veil panel serve \
 
 `--public-url` is the address nodes reach the panel at, and every join
 token carries it. The database lives at `--db`
-(`/var/lib/veil/panel.db` by default). The key that encrypts users'
+(`/var/lib/veil/panel.db` by default; a PostgreSQL URL for several
+panels, see below). The key that encrypts users'
 private keys at rest is created on first start at `--secret`
 (`/var/lib/veil/panel.key`), and the panel listens on `--listen`
 (`:443`). `veil panel admin passwd --username admin` changes the
 password later.
+
+The first admin is an owner. More admins can be added in the console
+(Organization → Admins) or here with a role:
+
+```bash
+veil panel admin create --username noc --role operator
+```
+
+Roles are `owner`, `admin`, `operator`, `viewer` and `billing`; without
+`--role` the first admin is an owner and later ones are admins. What
+each role may do is listed under Organization → Roles and in
+[ADR-0006](architecture/ADR-0006-panel-authorization.md).
 
 The panel picks its certificate in this order. With `--acme-email` and
 a domain name in `--public-url` it gets one from Let's Encrypt, which
@@ -193,10 +252,118 @@ older apps cannot read a link with several nodes.
 Sign in, add your users on the Users page, and continue with step 2d
 to join a node and start it with its join token.
 
+#### Prometheus metrics
+
+The panel serves Prometheus metrics at `/metrics` on the address that
+serves the console: `--listen` without `--ui-listen`, else the
+`--ui-listen` address only. `--public-metrics` adds `/metrics` to the
+public address as well when the console is on `--ui-listen`. Every
+scrape needs an API token holding `metrics:read`: create one under
+Organization → API tokens with only that permission.
+
+```yaml
+scrape_configs:
+  - job_name: veil-panel
+    scheme: https            # http for a --ui-listen address
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/veil-panel.token
+    static_configs:
+      - targets: ["panel.example.net:443"]
+```
+
+A panel with a self-signed certificate needs `tls_config: { ca_file: ...
+}` or `insecure_skip_verify: true` in the job. The series:
+
+| Metric | Type | Labels |
+|---|---|---|
+| `veil_panel_users` | gauge | `status` |
+| `veil_panel_nodes`, `veil_panel_nodes_online` | gauge | |
+| `veil_panel_node_rate_bytes_per_second` | gauge | `node_id`, `node` |
+| `veil_panel_node_month_bytes` | gauge | `node_id`, `node` |
+| `veil_panel_bytes_total` | counter, kept across restarts | |
+| `veil_panel_polls_total` | counter | |
+| `veil_panel_sync_errors_total` | counter | `code` (HTTP status of a failed join or poll, 404 included) |
+| `veil_panel_login_failures_total` | counter | |
+| `veil_panel_build_info` | gauge, always 1 | `version`, `commit`, `goversion` |
+
+The Go runtime (`go_*`) and process (`process_*`) series come with them.
+
+#### Large deployments: PostgreSQL and several panels
+
+A single panel on SQLite suits most fleets and needs nothing more. When
+the panel must survive the loss of its host, run several panels on one
+PostgreSQL database (13 or later) behind a load balancer. Give `--db` a
+URL instead of a path, or set `VEIL_PANEL_DB`, which keeps the password
+out of the process list:
+
+```bash
+export VEIL_PANEL_DB='postgres://veil:secret@db.example.net:5432/veil?sslmode=verify-full'
+veil panel admin create --username admin
+veil panel serve --public-url https://panel.example.net --tls-cert /etc/veil/panel.crt --tls-key /etc/veil/panel.key.pem
+```
+
+The URL takes the usual PostgreSQL parameters (`sslmode`,
+`sslrootcert`, `connect_timeout`, ...), and the `PGPASSWORD` and
+`~/.pgpass` conventions work as well. The first panel to start creates
+the schema; panels starting together take turns. Each panel opens at
+most 20 connections.
+
+Every panel must have the same `--secret` file (`panel.key`): it
+decrypts the users' keys stored in the database. They must also present
+the same certificate to nodes: use `--tls-cert`/`--tls-key` with one
+certificate, or copy `panel-tls.key` to each panel when they use the
+self-signed one, since nodes pin its key. `--public-url` names the load
+balancer.
+
+The load balancer needs no sticky sessions: sign-in sessions are stored
+in the database, so any panel accepts one another opened. Health-check
+each panel's port, or `GET /api/me`, which answers 401 without a
+session. Point nodes and browsers at the balancer only.
+
+One panel at a time leads and runs the background work: the monthly
+reset and expiry checks, usage roll-ups and pruning, the per-minute
+throughput samples and the notification dispatcher. It holds a
+PostgreSQL advisory lock; when it stops or loses the database, another
+panel takes over within about 5 seconds, and the panels log
+`panel leads` and `panel lost leadership`. Everything else is served
+by every panel alike. Some things stay per panel: the sign-in rate
+limit counts attempts each panel saw, the overview's two-minute
+throughput chart is sampled by each panel from the shared node data,
+and `/metrics` counters (sync requests, sign-in failures) count the
+requests that panel served, so scrape every panel and sum them.
+
+Back the database up with `pg_dump`, alongside `panel.key`:
+
+```bash
+pg_dump --format=custom --file=veil-panel.dump "$VEIL_PANEL_DB"
+```
+
+To move an existing panel to PostgreSQL, stop it, create an empty
+database and copy everything into it, then start the panels on the URL:
+
+```bash
+systemctl stop veil-panel
+veil panel migrate-db --from /var/lib/veil/panel.db \
+  --to 'postgres://veil:secret@db.example.net:5432/veil?sslmode=verify-full'
+```
+
+`migrate-db` brings the SQLite file to this version's schema first, then
+copies users with their sealed keys, nodes, groups, join and API tokens,
+admins and their sessions, usage history, the audit log, notification
+channels and settings in one transaction, and commits only when every
+table's row count matches. It refuses a target that already holds
+admins, users or nodes. Keep the SQLite file until the panels run on
+PostgreSQL. Schema versions are numbered separately for each database
+kind, so the version in a PostgreSQL database's `migrations` table does
+not match the SQLite one.
+
 ### 2c. Start the server
 
 A node that joins a panel starts with its join token instead: run the
-command in step 2d, not this one.
+command in step 2d, not this one. A single server running its own panel
+adds `--panel` (step 2b).
 
 ```bash
 veil serve --config /etc/veil/server.yaml
@@ -453,20 +620,88 @@ than pasting their entries, or the server refuses to start.
 
 ### Backups
 
-Back up the entire `/var/lib/veil/` directory. It contains:
+#### What the panel backs up on its own
+
+A panel on SQLite (the default, including `veil serve --panel`) takes a
+snapshot of `panel.db` once a day and keeps the newest 7, with no
+setup. Snapshots go to `backups/` next to the database
+(`/var/lib/veil/backups/`), or to `--backup-dir` (`--panel-backup-dir`
+under `veil serve --panel`). Each one is
+`veil-panel-<UTC time>.tar.gz`: a consistent copy of the database
+taken while the panel runs, with a manifest (schema version, panel
+version, time). A snapshot is written to a temporary file and renamed
+when complete, and is skipped when the disk lacks room for it.
+
+An owner changes the schedule (on or off, every 6 hours to weekly, how
+many to keep), takes a snapshot at once, downloads or deletes one under
+Settings → Backups. A failed scheduled snapshot is logged, shown on that
+card and sent as the `backup.failed` notification; the panel tries again
+an hour later.
+
+A panel on PostgreSQL takes no snapshots of its own and logs so at
+start. Back the database up with `pg_dump`, or with
+`veil panel backup --db postgres://... --out panel.tar.gz`, which writes
+the same archive holding a SQLite copy (see restoring below).
+
+#### What to copy off the host
+
+Snapshots on the panel's own disk do not survive the loss of that disk.
+Copy them elsewhere regularly (rsync, restic, your provider's object
+storage), together with these files, which no snapshot holds:
+
+- `panel.key` — the key that seals users' private keys in the
+  database. **Without it a restored panel cannot issue links for its
+  users.** Copy it once, somewhere other than the snapshots.
+- `panel-tls.key` — with a self-signed certificate: nodes pin its key
+  and refuse a panel that presents another.
+
+A one-off snapshot can carry the key, for moving a panel to a new host:
+
+```bash
+veil panel backup --db /var/lib/veil/panel.db --out panel-move.tar.gz.age \
+  --encrypt --include-key
+```
+
+`--include-key` prints a warning: anyone holding that file can unseal
+every user key. `--encrypt` protects the archive with a passphrase
+(prompted twice, or `VEIL_BACKUP_PASSPHRASE`; at least 12 characters)
+using [age](https://age-encryption.org), so `age -d` also opens it.
+
+On a node, back up `/var/lib/veil/`:
 
 - `server.key` — the long-term Noise XK static keypair. **Lose
   this and every client must update its `server_static_key_b64`.**
-- `users.db` — the SQLite user store.
-- `users.db-wal`, `users.db-shm` — SQLite WAL companions; back up
-  alongside the main file.
+- `users.db` with `users.db-wal` and `users.db-shm` — the SQLite user
+  store of a node without a panel.
 - `panel.json` — on a joined node, its credential for the panel.
+- `node-state.json` — beside `panel.json`: the node profile the panel
+  assigned, whether the node drains, and command results the panel has
+  not read yet. The node rebuilds it from the panel if it is lost.
 
-On the panel host, back up `panel.db` together with `panel.key`: the
-key decrypts the users' private keys in the database, and without it
-the panel cannot issue links for the users it has. With a self-signed
-certificate keep `panel-tls.key` too, because nodes pin it and refuse
-a panel that presents another key.
+#### Restoring the panel
+
+```bash
+systemctl stop veil-panel          # or veil, for veil serve --panel
+veil panel restore --db /var/lib/veil/panel.db \
+  --from /var/lib/veil/backups/veil-panel-20261216T031500Z.tar.gz --force
+systemctl start veil-panel
+```
+
+`restore` refuses while a running panel holds the database. It checks
+the snapshot first (format, schema version, `PRAGMA integrity_check`),
+then keeps the replaced database as `panel.db.<time>.bak` and moves the
+snapshot into place. `--force` is needed to replace an existing
+database; on a new host without one it is not. A snapshot from a newer
+release is refused until veil is updated; one from an older release is
+migrated when the panel starts. An encrypted snapshot asks for its
+passphrase. A snapshot holding the key writes it to `--secret`
+(`/var/lib/veil/panel.key`) when no key is there; a different key there
+is replaced only with `--force` and kept as `.bak`. Otherwise put the
+`panel.key` the snapshot was taken with in place before starting.
+
+To restore into PostgreSQL, restore into a SQLite file, then copy it
+with `veil panel migrate-db --from that-file --to postgres://...` into
+an empty database.
 
 ### Updating
 
@@ -475,6 +710,128 @@ git pull
 go build -o /usr/local/bin/veil ./cmd/veil
 systemctl restart veil         # on a panel host: systemctl restart veil-panel
 ```
+
+### Managing nodes from the panel
+
+A joined node takes a profile and commands from its panel with its
+polls; nothing on the node listens for the panel. Everything here needs
+the `nodes:manage` permission (owners, admins and operators).
+
+- **Profiles** (Nodes → Profiles) set a node's transports, listen
+  ports, Reality target, WSS path and deny lists. A node with a profile
+  merges it over its YAML in memory; the YAML file is not changed. The
+  node closes its listeners and their sessions, binds the new ones and
+  reports the profile as applied. A profile whose listeners do not bind,
+  for example on a port another program holds, is reported as failed
+  with the error and the node goes back to its YAML listeners.
+  Removing the profile from a node brings its YAML transports back.
+- **Restart** re-executes the `veil` binary with the same arguments and
+  environment, keeping its PID, so it works under systemd, in Docker and
+  when started by hand. No unit change is needed; keep
+  `Restart=on-failure` so a crash still restarts the service.
+- **Update** installs the latest release over the running binary, after
+  checking it against the release's `checksums.txt`, then restarts. The
+  service user must be able to write the binary and its directory
+  (`/usr/local/bin` when the unit runs as root). Containers refuse it:
+  pull a new image instead.
+- **Logs** returns the newest lines of the node's log from memory (up to
+  2000 lines and 64 KiB). Join tokens, credentials, client addresses and
+  destinations are redacted.
+- **Drain** stops the node from accepting new connections while sessions
+  in progress carry on, and the panel stops handing the node out to
+  clients. **Undrain** resumes. Draining survives restarts.
+
+Nodes on an older release ignore profiles and commands; update them
+first. Restart and update are not offered on Windows. The details of
+the exchange are in [design/panel/sync.md](design/panel/sync.md).
+
+### Workspaces for resellers and teams
+
+One panel can serve several tenants. Each workspace has its own users,
+groups and admins; the nodes are shared, and a node can serve groups of
+several workspaces. A panel starts with one workspace, Default, which
+holds everything and stays out of sight.
+
+1. As an owner, open Organization → Workspaces and create a workspace,
+   for example "Acme". Set the limits it needs; an empty field is no
+   limit:
+   - **Users**: past it, new users are refused.
+   - **Traffic per month**: the workspace's users together, per UTC
+     month. Past it the workspace cannot add users; existing users keep
+     working within their own limits.
+   - **Devices per user**: caps each user's device limit.
+   - **Groups**: how many groups the workspace may have.
+2. Pick All workspaces → Acme in the sidebar, then create a group in
+   Acme under Users → Groups and add the nodes that should serve it on
+   the node's Groups field.
+3. Under Organization → Admins, add the reseller's admin with access
+   "Chosen workspaces" and a role in Acme (Admin lets them add their own
+   staff). They sign in to the same panel and see only Acme's users,
+   groups, usage, audit log and the nodes their groups use. They cannot
+   change nodes, panel settings or other workspaces.
+
+API tokens act for the admin who made them, so a reseller's token sees
+only their workspace. A panel-wide script can narrow any list with
+`?workspace=<id>` and create a user in a workspace with `"workspace"` in
+the body. The model and its limits are in
+[ADR-0009](architecture/ADR-0009-panel-workspaces.md).
+
+### Two-step verification, passkeys and single sign-on
+
+Passwords keep working on their own; everything below is optional.
+
+**Two-step verification.** Open Account in the sidebar footer. Under
+Two-step verification choose Set up, scan the QR code with an
+authenticator app (Google Authenticator, 1Password, Aegis…), enter a
+code, and store the ten recovery codes it shows once: each signs in
+once when the phone is lost. An owner can require it of every admin
+under Settings → Sign-in; admins who sign in with only a password are
+then asked to set it up before they can do anything else. An owner who
+loses their phone and codes asks another owner for Admins → Reset
+two-step verification, or runs `veil panel admin reset-2fa` on the
+server (below).
+
+**Passkeys.** Account → Add a passkey stores one in the device, the
+password manager or a security key; it signs in on its own and also
+works as the second step. Browsers allow passkeys only on `https://`
+with a domain name, or on `http://localhost` through an SSH forward;
+a console opened by IP address does not offer them. Passkeys belong to
+the console URL. When a reverse proxy serves the console, tell the
+panel its address with `--ui-url https://admin.example.net`
+(`--panel-ui-url` for `veil serve --panel`); otherwise it uses the UI
+listener (`http://localhost:<port>`) or `--public-url`.
+
+**Single sign-on (OpenID Connect).** Under Settings → Sign-in, copy the
+Redirect URL (`<console URL>/api/auth/oidc/callback`), register a
+confidential client with it at the provider, then fill in the issuer,
+client ID and secret and switch it on. The panel checks the issuer
+before it saves. Each admin links their provider account under Account,
+or turn on "Create an admin on first sign-in" with role rules such as
+`veil-admins: admin` and `support-eu: operator @ <workspace ID>`.
+
+| Provider | Issuer URL | Notes |
+|---|---|---|
+| Keycloak | `https://id.example.net/realms/<realm>` | Client authentication on; add a "Group Membership" mapper named `groups` with "Full group path" off, then set Groups claim to `groups`. |
+| Authentik | `https://auth.example.net/application/o/<slug>/` | OAuth2/OpenID provider, confidential; the `profile` scope includes `groups`. |
+| Google | `https://accounts.google.com` | OAuth client of type "Web application"; set Username claim to `email` and Allowed email domains to your Workspace domain. Google sends no groups. |
+
+Set Extra scopes to `email profile` (add `groups` where the provider
+needs it). Sign-ins through the provider skip the panel's own second
+step: require one at the provider.
+
+**Turning passwords off.** Settings → Sign-in → Allow password sign-in
+can be switched off once an owner has a passkey or a linked provider
+account. If that way in is lost, on the panel host:
+
+```bash
+veil panel admin allow-password-login --db /var/lib/veil/panel.db
+veil panel admin reset-2fa --db /var/lib/veil/panel.db --username admin
+```
+
+The first turns password sign-in back on; the second removes an
+admin's authenticator app, recovery codes and passkeys and signs them
+out. With PostgreSQL, pass its URL as `--db`. The design is in
+[ADR-0010](architecture/ADR-0010-panel-sign-in-methods.md).
 
 ### Troubleshooting
 

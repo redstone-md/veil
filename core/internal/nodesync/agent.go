@@ -43,6 +43,20 @@ type Agent struct {
 	// that is how a node removed and added again comes back. A spent token
 	// would be refused on every later try.
 	Rejoin func(ctx context.Context) (panelsync.Credential, error)
+
+	// Control, when set, makes the agent speak sync protocol 2: it reports
+	// the profile the node runs and its command results, and hands the
+	// panel's profile and commands to Control.
+	Control Control
+}
+
+// Control is the node's side of panel control (nodectl.Controller).
+type Control interface {
+	Status() *panelsync.ProfileStatus
+	SetProfile(p *panelsync.Profile)
+	Run(cmd panelsync.Command)
+	Results() []panelsync.CommandResult
+	Delivered(sent []panelsync.CommandResult)
 }
 
 // refused reports whether err is the panel refusing the credential: an empty
@@ -103,6 +117,11 @@ func (a *Agent) PollOnce(ctx context.Context) (next time.Duration, err error) {
 	}
 	if len(batch.Bytes) > 0 {
 		req.Seq, req.Usage = batch.Seq, batch.Bytes
+	}
+	if a.Control != nil {
+		req.Protocol = panelsync.Protocol
+		req.Profile = a.Control.Status()
+		req.Results = a.Control.Results()
 	}
 
 	var resp panelsync.PollResponse
@@ -165,7 +184,26 @@ func (a *Agent) apply(ctx context.Context, req panelsync.PollRequest, resp panel
 	}
 	a.Devices.Reject(resp.RejectedDevices)
 	a.Directory.Update(resp.Directory, resp.DirectoryDigest, resp.Load)
-	return a.closeStaleSessions(ctx, changed, resp.Deleted)
+	if err := a.closeStaleSessions(ctx, changed, resp.Deleted); err != nil {
+		return err
+	}
+	a.control(req, resp)
+	return nil
+}
+
+// control hands a protocol 2 answer to Control: the panel has the results
+// the request carried, and its profile and commands are the node's to
+// apply. An older panel's answer changes nothing, so a node keeps the
+// profile it has.
+func (a *Agent) control(req panelsync.PollRequest, resp panelsync.PollResponse) {
+	if a.Control == nil || resp.Protocol < 2 {
+		return
+	}
+	a.Control.Delivered(req.Results)
+	a.Control.SetProfile(resp.Profile)
+	for _, cmd := range resp.Commands {
+		a.Control.Run(cmd)
+	}
 }
 
 // closeStaleSessions cuts every session the new state no longer allows: users

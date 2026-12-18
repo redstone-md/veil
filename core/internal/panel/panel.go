@@ -2,8 +2,13 @@ package panel
 
 import (
 	"log/slog"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/redstone-md/veil/core/internal/buildinfo"
+	"github.com/redstone-md/veil/core/internal/panel/backup"
+	"github.com/redstone-md/veil/core/internal/panel/notify"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
@@ -22,11 +27,28 @@ type Panel struct {
 	PublicURL string
 	PinSHA256 string
 
-	sessions sessions
-	logins   loginLimiter
-	verifies verifySlots
-	pace     failurePace
-	rates    rateRing
+	// ConsoleURL is where operators open the console (see ConsoleURLFor);
+	// empty means PublicURL. Passkeys and OIDC sign-in are bound to it.
+	ConsoleURL string
+
+	// Notifier delivers webhooks and Telegram messages. When nil, the
+	// first use builds one; fields left unset are filled from the panel.
+	Notifier *notify.Service
+
+	// BackupDir is where scheduled snapshots go; empty means a backups
+	// directory next to the SQLite database.
+	BackupDir string
+
+	oidc       oidcCache
+	notifyOnce sync.Once
+	backupOnce sync.Once
+	backup     *backup.Scheduler
+	leading    atomic.Bool
+	logins     loginLimiter
+	verifies   verifySlots
+	pace       failurePace
+	rates      rateRing
+	stats      panelStats
 }
 
 func (p *Panel) now() time.Time {
@@ -41,4 +63,30 @@ func (p *Panel) logger() *slog.Logger {
 		return p.Logger
 	}
 	return slog.Default()
+}
+
+// notifications returns the panel's notification service.
+func (p *Panel) notifications() *notify.Service {
+	p.notifyOnce.Do(func() {
+		if p.Notifier == nil {
+			p.Notifier = &notify.Service{}
+		}
+		n := p.Notifier
+		if n.Store == nil {
+			n.Store = p.Store
+		}
+		if n.Open == nil {
+			n.Open = func(sealed []byte) ([]byte, error) { return Unseal(p.Secret, sealed) }
+		}
+		if n.Now == nil {
+			n.Now = p.now
+		}
+		if n.Logger == nil {
+			n.Logger = p.Logger
+		}
+		if n.PanelVersion == "" {
+			n.PanelVersion = buildinfo.Version
+		}
+	})
+	return p.Notifier
 }

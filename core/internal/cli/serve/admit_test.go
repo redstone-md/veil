@@ -226,7 +226,7 @@ func TestHelloReportsLimitedState(t *testing.T) {
 	_, full := openSession(t, s, u, known)
 	_, limited := openSession(t, s, u, testDevice(2, "laptop"))
 	for h, want := range map[*sessionControl]string{full: control.StateFull, limited: control.StateLimited} {
-		if hello, err := h.Hello(context.Background(), ""); err != nil || hello.State != want {
+		if hello, err := h.Hello(context.Background(), control.HelloRequest{}); err != nil || hello.State != want {
 			t.Fatalf("hello = %+v, %v; want state %s", hello, err, want)
 		}
 	}
@@ -240,13 +240,13 @@ func TestHelloOfALimitedSessionSaysFullOnceASlotIsFree(t *testing.T) {
 	s, u := newReplicaServer(t, users.Access{DeviceLimit: 1, Devices: []string{phone.HexID()}})
 	_, phoneCtl := openSession(t, s, u, phone)
 	_, limited := openSession(t, s, u, testDevice(2, "laptop"))
-	if hello, err := limited.Hello(ctx, ""); err != nil || hello.State != control.StateLimited {
+	if hello, err := limited.Hello(ctx, control.HelloRequest{}); err != nil || hello.State != control.StateLimited {
 		t.Fatalf("hello = %+v, %v; want limited while the phone holds the slot", hello, err)
 	}
 	if err := phoneCtl.RemoveDevice(ctx, phone.HexID()); err != nil {
 		t.Fatal(err)
 	}
-	if hello, err := limited.Hello(ctx, ""); err != nil || hello.State != control.StateFull {
+	if hello, err := limited.Hello(ctx, control.HelloRequest{}); err != nil || hello.State != control.StateFull {
 		t.Fatalf("hello = %+v, %v; want full once the phone is removed", hello, err)
 	}
 }
@@ -261,7 +261,7 @@ func TestFirstHelloOfALimitedSessionSaysLimited(t *testing.T) {
 	_, limited := openSession(t, s, u, testDevice(2, "laptop"))
 	s.devices.Remove(u.ID, phone.HexID())
 	for _, want := range []string{control.StateLimited, control.StateFull} {
-		if hello, err := limited.Hello(ctx, ""); err != nil || hello.State != want {
+		if hello, err := limited.Hello(ctx, control.HelloRequest{}); err != nil || hello.State != want {
 			t.Fatalf("hello = %+v, %v; want %s", hello, err, want)
 		}
 	}
@@ -275,7 +275,7 @@ func TestHelloSendsNodesOnlyWhenDigestDiffers(t *testing.T) {
 	n1.Groups, n2.Groups, n3.Groups = []string{"G1"}, []string{"G2"}, []string{"G2"}
 	_, h := openSession(t, s, u, nil)
 
-	hello, err := h.Hello(ctx, "")
+	hello, err := h.Hello(ctx, control.HelloRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestHelloSendsNodesOnlyWhenDigestDiffers(t *testing.T) {
 		t.Fatalf("hello = %+v", hello)
 	}
 
-	again, err := h.Hello(ctx, hello.NodesDigest)
+	again, err := h.Hello(ctx, control.HelloRequest{NodesDigest: hello.NodesDigest})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,11 +303,11 @@ func TestHelloLoadCoversTheUsersNodesOnly(t *testing.T) {
 	s, u := newReplicaServer(t, users.Access{Groups: []string{"g1"}})
 	s.directory.Update(map[string][]config.ClientNode{"g1": {{ID: "n1"}}, "g2": {{ID: "n2"}}}, "d1", map[string]int{"n1": 2, "n2": 5})
 	_, h := openSession(t, s, u, nil)
-	hello, err := h.Hello(ctx, "")
+	hello, err := h.Hello(ctx, control.HelloRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := h.Hello(ctx, hello.NodesDigest)
+	again, err := h.Hello(ctx, control.HelloRequest{NodesDigest: hello.NodesDigest})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestUserWithoutGroupsGetsEmptyNodeList(t *testing.T) {
 	s, u := newReplicaServer(t, users.Access{})
 	s.directory.Update(map[string][]config.ClientNode{"g1": {{ID: "n1"}}}, "d1", nil)
 	_, h := openSession(t, s, u, nil)
-	hello, err := h.Hello(context.Background(), "old")
+	hello, err := h.Hello(context.Background(), control.HelloRequest{NodesDigest: "old"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +342,7 @@ func TestUserWithoutGroupsGetsEmptyNodeList(t *testing.T) {
 func TestHelloWithoutDirectoryKeepsClientNodes(t *testing.T) {
 	s, u := newAdmitServer(t)
 	_, h := openSession(t, s, u, nil)
-	hello, err := h.Hello(context.Background(), "abc")
+	hello, err := h.Hello(context.Background(), control.HelloRequest{NodesDigest: "abc"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestHelloThroughABridgeKeepsClientNodes(t *testing.T) {
 	s, u := newReplicaServer(t, users.Access{Groups: []string{"g1"}})
 	s.directory.Update(map[string][]config.ClientNode{"g1": {{ID: "n1"}}}, "d1", map[string]int{"n1": 2})
 	h := s.control(u.ID, nil, false, true) // a tunnelled session
-	hello, err := h.Hello(context.Background(), "abc")
+	hello, err := h.Hello(context.Background(), control.HelloRequest{NodesDigest: "abc"})
 	if err != nil {
 		t.Fatal(err)
 	}

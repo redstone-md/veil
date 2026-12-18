@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/config"
@@ -68,17 +69,48 @@ func NodesDigest(nodes []config.ClientNode) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// FieldCountry names ClientNode.Country in HelloRequest.Fields.
+const FieldCountry = "country"
+
+// clientFields are the optional node fields this build's client keeps.
+var clientFields = []string{FieldCountry}
+
+// HelloRequest is a hello as the server reads it.
+type HelloRequest struct {
+	// NodesDigest is the digest of the requester's node list.
+	NodesDigest string
+	// Fields names the optional node fields the requester keeps. A client
+	// that predates a field drops it when decoding, so its digest is over
+	// the list without it; the server must leave the field out for it.
+	Fields []string
+}
+
+// Nodes returns nodes as the requester keeps them: without the optional
+// fields it did not announce, so their digest matches the one it computes
+// over the list it stored. nodes is not modified.
+func (r HelloRequest) Nodes(nodes []config.ClientNode) []config.ClientNode {
+	if slices.Contains(r.Fields, FieldCountry) {
+		return nodes
+	}
+	out := slices.Clone(nodes)
+	for i := range out {
+		out[i].Country = ""
+	}
+	return out
+}
+
 // Handler answers control requests for one session.
 type Handler interface {
-	Hello(ctx context.Context, digest string) (Hello, error)
+	Hello(ctx context.Context, req HelloRequest) (Hello, error)
 	Devices(ctx context.Context) ([]DeviceInfo, error)
 	RemoveDevice(ctx context.Context, id string) error
 }
 
 type request struct {
-	Op          string `json:"op"`
-	NodesDigest string `json:"nodes_digest,omitempty"`
-	ID          string `json:"id,omitempty"`
+	Op          string   `json:"op"`
+	NodesDigest string   `json:"nodes_digest,omitempty"`
+	Fields      []string `json:"fields,omitempty"`
+	ID          string   `json:"id,omitempty"`
 }
 
 type errorAnswer struct {
@@ -122,7 +154,7 @@ func Serve(ctx context.Context, st io.ReadWriteCloser, h Handler) error {
 	switch req.Op {
 	case "hello":
 		var hello Hello
-		hello, err = h.Hello(ctx, req.NodesDigest)
+		hello, err = h.Hello(ctx, HelloRequest{NodesDigest: req.NodesDigest, Fields: req.Fields})
 		if hello.Load == nil {
 			hello.Load = map[string]int{}
 		}
@@ -169,10 +201,11 @@ type Client struct {
 }
 
 // Hello reports the digest of the client's node list and returns the
-// session state and, when the digest is stale, the current nodes.
+// session state and, when the digest is stale, the current nodes. It
+// announces the optional node fields this build keeps (clientFields).
 func (c *Client) Hello(ctx context.Context, digest string) (Hello, error) {
 	var h Hello
-	err := c.call(ctx, request{Op: "hello", NodesDigest: digest}, &h)
+	err := c.call(ctx, request{Op: "hello", NodesDigest: digest, Fields: clientFields}, &h)
 	return h, err
 }
 
@@ -206,8 +239,10 @@ func (c *Client) call(ctx context.Context, req request, out any) error {
 	if err != nil {
 		return err
 	}
+	// The node may read the request and end the stream before Write
+	// returns, so a failed write is no proof the request went unread.
 	if _, err := st.Write(append(body, '\n')); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrNoAnswer, err)
 	}
 	line, err := bufio.NewReader(st).ReadBytes('\n')
 	if err != nil && len(line) == 0 {

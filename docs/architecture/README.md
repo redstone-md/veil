@@ -54,3 +54,8 @@ write an ADR.
 ## Index
 
 - [ADR-0001 — Initial technology choices](ADR-0001-initial-tech-choices.md)
+- [ADR-0006 — Panel authorization: roles, a route table and API tokens](ADR-0006-panel-authorization.md)
+- [ADR-0007 — Node profiles apply by rebinding listeners in the running node](ADR-0007-node-profiles.md)
+- [ADR-0008 — The panel stores in SQLite or PostgreSQL, and replicas elect a leader](ADR-0008-panel-storage.md)
+- [ADR-0009 — Workspaces split the panel between tenants; nodes stay shared](ADR-0009-panel-workspaces.md)
+- [ADR-0010 — Panel sign-in: TOTP, passkeys and OIDC on top of passwords](ADR-0010-panel-sign-in-methods.md)

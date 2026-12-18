@@ -1,9 +1,12 @@
-// happy-dom has no ElementInternals, which the UI SDK's form controls
-// (ui-select, ui-date-picker) attach in their constructors. The polyfill
-// dispatches their disabled state a microtask late; browsers do it at once.
-// Tests on the node environment have no DOM to patch.
-if (typeof customElements !== 'undefined') {
-  await import('element-internals-polyfill');
-}
+import { cleanup } from '@testing-library/react';
+import { afterEach, beforeAll } from 'vite-plus/test';
 
-export {};
+import { i18n, i18nReady } from '@/shared/i18n';
+
+// Tests read the English text.
+beforeAll(async () => {
+  await i18nReady;
+  await i18n.changeLanguage('en');
+});
+
+afterEach(() => cleanup());

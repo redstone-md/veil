@@ -12,7 +12,7 @@ import (
 
 type stubControl struct{}
 
-func (stubControl) Hello(context.Context, string) (control.Hello, error) {
+func (stubControl) Hello(context.Context, control.HelloRequest) (control.Hello, error) {
 	return control.Hello{State: "limited", NodesDigest: "d"}, nil
 }
 func (stubControl) Devices(context.Context) ([]control.DeviceInfo, error) { return nil, nil }

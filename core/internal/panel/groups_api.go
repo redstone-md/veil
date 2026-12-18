@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/redstone-md/veil/core/internal/panel/authz"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
@@ -16,11 +17,12 @@ const (
 	errGroupNotEmpty = "group_not_empty"
 	errDefaultGroup  = "default_group"
 	errNoNodes       = "no_nodes"
+	errBadRetention  = "bad_retention"
 )
 
 // checkGroupsAndLimit answers 400 and reports false when groups names a group
-// that does not exist or limit is negative.
-func (p *Panel) checkGroupsAndLimit(w http.ResponseWriter, ctx context.Context, groups []string, limit *int) bool {
+// that is not in the workspaces of sc or limit is negative.
+func (p *Panel) checkGroupsAndLimit(w http.ResponseWriter, ctx context.Context, sc store.Scope, groups []string, limit *int) bool {
 	if limit != nil && *limit < 0 {
 		writeError(w, http.StatusBadRequest, errBadLimit)
 		return false
@@ -28,7 +30,7 @@ func (p *Panel) checkGroupsAndLimit(w http.ResponseWriter, ctx context.Context, 
 	if len(groups) == 0 {
 		return true
 	}
-	all, err := p.Store.ListGroups(ctx)
+	all, err := p.Store.ListGroups(ctx, sc)
 	if err != nil {
 		p.fail(w, "list groups", err)
 		return false
@@ -49,14 +51,16 @@ func (p *Panel) checkGroupsAndLimit(w http.ResponseWriter, ctx context.Context, 
 // --- groups ---
 
 type groupView struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Nodes int    `json:"nodes"`
-	Users int    `json:"users"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Nodes     int    `json:"nodes"`
+	Users     int    `json:"users"`
+	Workspace string `json:"workspace"`
 }
 
 func (p *Panel) handleListGroups(w http.ResponseWriter, r *http.Request) {
-	groups, err := p.Store.ListGroups(r.Context())
+	sc := listScope(r, authz.GroupsRead)
+	groups, err := p.Store.ListGroups(r.Context(), sc)
 	if err != nil {
 		p.fail(w, "list groups", err)
 		return
@@ -66,7 +70,7 @@ func (p *Panel) handleListGroups(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "list nodes", err)
 		return
 	}
-	members, err := p.Store.ListUsers(r.Context())
+	members, err := p.Store.ListUsers(r.Context(), sc)
 	if err != nil {
 		p.fail(w, "list users", err)
 		return
@@ -84,60 +88,82 @@ func (p *Panel) handleListGroups(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]groupView, 0, len(groups))
 	for _, g := range groups {
-		out = append(out, groupView{ID: g.ID, Name: g.Name, Nodes: nodeCount[g.ID], Users: userCount[g.ID]})
+		out = append(out, groupView{ID: g.ID, Name: g.Name, Nodes: nodeCount[g.ID], Users: userCount[g.ID], Workspace: g.Workspace})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-// readGroupName decodes a {name} body; an empty name is a 400.
-func readGroupName(w http.ResponseWriter, r *http.Request) (string, bool) {
-	var req struct {
-		Name string `json:"name"`
-	}
+// groupBody is a group's name and, on create, its workspace ("" = the
+// caller's only workspace, or the default one).
+type groupBody struct {
+	Name      string `json:"name"`
+	Workspace string `json:"workspace"`
+}
+
+// readGroupName decodes a group body; an empty name is a 400.
+func readGroupName(w http.ResponseWriter, r *http.Request) (groupBody, bool) {
+	var req groupBody
 	if !readJSON(w, r, &req) {
-		return "", false
+		return req, false
 	}
 	if req.Name == "" {
 		writeError(w, http.StatusBadRequest, "name is required")
-		return "", false
+		return req, false
 	}
-	return req.Name, true
+	return req, true
 }
 
-// groupNameOK is storeOK for a group write, where a taken name is 409.
+// groupNameOK is storeOK for a group write, where a taken name or a
+// workspace at its group quota is 409.
 func (p *Panel) groupNameOK(w http.ResponseWriter, op string, err error) bool {
 	if errors.Is(err, store.ErrDuplicateName) {
 		writeError(w, http.StatusConflict, "a group with this name already exists")
+		return false
+	}
+	if code, status := quotaErrCode(err); code != "" {
+		writeError(w, status, code)
 		return false
 	}
 	return p.storeOK(w, op, err)
 }
 
 func (p *Panel) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
-	name, ok := readGroupName(w, r)
+	req, ok := readGroupName(w, r)
 	if !ok {
 		return
 	}
-	g, err := p.Store.CreateGroup(r.Context(), name, p.now())
+	ws, ok := p.newObjectWorkspace(w, r, req.Workspace, authz.GroupsWrite)
+	if !ok {
+		return
+	}
+	g, err := p.Store.CreateGroup(r.Context(), req.Name, ws, p.now())
 	if !p.groupNameOK(w, "create group", err) {
 		return
 	}
-	writeJSON(w, http.StatusCreated, groupView{ID: g.ID, Name: g.Name})
+	auditTarget(r, "group", g.ID, g.Name)
+	writeJSON(w, http.StatusCreated, groupView{ID: g.ID, Name: g.Name, Workspace: g.Workspace})
 }
 
 func (p *Panel) handleRenameGroup(w http.ResponseWriter, r *http.Request) {
-	name, ok := readGroupName(w, r)
+	req, ok := readGroupName(w, r)
 	if !ok {
 		return
 	}
-	id := r.PathValue("id")
+	name, id := req.Name, r.PathValue("id")
+	old := p.groupLabel(r, id)
 	if !p.groupNameOK(w, "rename group", p.Store.RenameGroup(r.Context(), id, name)) {
 		return
 	}
-	writeJSON(w, http.StatusOK, groupView{ID: id, Name: name})
+	auditTarget(r, "group", id, name)
+	c := changes{}
+	c.add("name", old, name)
+	auditChanges(r, c)
+	ws, _ := objectWorkspace(r.Context())
+	writeJSON(w, http.StatusOK, groupView{ID: id, Name: name, Workspace: ws})
 }
 
 func (p *Panel) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
+	auditTarget(r, "group", r.PathValue("id"), p.groupLabel(r, r.PathValue("id")))
 	err := p.Store.DeleteGroup(r.Context(), r.PathValue("id"))
 	switch {
 	case errors.Is(err, store.ErrGroupNotEmpty):
@@ -146,40 +172,6 @@ func (p *Panel) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, errDefaultGroup)
 	case p.storeOK(w, "delete group", err):
 		w.WriteHeader(http.StatusNoContent)
-	}
-}
-
-// --- defaults ---
-
-type defaultsBody struct {
-	GroupID     string `json:"group_id"`
-	DeviceLimit int    `json:"device_limit"` // 0 = unlimited
-}
-
-func (p *Panel) handleGetDefaults(w http.ResponseWriter, r *http.Request) {
-	d, err := p.Store.GetDefaults(r.Context())
-	if err != nil {
-		p.fail(w, "read defaults", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, defaultsBody{GroupID: d.GroupID, DeviceLimit: d.DeviceLimit})
-}
-
-func (p *Panel) handlePutDefaults(w http.ResponseWriter, r *http.Request) {
-	var req defaultsBody
-	if !readJSON(w, r, &req) {
-		return
-	}
-	err := p.Store.SetDefaults(r.Context(), store.Defaults{GroupID: req.GroupID, DeviceLimit: req.DeviceLimit})
-	switch {
-	case errors.Is(err, store.ErrBadLimit):
-		writeError(w, http.StatusBadRequest, errBadLimit)
-	case errors.Is(err, store.ErrNotFound):
-		writeError(w, http.StatusBadRequest, errUnknownGroup)
-	case err != nil:
-		p.fail(w, "set defaults", err)
-	default:
-		writeJSON(w, http.StatusOK, req)
 	}
 }
 
@@ -212,6 +204,7 @@ func (p *Panel) handleListDevices(w http.ResponseWriter, r *http.Request) {
 func (p *Panel) handleRemoveDevice(w http.ResponseWriter, r *http.Request) {
 	err := p.Store.RemoveDevice(r.Context(), r.PathValue("id"), r.PathValue("device"))
 	if p.storeOK(w, "remove device", err) {
+		auditDetail(r, "device", r.PathValue("device"))
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -230,15 +223,20 @@ func (p *Panel) handlePatchNode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errGroupRequired)
 		return
 	}
-	if !p.checkGroupsAndLimit(w, r.Context(), req.GroupIDs, nil) {
+	if !p.checkGroupsAndLimit(w, r.Context(), store.AllWorkspaces(), req.GroupIDs, nil) {
 		return
 	}
 	id := r.PathValue("id")
+	before, _ := p.Store.GetNode(r.Context(), id)
 	if !p.storeOK(w, "set node groups", p.Store.SetNodeGroups(r.Context(), id, req.GroupIDs)) {
 		return
 	}
 	n, err := p.Store.GetNode(r.Context(), id)
 	if p.storeOK(w, "get node", err) {
-		writeJSON(w, http.StatusOK, p.toNodeView(n))
+		auditTarget(r, "node", n.ID, n.Name)
+		c := changes{}
+		c.add("group_ids", before.GroupIDs, n.GroupIDs)
+		auditChanges(r, c)
+		writeJSON(w, http.StatusOK, p.toNodeView(n, p.profileRevisions(r.Context())))
 	}
 }

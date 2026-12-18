@@ -1,0 +1,168 @@
+{
+  "role": {
+    "owner": "Owner",
+    "admin": "Admin",
+    "operator": "Operator",
+    "viewer": "Viewer",
+    "billing": "Billing"
+  },
+  "roleSummary": {
+    "owner": "Everything, including other owners.",
+    "admin": "Everything except owners.",
+    "operator": "Users, nodes and groups. No admins, tokens, settings or audit log.",
+    "viewer": "Sees everything except user links. Changes nothing.",
+    "billing": "Sees everything except user links. Changes traffic limits and expiry."
+  },
+  "permission": {
+    "overview_read": "Overview",
+    "users_read": "Users: view, export",
+    "users_links": "Users: connection links",
+    "users_billing": "Users: traffic limit, expiry, traffic reset",
+    "users_write": "Users: create, edit, import, reset key",
+    "users_delete": "Users: delete",
+    "groups_read": "Groups: view",
+    "groups_write": "Groups: create, rename, delete",
+    "nodes_read": "Nodes: view",
+    "nodes_write": "Nodes: add, edit, remove",
+    "nodes_manage": "Nodes: profiles, restart, update, drain, logs",
+    "settings_read": "Settings: view",
+    "settings_write": "Settings: change",
+    "admins_manage": "Admins: add, change, remove",
+    "owners_manage": "Owners: grant, change, remove",
+    "tokens_manage": "API tokens",
+    "audit_read": "Audit log: view, export",
+    "metrics_read": "Prometheus metrics",
+    "notifications_manage": "Notifications: webhooks, Telegram",
+    "workspaces_manage": "Workspaces: create, set limits, delete",
+    "backups_manage": "Backups: schedule, download, delete"
+  },
+  "roleIn": "{{role}} in {{workspace}}",
+  "roles": {
+    "title": "Roles",
+    "summary": "Built-in roles. An admin has one; an API token gets a role or some of its permissions.",
+    "permission": "Permission",
+    "you": "you",
+    "allowed": "Allowed",
+    "notAllowed": "Not allowed",
+    "footnote": "Roles apply to the whole panel. Admins, owners and API tokens are managed at the console only; a token cannot hold those permissions."
+  },
+  "admins": {
+    "app": "App",
+    "passkeys_one": "{{count}} passkey",
+    "passkeys_other": "{{count}} passkeys",
+    "off": "Off",
+    "title": "Admins",
+    "summary": "Who can sign in to this panel and what their role lets them change.",
+    "add": "Add admin",
+    "onlyAdmin": "You are the only admin. Add someone with a role that fits their work: operators run users and nodes, viewers only look, billing handles limits and expiry.",
+    "col": {
+      "admin": "Admin",
+      "access": "Access",
+      "status": "Status",
+      "twoStep": "Two-step",
+      "lastSignIn": "Last sign-in",
+      "added": "Added"
+    },
+    "you": "You",
+    "disabled": "Disabled",
+    "active": "Active",
+    "never": "Never",
+    "footnote": "Changing a role, disabling sign-in or resetting a password signs that admin out. The last owner cannot be demoted or removed. While password sign-in is off, neither can the last owner with a passkey or single sign-on."
+  },
+  "adminActions": {
+    "menu": "Actions for {{name}}",
+    "changeAccess": "Change access",
+    "changeRole": "Change role",
+    "roleChanged": "{{name}} is now {{role}}",
+    "enable": "Enable sign-in",
+    "disable": "Disable sign-in",
+    "resetPassword": "Reset password",
+    "reset2fa": "Reset two-step verification",
+    "remove": "Remove",
+    "resetPasswordTitle": "Reset {{name}}'s password?",
+    "resetPasswordText": "Their current password stops working and they are signed out. You get a one-time password to hand over.",
+    "reset2faTitle": "Reset {{name}}'s two-step verification?",
+    "reset2faText": "Their authenticator app, recovery codes and passkeys stop working and they are signed out. Their password stays. Do this when they lost their phone or keys.",
+    "reset": "Reset",
+    "reset2faDone": "{{name}} can set up two-step verification again",
+    "removeTitle": "Remove {{name}}?",
+    "removeText": "They are signed out at once, and the API tokens they made stop working.",
+    "removed": "{{name}} removed",
+    "newPasswordTitle": "New password for {{name}}",
+    "oneTimePassword": "One-time password",
+    "done": "Done"
+  },
+  "accessDialog": {
+    "title": "Access for {{name}}",
+    "description": "Saving signs them out, so the new access applies at once.",
+    "saved": "Access saved"
+  },
+  "accessFields": {
+    "role": "Role",
+    "access": "Access",
+    "wholePanel": "The whole panel",
+    "chosenWorkspaces": "Chosen workspaces",
+    "rolesInWorkspaces": "Roles in workspaces",
+    "workspace": "Workspace",
+    "roleInWorkspace": "Role in workspace",
+    "removeWorkspaceRole": "Remove workspace role",
+    "addWorkspace": "Add workspace",
+    "scopeHint": "They see only these workspaces' users, groups, usage and audit log, and the nodes those groups use."
+  },
+  "changePassword": {
+    "title": "Change password",
+    "description": "Your other browser sessions are signed out.",
+    "done": "Password changed",
+    "current": "Current password",
+    "next": "New password"
+  },
+  "secretOnce": "Copy it now. It will not be shown again.",
+  "newAdmin": {
+    "description": "They sign in at this panel with the username and password.",
+    "oneTimePassword": "One-time password for {{name}}",
+    "added": "{{name}} added",
+    "username": "Username",
+    "password": "Password",
+    "passwordHint": "Leave empty to get a one-time password to hand over."
+  },
+  "newToken": {
+    "title": "New API token",
+    "description": "For programs that call the panel API, such as a shop or monitoring.",
+    "created": "Token “{{name}}” created",
+    "tryIt": "try it",
+    "name": "Name",
+    "expires": "Expires",
+    "expiry": {
+      "30": "30 days",
+      "90": "90 days",
+      "365": "1 year",
+      "never": "Never"
+    },
+    "create": "Create token"
+  },
+  "tokenScopes": {
+    "access": "Access",
+    "asRole": "As a role",
+    "pick": "Pick permissions",
+    "role": "Token role",
+    "hint": "A token never manages admins or tokens, and never does more than your own role allows."
+  },
+  "tokens": {
+    "title": "API tokens",
+    "summary": "Programs send a token as “Authorization: Bearer …”. It acts for the admin who made it, within that admin's role.",
+    "new": "New token",
+    "col": {
+      "token": "Token",
+      "scopes": "Scopes",
+      "createdBy": "Created by",
+      "lastUsed": "Last used",
+      "expires": "Expires"
+    },
+    "empty": "No tokens yet. Create one for each program, so each can be revoked alone.",
+    "never": "Never",
+    "revoke": "Revoke",
+    "revokeTitle": "Revoke {{name}}?",
+    "revokeText": "Programs using this token get 401 from the next request.",
+    "revoked": "{{name}} revoked"
+  }
+}

@@ -102,13 +102,13 @@ func (p *FDPipe) sample() pipeSample {
 
 // logThroughput logs where the pipe's time goes every
 // throughputInterval in which traffic flowed, and its memory in between
-// when it jumps, until Close. No line names an address.
-func (p *FDPipe) logThroughput() {
+// when it jumps, until Close, measuring from first. No line names an
+// address.
+func (p *FDPipe) logThroughput(first pipeSample) {
 	defer p.wg.Done()
 	ticker := time.NewTicker(sampleInterval)
 	defer ticker.Stop()
-	last := p.sample()
-	logged := last
+	last, logged := first, first
 	for {
 		select {
 		case <-p.done:

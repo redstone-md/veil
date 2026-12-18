@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/makiuchi-d/gozxing"
 	gzqr "github.com/makiuchi-d/gozxing/qrcode"
@@ -53,7 +54,7 @@ var errNoTransport = errors.New("node has no reachable transport")
 
 // linkOf is linkFor for a node that reported info and polled from remoteAddr.
 func linkOf(info panelsync.NodeInfo, remoteAddr, privB64 string) (string, error) {
-	entry, ok := nodeEntry(store.Node{ID: "n1", Info: &info, RemoteAddr: remoteAddr}, "G")
+	entry, ok := nodeEntry(store.Node{ID: "n1", Info: &info, RemoteAddr: remoteAddr}, "G", time.Now())
 	if !ok {
 		return "", errNoTransport
 	}

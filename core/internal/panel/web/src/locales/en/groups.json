@@ -1,0 +1,35 @@
+{
+  "title": "Groups",
+  "summary": "A user's link carries every node of the groups they are in.",
+  "new": "New group",
+  "col": {
+    "group": "Group",
+    "workspace": "Workspace",
+    "nodes": "Nodes",
+    "users": "Users"
+  },
+  "newUsersJoin": "New users join",
+  "rename": "Rename",
+  "deleteTitle": "Delete {{name}}?",
+  "deleteText": "Only an empty group can be deleted.",
+  "footnote": "A group can be deleted once it has no nodes and no users, and is not the group new users join.",
+  "renameTitle": "Rename group",
+  "renamed": "Renamed",
+  "created": "{{name}} created",
+  "name": "Name",
+  "create": "Create",
+  "defaults": {
+    "title": "Defaults",
+    "summary": "Applied to new users, and to users whose limit says “Panel default”.",
+    "newUsers": "New users",
+    "newUsersHint": "Changes apply from the next sync, within a few seconds.",
+    "saved": "Defaults saved",
+    "group": "Group for new users",
+    "devices": "Devices per user",
+    "unlimited": "Unlimited",
+    "devicesHint": "Empty for no limit.",
+    "reset": "Traffic resets",
+    "resetHint": "For new users. Existing users keep theirs.",
+    "readOnly": "Your role can view these defaults but not change them."
+  }
+}

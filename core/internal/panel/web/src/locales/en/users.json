@@ -1,0 +1,154 @@
+{
+  "reset": {
+    "month": "Every month (1st, UTC)",
+    "week": "Every week (Monday, UTC)",
+    "day": "Every day (00:00 UTC)",
+    "rolling_30": "Every 30 days from the start",
+    "never": "Never (lifetime limit)"
+  },
+  "page": {
+    "title": "Users",
+    "export": "Export",
+    "import": "Import",
+    "add": "Add user",
+    "search": "Search users",
+    "searchPlaceholder": "Name, ID, tag or note",
+    "group": "Group",
+    "allGroups": "All groups",
+    "tag": "Tag",
+    "allTags": "All tags"
+  },
+  "add": {
+    "description": "Limits can change later. Leave a field empty for no limit.",
+    "added": "{{name}} added",
+    "adding": "Adding"
+  },
+  "col": {
+    "workspace": "Workspace",
+    "selectPage": "Select all on this page",
+    "select": "Select {{name}}",
+    "user": "User",
+    "status": "Status",
+    "traffic": "Traffic",
+    "devices": "Devices",
+    "devicesOf": "{{used}} of {{limit}}",
+    "expires": "Expires",
+    "onHold_one": "{{count}} day from first connection",
+    "onHold_other": "{{count}} days from first connection",
+    "never": "Never"
+  },
+  "filter": {
+    "all": "All",
+    "active": "Active",
+    "quota_exceeded": "Limited",
+    "expiring": "Expiring",
+    "expired": "Expired",
+    "revoked": "Disabled",
+    "on_hold": "On hold"
+  },
+  "table": {
+    "empty": "No users match these filters.",
+    "range": "{{first}}–{{last}} of {{total}}",
+    "previous": "Previous"
+  },
+  "bulk": {
+    "done_one": "{{label}}: {{count}} user",
+    "done_other": "{{label}}: {{count}} users",
+    "toolbar": "Selected users",
+    "selected_one": "{{count}} selected",
+    "selected_other": "{{count}} selected",
+    "extended": "Extended by 30 days",
+    "extend": "Extend 30 days",
+    "move": "Move to group",
+    "onlyGroup": "Only this group",
+    "moved": "Moved to {{group}}",
+    "addTag": "Add tag",
+    "tagged": "Tagged {{tag}}",
+    "add": "Add",
+    "reset": "Reset traffic",
+    "resetTitle_one": "Reset traffic of {{count}} user?",
+    "resetTitle_other": "Reset traffic of {{count}} users?",
+    "resetDescription": "Their traffic goes back to zero and a new period starts now.",
+    "resetDone": "Traffic reset",
+    "enabled": "Enabled",
+    "enable": "Enable",
+    "disabled": "Disabled",
+    "disable": "Disable",
+    "deleteTitle_one": "Delete {{count}} user?",
+    "deleteTitle_other": "Delete {{count}} users?",
+    "deleteDescription": "Their links stop working at once. This cannot be undone.",
+    "deleted": "Deleted",
+    "clear": "Clear"
+  },
+  "edit": {
+    "description": "Changes reach the nodes within a few seconds."
+  },
+  "import": {
+    "title": "Import users",
+    "description": "Each row becomes a new user with a new key. Groups are matched by name.",
+    "file": "CSV or JSON file",
+    "fileHint": "Use the columns of an export. Only name is required.",
+    "ready_one": "{{ready}} of {{count}} user ready to import",
+    "ready_other": "{{ready}} of {{count}} users ready to import",
+    "row": "Row {{row}}",
+    "noName": "No name",
+    "imported_one": "Imported {{count}} user",
+    "imported_other": "Imported {{count}} users",
+    "submit_one": "Import {{count}} user",
+    "submit_other": "Import {{count}} users"
+  },
+  "devices": {
+    "none": "No device has connected yet.",
+    "unnamed": "Unnamed device"
+  },
+  "link": {
+    "noNodes": "No link yet: this user's groups have no nodes.",
+    "qr": "QR code of the link",
+    "copy": "Copy link",
+    "hint": "Scan in the Veil app, or send the link."
+  },
+  "notes": {
+    "tags": "Tags",
+    "tagsPlaceholder": "vip, family",
+    "tagsHint": "Separate with commas. Up to 10 tags of 32 characters.",
+    "note": "Note"
+  },
+  "form": {
+    "name": "Name",
+    "namePlaceholder": "alice-phone",
+    "nameHint": "Shown in the user's app and in this panel.",
+    "quota": "Traffic limit, GB",
+    "resets": "Traffic resets",
+    "expiry": "Expiry",
+    "onDate": "On a date",
+    "fromFirst": "From first connection",
+    "holdDays": "Days after first connection",
+    "panelDefault": "Panel default",
+    "unlimited": "Unlimited",
+    "custom": "Set a number",
+    "howMany": "How many",
+    "groups": "Groups",
+    "groupsHint": "The user's link carries every node of these groups.",
+    "nodes_one": "{{count}} node",
+    "nodes_other": "{{count}} nodes"
+  },
+  "sheet": {
+    "created": "created {{date}}",
+    "resetsOn": "Resets {{date}}",
+    "neverResets": "Never resets: a lifetime limit",
+    "limits": "Limits",
+    "resets": "Resets",
+    "holdDays_one": "{{count}} day after first connection",
+    "holdDays_other": "{{count}} days after first connection",
+    "notes": "Notes",
+    "history": "Traffic history",
+    "activity": "Recent activity",
+    "resetKey": "Reset key",
+    "resetKeyTitle": "Reset this user's key?",
+    "resetKeyDescription": "The old link stops working. Send the user the new one.",
+    "newKey": "New key made",
+    "resetTrafficTitle": "Reset this user's traffic?",
+    "deleteTitle": "Delete {{name}}?",
+    "deleteDescription": "Their link stops working at once. This cannot be undone."
+  }
+}

@@ -1,0 +1,110 @@
+{
+  "title": "Overview",
+  "summary": {
+    "atLimit_one": "{{count}} user at their limit",
+    "atLimit_other": "{{count}} users at their limit",
+    "online_one": "{{online}} of {{count}} node online",
+    "online_other": "{{online}} of {{count}} nodes online",
+    "active_one": "{{count}} active user",
+    "active_other": "{{count}} active users"
+  },
+  "scope": {
+    "fleet": "All nodes",
+    "single": "This server"
+  },
+  "kpi": {
+    "throughput": "Throughput now",
+    "throughputFleet_one": "{{count}} online node, every 5 s",
+    "throughputFleet_other": "{{count}} online nodes, every 5 s",
+    "throughputSingle": "Updated every 5 s",
+    "active": "Active users",
+    "ofUsers_one": "of {{total}} user",
+    "ofUsers_other": "of {{total}} users",
+    "onHold_one": "{{total}} on hold",
+    "onHold_other": "{{total}} on hold",
+    "month": "Traffic in {{month}}",
+    "monthFleet": "All users across all nodes, since the 1st",
+    "monthSingle": "All users, since the 1st",
+    "nodesOnline": "Nodes online",
+    "someSilent": "Some nodes are not answering",
+    "allAnswer": "Every node is answering",
+    "atLimit": "Users at their limit",
+    "withLimit": "Users with a traffic limit"
+  },
+  "attention": {
+    "title": "Needs attention",
+    "none": "Nothing needs you right now.",
+    "offline": "{{name}} is offline",
+    "offlineDetail": "Its users connect through the other nodes of their groups.",
+    "open": "Open",
+    "capped": "{{name}} reached its traffic cap",
+    "cappedDetail": "Clients are not offered it until its period resets or the cap is raised.",
+    "limited_one": "{{count}} user reached their traffic limit",
+    "limited_other": "{{count}} users reached their traffic limit",
+    "limitedDetail": "They are cut off until the limit is raised or reset.",
+    "review": "Review",
+    "expiring_one": "{{count}} user expires within a week",
+    "expiring_other": "{{count}} users expire within a week",
+    "expiringDetail": "Extend them before their apps stop connecting.",
+    "outdated_one": "{{count}} node runs an older release",
+    "outdated_other": "{{count}} nodes run an older release",
+    "outdatedDetail": "The panel is {{version}}.",
+    "nodes": "Nodes"
+  },
+  "billing": {
+    "title": "Billing",
+    "renewals": "Renewals in the next 7 days",
+    "none": "None."
+  },
+  "countries": {
+    "title": "Nodes by country",
+    "none": "No country set",
+    "online": "{{online}} of {{total}} online"
+  },
+  "nodes": {
+    "title": "Nodes",
+    "all": "All nodes →",
+    "node": "Node",
+    "state": "State",
+    "sessions": "Sessions",
+    "now": "Now",
+    "month": "This month",
+    "online": "Online",
+    "offline": "Offline"
+  },
+  "server": {
+    "none": "No server yet",
+    "noneHint": "Add the server users connect to. The panel gives you one command to run on it.",
+    "address": "Address",
+    "version": "Version",
+    "unknown": "unknown",
+    "uptime": "Uptime",
+    "transports": "Transports",
+    "status": "Status"
+  },
+  "grow": {
+    "title": "Grow when you need to",
+    "description": "A second server turns on the fleet view: node list, groups and per-node traffic. Users keep their links; new nodes are added to them.",
+    "add": "Add a second server"
+  },
+  "traffic": {
+    "title": "Throughput",
+    "live": "{{scope}}, last two minutes, MB/s",
+    "collecting": "Collecting samples. The chart fills in over the next minute.",
+    "span": {
+      "24h": "{{scope}}, last 24 hours",
+      "7d": "{{scope}}, last 7 days, per hour",
+      "30d": "{{scope}}, last 30 days, per day"
+    },
+    "carried": "{{span}} · {{total}} carried",
+    "loading": "Loading history.",
+    "withRate": "{{description}}, MB/s",
+    "range": "Chart range",
+    "view": {
+      "live": "2 min",
+      "24h": "24 h",
+      "7d": "7 days",
+      "30d": "30 days"
+    }
+  }
+}

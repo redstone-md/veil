@@ -5,6 +5,7 @@ import (
 	"context"
 	"net"
 	"slices"
+	"time"
 
 	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/panel/store"
@@ -15,17 +16,20 @@ import (
 // as a member of the group called groupName. A transport listening on a
 // wildcard host is reached at the node's PublicHost, or else at the address
 // it polled from when that address is public; Reality hellos rotate between
-// browsers. It is false when no client could connect: n has not reported,
-// has no static key, or has no transport a client could dial.
-func nodeEntry(n store.Node, groupName string) (config.ClientNode, bool) {
-	if n.Info == nil || n.Info.StaticPubkeyB64 == "" {
+// browsers. It is false when no client should connect: n has not reported,
+// has no static key, drains, has reached its traffic cap at now, or has no
+// transport a client could dial. The node's country, when set, goes along
+// for clients to show.
+func nodeEntry(n store.Node, groupName string, now time.Time) (config.ClientNode, bool) {
+	if n.Info == nil || n.Info.StaticPubkeyB64 == "" || n.Info.Draining || n.CapReached(now) {
 		return config.ClientNode{}, false
 	}
 	fallback := n.Info.PublicHost
 	if fallback == "" {
 		fallback = publicHostOf(n.RemoteAddr)
 	}
-	entry := config.ClientNode{ID: n.ID, Name: n.Name, Group: groupName, ServerStaticKeyB64: n.Info.StaticPubkeyB64}
+	entry := config.ClientNode{ID: n.ID, Name: n.Name, Group: groupName, Country: n.Details.Country,
+		ServerStaticKeyB64: n.Info.StaticPubkeyB64}
 	for _, t := range n.Info.Transports {
 		addr := t.Addr
 		if !reachable(addr) {
@@ -48,7 +52,7 @@ func nodeEntry(n store.Node, groupName string) (config.ClientNode, bool) {
 // connect through, in ID order; a node in several groups is in each list.
 // Groups without such nodes are left out.
 func (p *Panel) directory(ctx context.Context) (panelsync.Directory, error) {
-	groups, err := p.Store.ListGroups(ctx)
+	groups, err := p.Store.ListGroups(ctx, store.AllWorkspaces())
 	if err != nil {
 		return nil, err
 	}
@@ -60,10 +64,10 @@ func (p *Panel) directory(ctx context.Context) (panelsync.Directory, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir := panelsync.Directory{}
+	dir, now := panelsync.Directory{}, p.now()
 	for _, n := range nodes {
 		for _, id := range n.GroupIDs {
-			if entry, ok := nodeEntry(n, names[id]); ok {
+			if entry, ok := nodeEntry(n, names[id], now); ok {
 				dir[id] = append(dir[id], entry)
 			}
 		}

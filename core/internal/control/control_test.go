@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,12 +17,13 @@ import (
 
 type fakeHandler struct {
 	digest  string
+	fields  []string
 	removed string
 	err     error
 }
 
-func (f *fakeHandler) Hello(_ context.Context, digest string) (Hello, error) {
-	f.digest = digest
+func (f *fakeHandler) Hello(_ context.Context, req HelloRequest) (Hello, error) {
+	f.digest, f.fields = req.NodesDigest, req.Fields
 	return Hello{
 		State:       "full",
 		Nodes:       []config.ClientNode{{ID: "n1", Name: "de-1"}},
@@ -54,7 +56,7 @@ func TestRoundTrips(t *testing.T) {
 	c := client(h)
 
 	hello, err := c.Hello(ctx, "old")
-	if err != nil || h.digest != "old" || hello.State != "full" || hello.NodesDigest != "abc" ||
+	if err != nil || h.digest != "old" || !slices.Contains(h.fields, FieldCountry) || hello.State != "full" || hello.NodesDigest != "abc" ||
 		len(hello.Nodes) != 1 || hello.Nodes[0].ID != "n1" || hello.Load["n1"] != 3 {
 		t.Fatalf("hello = %+v, %v (digest %q)", hello, err, h.digest)
 	}
@@ -123,7 +125,9 @@ func TestRemoveDeviceErrorReachesClient(t *testing.T) {
 
 type nilLoad struct{ fakeHandler }
 
-func (*nilLoad) Hello(context.Context, string) (Hello, error) { return Hello{State: "limited"}, nil }
+func (*nilLoad) Hello(context.Context, HelloRequest) (Hello, error) {
+	return Hello{State: "limited"}, nil
+}
 
 func TestNilLoadAnswersEmptyObject(t *testing.T) {
 	a, b := net.Pipe()

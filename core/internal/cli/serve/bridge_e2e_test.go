@@ -61,8 +61,8 @@ func writeFile(t *testing.T, path, body string) string {
 	return path
 }
 
-// countingProxy is a TCP relay that counts accepted connections and
-// bytes — it sits on the bridge→exit link.
+// countingProxy is a TCP relay that counts the connections it relays to
+// the exit, and bytes — it sits on the bridge→exit link.
 type countingProxy struct {
 	addr  string
 	conns atomic.Int32
@@ -95,12 +95,14 @@ func startCountingProxy(t *testing.T, to string) *countingProxy {
 			if err != nil {
 				return
 			}
-			p.conns.Add(1)
 			u, err := net.Dial("tcp", to)
 			if err != nil {
+				// The exit is not up yet: the bridge retries, and the
+				// attempt is no link it keeps.
 				_ = c.Close()
 				continue
 			}
+			p.conns.Add(1)
 			p.mu.Lock()
 			p.live = append(p.live, c, u)
 			p.mu.Unlock()
@@ -301,7 +303,7 @@ static_key_path: %q
 authorized_keys_path: %q
 allow_private_targets: true
 %s`, w.exitAddr, cover, exitKeyPath, exitAuth, exitExtra))
-	go func() { _ = run(ctx, exitCfg, "") }()
+	go func() { _ = run(ctx, exitCfg, "", nil) }()
 
 	// --- bridge ---
 	w.link = startCountingProxy(t, w.exitAddr)
@@ -332,7 +334,7 @@ upstreams:
     link: %q
     connections: 2
 %s`, w.bridgeAdr, cover, bridgeKeyPath, bridgeAuth, upLink, bridgeExtra))
-	go func() { _ = run(ctx, bridgeCfg, "") }()
+	go func() { _ = run(ctx, bridgeCfg, "", nil) }()
 	return w
 }
 
@@ -478,7 +480,7 @@ static_key_path: %q
 authorized_keys_path: %q
 allow_private_targets: true
 %s`, addr, cover, keyPath, authPath, extra))
-	go func() { _ = run(ctx, cfg, "") }()
+	go func() { _ = run(ctx, cfg, "", nil) }()
 	return addr, kp
 }
 
@@ -526,7 +528,7 @@ upstreams:
     link: %q
     connections: 1
 `, bridgeAddr, cover, bridgeKey, bridgeAuth, mkLink(linkA.addr, kpA), mkLink(linkB.addr, kpB)))
-	go func() { _ = run(ctx, bridgeCfg, "") }()
+	go func() { _ = run(ctx, bridgeCfg, "", nil) }()
 
 	echo := echoServer(t, "127.0.0.1:0")
 	socksB := freePort(t)

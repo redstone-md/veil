@@ -40,14 +40,14 @@ type fakeNode struct {
 	removed []string
 }
 
-func (n *fakeNode) Hello(_ context.Context, digest string) (control.Hello, error) {
+func (n *fakeNode) Hello(_ context.Context, req control.HelloRequest) (control.Hello, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.digests = append(n.digests, digest)
-	h := control.Hello{State: n.state, NodesDigest: digest, Load: map[string]int{"a": 7}}
+	n.digests = append(n.digests, req.NodesDigest)
+	h := control.Hello{State: n.state, NodesDigest: req.NodesDigest, Load: map[string]int{"a": 7}}
 	if n.directory != nil {
 		h.NodesDigest = control.NodesDigest(n.directory)
-		if h.NodesDigest != digest {
+		if h.NodesDigest != req.NodesDigest {
 			h.Nodes = n.directory
 		}
 	}
@@ -513,11 +513,16 @@ func TestRemoveOwnDeviceStopsTheClient(t *testing.T) {
 		if err := r.c.RemoveDevice(t.Context(), "d2"); err == nil {
 			t.Error("a removal whose session ends unanswered succeeded for another device")
 		}
+		// The client may still hold the session the node just ended; the
+		// next removal has to go over the one that replaces it.
+		nextEvent(events, EventDisconnected)
+		nextEvent(events, EventConnected)
 		r.waitSession()
 		drained(events)
 		own := session.DeviceID("android-id-1", static.Public)
 		if err := r.c.RemoveDevice(t.Context(), hex.EncodeToString(own[:])); err != nil {
 			t.Errorf("removing its own device: %v", err)
+			r.cancel() // the client keeps running, so stop it here
 		}
 		if err := <-r.done; err != nil {
 			t.Errorf("the client stopped with %v, want nil", err)

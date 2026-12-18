@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -95,32 +96,58 @@ func Join(ctx context.Context, token panelsync.JoinToken, client *http.Client) (
 }
 
 // Enroll joins the panel token names and keeps the result: it redeems the
-// token, starts store over as that panel's replica so the first poll fetches
-// a full snapshot, and saves the credential at path. The store is reset
-// before the credential is saved, so a crash between the two never leaves a
-// new credential paired with the old panel's revision. The users stay until
-// that snapshot: it is for a first join and for joining the same panel again.
+// token and hands the credential to Keep. The users stay until the first
+// snapshot: it is for a first join and for joining the same panel again.
 func Enroll(ctx context.Context, token panelsync.JoinToken, store *users.Store, path string) (panelsync.Credential, error) {
-	return enroll(ctx, token, path, store.BeginReplica)
+	return enroll(ctx, token, store, path, false)
 }
 
 // Move is Enroll for a node leaving its panel for another: the old panel's
 // users are dropped with the reset, so they are not admitted while the new
 // panel has not answered.
 func Move(ctx context.Context, token panelsync.JoinToken, store *users.Store, path string) (panelsync.Credential, error) {
-	return enroll(ctx, token, path, store.SwitchReplica)
+	return enroll(ctx, token, store, path, true)
 }
 
-func enroll(ctx context.Context, token panelsync.JoinToken, path string, reset func(context.Context) error) (panelsync.Credential, error) {
+func enroll(ctx context.Context, token panelsync.JoinToken, store *users.Store, path string, move bool) (panelsync.Credential, error) {
 	cred, err := Join(ctx, token, nil)
 	if err != nil {
 		return panelsync.Credential{}, err
 	}
-	if err := reset(ctx); err != nil {
+	if err := Keep(ctx, cred, store, path, move); err != nil {
 		return panelsync.Credential{}, err
 	}
-	if err := cred.Save(path); err != nil {
-		return panelsync.Credential{}, fmt.Errorf("save panel credential: %w", err)
-	}
 	return cred, nil
+}
+
+// Keep makes the node the replica of the panel cred was issued by: it starts
+// store over so the first poll fetches a full snapshot, dropping the users
+// too when move is set, and saves cred at path. The store is reset before the
+// credential is saved, so a crash between the two never leaves a new
+// credential paired with the old panel's revision.
+func Keep(ctx context.Context, cred panelsync.Credential, store *users.Store, path string, move bool) error {
+	reset := store.BeginReplica
+	if move {
+		reset = store.SwitchReplica
+	}
+	if err := reset(ctx); err != nil {
+		return err
+	}
+	if err := cred.Save(path); err != nil {
+		return fmt.Errorf("save panel credential: %w", err)
+	}
+	return nil
+}
+
+// ClientVia is the client an Agent uses for cred when the panel is reached at
+// addr whatever host cred.URL names, still verified by cred's pin or name. A
+// panel in the node's own process is dialled over loopback: its public
+// address may not route back to the host it runs on.
+func ClientVia(cred panelsync.Credential, addr string) *http.Client {
+	c := pinnedClient(cred)
+	var d net.Dialer
+	c.Transport.(*http.Transport).DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return d.DialContext(ctx, network, addr)
+	}
+	return c
 }

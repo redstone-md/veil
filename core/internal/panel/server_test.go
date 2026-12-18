@@ -50,7 +50,7 @@ func joinStatus(t *testing.T, p *Panel, h http.Handler) int {
 
 func TestPublicListenerHidesUIWhenUIListenSet(t *testing.T) {
 	p := newMaintainPanel(t)
-	public, ui := p.handlers(testWeb, true)
+	public, ui := p.handlers(testWeb, true, false)
 
 	for _, path := range []string{"/", "/api/version", "/assets/app-1.js", "/sync/v1/nope"} {
 		if rec := get(public, "GET", path); rec.Code != 404 || rec.Body.Len() != 0 {
@@ -74,7 +74,7 @@ func TestPublicListenerHidesUIWhenUIListenSet(t *testing.T) {
 
 func TestCombinedHandlerRoutesAndHidesUnknownPaths(t *testing.T) {
 	p := newMaintainPanel(t)
-	h, ui := p.handlers(testWeb, false)
+	h, ui := p.handlers(testWeb, false, false)
 	if ui != nil {
 		t.Fatal("no ui handler expected without a UI listener")
 	}
@@ -123,7 +123,7 @@ func TestHTTPServerTimeouts(t *testing.T) {
 }
 
 func TestSPARoutesServeIndexWithNoCache(t *testing.T) {
-	for _, path := range []string{"/", "/users", "/nodes", "/groups", "/login"} {
+	for _, path := range []string{"/", "/users", "/nodes", "/groups", "/settings", "/admins", "/api-tokens", "/audit", "/roles", "/notifications", "/node-profiles", "/workspaces", "/account", "/sign-in", "/login"} {
 		rec := get(spa(path != "/login"), "GET", path)
 		body, _ := io.ReadAll(rec.Body)
 		if rec.Code != 200 || !strings.Contains(string(body), "Veil panel") {
@@ -166,7 +166,7 @@ func TestSPARoutesFollowTheSession(t *testing.T) {
 // The cookie a login sets is what the page routes go by.
 func TestLoginSessionOpensThePages(t *testing.T) {
 	f := newAPIFixture(t)
-	f.h, _ = f.p.handlers(testWeb, false)
+	f.h, _ = f.p.handlers(testWeb, false, false)
 	f.login(t)
 	for path, want := range map[string]int{"/": 200, "/nodes": 200, "/login": 302} {
 		if rec := f.call("GET", path, nil); rec.Code != want {
@@ -191,6 +191,8 @@ func TestBuiltUILoadsNothingFromOtherHosts(t *testing.T) {
 	h := spaHandler(WebAssets(), func(*http.Request) bool { return true })
 	external := regexp.MustCompile(`(https?:)?//[a-zA-Z0-9.-]+\.[a-z]{2,}`)
 	localRef := regexp.MustCompile(`["'(](/assets/[^"')\s]+)`)
+	// Licence banners such as Tailwind's name a homepage but load nothing.
+	comment := regexp.MustCompile(`(?s)/\*.*?\*/`)
 
 	page := get(h, "GET", "/").Body.String()
 	if !localRef.MatchString(page) {
@@ -199,7 +201,7 @@ func TestBuiltUILoadsNothingFromOtherHosts(t *testing.T) {
 	// The page, then each stylesheet it links, whose url()s load the fonts.
 	docs := []string{page}
 	for i := 0; i < len(docs); i++ {
-		if m := external.FindString(docs[i]); m != "" {
+		if m := external.FindString(comment.ReplaceAllString(docs[i], "")); m != "" {
 			t.Errorf("references another host: %s", m)
 		}
 		for _, ref := range localRef.FindAllStringSubmatch(docs[i], -1) {
@@ -226,8 +228,8 @@ func TestAPIAllowsGetWithoutJSONContentType(t *testing.T) {
 
 func TestUncleanPathsAre404WithEmptyBody(t *testing.T) {
 	p := newMaintainPanel(t)
-	combined, _ := p.handlers(testWeb, false)
-	public, ui := p.handlers(testWeb, true)
+	combined, _ := p.handlers(testWeb, false, false)
+	public, ui := p.handlers(testWeb, true, false)
 
 	paths := []string{"/api//version", "/sync/v1//poll", "/assets/../index.html", "/assets/%2e%2e/index.html"}
 	for name, h := range map[string]http.Handler{"combined": combined, "public": public, "ui": ui} {

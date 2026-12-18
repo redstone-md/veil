@@ -1,141 +1,15 @@
 package store
 
+import "slices"
+
 // migrations is the ordered list of panel schema versions. Each entry is
 // applied exactly once; existing entries MUST NOT be edited once released.
-var migrations = []string{
-	// v1 — initial schema. Times are unix seconds.
-	`
-CREATE TABLE meta (
-    key   TEXT    PRIMARY KEY,
-    value INTEGER NOT NULL
-);
-INSERT INTO meta(key, value) VALUES ('revision', 0);
-
-CREATE TABLE users (
-    id             TEXT    PRIMARY KEY,
-    name           TEXT    NOT NULL UNIQUE,
-    pubkey_b64     TEXT    NOT NULL UNIQUE,
-    privkey_sealed BLOB    NOT NULL,
-    created_at     INTEGER NOT NULL,
-    expires_at     INTEGER,
-    quota          INTEGER,                       -- bytes per month, NULL = unlimited
-    used           INTEGER NOT NULL DEFAULT 0,    -- current month, all nodes
-    last_seen      INTEGER,
-    status         TEXT    NOT NULL,
-    revision       INTEGER NOT NULL
-);
-CREATE INDEX idx_users_revision ON users(revision);
-
--- Deleted users, so nodes can drop them on an incremental sync.
-CREATE TABLE tombstones (
-    id       TEXT    PRIMARY KEY,
-    revision INTEGER NOT NULL
-);
-CREATE INDEX idx_tombstones_revision ON tombstones(revision);
-
-CREATE TABLE nodes (
-    id          TEXT    PRIMARY KEY,
-    name        TEXT    NOT NULL,
-    created_at  INTEGER NOT NULL,
-    secret_hash BLOB    NOT NULL,                 -- SHA-256 of the node secret
-    last_poll   INTEGER,
-    last_seq    INTEGER NOT NULL DEFAULT 0,
-    info        TEXT,                             -- JSON panelsync.NodeInfo
-    remote_addr TEXT    NOT NULL DEFAULT '',
-    rate_bps    REAL    NOT NULL DEFAULT 0,
-    used_month  INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE node_usage (
-    node_id TEXT    NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
-    user_id TEXT    NOT NULL,
-    month   TEXT    NOT NULL,                     -- YYYY-MM, UTC
-    bytes   INTEGER NOT NULL,
-    PRIMARY KEY (node_id, user_id, month)
-);
-
-CREATE TABLE join_tokens (
-    secret_hash BLOB    PRIMARY KEY,              -- SHA-256 of the token secret
-    name        TEXT    NOT NULL,
-    created_at  INTEGER NOT NULL,
-    expires_at  INTEGER NOT NULL,
-    used_at     INTEGER,
-    node_id     TEXT
-);
-
-CREATE TABLE admins (
-    username      TEXT    PRIMARY KEY,
-    password_hash BLOB    NOT NULL,               -- bcrypt
-    created_at    INTEGER NOT NULL
-);
-`,
-	// v2 — month the usage counters belong to, as YYYYMM. 0 means unknown.
-	`
-INSERT INTO meta(key, value) VALUES ('period', 0);
-`,
-	// v3 — a stable ID per join token, so the API can list, re-issue and
-	// delete one that no node has redeemed yet. IDs start with "join-".
-	`
-ALTER TABLE join_tokens ADD COLUMN id TEXT;
-UPDATE join_tokens SET id = 'join-' || lower(hex(randomblob(16)));
-CREATE UNIQUE INDEX idx_join_tokens_id ON join_tokens(id);
-`,
-	// v4 — groups of nodes, per-user device limits and the devices seen.
-	// A node is in one group, a user in any number. Everything existing
-	// goes into a "Default" group, which is also the group new users get.
-	// With nodes joined, every user moves to a new revision and every node
-	// owes a full snapshot, so a node upgraded before the panel, which
-	// synced from it without groups, limits or devices, gets them.
-	`
-CREATE TABLE groups (
-    id         TEXT    PRIMARY KEY,
-    name       TEXT    NOT NULL UNIQUE,
-    created_at INTEGER NOT NULL
-);
-CREATE TABLE user_groups (
-    user_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    group_id TEXT NOT NULL REFERENCES groups(id),
-    PRIMARY KEY (user_id, group_id)
-);
-ALTER TABLE nodes ADD COLUMN group_id TEXT REFERENCES groups(id);
-ALTER TABLE nodes ADD COLUMN full_sync_rev INTEGER;          -- NULL = in sync, 0 = full snapshot owed, N = answered at revision N
-ALTER TABLE join_tokens ADD COLUMN group_id TEXT;
-ALTER TABLE users ADD COLUMN device_limit INTEGER;           -- NULL = panel default, 0 = unlimited
-CREATE TABLE devices (
-    user_id    TEXT    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    id         TEXT    NOT NULL,
-    name       TEXT    NOT NULL,
-    first_seen INTEGER NOT NULL,
-    last_seen  INTEGER NOT NULL,
-    last_node  TEXT    NOT NULL DEFAULT '',
-    PRIMARY KEY (user_id, id)
-);
-CREATE TABLE settings (
-    key   TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-
-INSERT INTO groups(id, name, created_at) VALUES ('grp-' || lower(hex(randomblob(16))), 'Default', unixepoch());
-INSERT INTO user_groups(user_id, group_id) SELECT id, (SELECT id FROM groups) FROM users;
-UPDATE nodes SET group_id = (SELECT id FROM groups);
-UPDATE join_tokens SET group_id = (SELECT id FROM groups);
-INSERT INTO settings(key, value) VALUES ('default_group', (SELECT id FROM groups)), ('default_device_limit', '3');
-UPDATE meta SET value = value + 1 WHERE key = 'revision' AND EXISTS (SELECT 1 FROM nodes);
-UPDATE users SET revision = (SELECT value FROM meta WHERE key = 'revision') WHERE EXISTS (SELECT 1 FROM nodes);
-UPDATE nodes SET full_sync_rev = 0;
-`,
-	// v5 — a node in any number of groups. node_groups replaces
-	// nodes.group_id, which stays NULL: SQLite cannot drop a column a
-	// foreign key names. groups_rev is the revision of the node's last
-	// change of groups, so a snapshot answered before it does not count.
-	`
-CREATE TABLE node_groups (
-    node_id  TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
-    group_id TEXT NOT NULL REFERENCES groups(id),
-    PRIMARY KEY (node_id, group_id)
-);
-INSERT INTO node_groups(node_id, group_id) SELECT id, group_id FROM nodes WHERE group_id IS NOT NULL;
-UPDATE nodes SET group_id = NULL;
-ALTER TABLE nodes ADD COLUMN groups_rev INTEGER NOT NULL DEFAULT 0;
-`,
-}
+// The versions live in one file per range (schema_v*.go); a new version is
+// appended to the last range, or to a new range listed here.
+var migrations = slices.Concat(
+	migrationsV1toV5,
+	migrationsV6toV8,
+	migrationsV9toV10,
+	migrationsV11toV15,
+	migrationsV16toV20,
+)

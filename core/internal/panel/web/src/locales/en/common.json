@@ -1,0 +1,60 @@
+{
+  "units": {
+    "b": "B",
+    "kb": "KB",
+    "mb": "MB",
+    "gb": "GB",
+    "tb": "TB",
+    "perSecond": "/s"
+  },
+  "time": {
+    "justNow": "Just now",
+    "minutesAgo_one": "{{count}} min ago",
+    "minutesAgo_other": "{{count}} min ago",
+    "hoursAgo_one": "{{count}} h ago",
+    "hoursAgo_other": "{{count}} h ago",
+    "yesterday": "Yesterday"
+  },
+  "span": {
+    "seconds_one": "{{count}} s",
+    "seconds_other": "{{count}} s",
+    "minutes_one": "{{count}} min",
+    "minutes_other": "{{count}} min",
+    "hours_one": "{{count}} h",
+    "hours_other": "{{count}} h",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days"
+  },
+  "expiry": {
+    "today": "today",
+    "yesterday": "yesterday",
+    "tomorrow": "tomorrow",
+    "daysAgo_one": "{{count}} day ago",
+    "daysAgo_other": "{{count}} days ago",
+    "inDays_one": "in {{count}} day",
+    "inDays_other": "in {{count}} days"
+  },
+  "cancel": "Cancel",
+  "copy": "Copy",
+  "copied": "Copied",
+  "noLimit": "No limit",
+  "ofTotal": "of {{total}}",
+  "status": {
+    "active": "Active",
+    "quota_exceeded": "Limited",
+    "expired": "Expired",
+    "revoked": "Disabled",
+    "on_hold": "On hold"
+  },
+  "save": "Save",
+  "done": "Done",
+  "close": "Close",
+  "remove": "Remove",
+  "delete": "Delete",
+  "edit": "Edit",
+  "back": "Back",
+  "next": "Next",
+  "never": "Never",
+  "saved": "Saved",
+  "more": "More"
+}

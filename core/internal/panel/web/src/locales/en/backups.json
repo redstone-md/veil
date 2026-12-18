@@ -1,0 +1,30 @@
+{
+  "download": "Download",
+  "deleteTitle": "Delete this snapshot?",
+  "deleteText": "{{name}} is removed from the server. Copies you downloaded stay.",
+  "deleted": "Snapshot deleted",
+  "title": "Backups",
+  "postgres": "This panel stores its data in PostgreSQL, so it takes no snapshots of its own. Back the database up with pg_dump, or run “veil panel backup” for a SQLite copy.",
+  "where": "Snapshots of the panel database go to <code>{{dir}}</code>. They do not hold panel.key: copy it off this server once, and the snapshots regularly.",
+  "lastFailed": "The last backup failed {{when}}",
+  "snapshots": "Snapshots",
+  "written": "Snapshot written: {{size}}",
+  "backingUp": "Backing up…",
+  "backUpNow": "Back up now",
+  "taken": "Taken",
+  "size": "Size",
+  "empty": "No snapshots yet.",
+  "interval": {
+    "daily": "Daily",
+    "weekly": "Weekly",
+    "days_one": "Every {{count}} day",
+    "days_other": "Every {{count}} days",
+    "hours_one": "Every {{count}} hour",
+    "hours_other": "Every {{count}} hours"
+  },
+  "scheduleSaved": "Backup schedule saved",
+  "schedule": "Take snapshots on a schedule",
+  "howOften": "How often",
+  "keep": "Snapshots to keep",
+  "keepHint": "1 to 365. Older snapshots are deleted after each new one."
+}
