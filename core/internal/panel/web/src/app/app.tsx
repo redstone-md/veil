@@ -80,6 +80,8 @@ export function SignedIn() {
         ))}
         <Route path="*" element={<NotFoundPage />} />
       </Route>
+      {/* Signing in swaps the login page for the console without leaving its path. */}
+      <Route path="/login" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

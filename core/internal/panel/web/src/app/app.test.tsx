@@ -90,6 +90,21 @@ describe('the routes', () => {
     },
   );
 
+  it('send a fresh sign-in from the login page home', async () => {
+    server.use(
+      meHandler(),
+      http.get('/api/*', () => HttpResponse.json({ error: 'not_found' }, { status: 404 })),
+    );
+    renderApp(
+      <>
+        <SignedIn />
+        <Where />
+      </>,
+      '/login',
+    );
+    expect(await screen.findByText('at /')).toBeTruthy();
+  });
+
   it('say so at an address that is no page, with a way home', async () => {
     server.use(
       meHandler(),
@@ -103,6 +118,7 @@ describe('the routes', () => {
       '/nowhere',
     );
     expect(await screen.findByText('Page not found')).toBeTruthy();
+    expect(screen.getByText('The console has no page at /nowhere.')).toBeTruthy();
     expect(screen.getByText('at /nowhere')).toBeTruthy();
     fireEvent.click(screen.getByRole('link', { name: 'Go to the dashboard' }));
     expect(await screen.findByText('at /')).toBeTruthy();
