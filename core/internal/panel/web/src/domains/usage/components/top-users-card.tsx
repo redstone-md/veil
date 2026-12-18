@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 
 import type { UsageRange } from '../types';
 import { formatBytes } from '@/shared/lib/format';
+import { oneOf } from '@/shared/lib/one-of';
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/shared/ui/card';
 import { ToggleGroup, ToggleGroupItem } from '@/shared/ui/toggle-group';
 
@@ -32,7 +33,7 @@ export function TopUsersCard() {
             size="sm"
             aria-label={t('top.range')}
             value={range}
-            onValueChange={(v) => v && setRange(v as TopRange)}
+            onValueChange={(v) => setRange((r) => oneOf(RANGES, v) ?? r)}
           >
             {RANGES.map((r) => (
               <ToggleGroupItem key={r} value={r}>

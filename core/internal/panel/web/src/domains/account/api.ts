@@ -3,13 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { addPasskey } from '@/domains/auth/passkey';
 import { api, json } from '@/shared/api/client';
 import { KEYS } from '@/shared/api/keys';
-import type {
-  MySignIn,
-  Passkey,
-  RecoveryCodes,
-  SignInSettings,
-  TotpSetup,
-} from '@/shared/api/types';
+import type { MySignIn, RecoveryCodes, SignInSettings, TotpSetup } from '@/shared/api/types';
 import { useWrite, type WriteOptions } from '@/shared/api/use-write';
 
 const post = <T>(path: string, body: unknown = {}) =>
@@ -58,7 +52,7 @@ export function useRenewRecoveryCodes(options?: WriteOptions) {
 }
 
 export function useAddPasskey(options?: WriteOptions) {
-  return useWrite((name: string) => addPasskey<Passkey>(name), MINE, options);
+  return useWrite((name: string) => addPasskey(name), MINE, options);
 }
 
 export function useRemovePasskey() {

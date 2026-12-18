@@ -41,8 +41,6 @@ export function toFilter(p: AuditParams): AuditFilter {
   };
 }
 
-const KEYS: (keyof AuditParams)[] = ['actor', 'action', 'target', 'from', 'to'];
-
 function EntryRow({ e, onOpen }: { e: AuditEntry; onOpen: () => void }) {
   const alert = ALERT_ACTIONS.has(e.action);
   return (
@@ -73,7 +71,14 @@ function EntryRow({ e, onOpen }: { e: AuditEntry; onOpen: () => void }) {
 /** Who changed what and when, with failed sign-ins and refused requests. */
 export function AuditPage() {
   const [params, setParams] = useSearchParams();
-  const value = Object.fromEntries(KEYS.map((k) => [k, params.get(k) ?? ''])) as AuditParams;
+  const get = (key: keyof AuditParams) => params.get(key) ?? '';
+  const value: AuditParams = {
+    actor: get('actor'),
+    action: get('action'),
+    target: get('target'),
+    from: get('from'),
+    to: get('to'),
+  };
   // Query keys hash by value, so a fresh object each render is the same query.
   const filter = toFilter(value);
   const log = useAuditLog(filter);

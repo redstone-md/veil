@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 
 import type { Permission, Role } from '@/shared/api/types';
+import { oneOf } from '@/shared/lib/one-of';
 import { Checkbox } from '@/shared/ui/checkbox';
 import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
@@ -56,7 +57,7 @@ export function TokenScopes({
       {value.kind === 'role' ? (
         <Select
           value={value.role}
-          onValueChange={(r) => onChange({ kind: 'role', role: r as Role })}
+          onValueChange={(r) => onChange({ kind: 'role', role: oneOf(roles, r) ?? value.role })}
         >
           <SelectTrigger aria-label={t('role')} className="w-full">
             <SelectValue />

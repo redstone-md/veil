@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import type { UsageRange, UsageScope } from '../types';
 import { formatBytes } from '@/shared/lib/format';
+import { oneOf } from '@/shared/lib/one-of';
 import {
   Card,
   CardAction,
@@ -42,7 +43,7 @@ export function UsageHistoryCard({ scope, id, ranges = ['24h', '7d', '30d', '90d
             size="sm"
             aria-label={t('history.range')}
             value={range}
-            onValueChange={(v) => v && setRange(v as UsageRange)}
+            onValueChange={(v) => setRange((r) => oneOf(ranges, v) ?? r)}
           >
             {ranges.map((r) => (
               <ToggleGroupItem key={r} value={r}>

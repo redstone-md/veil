@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import type { CreateUserBody, Group, PatchUserBody, ResetStrategy, User } from '@/shared/api/types';
 import { text } from '@/shared/lib/form';
+import { oneOf } from '@/shared/lib/one-of';
 import {
   COUNT_PATTERN,
   dayOf,
@@ -28,9 +29,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { RESET_STRATEGIES, resetStrategyLabel } from '../labels';
 import { parseTags, UserNotesFields } from './user-notes-fields';
 
-type DeviceMode = 'default' | 'unlimited' | 'custom';
+const DEVICE_MODES = ['default', 'unlimited', 'custom'] as const;
+type DeviceMode = (typeof DEVICE_MODES)[number];
 /** An expiry on a date (empty is never), or a number of days from the first connection. */
-type ExpiryMode = 'date' | 'hold';
+const EXPIRY_MODES = ['date', 'hold'] as const;
+type ExpiryMode = (typeof EXPIRY_MODES)[number];
 
 function deviceModeOf(user?: User): DeviceMode {
   if (!user || user.device_limit === null) return 'default';
@@ -60,11 +63,11 @@ export function readUserForm(form: HTMLFormElement): UserFields {
     quota: parseGigabytes(text(data, 'quota')),
     expires: endOfDay(text(data, 'expires')),
     groups: data.getAll('groups').filter((g): g is string => typeof g === 'string'),
-    devices: (text(data, 'devices') || 'default') as DeviceMode,
+    devices: oneOf(DEVICE_MODES, text(data, 'devices')) ?? 'default',
     deviceLimit: parseCount(text(data, 'device_limit')),
-    expiryMode: (text(data, 'expiry_mode') || 'date') as ExpiryMode,
+    expiryMode: oneOf(EXPIRY_MODES, text(data, 'expiry_mode')) ?? 'date',
     holdDays: parseCount(text(data, 'hold_days')),
-    strategy: (text(data, 'reset_strategy') || 'month') as ResetStrategy,
+    strategy: oneOf(RESET_STRATEGIES, text(data, 'reset_strategy')) ?? 'month',
     note: text(data, 'note').trim(),
     tags: parseTags(text(data, 'tags')),
   };
@@ -172,7 +175,7 @@ export function UserFormFields({ user, groups, defaultGroup, defaultStrategy, fl
           <Select
             name="expiry_mode"
             value={expiry}
-            onValueChange={(v) => setExpiry(v as ExpiryMode)}
+            onValueChange={(v) => setExpiry((e) => oneOf(EXPIRY_MODES, v) ?? e)}
           >
             <SelectTrigger className="w-full">
               <SelectValue />
@@ -210,7 +213,11 @@ export function UserFormFields({ user, groups, defaultGroup, defaultStrategy, fl
       <div className="grid gap-4 sm:grid-cols-2">
         <Field>
           <FieldLabel>{t('col.devices')}</FieldLabel>
-          <Select name="devices" value={devices} onValueChange={(v) => setDevices(v as DeviceMode)}>
+          <Select
+            name="devices"
+            value={devices}
+            onValueChange={(v) => setDevices((d) => oneOf(DEVICE_MODES, v) ?? d)}
+          >
             <SelectTrigger className="w-full">
               <SelectValue />
             </SelectTrigger>

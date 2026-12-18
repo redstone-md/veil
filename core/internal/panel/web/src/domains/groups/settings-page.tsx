@@ -7,9 +7,9 @@ import { RetentionCard } from '@/domains/audit/components/retention-card';
 import { BackupsCard } from '@/domains/backups/components/backups-card';
 import { UsageRetentionCard } from '@/domains/usage/components/usage-retention-card';
 import { RESET_STRATEGIES, resetStrategyLabel } from '@/domains/users/labels';
-import type { ResetStrategy } from '@/shared/api/types';
 import { PageTitle } from '@/shared/components/page-title';
 import { text } from '@/shared/lib/form';
+import { oneOf } from '@/shared/lib/one-of';
 import { COUNT_PATTERN, parseCount } from '@/shared/lib/limits';
 import { Button } from '@/shared/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card';
@@ -52,7 +52,8 @@ export function SettingsPage() {
                     group_id: text(data, 'group_id') || defaults.group_id,
                     device_limit: limit === '' ? 0 : (parseCount(limit) ?? defaults.device_limit),
                     reset_strategy:
-                      (text(data, 'reset_strategy') as ResetStrategy) || defaults.reset_strategy,
+                      oneOf(RESET_STRATEGIES, text(data, 'reset_strategy')) ??
+                      defaults.reset_strategy,
                   },
                   { onSuccess: () => toast.success(t('defaults.saved')) },
                 );

@@ -7,6 +7,7 @@ import { SecretOnce } from '@/domains/access/components/secret-once';
 import { LANGUAGE_NAMES } from '@/shared/components/language-menu';
 import { type Language, LANGUAGES, language as currentLanguage } from '@/shared/i18n';
 import { text } from '@/shared/lib/form';
+import { oneOf } from '@/shared/lib/one-of';
 import { Button } from '@/shared/ui/button';
 import {
   Dialog,
@@ -199,7 +200,7 @@ export function ChannelDialog({ kind, channel, open, onOpenChange }: Props) {
                     <FieldLabel htmlFor="channel-language">{t('dialog.language')}</FieldLabel>
                     <Select
                       value={language}
-                      onValueChange={(v) => setLanguageChoice(v as Language)}
+                      onValueChange={(v) => setLanguageChoice((l) => oneOf(LANGUAGES, v) ?? l)}
                     >
                       <SelectTrigger id="channel-language" className="w-48">
                         <SelectValue />

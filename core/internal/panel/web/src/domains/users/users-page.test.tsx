@@ -74,6 +74,13 @@ describe('UsersPage', () => {
     expect(screen.queryByText('carol')).toBeNull();
   });
 
+  it('shows every user when the status in the URL is not one it knows', async () => {
+    renderApp(<UsersPage />, '/users?status=bogus');
+    expect(await screen.findByText('alice')).toBeTruthy();
+    expect(screen.getByText('bob')).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'All' }).getAttribute('aria-checked')).toBe('true');
+  });
+
   it('disables every selected user in one action', async () => {
     renderApp(<UsersPage />, '/users');
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select alice' }));

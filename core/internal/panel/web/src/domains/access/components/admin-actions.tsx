@@ -3,8 +3,9 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
-import type { Admin, Role } from '@/shared/api/types';
+import type { Admin } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
+import { oneOf } from '@/shared/lib/one-of';
 import { Button } from '@/shared/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
 import {
@@ -65,15 +66,17 @@ export function AdminActions({ admin }: { admin: Admin }) {
               <DropdownMenuSubContent>
                 <DropdownMenuRadioGroup
                   value={admin.role}
-                  onValueChange={(role) =>
+                  onValueChange={(value) => {
+                    const role = oneOf(roles, value);
+                    if (!role) return;
                     patch.mutate(
-                      { username: name, role: role as Role },
+                      { username: name, role },
                       {
                         onSuccess: () =>
-                          toast.success(t('roleChanged', { name, role: roleName(role as Role) })),
+                          toast.success(t('roleChanged', { name, role: roleName(role) })),
                       },
-                    )
-                  }
+                    );
+                  }}
                 >
                   {roles.map((r) => (
                     <DropdownMenuRadioItem key={r} value={r}>

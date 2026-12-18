@@ -18,6 +18,7 @@ import { useWorkspaceChrome } from '@/domains/workspaces/api';
 import { PageTitle } from '@/shared/components/page-title';
 import { useClock } from '@/shared/lib/clock';
 import { formatNumber } from '@/shared/lib/format';
+import { oneOf } from '@/shared/lib/one-of';
 import { useUi } from '@/shared/state/ui';
 import { Button } from '@/shared/ui/button';
 import {
@@ -32,14 +33,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/shared/ui/toggle-group';
 
 import { exportUrl, useUsers } from './api';
 import { BulkBar } from './components/bulk-bar';
-import {
-  allTags,
-  groupNames,
-  matches,
-  STATUS_FILTERS,
-  type StatusFilter,
-  userColumns,
-} from './components/columns';
+import { allTags, groupNames, matches, STATUS_FILTERS, userColumns } from './components/columns';
 import { ImportUsersDialog } from './components/import-users-dialog';
 import { UserSheet } from './components/user-sheet';
 import { UsersTable } from './components/users-table';
@@ -61,7 +55,8 @@ export function UsersPage() {
   const can = useCan();
 
   const query = params.get('q') ?? '';
-  const status = (params.get('status') ?? 'all') as StatusFilter;
+  // An unknown status in the address shows everyone, as no status does.
+  const status = oneOf(STATUS_FILTERS, params.get('status')) ?? 'all';
   const group = params.get('group') ?? 'all';
   const tag = params.get('tag') ?? 'all';
   const openId = params.get('user') ?? undefined;
