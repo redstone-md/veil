@@ -97,5 +97,8 @@
   "command_in_flight": "A command of this kind is already waiting for this node.",
   "unknown_node": "That node no longer exists.",
   "not_found": "It no longer exists or is outside your workspaces.",
+  "no_private_key": "This user has no stored key yet. Reset the key to make one.",
+  "internal_error": "The panel failed on its side. Its log has the details.",
+  "unknownCode": "The panel refused this ({{code}}).",
   "requestFailed": "Request failed ({{status}})"
 }

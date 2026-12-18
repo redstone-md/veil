@@ -22,6 +22,15 @@ export function reason(code: string): string {
 }
 
 /**
+ * The panel's words for a refusal the server named by code alone, such as a
+ * bulk item's: a code this console does not know yet gets a generic sentence
+ * naming it, so a refusal never reads as a bare code.
+ */
+export function refusal(code: string): string {
+  return words(code) ?? (CODE.test(code) ? i18n.t('errors:unknownCode', { code }) : code);
+}
+
+/**
  * A non-2xx answer: the HTTP status plus the server's `{code}` or `{error}`,
  * in the panel's words when it is one of the codes above.
  */

@@ -1,6 +1,6 @@
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { api, json, reason, withWorkspace } from '@/shared/api/client';
+import { api, json, refusal, withWorkspace } from '@/shared/api/client';
 import { KEYS, LIST_POLL_MS } from '@/shared/api/keys';
 import type {
   CreateUserBody,
@@ -97,8 +97,8 @@ type BulkAction =
   | { action: 'reset_usage' }
   | { action: 'delete' };
 
-/** A user's outcome in a bulk answer; a code or an error means the user was refused. */
-type BulkOutcome = { id: string; code?: string; error?: string };
+/** A user's outcome in a bulk answer; a code means the user was refused. */
+type BulkOutcome = { id: string; code?: string };
 
 /** The most users one bulk request takes. */
 const BULK_LIMIT = 1000;
@@ -109,10 +109,9 @@ function refuseAll(ids: readonly string[], e: unknown): UserResult[] {
   return ids.map((id) => ({ id, error }));
 }
 
-/** A bulk outcome in the panel's words: a known code translated, any other reason as it is. */
-function resultOf({ id, code, error }: BulkOutcome): UserResult {
-  const refusal = code ?? error;
-  return refusal === undefined ? { id } : { id, error: reason(refusal) };
+/** A bulk outcome with its refusal, if any, in the panel's words. */
+function resultOf({ id, code }: BulkOutcome): UserResult {
+  return code ? { id, error: refusal(code) } : { id };
 }
 
 /**
