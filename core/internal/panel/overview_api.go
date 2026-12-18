@@ -102,7 +102,9 @@ func (p *Panel) storeRates(ctx context.Context, now time.Time, nodes []store.Nod
 // overviewView is the answer of GET /api/overview. UsersActive counts only
 // active users; on-hold users, who have not connected yet, are UsersOnHold.
 // BytesUsedMonth is every byte of the current UTC month across all nodes
-// and users, whatever each user's reset strategy.
+// and users, whatever each user's reset strategy. RateBps is the counted
+// nodes' throughput, left out for a workspace admin: a node's load is
+// every tenant's (ADR-0009).
 type overviewView struct {
 	UsersTotal     int         `json:"users_total"`
 	UsersActive    int         `json:"users_active"`
@@ -112,13 +114,14 @@ type overviewView struct {
 	BytesUsedMonth int64       `json:"bytes_used_month"`
 	NodesTotal     int         `json:"nodes_total"`
 	NodesOnline    int         `json:"nodes_online"`
-	RateBps        float64     `json:"rate_bps"`
+	RateBps        *float64    `json:"rate_bps,omitempty"`
 	RateSeries     []ratePoint `json:"rate_series"`
 }
 
 // handleOverview answers the fleet's figures, or, for a workspace admin
 // or a ?workspace= filter, those of the workspaces' users and of the nodes
-// serving them, without the fleet's throughput chart.
+// serving them, without the fleet's throughput chart and, for a workspace
+// admin, without the nodes' rate.
 func (p *Panel) handleOverview(w http.ResponseWriter, r *http.Request) {
 	sc := listScope(r, authz.OverviewRead)
 	list, err := p.Store.ListUsers(r.Context(), sc)
@@ -162,6 +165,10 @@ func (p *Panel) handleOverview(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	ov.NodesOnline, ov.RateBps = p.fleetRate(nodes)
+	online, bps := p.fleetRate(nodes)
+	ov.NodesOnline = online
+	if !principalFrom(r.Context()).scoped() {
+		ov.RateBps = &bps
+	}
 	writeJSON(w, http.StatusOK, ov)
 }
