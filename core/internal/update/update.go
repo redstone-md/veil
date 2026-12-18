@@ -63,6 +63,11 @@ type Asset struct {
 type Client struct {
 	Repo       string
 	HTTPClient *http.Client
+	// SigstoreCache is the directory the verifiers Signature returns cache
+	// Sigstore's trusted root in; empty means $HOME/.sigstore/root. A
+	// service whose home is missing or read-only points it at its own
+	// state directory.
+	SigstoreCache string
 }
 
 // New constructs a Client targeting repo (defaults to DefaultRepo).
