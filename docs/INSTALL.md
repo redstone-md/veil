@@ -927,8 +927,6 @@ out. With PostgreSQL, pass its URL as `--db`. The design is in
 
 - Registering clients from the GUI installer, which stops after
   step 2.
-- Automatic ACME (Let's Encrypt) certificate provisioning for WSS.
-- iOS / Android client apps.
 
-These land in subsequent phases. See the [PRD roadmap](../PRD.md#18-roadmap)
+It lands in a later phase. See the [PRD roadmap](../PRD.md#18-roadmap)
 for the order.
