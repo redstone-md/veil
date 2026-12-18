@@ -36,6 +36,13 @@ func TestWorkspaceAdminSeesNodesWithoutTheirFigures(t *testing.T) {
 			t.Errorf("acme's node shows %s = %v", key, v)
 		}
 	}
+	// The owner's console narrowed to acme still shows the node in full,
+	// bar its costs.
+	var narrowed []map[string]any
+	mustDecode(t, f.call("GET", "/api/nodes?workspace="+f.acme.ID, nil), http.StatusOK, &narrowed)
+	if len(narrowed) != 1 || narrowed[0]["rate_bps"] == nil || narrowed[0]["traffic"] == nil || narrowed[0]["billing"] != nil {
+		t.Errorf("the owner's node list narrowed to acme = %v", narrowed)
+	}
 	var ov overviewView
 	mustDecode(t, f.send("GET", "/api/overview", nil, f.res), http.StatusOK, &ov)
 	if ov.NodesOnline != 1 || ov.RateBps != 0 {

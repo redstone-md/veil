@@ -50,7 +50,7 @@ type nodeView struct {
 	ProfileID  string              `json:"profile_id"` // "" = none
 	Profile    profileStateView    `json:"profile"`
 	Traffic    trafficView         `json:"traffic"`
-	Billing    *billingView        `json:"billing"`
+	Billing    *billingView        `json:"billing,omitempty"` // not under a workspace filter
 }
 
 type waitingNodeView struct {
@@ -128,13 +128,15 @@ func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]any, 0, len(nodes)+len(pending))
-	if sc := listScope(r, authz.NodesRead); !sc.All() {
-		// A workspace admin gets the workspace view and no join commands,
-		// which are the panel's.
+	sc := listScope(r, authz.NodesRead)
+	if !sc.All() {
+		pending = nil // join commands are the panel's
 		if nodes, err = p.nodesIn(r.Context(), sc, nodes); err != nil {
 			p.fail(w, "list nodes", err)
 			return
 		}
+	}
+	if principalFrom(r.Context()).scoped() {
 		for _, n := range nodes {
 			out = append(out, p.toWorkspaceNodeView(n))
 		}
@@ -147,7 +149,11 @@ func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, n := range nodes {
-		out = append(out, p.toNodeView(n, revs))
+		v := p.toNodeView(n, revs)
+		if !sc.All() {
+			v.Billing = nil // the console's workspace filter shows what a workspace sees of costs
+		}
+		out = append(out, v)
 	}
 	for _, jt := range pending {
 		out = append(out, waitingNodeView{ID: jt.ID, Name: jt.Name, State: stateWaiting, ExpiresAt: jt.ExpiresAt.Unix(), GroupIDs: []string{jt.GroupID}})
