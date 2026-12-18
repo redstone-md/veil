@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { useMe } from '@/shared/api/me';
 import { PageTitle } from '@/shared/components/page-title';
 import { Skeleton } from '@/shared/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
@@ -11,6 +12,7 @@ import { ThresholdsCard } from './components/thresholds-card';
 export function NotificationsPage() {
   const channels = useChannels().data;
   const settings = useNotifySettings().data;
+  const workspaceAdmin = useMe().data?.workspace_admin ?? false;
   const webhooks = channels?.filter((c) => c.kind === 'webhook') ?? [];
   const bots = channels?.filter((c) => c.kind === 'telegram') ?? [];
   const { t } = useTranslation('notifications');
@@ -38,7 +40,7 @@ export function NotificationsPage() {
           </TabsContent>
         </Tabs>
       )}
-      {settings && <ThresholdsCard settings={settings} />}
+      {settings && <ThresholdsCard settings={settings} readOnly={workspaceAdmin} />}
     </div>
   );
 }

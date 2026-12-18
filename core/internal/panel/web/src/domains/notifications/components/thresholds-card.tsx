@@ -13,8 +13,18 @@ import type { NotifySettings } from '../types';
 
 const FIELDS = ['expiry_warning_days', 'quota_warning_percent', 'node_offline_minutes'] as const;
 
-/** When the panel warns on its own: before expiry, near the traffic limit, a silent node. */
-export function ThresholdsCard({ settings }: { settings: NotifySettings }) {
+/**
+ * When the panel warns on its own: before expiry, near the traffic limit, a
+ * silent node. readOnly shows them to a workspace admin, whose channels fire
+ * at these thresholds but who cannot change them for the whole panel.
+ */
+export function ThresholdsCard({
+  settings,
+  readOnly,
+}: {
+  settings: NotifySettings;
+  readOnly: boolean;
+}) {
   const save = useSetNotifySettings({ inline: true });
   const { t } = useTranslation(['notifications', 'common']);
   return (
@@ -44,15 +54,18 @@ export function ThresholdsCard({ settings }: { settings: NotifySettings }) {
                   pattern={COUNT_PATTERN}
                   required
                   defaultValue={settings[f]}
+                  disabled={readOnly}
                   className="w-40"
                 />
                 <FieldDescription>{t(`warnings.${f}.help`)}</FieldDescription>
               </Field>
             ))}
             {save.error && <FieldError role="alert">{save.error.message}</FieldError>}
-            <Button type="submit" className="w-fit" disabled={save.isPending}>
-              {t('common:save')}
-            </Button>
+            {!readOnly && (
+              <Button type="submit" className="w-fit" disabled={save.isPending}>
+                {t('common:save')}
+              </Button>
+            )}
           </FieldGroup>
         </form>
       </CardContent>
