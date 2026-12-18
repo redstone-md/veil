@@ -34,6 +34,19 @@ export function useUser(id: string | undefined) {
   });
 }
 
+/**
+ * How many users the admin sees, without listing them. Under the users key,
+ * so user writes refresh it; not polled.
+ */
+export function useUserCount(enabled: boolean): number | undefined {
+  return useQuery({
+    queryKey: [...KEYS.users, 'count'],
+    queryFn: () => api<{ total: number }>('/api/users/count'),
+    select: (c) => c.total,
+    enabled,
+  }).data;
+}
+
 const devicesKey = (id: string) => [...KEYS.users, id, 'devices'];
 
 /** The devices that have connected with the user's key. */
