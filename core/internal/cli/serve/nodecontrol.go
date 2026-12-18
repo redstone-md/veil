@@ -3,14 +3,14 @@ package serve
 import (
 	"context"
 	"errors"
-	"io"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 
 	"github.com/redstone-md/veil/core/internal/applog"
 	"github.com/redstone-md/veil/core/internal/buildinfo"
 	"github.com/redstone-md/veil/core/internal/config"
+	"github.com/redstone-md/veil/core/internal/diag"
 	"github.com/redstone-md/veil/core/internal/nodectl"
 	"github.com/redstone-md/veil/core/internal/update"
 )
@@ -18,11 +18,17 @@ import (
 // journal keeps the server's recent log for the panel's logs command.
 var journal = applog.New(nodectl.JournalBytes)
 
-// keepLogsInJournal copies everything the process logs into journal as well.
-// slog's default handler writes through the log package, so this keeps the
-// output format and catches both.
+// keepLogsInJournal makes the default logger write to journal as well as
+// to stderr, which it does as main's does: in text, at VEIL_LOG_LEVEL. The
+// journal's own handler redacts destinations and the addresses in errors.
+// The log package writes through the default logger, so its lines arrive
+// too.
 func keepLogsInJournal() {
-	log.SetOutput(io.MultiWriter(log.Writer(), journal))
+	level := diag.LogLevelFromEnv(slog.LevelInfo)
+	slog.SetDefault(slog.New(slog.NewMultiHandler(
+		slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}),
+		journal.Logger(level).Handler(),
+	)))
 }
 
 // errRestart ends run when the panel asked the node to restart; the serve
