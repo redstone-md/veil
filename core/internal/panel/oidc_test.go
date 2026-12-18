@@ -3,6 +3,7 @@ package panel
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -203,5 +204,24 @@ func TestOIDCSameWorkspaceRolesKeepSessions(t *testing.T) {
 	}
 	if rec := f.request("GET", "/api/me", nil, first); rec.Code != http.StatusOK {
 		t.Fatalf("the first session ended: %d", rec.Code)
+	}
+}
+
+// A database failure while creating an admin for a new account is
+// answered as the provider step being unavailable, not as an account
+// without a role.
+func TestOIDCAutoCreateStoreFailure(t *testing.T) {
+	f := newAPIFixture(t)
+	if err := f.p.Store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/api/auth/oidc/callback", nil)
+	claims := oidcClaims{Subject: "dave-1", Username: "dave"}
+	if _, ok := f.p.createOIDCAdmin(rec, req, "https://idp.example", claims, authz.RoleViewer, nil); ok {
+		t.Fatal("created an admin with the database closed")
+	}
+	if !strings.Contains(rec.Body.String(), "error="+errOIDCUnavailable) {
+		t.Fatalf("answer %d %s", rec.Code, rec.Body)
 	}
 }
