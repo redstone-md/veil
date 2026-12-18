@@ -29,6 +29,9 @@ const initial = {
     ssh: {
       host: "", port: "22", user: "root", password: "",
       probe: null, busy: false,
+      // The host key the operator confirmed, and one awaiting confirmation:
+      // { host, port, algorithm, fingerprint }.
+      hostKey: null, pendingKey: null,
       domain: "", admin_email: "", with_panel: false,
       transports: { reality: true, quic: true, wss: true },
       decoy: "www.microsoft.com:443",

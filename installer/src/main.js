@@ -338,10 +338,27 @@ function renderDeploySSH(host) {
     ),
   ));
 
+  if (ssh.pendingKey) {
+    const k = ssh.pendingKey;
+    const changed = ssh.hostKey?.host === k.host && ssh.hostKey?.port === k.port;
+    host.append(el("div", { class: "card" },
+      el("div", { class: "cardtitle" }, changed ? "The host key changed" : "Confirm the host key"),
+      el("div", { class: "kv" }, kvRow("Type", k.algorithm), kvRow("Fingerprint", k.fingerprint)),
+      el("p", { class: "subtitle" },
+        "Compare it with ", el("code", null, "ssh-keygen -lf /etc/ssh/ssh_host_*_key.pub"),
+        " on the server. Trust it only if it matches: another key means someone may be intercepting the connection."),
+      el("div", { class: "row right" },
+        el("button", { class: "btn ghost", onclick: () => { ssh.pendingKey = null; render(); } }, "Cancel"),
+        el("button", { class: "btn primary", onclick: trustHostKey }, "Trust and probe"),
+      ),
+    ));
+  }
+
   if (ssh.probe) {
     host.append(el("div", { class: "card flush" },
       el("div", { class: "cardhead" },
         el("span", null, "Probe results"),
+        el("span", { class: "meta" }, ssh.hostKey.fingerprint),
         el("span", { class: "pill ok" }, checkSvg(11), "ready"),
       ),
       el("pre", { class: "log", style: "border:0; border-radius:0 0 var(--radius) var(--radius)" }, ssh.probe.stdout),
@@ -366,9 +383,9 @@ function sshField(key, label, value, placeholder, secret = false, extraStyle = "
   return wrap;
 }
 
-// The SshTarget ssh_probe and ssh_install take. Throws, naming the field to
-// fix, when the form is incomplete.
-function sshTarget(ssh) {
+// Host, port, user and password from the form. Throws, naming the field to
+// fix, when it is incomplete.
+function sshLogin(ssh) {
   const host = ssh.host.trim();
   const username = ssh.user.trim();
   const port = Number(ssh.port);
@@ -379,13 +396,32 @@ function sshTarget(ssh) {
   return { host, port, username, password: ssh.password };
 }
 
+// The SshTarget ssh_probe and ssh_install take: the login plus the host key
+// the operator confirmed for that host and port, the only key the Rust host
+// then accepts.
+function sshTarget(ssh) {
+  const login = sshLogin(ssh);
+  const key = ssh.hostKey;
+  if (key?.host !== login.host || key?.port !== login.port) throw new Error("Confirm the server's host key first.");
+  return { ...login, host_key: key.fingerprint };
+}
+
+// Trust on first use: read the host key without signing in, and unless it is
+// the one confirmed for this host and port, ask the operator to confirm it.
+// Only then sign in and probe.
 async function sshProbe() {
   const ssh = state.deploy.ssh;
-  let target;
-  try { target = sshTarget(ssh); } catch (e) { toast(e.message, "error"); return; }
-  ssh.busy = true; ssh.probe = null; render();
+  let login;
+  try { login = sshLogin(ssh); } catch (e) { toast(e.message, "error"); return; }
+  ssh.busy = true; ssh.probe = null; ssh.pendingKey = null; render();
   try {
-    const probe = await invoke("ssh_probe", { target });
+    const seen = { host: login.host, port: login.port, ...await invoke("ssh_host_key", { host: login.host, port: login.port }) };
+    const k = ssh.hostKey;
+    if (k?.host !== seen.host || k?.port !== seen.port || k?.fingerprint !== seen.fingerprint) {
+      ssh.pendingKey = seen;
+      return;
+    }
+    const probe = await invoke("ssh_probe", { target: sshTarget(ssh) });
     if (probe.status !== 0) throw new Error(probe.stderr.trim() || `exit status ${probe.status}`);
     ssh.probe = probe;
     toast("Probe ok.", "success");
@@ -394,6 +430,13 @@ async function sshProbe() {
   } finally {
     ssh.busy = false; render();
   }
+}
+
+function trustHostKey() {
+  const ssh = state.deploy.ssh;
+  ssh.hostKey = ssh.pendingKey;
+  ssh.pendingKey = null;
+  sshProbe();
 }
 
 // ── SSH wizard: config ───────────────────────────────────
@@ -534,7 +577,8 @@ async function sshInstall() {
   const ssh = state.deploy.ssh;
   if (ssh.install?.status === "running") { state.view = "deploy-ssh-progress"; render(); return; }
   let target;
-  try { target = sshTarget(ssh); } catch (e) { toast(e.message, "error"); return; }
+  // Without a confirmed host key, go back and probe, which asks for one.
+  try { target = sshTarget(ssh); } catch { state.view = "deploy-ssh"; sshProbe(); return; }
 
   const run = { status: "running", login: `${target.username}@${target.host}`, steps: [], report: null, error: null };
   ssh.install = run;

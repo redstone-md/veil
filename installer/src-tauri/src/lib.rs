@@ -4,6 +4,7 @@
 // via `invoke()`. v0 ships:
 //
 //   save_compose   — pop a native file dialog and write a YAML blob.
+//   ssh_host_key   — read a server's host key for the operator to confirm.
 //   ssh_probe      — connect, read the architecture, OS and disk.
 //   ssh_install    — full bring-up (ssh::install), streaming each step
 //                    over a Channel and returning what it installed.
@@ -41,6 +42,13 @@ async fn save_compose(app: tauri::AppHandle, content: String) -> Result<(), Stri
         Some(path) => fs::write(&path, content).map_err(|e| e.to_string()),
         None => Ok(()),
     }
+}
+
+#[tauri::command]
+async fn ssh_host_key(host: String, port: u16) -> Result<ssh::HostKey, String> {
+    ssh::host_key(&host, port)
+        .await
+        .map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -200,6 +208,7 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .invoke_handler(tauri::generate_handler![
             save_compose,
+            ssh_host_key,
             ssh_probe,
             ssh_install,
             edge_generate,
