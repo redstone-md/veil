@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sync"
 	"testing"
@@ -99,8 +100,9 @@ func TestConcurrentPollsCountEveryByte(t *testing.T) {
 }
 
 // The PostgreSQL schema is the SQLite schema at its latest version: same
-// tables, columns and seeded keys. A migration added to one list only fails
-// here.
+// tables and columns, each of the same type class, nullability and
+// default, and the same seeded keys. A migration added to one list only,
+// or written differently in each, fails here.
 func TestPostgresSchemaMatchesSQLite(t *testing.T) {
 	dsn := pgtest.URL(t)
 	if dsn == "" {
@@ -116,20 +118,57 @@ func TestPostgresSchemaMatchesSQLite(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pg.Close()
-	queries := map[*Store][3]string{
-		lite: {`SELECT m.name || '.' || c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c
-WHERE m.type = 'table' AND m.name NOT IN ('migrations', 'sqlite_sequence') AND m.name || '.' || c.name <> 'nodes.group_id'`,
-			`SELECT key FROM meta`, `SELECT key FROM settings`},
-		pg: {`SELECT table_name || '.' || column_name FROM information_schema.columns
-WHERE table_schema = current_schema() AND table_name <> 'migrations'`, `SELECT key FROM meta`, `SELECT key FROM settings`},
+	a, b := schemaShape(t, lite), schemaShape(t, pg)
+	for _, c := range a {
+		if !slices.Contains(b, c) {
+			t.Errorf("sqlite only:   %s", c)
+		}
 	}
-	for i, what := range []string{"columns", "meta keys", "settings keys"} {
-		a, b := columnValues(t, lite, queries[lite][i]), columnValues(t, pg, queries[pg][i])
-		if !slices.Equal(a, b) {
-			t.Errorf("%s differ:\nsqlite   %v\npostgres %v", what, a, b)
+	for _, c := range b {
+		if !slices.Contains(a, c) {
+			t.Errorf("postgres only: %s", c)
+		}
+	}
+	for _, query := range []string{`SELECT key FROM meta`, `SELECT key FROM settings`} {
+		if a, b := columnValues(t, lite, query), columnValues(t, pg, query); !slices.Equal(a, b) {
+			t.Errorf("%s differs:\nsqlite   %v\npostgres %v", query, a, b)
 		}
 	}
 }
+
+// schemaShape describes each column of the store's tables as "table.column
+// class null|not null default", sorted, leaving out SQLite's nodes.group_id,
+// which PostgreSQL never had.
+func schemaShape(t *testing.T, s *Store) []string {
+	t.Helper()
+	ctx := context.Background()
+	tables, err := s.tables(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, table := range tables {
+		cols, err := s.columns(ctx, s.db, table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range cols {
+			if table+"."+c.name == "nodes.group_id" {
+				continue
+			}
+			null := "null"
+			if c.notNull {
+				null = "not null"
+			}
+			out = append(out, fmt.Sprintf("%s.%s %s %s default %s", table, c.name, c.class, null, pgCast.ReplaceAllString(c.def, "")))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// pgCast is the type cast PostgreSQL adds to a default, as in 'en'::text.
+var pgCast = regexp.MustCompile(`::[a-z ]+$`)
 
 // columnValues runs a one-column query and returns its values sorted.
 func columnValues(t *testing.T, s *Store, query string) []string {
