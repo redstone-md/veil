@@ -3,7 +3,7 @@ import { http, HttpResponse } from 'msw';
 import { MotionConfig } from 'motion/react';
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
 
-import type { MeWorkspace, Node, Overview, User } from '@/shared/api/types';
+import type { MeWorkspace, Node, User } from '@/shared/api/types';
 import { useUi } from '@/shared/state/ui';
 import { SidebarProvider } from '@/shared/ui/sidebar';
 import { meHandler, mockApi, renderApp } from '@/test/render';
@@ -30,19 +30,6 @@ const alice: User = {
   reset_strategy: 'month',
 };
 
-const overview: Overview = {
-  users_total: 1234,
-  users_active: 1234,
-  users_on_hold: 0,
-  users_with_quota: 0,
-  users_at_quota: 0,
-  bytes_used_month: 0,
-  nodes_total: 1,
-  nodes_online: 1,
-  rate_bps: 0,
-  rate_series: [],
-};
-
 let userLists: number;
 
 beforeEach(() => {
@@ -54,7 +41,7 @@ beforeEach(() => {
       return HttpResponse.json([alice]);
     }),
     http.get('/api/nodes', () => HttpResponse.json([])),
-    http.get('/api/overview', () => HttpResponse.json(overview)),
+    http.get('/api/users/count', () => HttpResponse.json({ total: 1234 })),
   );
 });
 
@@ -81,6 +68,34 @@ describe('the shell', () => {
     act(() => useUi.getState().open('palette'));
     expect(await screen.findByRole('option', { name: /alice/ })).toBeTruthy();
     await waitFor(() => expect(userLists).toBe(1));
+  });
+
+  it('counts users for an admin who may read users but not the overview', async () => {
+    server.use(meHandler('viewer', ['users:read']));
+    renderApp(<UsersBadge />);
+    expect(await screen.findByText('badge: 1,234')).toBeTruthy();
+  });
+});
+
+describe('the palette', () => {
+  it('moves through the results with the arrow keys from anywhere in it', async () => {
+    const bob: User = { ...alice, id: 'u2', name: 'bob' };
+    server.use(http.get('/api/users', () => HttpResponse.json([alice, bob])));
+    renderApp(
+      <MotionConfig skipAnimations>
+        <CommandPalette />
+      </MotionConfig>,
+    );
+    act(() => useUi.getState().open('palette'));
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Search or run a command' }), {
+      target: { value: '@' },
+    });
+    const option = (name: RegExp) => screen.getByRole('option', { name });
+    await waitFor(() => expect(option(/alice/).getAttribute('aria-selected')).toBe('true'));
+
+    fireEvent.keyDown(screen.getByRole('listbox', { name: 'Results' }), { key: 'ArrowDown' });
+    expect(option(/bob/).getAttribute('aria-selected')).toBe('true');
+    expect(option(/alice/).getAttribute('aria-selected')).toBe('false');
   });
 });
 

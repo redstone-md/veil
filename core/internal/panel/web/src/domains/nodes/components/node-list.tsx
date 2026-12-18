@@ -4,13 +4,15 @@ import { type ReactNode, useState } from 'react';
 
 import { BulkActions } from '@/domains/nodes/control/components/bulk-actions';
 import { countryName, flag } from '@/domains/nodes/details/countries';
-import { ANY_COUNTRY, CountryFilter, inCountry } from '@/domains/nodes/details/country-filter';
-import type { JoinedNode, Node } from '@/shared/api/types';
+import { ANY_PLACE, CountryFilter, inPlace } from '@/domains/nodes/details/country-filter';
+import type { Node } from '@/shared/api/types';
 import { formatNumber, formatRate } from '@/shared/lib/format';
 import { cn } from '@/shared/lib/utils';
 import { Checkbox } from '@/shared/ui/checkbox';
 import { Input } from '@/shared/ui/input';
 import { ToggleGroup, ToggleGroupItem } from '@/shared/ui/toggle-group';
+
+import { isFullNode } from '../api';
 
 type Filter = 'all' | 'online' | 'offline' | 'waiting';
 
@@ -48,17 +50,22 @@ export function NodeList({
       else next.delete(id);
       return next;
     });
-  const pickedNodes = nodes.filter(
-    (n): n is JoinedNode => n.state !== 'waiting' && picked.has(n.id),
-  );
+  const pickedNodes = nodes.filter(isFullNode).filter((n) => picked.has(n.id));
+  const status = (n: Node) => {
+    if (n.state === 'waiting') return t('notJoined');
+    if (n.state === 'offline') return t('down');
+    if (!isFullNode(n)) return t('state.online');
+    if (n.info?.draining) return t('draining');
+    return n.traffic.cap_reached ? t('capped') : formatRate(n.rate_bps);
+  };
   const [filter, setFilter] = useState<Filter>('all');
-  const [country, setCountry] = useState(ANY_COUNTRY);
+  const [place, setPlace] = useState(ANY_PLACE);
   const count = (s: Filter) =>
     s === 'all' ? nodes.length : nodes.filter((n) => n.state === s).length;
   const shown = nodes.filter(
     (n) =>
       (filter === 'all' || n.state === filter) &&
-      inCountry(n, country) &&
+      inPlace(n, place) &&
       n.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
@@ -90,7 +97,7 @@ export function NodeList({
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
-      <CountryFilter nodes={nodes} value={country} onValueChange={setCountry} />
+      <CountryFilter nodes={nodes} value={place} onValueChange={setPlace} />
       {pickedNodes.length > 0 && (
         <BulkActions nodes={pickedNodes} onClear={() => setPicked(new Set())} />
       )}
@@ -100,7 +107,7 @@ export function NodeList({
             {bulk && (
               <Checkbox
                 aria-label={t('select', { name: n.name })}
-                disabled={n.state === 'waiting'}
+                disabled={!isFullNode(n)}
                 checked={picked.has(n.id)}
                 onCheckedChange={(v) => toggle(n.id, v === true)}
                 className="ml-1"
@@ -123,17 +130,7 @@ export function NodeList({
                   {flag(n.country)}
                 </span>
               )}
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {n.state === 'online'
-                  ? n.info?.draining
-                    ? t('draining')
-                    : n.traffic.cap_reached
-                      ? t('capped')
-                      : formatRate(n.rate_bps)
-                  : n.state === 'offline'
-                    ? t('down')
-                    : t('notJoined')}
-              </span>
+              <span className="text-xs text-muted-foreground tabular-nums">{status(n)}</span>
             </button>
           </li>
         ))}

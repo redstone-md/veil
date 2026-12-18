@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { reason } from '@/shared/api/client';
-import type { JoinedNode } from '@/shared/api/types';
+import type { FullNode } from '@/shared/api/types';
 import { formatNumber } from '@/shared/lib/format';
 import { Confirm } from '@/shared/components/confirm';
 import { Button } from '@/shared/ui/button';
@@ -24,7 +24,7 @@ type Asked = keyof typeof ASKS;
 
 const KINDS: (Asked | 'undrain')[] = ['restart', 'update', 'drain', 'undrain'];
 
-type Props = { nodes: JoinedNode[]; onClear: () => void };
+type Props = { nodes: FullNode[]; onClear: () => void };
 
 /** Runs one command on every selected node and says which refused it. */
 export function BulkActions({ nodes, onClear }: Props) {

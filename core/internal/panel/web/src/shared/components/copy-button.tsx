@@ -1,6 +1,6 @@
 import { Check, Copy } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/shared/ui/button';
@@ -22,6 +22,7 @@ export function CopyButton({
 }) {
   const { t } = useTranslation();
   const [copiedText, setCopiedText] = useState<string | null>(null);
+  const hide = useRef<ReturnType<typeof setTimeout>>(undefined);
   const done = copiedText === text;
   return (
     <Button
@@ -38,7 +39,9 @@ export function CopyButton({
           return;
         }
         setCopiedText(text);
-        setTimeout(() => setCopiedText(null), SHOWN_MS);
+        // A second copy restarts the moment rather than ending it early.
+        clearTimeout(hide.current);
+        hide.current = setTimeout(() => setCopiedText(null), SHOWN_MS);
       }}
     >
       {done ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}

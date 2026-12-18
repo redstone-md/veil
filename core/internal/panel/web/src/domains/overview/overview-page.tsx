@@ -9,6 +9,7 @@ import { KpiCard } from '@/shared/components/kpi-card';
 import { PageTitle } from '@/shared/components/page-title';
 import { useClock } from '@/shared/lib/clock';
 import { bytesFigure, formatNumber, monthName } from '@/shared/lib/format';
+import { cn } from '@/shared/lib/utils';
 import { useUi } from '@/shared/state/ui';
 import { Skeleton } from '@/shared/ui/skeleton';
 
@@ -51,8 +52,8 @@ export function OverviewPage() {
   }
 
   const month = bytesFigure(overview.bytes_used_month);
-  const rate = overview.rate_bps / 1e6;
   const attention = attentionItems(nodes, users, version, now);
+  const located = nodes.some((n) => n.country || n.region);
   const atLimit = t('summary.atLimit', { count: overview.users_at_quota });
   const summary = fleet
     ? `${t('summary.online', { online: overview.nodes_online, count: nodes.length })} · ${atLimit}`
@@ -62,19 +63,27 @@ export function OverviewPage() {
   return (
     <div className="grid gap-4 p-4 md:p-6">
       <PageTitle title={t('title')} summary={summary} />
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard
-          live
-          label={t('kpi.throughput')}
-          value={rate}
-          decimals={2}
-          unit={t('common:units.mb') + t('common:units.perSecond')}
-          foot={
-            fleet
-              ? t('kpi.throughputFleet', { count: overview.nodes_online })
-              : t('kpi.throughputSingle')
-          }
-        />
+      {/* A workspace admin gets no throughput: a node's load is every tenant's. */}
+      <div
+        className={cn(
+          'grid gap-4 sm:grid-cols-2',
+          overview.rate_bps === undefined ? 'xl:grid-cols-3' : 'xl:grid-cols-4',
+        )}
+      >
+        {overview.rate_bps !== undefined && (
+          <KpiCard
+            live
+            label={t('kpi.throughput')}
+            value={overview.rate_bps / 1e6}
+            decimals={2}
+            unit={t('common:units.mb') + t('common:units.perSecond')}
+            foot={
+              fleet
+                ? t('kpi.throughputFleet', { count: overview.nodes_online })
+                : t('kpi.throughputSingle')
+            }
+          />
+        )}
         <KpiCard
           label={t('kpi.active')}
           value={overview.users_active}
@@ -130,9 +139,9 @@ export function OverviewPage() {
           </div>
         )}
       </div>
-      {fleet && (billing || nodes.some((n) => n.country)) && (
+      {fleet && (billing || located) && (
         <div className="grid gap-4 lg:grid-cols-2">
-          {nodes.some((n) => n.country) && <CountriesCard nodes={nodes} />}
+          {located && <CountriesCard nodes={nodes} />}
           {billing && <BillingCard billing={billing} />}
         </div>
       )}

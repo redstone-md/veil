@@ -2,7 +2,7 @@ import { fireEvent, screen } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 
-import type { JoinedNode } from '@/shared/api/types';
+import type { FullNode } from '@/shared/api/types';
 import { Toaster } from '@/shared/ui/sonner';
 import { mockApi, renderApp } from '@/test/render';
 
@@ -10,7 +10,7 @@ import { BulkActions } from './bulk-actions';
 
 const server = mockApi();
 
-const node = (id: string, name: string): JoinedNode => ({
+const node = (id: string, name: string): FullNode => ({
   id,
   name,
   state: 'online',

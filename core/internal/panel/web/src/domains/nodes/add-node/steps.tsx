@@ -1,7 +1,7 @@
 import { Trans, useTranslation } from 'react-i18next';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 
-import type { Group, JoinCommand, JoinedNode } from '@/shared/api/types';
+import type { Group, JoinCommand, FullNode } from '@/shared/api/types';
 import { CommandBlock } from '@/shared/components/command-block';
 import { formatSpan } from '@/shared/lib/format';
 import { cn } from '@/shared/lib/utils';
@@ -100,7 +100,7 @@ export function InstallStep({ issued, now }: { issued: JoinCommand; now: number 
 }
 
 /** Step 3: the node is in, and what happens next. */
-export function ConnectedStep({ node }: { node: JoinedNode }) {
+export function ConnectedStep({ node }: { node: FullNode }) {
   const { t } = useTranslation('nodes', { keyPrefix: 'add' });
   const checks = [
     t('accepted'),

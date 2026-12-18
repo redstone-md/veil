@@ -1,4 +1,4 @@
-import { type CSSProperties, Suspense } from 'react';
+import { Suspense } from 'react';
 import { Outlet } from 'react-router';
 
 import { AddNodeDialog } from '@/domains/nodes/add-node/add-node-dialog';
@@ -12,7 +12,7 @@ import { PageHeader } from './page-header';
 /** The signed-in frame: sidebar, header, the page, and the overlays any page can open. */
 export function AppShell() {
   return (
-    <SidebarProvider style={{ '--sidebar-width': '16rem' } as CSSProperties}>
+    <SidebarProvider>
       <AppSidebar />
       <SidebarInset>
         <PageHeader />

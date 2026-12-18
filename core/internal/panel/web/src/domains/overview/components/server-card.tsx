@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
+import { isFullNode } from '@/domains/nodes/api';
 import type { JoinedNode } from '@/shared/api/types';
 import { formatSpan } from '@/shared/lib/format';
 import { cn } from '@/shared/lib/utils';
@@ -28,12 +29,15 @@ export function ServerCard({ node }: { node?: JoinedNode }) {
     );
   }
   const online = node.state === 'online';
-  const facts: [string, string][] = [
-    [t('server.address'), node.info?.public_host ?? node.remote_addr],
-    [t('server.version'), node.info?.version ?? t('server.unknown')],
-    [t('server.uptime'), node.info ? formatSpan(node.info.uptime_s) : '—'],
-    [t('server.transports'), node.info?.transports.map((x) => x.type).join(', ') || '—'],
-  ];
+  // A workspace admin sees only whether the server is up.
+  const facts: [string, string][] = isFullNode(node)
+    ? [
+        [t('server.address'), node.info?.public_host ?? node.remote_addr],
+        [t('server.version'), node.info?.version ?? t('server.unknown')],
+        [t('server.uptime'), node.info ? formatSpan(node.info.uptime_s) : '—'],
+        [t('server.transports'), node.info?.transports.map((x) => x.type).join(', ') || '—'],
+      ]
+    : [];
   return (
     <Card className="gap-3">
       <CardHeader>
@@ -47,16 +51,18 @@ export function ServerCard({ node }: { node?: JoinedNode }) {
           </Button>
         </CardAction>
       </CardHeader>
-      <CardContent>
-        <dl className="grid gap-2 text-sm">
-          {facts.map(([k, v]) => (
-            <div key={k} className="flex justify-between gap-4">
-              <dt className="text-muted-foreground">{k}</dt>
-              <dd className="truncate">{v}</dd>
-            </div>
-          ))}
-        </dl>
-      </CardContent>
+      {facts.length > 0 && (
+        <CardContent>
+          <dl className="grid gap-2 text-sm">
+            {facts.map(([k, v]) => (
+              <div key={k} className="flex justify-between gap-4">
+                <dt className="text-muted-foreground">{k}</dt>
+                <dd className="truncate">{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </CardContent>
+      )}
     </Card>
   );
 }

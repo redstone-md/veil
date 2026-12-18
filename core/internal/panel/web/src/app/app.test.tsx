@@ -1,10 +1,14 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
+import { useLocation } from 'react-router';
 import { toast } from 'sonner';
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
 
+import type { Me, WorkspaceNode } from '@/shared/api/types';
 import { useUi } from '@/shared/state/ui';
 import { mockApi, renderApp } from '@/test/render';
+// The router moves once the overview's code has loaded; have it loaded before any test.
+import '@/domains/overview/overview-page';
 
 import { App, SignedIn } from './app';
 
@@ -41,4 +45,48 @@ describe('SignedIn', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(asked).toBe(2));
   });
+});
+
+/** Where the router is, so a test can see a redirect. */
+function Where() {
+  return <p>at {useLocation().pathname}</p>;
+}
+
+describe('the routes', () => {
+  const acmeAdmin: Me = {
+    username: 'ann',
+    role: '',
+    permissions: ['users:read', 'nodes:read', 'owners:manage'],
+    workspaces: [{ id: 'ws-acme', name: 'Acme', role: 'admin' }],
+    workspace_admin: true,
+  };
+  const node = (id: string): WorkspaceNode => ({
+    id,
+    name: id,
+    state: 'online',
+    created_at: 0,
+    group_ids: ['g1'],
+    country: '',
+    region: '',
+  });
+
+  it.each(['/node-profiles', '/sign-in'])(
+    'send a workspace admin from %s, which the navigation hides from them, home',
+    async (path) => {
+      server.use(
+        http.get('/api/me', () => HttpResponse.json(acmeAdmin)),
+        http.get('/api/nodes', () => HttpResponse.json([node('n1'), node('n2')])),
+        // The rest of the console is beside the point here.
+        http.get('/api/*', () => HttpResponse.json({ error: 'not_found' }, { status: 404 })),
+      );
+      renderApp(
+        <>
+          <SignedIn />
+          <Where />
+        </>,
+        path,
+      );
+      expect(await screen.findByText('at /')).toBeTruthy();
+    },
+  );
 });

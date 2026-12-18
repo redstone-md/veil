@@ -1,5 +1,3 @@
-'use client';
-
 import { animate, cubicBezier, useInView } from 'motion/react';
 import {
   useCallback,

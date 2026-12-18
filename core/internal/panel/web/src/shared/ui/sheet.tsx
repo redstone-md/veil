@@ -1,5 +1,3 @@
-'use client';
-
 import * as React from 'react';
 import { i18n } from '@/shared/i18n';
 import { cn } from '@/shared/lib/utils';

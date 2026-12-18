@@ -19,7 +19,7 @@ import {
 } from '@/shared/ui/dialog';
 import { FieldError } from '@/shared/ui/field';
 
-import { isJoined, useCreateNode, useNodes } from '../api';
+import { isFullNode, isJoined, useCreateNode, useNodes } from '../api';
 import { ConnectedStep, DescribeStep, InstallStep, Stepper } from './steps';
 
 type Issued = JoinCommand & { name: string; at: number };
@@ -40,7 +40,7 @@ export function AddNodeDialog() {
 
   // The node that redeemed this command: same name, joined after the command was issued.
   const joined = issued
-    ? nodes.filter(isJoined).find((n) => n.name === issued.name && n.created_at >= issued.at - 5)
+    ? nodes.filter(isFullNode).find((n) => n.name === issued.name && n.created_at >= issued.at - 5)
     : undefined;
   const step = !issued ? 0 : joined ? 2 : 1;
 
