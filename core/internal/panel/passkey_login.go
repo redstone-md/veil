@@ -3,6 +3,7 @@ package panel
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/go-webauthn/webauthn/protocol"
@@ -59,15 +60,19 @@ func (p *Panel) handleBeginPasskeyLogin(w http.ResponseWriter, r *http.Request) 
 	p.saveCeremony(w, r, loginKind, admin, session, assertion.Response)
 }
 
+// passkeyAssertion is the body of POST /api/auth/passkey: the ceremony
+// and the browser's assertion, as WebAuthn's JSON.
+type passkeyAssertion struct {
+	Ceremony   string          `json:"ceremony"`
+	Credential json.RawMessage `json:"credential"`
+}
+
 // handleFinishPasskeyLogin is POST /api/auth/passkey: the browser's
 // assertion for the ceremony begun above. It takes the sign-in limits
 // like a password. A passkey whose signature counter went backwards may
 // be a clone and is refused.
 func (p *Panel) handleFinishPasskeyLogin(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Ceremony   string          `json:"ceremony"`
-		Credential json.RawMessage `json:"credential"`
-	}
+	var req passkeyAssertion
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -98,6 +103,11 @@ func (p *Panel) handleFinishPasskeyLogin(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	user, cred, err := p.validatePasskey(r, rp, c.Admin, session, parsed)
+	if err != nil && !errors.Is(err, errPasskeyRefused) {
+		a.notAGuess()
+		p.fail(w, "check passkey", err)
+		return
+	}
 	if err != nil || cred.Authenticator.CloneWarning {
 		auditTarget(r, "admin", user.name, "")
 		auditActor(r, user.name)
@@ -131,8 +141,15 @@ func (p *Panel) handleFinishPasskeyLogin(w http.ResponseWriter, r *http.Request)
 	}
 }
 
+// errPasskeyRefused wraps the reason an assertion did not verify: a
+// wrong or unknown passkey, as opposed to a failure to read the stored
+// ones.
+var errPasskeyRefused = errors.New("panel: passkey refused")
+
 // validatePasskey checks an assertion: against the given admin's passkeys,
 // or, when admin is "", against the admin the passkey's user handle names.
+// An assertion that does not verify is errPasskeyRefused; any other error
+// is the store's.
 func (p *Panel) validatePasskey(r *http.Request, rp *webauthn.WebAuthn, admin string, session webauthn.SessionData,
 	parsed *protocol.ParsedCredentialAssertionData) (webAuthnUser, *webauthn.Credential, error) {
 	if admin != "" {
@@ -141,16 +158,36 @@ func (p *Panel) validatePasskey(r *http.Request, rp *webauthn.WebAuthn, admin st
 			return u, nil, err
 		}
 		cred, err := rp.ValidateLogin(u, session, parsed)
-		return u, cred, err
+		if err != nil {
+			return u, nil, fmt.Errorf("%w: %w", errPasskeyRefused, err)
+		}
+		return u, cred, nil
 	}
-	var found webAuthnUser
+	// The library hides what the lookup returned, so a store failure is
+	// kept aside to tell it from an unknown passkey.
+	var (
+		found     webAuthnUser
+		lookupErr error
+	)
 	cred, err := rp.ValidateDiscoverableLogin(func(_, handle []byte) (webauthn.User, error) {
 		a, err := p.Store.AdminByWebAuthnHandle(r.Context(), handle)
-		if err != nil {
-			return nil, errors.New("unknown passkey")
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errUnknownPasskey
 		}
-		found, err = p.loadWebAuthnUser(r, a.Username)
+		if err == nil {
+			found, err = p.loadWebAuthnUser(r, a.Username)
+		}
+		lookupErr = err
 		return found, err
 	}, session, parsed)
-	return found, cred, err
+	switch {
+	case lookupErr != nil:
+		return found, nil, lookupErr
+	case err != nil:
+		return found, nil, fmt.Errorf("%w: %w", errPasskeyRefused, err)
+	}
+	return found, cred, nil
 }
+
+// errUnknownPasskey: no admin has the user handle a passkey names.
+var errUnknownPasskey = errors.New("panel: unknown passkey")

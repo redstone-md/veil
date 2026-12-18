@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
+	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
 // send is call with the credentials auth puts on the request instead of
@@ -45,24 +47,31 @@ func (f *apiFixture) signIn(t *testing.T, username string, role authz.Role) *htt
 	return nil
 }
 
-// Every route the API serves is either public or has a rule in the
-// permission table, and the table names no route that does not exist: a
-// route left out would be refused to everyone.
+// Every route is public, admits anyone signed in, or names a valid
+// permission, and exactly one of these: a rule with none refuses everyone,
+// and a public route ignores the rest of its rule. Every route says what
+// it does.
 func TestEveryRouteHasARule(t *testing.T) {
-	served := map[string]bool{}
 	for _, rt := range (&Panel{}).apiRoutes() {
-		served[rt.pattern] = true
-		_, ruled := routeRules[rt.pattern]
-		if ruled == publicRoutes[rt.pattern] {
-			t.Errorf("%s: want exactly one of a rule or public access", rt.pattern)
+		rule := rt.rule
+		kinds := 0
+		for _, set := range []bool{rule.public, rule.signedIn, rule.perm != ""} {
+			if set {
+				kinds++
+			}
 		}
-	}
-	for pattern, rule := range routeRules {
-		if !served[pattern] {
-			t.Errorf("rule for %s, which no handler serves", pattern)
+		switch {
+		case kinds != 1:
+			t.Errorf("%s: want exactly one of public, signedIn or a permission", rt.pattern())
+		case rule.perm != "" && !rule.perm.Valid():
+			t.Errorf("%s requires unknown permission %q", rt.pattern(), rule.perm)
+		case rule.public && rule != (routeRule{public: true}):
+			t.Errorf("%s: a public route takes no other rule", rt.pattern())
+		case rule.object != "" && rule.perm == "":
+			t.Errorf("%s: an object route needs a permission to check in its workspace", rt.pattern())
 		}
-		if rule.perm != "" && !rule.perm.Valid() {
-			t.Errorf("%s requires unknown permission %q", pattern, rule.perm)
+		if rt.summary == "" {
+			t.Errorf("%s has no summary", rt.pattern())
 		}
 	}
 }
@@ -172,7 +181,45 @@ func TestTokenFollowsCreatorRole(t *testing.T) {
 	if rec := f.send("PUT", "/api/defaults", map[string]any{}, withToken(created.Secret)); rec.Code != http.StatusForbidden {
 		t.Fatalf("token after demotion: %d, want 403", rec.Code)
 	}
+	// The token list shows it narrowed: settings:write implied
+	// settings:read, which a viewer still holds.
+	var listed []tokenView
+	mustDecode(t, f.call("GET", "/api/tokens", nil), http.StatusOK, &listed)
+	if len(listed) != 1 || !slices.Equal(listed[0].Scopes, []authz.Permission{authz.SettingsRead}) {
+		t.Fatalf("tokens after demotion = %+v", listed)
+	}
 	if rec := f.send("POST", "/api/tokens", map[string]any{"name": "x", "scopes": []string{"admins:manage"}}, withCookie(f.cookie)); rec.Code != http.StatusBadRequest {
 		t.Fatalf("token with admins:manage: %d, want 400", rec.Code)
+	}
+}
+
+// A token made for a role stands for that role: the store keeps the role,
+// not a copy of its permissions, so the token holds what the role grants
+// tokens at each request. A token made with scopes keeps those scopes.
+func TestRoleTokenStandsForItsRole(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	var created struct {
+		Token  tokenView `json:"token"`
+		Secret string    `json:"secret"`
+	}
+	mustDecode(t, f.call("POST", "/api/tokens", map[string]any{"name": "ops", "role": "operator"}), http.StatusCreated, &created)
+	want := tokenPermissions(store.APIToken{Role: authz.RoleOperator}).List()
+	if created.Token.Role != authz.RoleOperator || !slices.Equal(created.Token.Scopes, want) {
+		t.Fatalf("token = %+v, want role operator with %v", created.Token, want)
+	}
+	list, err := f.p.Store.ListAPITokens(context.Background())
+	if err != nil || len(list) != 1 || list[0].Role != authz.RoleOperator || len(list[0].Scopes) != 0 {
+		t.Fatalf("stored = %+v, %v", list, err)
+	}
+	var me meView
+	mustDecode(t, f.send("GET", "/api/me", nil, withToken(created.Secret)), http.StatusOK, &me)
+	if !slices.Equal(me.Permissions, want) {
+		t.Fatalf("token permissions %v, want %v", me.Permissions, want)
+	}
+	for _, perm := range want {
+		if !perm.TokenGrantable() || !authz.RoleOperator.Can(perm) {
+			t.Errorf("%s is not the operator's to give a token", perm)
+		}
 	}
 }

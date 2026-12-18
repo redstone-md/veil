@@ -106,7 +106,7 @@ SELECT (SELECT value FROM settings WHERE key = 'default_group'),
 	if err != nil {
 		return Defaults{}, fmt.Errorf("panel store: read defaults: %w", err)
 	}
-	if d.AuditRetentionDays, err = auditRetention(ctx, q); err != nil {
+	if d.AuditRetentionDays, err = intSetting(ctx, q, "audit_retention_days", DefaultAuditRetentionDays); err != nil {
 		return Defaults{}, err
 	}
 	if d.UsageHourlyDays, err = intSetting(ctx, q, "usage_hourly_retention_days", DefaultUsageHourlyDays); err != nil {

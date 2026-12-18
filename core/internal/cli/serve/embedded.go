@@ -57,8 +57,10 @@ func startLocalPanel(ctx context.Context, fail context.CancelCauseFunc, cfg *con
 	if joinToken != "" {
 		return nil, errors.New("--panel and --join exclude each other: with --panel the node joins the panel it runs")
 	}
-	if cfg.PanelCredentialPath == "" {
-		return nil, errors.New("--panel needs panel_credential_path and user_db_path in the config")
+	// A remote node's host is where it polls from; this one polls over
+	// loopback, so clients' links need it named.
+	if cfg.PublicHost == "" {
+		return nil, errors.New("--panel needs public_host in the config, the host clients reach this server at, unless a transport sets domain")
 	}
 	if pc.PublicURL == "" {
 		u, err := derivePublicURL(pc.Listen, cfg.PublicHost)
@@ -96,9 +98,6 @@ func (lp *localPanel) Close() {
 // derivePublicURL builds the panel URL from the server's public_host and the
 // panel's port, for setups that name the host once.
 func derivePublicURL(listen, host string) (string, error) {
-	if host == "" {
-		return "", errors.New("--panel needs --panel-public-url, or public_host in the config to build it from")
-	}
 	_, port, err := net.SplitHostPort(listen)
 	if err != nil {
 		return "", fmt.Errorf("--panel-listen %q: %w", listen, err)
@@ -119,9 +118,11 @@ func loopbackDial(listen string) (string, error) {
 	return net.JoinHostPort(host, port), nil
 }
 
-// panelLink is how the agent reaches its panel: rejoin is the join token kept
-// for a remote panel, client the loopback client for the panel in this process.
+// panelLink is the node's membership of its panel: cred is the credential it
+// joined with, nil when it has none; rejoin is the join token kept for a
+// remote panel, client the loopback client for the panel in this process.
 type panelLink struct {
+	cred   *panelsync.Credential
 	rejoin *panelsync.JoinToken
 	client *http.Client
 }
@@ -131,13 +132,17 @@ type panelLink struct {
 func linkPanel(ctx context.Context, cfg *config.ServerConfig, store *users.Store, joinToken string, local *localPanel) (panelLink, error) {
 	if local == nil {
 		rejoin, err := joinPanel(ctx, cfg, store, joinToken)
-		return panelLink{rejoin: rejoin}, err
+		if err != nil {
+			return panelLink{}, err
+		}
+		cred, err := savedCredential(cfg)
+		return panelLink{cred: cred, rejoin: rejoin}, err
 	}
 	cred, err := enrollLocal(ctx, local.rt.Panel, store, cfg.PanelCredentialPath, nodeName(cfg))
 	if err != nil {
 		return panelLink{}, fmt.Errorf("join the panel in this process: %w", err)
 	}
-	return panelLink{client: nodesync.ClientVia(cred, local.dial)}, nil
+	return panelLink{cred: &cred, client: nodesync.ClientVia(cred, local.dial)}, nil
 }
 
 // nodeName names this node in its own panel.

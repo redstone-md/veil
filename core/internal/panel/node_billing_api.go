@@ -45,10 +45,13 @@ func (p *Panel) handleNodeBilling(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	costs, renewals := fleetBilling(nodes, p.now())
-	writeJSON(w, http.StatusOK, struct {
-		Costs    []currencyCost `json:"costs"`
-		Renewals []renewalView  `json:"renewals"`
-	}{costs, renewals})
+	writeJSON(w, http.StatusOK, fleetBillingView{costs, renewals})
+}
+
+// fleetBillingView is the answer of GET /api/nodes/billing.
+type fleetBillingView struct {
+	Costs    []currencyCost `json:"costs" nullable:"false"`
+	Renewals []renewalView  `json:"renewals" nullable:"false"`
 }
 
 // fleetBilling sums costs by currency, in currency order, and lists the

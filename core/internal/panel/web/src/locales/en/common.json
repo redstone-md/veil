@@ -37,6 +37,7 @@
   "cancel": "Cancel",
   "copy": "Copy",
   "copied": "Copied",
+  "copyFailed": "The browser blocked copying.",
   "noLimit": "No limit",
   "ofTotal": "of {{total}}",
   "status": {
@@ -47,14 +48,23 @@
     "on_hold": "On hold"
   },
   "save": "Save",
+  "secretOnce": "Copy it now. It will not be shown again.",
   "done": "Done",
   "close": "Close",
   "remove": "Remove",
   "delete": "Delete",
+  "export": "Export",
   "edit": "Edit",
   "back": "Back",
   "next": "Next",
   "never": "Never",
   "saved": "Saved",
-  "more": "More"
+  "more": "More",
+  "loadFailed": "The console could not load",
+  "retry": "Try again",
+  "notFound": {
+    "title": "Page not found",
+    "description": "The console has no page at {{path}}.",
+    "home": "Go to the dashboard"
+  }
 }

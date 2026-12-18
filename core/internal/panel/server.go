@@ -78,8 +78,9 @@ func cleanPathsOnly(next http.Handler) http.Handler {
 
 // handlers builds the public handler and, when split, the UI handler.
 // Unsplit, the public handler serves everything and ui is nil. Split, the
-// public handler serves /metrics only with publicMetrics. Every unknown
-// path answers an empty 404 so the panel reveals nothing to scanners.
+// public handler serves /metrics only with publicMetrics, and answers
+// every other path an empty 404 so it reveals nothing to scanners. Where
+// the app is served, any other page path opens it (see spaHandler).
 func (p *Panel) handlers(web fs.FS, split, publicMetrics bool) (public, ui http.Handler) {
 	sync := prefixRoute{syncPrefix, p.countSync(p.syncHandler())}
 	api := prefixRoute{apiPrefix, p.apiHandler()}

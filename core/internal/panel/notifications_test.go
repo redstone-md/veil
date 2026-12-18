@@ -118,3 +118,27 @@ func TestNotificationAccess(t *testing.T) {
 		t.Errorf("API token listing channels: %d, want 403", rec.Code)
 	}
 }
+
+// Chat services put a webhook's token in its path or query, and audit:read
+// can be given to API tokens, so the log names only where a webhook points.
+func TestWebhookURLChangeIsAuditedWithoutItsSecret(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	const first, second = "https://hooks.example.com/services/T0/B0/first-secret?token=q1", "https://hooks.example.com/services/T0/B0/second-secret"
+	var hook channelView
+	mustDecode(t, f.call("POST", "/api/notifications/channels", map[string]any{
+		"kind": "webhook", "name": "chat", "url": first, "allow_private": true,
+	}), http.StatusCreated, &hook)
+	mustDecode(t, f.call("PATCH", "/api/notifications/channels/"+hook.ID, map[string]any{"url": second}), http.StatusOK, nil)
+
+	body := f.call("GET", "/api/audit/export", nil).Body.String()
+	for _, secret := range []string{"first-secret", "second-secret", "q1"} {
+		if strings.Contains(body, secret) {
+			t.Errorf("the audit log holds %q:\n%s", secret, body)
+		}
+	}
+	updates := f.audit(t, "action=channel.update").Items
+	if len(updates) != 1 || !strings.Contains(string(updates[0].Detail), `"url":{"from":"https://hooks.example.com","to":"https://hooks.example.com"}`) {
+		t.Errorf("channel updates = %+v", updates)
+	}
+}

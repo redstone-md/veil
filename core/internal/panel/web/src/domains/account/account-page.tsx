@@ -2,9 +2,8 @@ import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 
-import { useMe } from '@/domains/access/api';
-import { ChangePasswordDialog } from '@/domains/access/components/change-password-dialog';
-import { reason } from '@/shared/api/client';
+import { wordsOrCode } from '@/shared/api/client';
+import { useMe } from '@/shared/api/me';
 import { LanguageSelect } from '@/shared/components/language-menu';
 import { PageTitle } from '@/shared/components/page-title';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
@@ -13,6 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/sha
 import { Skeleton } from '@/shared/ui/skeleton';
 
 import { useMySignIn } from './api';
+import { ChangePasswordDialog } from './components/change-password-dialog';
 import { LinkedAccountsCard } from './components/linked-accounts-card';
 import { PasskeysCard } from './components/passkeys-card';
 import { TwoStepCard } from './components/two-step-card';
@@ -35,7 +35,7 @@ export function AccountPage() {
       />
       {returned && (
         <Alert variant="destructive" className="max-w-xl">
-          <AlertDescription>{reason(returned)}</AlertDescription>
+          <AlertDescription>{wordsOrCode(returned)}</AlertDescription>
         </Alert>
       )}
       <Card className="max-w-xl">

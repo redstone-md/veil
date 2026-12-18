@@ -7,14 +7,21 @@ import {
   Users,
 } from 'lucide-react';
 
-import { useCan, useMe } from '@/domains/access/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
-import { useUsers } from '@/domains/users/api';
-import type { Permission } from '@/shared/api/types';
+import { useUserCount } from '@/domains/users/api';
+import { useMe } from '@/shared/api/me';
 import { i18n } from '@/shared/i18n';
 import { formatNumber } from '@/shared/lib/format';
 
-import { type Mode, useMode } from './mode';
+import {
+  type AccessFacts,
+  opens,
+  type PageRoute,
+  ROUTES,
+  SECTIONS,
+  type Section,
+  useAccess,
+} from './routes';
 
 export type Tone = 'warn' | 'bad';
 
@@ -24,10 +31,12 @@ export type NavLink = {
   /** A count or a short status shown at the end of the row. */
   badge?: string;
   tone?: Tone;
+  /** Left out of the sidebar until the panel grows into it; the palette and breadcrumbs still know it. */
+  quiet?: boolean;
 };
 
 export type NavCategory = {
-  id: string;
+  id: Section;
   label: string;
   icon: LucideIcon;
   links: NavLink[];
@@ -35,105 +44,70 @@ export type NavCategory = {
   alert?: Tone;
 };
 
+const ICONS: Record<Section, LucideIcon> = {
+  overview: LayoutDashboard,
+  users: Users,
+  nodes: Server,
+  settings: Settings,
+  organization: ShieldCheck,
+};
+
 function count(n: number | undefined): string | undefined {
   return n === undefined ? undefined : formatNumber(n);
 }
 
+/** What the navigation depends on besides the routes. */
+type NavFacts = AccessFacts & {
+  users?: number;
+  nodes?: number;
+  /** Joined nodes that are offline. */
+  down: number;
+  /** How many workspaces the admin sees. */
+  workspaces: number;
+};
+
 /**
- * The navigation: categories in the rail, their pages in the second column.
- * Only pages the panel serves are listed; fleet-only pages (groups, the node
- * list) appear once a second node joins. Organization pages appear for the
- * admins whose role may use them; Roles is open to everyone.
+ * The navigation: sections in the rail, the pages of each in the second
+ * column. It lists the routes the admin may open now, with live counts; a
+ * single server's Nodes section reads Server › Status, and Workspaces stays
+ * out of the sidebar until the panel is a fleet or has a second workspace.
  */
-export function buildNav(
-  mode: Mode,
-  users?: number,
-  nodes?: number,
-  down = 0,
-  can: (perm: Permission) => boolean = () => false,
-  workspaceAdmin = false,
-): NavCategory[] {
-  const fleet = mode === 'fleet';
+export function buildNav(routes: readonly PageRoute[], f: NavFacts): NavCategory[] {
   const t = i18n.getFixedT(null, 'nav');
-  const downBadge = down > 0 ? t('badge.down', { count: down }) : count(nodes);
-  return [
-    {
-      id: 'overview',
-      label: t('overview'),
-      icon: LayoutDashboard,
-      links: [{ label: t('dashboard'), to: '/' }],
-    },
-    {
-      id: 'users',
-      label: t('users'),
-      icon: Users,
-      links: [
-        { label: t('allUsers'), to: '/users', badge: count(users) },
-        ...(fleet ? [{ label: t('groups'), to: '/groups' }] : []),
-      ],
-    },
-    {
-      id: 'nodes',
-      label: fleet ? t('nodes') : t('server'),
-      icon: Server,
-      alert: down > 0 ? 'bad' : undefined,
-      links: [
-        fleet
-          ? {
-              label: t('allNodes'),
-              to: '/nodes',
-              badge: downBadge,
-              tone: down > 0 ? 'bad' : undefined,
-            }
-          : {
-              label: t('status'),
-              to: '/nodes',
-              tone: down > 0 ? 'bad' : undefined,
-              badge: down > 0 ? t('badge.serverDown') : undefined,
-            },
-        // Node profiles are panel infrastructure; a workspace admin only sees nodes.
-        ...(fleet && !workspaceAdmin ? [{ label: t('profiles'), to: '/node-profiles' }] : []),
-      ],
-    },
-    {
-      id: 'settings',
-      label: t('settings'),
-      icon: Settings,
-      links: [
-        { label: t('defaults'), to: '/settings' },
-        ...(can('notifications:manage')
-          ? [{ label: t('notifications'), to: '/notifications' }]
-          : []),
-        ...(can('owners:manage') && !workspaceAdmin
-          ? [{ label: t('signIn'), to: '/sign-in' }]
-          : []),
-        { label: t('account'), to: '/account' },
-      ],
-    },
-    {
-      id: 'organization',
-      label: t('organization'),
-      icon: ShieldCheck,
-      links: [
-        ...(can('admins:manage') ? [{ label: t('admins'), to: '/admins' }] : []),
-        ...(can('workspaces:manage') ? [{ label: t('workspaces'), to: '/workspaces' }] : []),
-        ...(can('tokens:manage') ? [{ label: t('apiTokens'), to: '/api-tokens' }] : []),
-        ...(can('audit:read') ? [{ label: t('audit'), to: '/audit' }] : []),
-        { label: t('roles'), to: '/roles' },
-      ],
-    },
-  ];
+  const tone: Tone | undefined = f.down > 0 ? 'bad' : undefined;
+  // What the live figures add to a page's link.
+  const live: Partial<Record<string, Partial<NavLink>>> = {
+    '/users': { badge: count(f.users) },
+    '/nodes': f.fleet
+      ? { tone, badge: f.down > 0 ? t('badge.down', { count: f.down }) : count(f.nodes) }
+      : { tone, label: t('status'), badge: f.down > 0 ? t('badge.serverDown') : undefined },
+    '/workspaces': { quiet: !f.fleet && f.workspaces <= 1 },
+  };
+  const open = routes.filter((r) => opens(r, f));
+  return SECTIONS.map((id) => ({
+    id,
+    label: id === 'nodes' && !f.fleet ? t('server') : t(id),
+    icon: ICONS[id],
+    alert: id === 'nodes' ? tone : undefined,
+    links: open
+      .filter((r) => r.section === id)
+      .map((r) => ({ to: r.path, label: t(r.label), ...live[r.path] })),
+  }));
 }
 
 /** The navigation with live counts. */
 export function useNav(): NavCategory[] {
-  const mode = useMode();
-  const users = useUsers().data;
+  const access = useAccess();
+  const users = useUserCount(access.can('users:read'));
   const nodes = useNodes().data?.filter(isJoined);
-  const can = useCan();
-  const down = nodes?.filter((n) => n.state === 'offline').length ?? 0;
-  const workspaceAdmin = useMe().data?.workspace_admin ?? false;
-  return buildNav(mode, users?.length, nodes?.length, down, can, workspaceAdmin);
+  const me = useMe().data;
+  return buildNav(ROUTES, {
+    ...access,
+    users,
+    nodes: nodes?.length,
+    down: nodes?.filter((n) => n.state === 'offline').length ?? 0,
+    workspaces: me?.workspaces.length ?? 0,
+  });
 }
 
 /** The category and page a path belongs to. */

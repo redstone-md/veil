@@ -4,10 +4,10 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
@@ -85,6 +85,12 @@ func parseAuditFilter(w http.ResponseWriter, q url.Values) (store.AuditFilter, b
 	return f, true
 }
 
+// auditPage is one page of the audit log and the cursor of the next.
+type auditPage struct {
+	Items      []auditView `json:"items" nullable:"false"`
+	NextCursor *string     `json:"next_cursor"`
+}
+
 // handleListAudit answers one page of audit entries, newest first, and the
 // cursor of the next page (null on the last).
 func (p *Panel) handleListAudit(w http.ResponseWriter, r *http.Request) {
@@ -98,10 +104,7 @@ func (p *Panel) handleListAudit(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "list audit", err)
 		return
 	}
-	out := struct {
-		Items      []auditView `json:"items"`
-		NextCursor *string     `json:"next_cursor"`
-	}{Items: make([]auditView, 0, len(entries))}
+	out := auditPage{Items: make([]auditView, 0, len(entries))}
 	for _, e := range entries {
 		out.Items = append(out.Items, toAuditView(e))
 	}
@@ -118,7 +121,8 @@ var auditCSVColumns = []string{
 
 // handleExportAudit answers every entry the filters select, newest first,
 // as a CSV or JSON file (?format=csv|json, JSON by default), up to
-// maxAuditExport entries.
+// maxAuditExport entries. Entries are written a page at a time as they
+// are read, so an export never holds the log in memory.
 func (p *Panel) handleExportAudit(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	format := q.Get("format")
@@ -133,49 +137,107 @@ func (p *Panel) handleExportAudit(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	f.Scope = listScope(r, authz.AuditRead)
-	var all []store.AuditEntry
-	for f.Limit = store.MaxAuditPage; len(all) < maxAuditExport; {
-		page, err := p.Store.ListAudit(r.Context(), f)
-		if err != nil {
-			p.fail(w, "list audit", err)
-			return
-		}
-		all = append(all, page...)
-		if len(page) < f.Limit {
-			break
-		}
-		f.Before = page[len(page)-1].ID
+	f.Scope, f.Limit = listScope(r, authz.AuditRead), store.MaxAuditPage
+	// The first page is read before answering, so a failing store is
+	// still a 500.
+	page, err := p.Store.ListAudit(r.Context(), f)
+	if err != nil {
+		p.fail(w, "list audit", err)
+		return
 	}
 	file := fmt.Sprintf("veil-audit-%s.%s", p.now().UTC().Format("20060102"), format)
 	w.Header().Set("Content-Disposition", `attachment; filename="`+file+`"`)
-	if format == "json" {
-		out := make([]auditView, 0, len(all))
-		for _, e := range all {
-			out = append(out, toAuditView(e))
-		}
-		writeJSON(w, http.StatusOK, out)
+	out, err := newAuditExport(w, format)
+	if err != nil {
+		p.logger().Info("audit export cut short", "err", err)
 		return
 	}
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	cw := csv.NewWriter(w)
-	_ = cw.Write(auditCSVColumns)
-	for _, e := range all {
-		_ = cw.Write([]string{
-			e.At.UTC().Format(time.RFC3339), e.Actor, e.TokenID, e.TokenName, e.IP, e.Action,
-			e.TargetType, e.TargetID, csvSafe(e.TargetLabel), string(e.Detail), e.Workspace,
-		})
+	for n := 0; ; {
+		for _, e := range page[:min(len(page), maxAuditExport-n)] {
+			if err := out.write(e); err != nil {
+				p.logger().Info("audit export cut short", "err", err)
+				return
+			}
+		}
+		n += len(page)
+		if len(page) < f.Limit || n >= maxAuditExport {
+			break
+		}
+		f.Before = page[len(page)-1].ID
+		if page, err = p.Store.ListAudit(r.Context(), f); err != nil {
+			if r.Context().Err() != nil {
+				return // the client left
+			}
+			p.logger().Error("list audit", "err", err)
+			// The status is sent: dropping the connection is the only way
+			// left to tell the client the file is incomplete.
+			panic(http.ErrAbortHandler)
+		}
 	}
-	if cw.Flush(); cw.Error() != nil {
-		p.logger().Error("write audit csv", "err", cw.Error())
+	if err := out.end(); err != nil {
+		p.logger().Info("audit export cut short", "err", err)
 	}
 }
 
-// csvSafe keeps a cell a spreadsheet would run as a formula as plain text.
-// Labels are names operators typed, so one could start with "=".
-func csvSafe(s string) string {
-	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
-		return "'" + s
+// auditExport writes an export file entry by entry.
+type auditExport struct {
+	w   io.Writer
+	csv *csv.Writer // nil for JSON
+	sep string      // JSON: what goes before the next entry
+}
+
+// newAuditExport starts an export file in format, "csv" or "json", on w.
+func newAuditExport(w http.ResponseWriter, format string) (*auditExport, error) {
+	if format == "csv" {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		x := &auditExport{csv: csv.NewWriter(w)}
+		return x, x.csv.Write(auditCSVColumns)
 	}
-	return s
+	w.Header().Set("Content-Type", "application/json")
+	return &auditExport{w: w, sep: "["}, nil
+}
+
+func (x *auditExport) write(e store.AuditEntry) error {
+	if x.csv != nil {
+		return x.csv.Write(auditCSVRecord(e))
+	}
+	b, err := json.Marshal(toAuditView(e))
+	if err != nil {
+		return err
+	}
+	if _, err := io.WriteString(x.w, x.sep); err != nil {
+		return err
+	}
+	x.sep = ","
+	_, err = x.w.Write(b)
+	return err
+}
+
+// end finishes the file. A JSON array is closed only here, so an export
+// cut short does not parse.
+func (x *auditExport) end() error {
+	if x.csv != nil {
+		x.csv.Flush()
+		return x.csv.Error()
+	}
+	tail := "]\n"
+	if x.sep == "[" {
+		tail = "[]\n"
+	}
+	_, err := io.WriteString(x.w, tail)
+	return err
+}
+
+// auditCSVRecord is e as a CSV row in auditCSVColumns order. Every text
+// cell is escaped: a failed sign-in logs the name it was given before
+// anyone is authenticated, so any of them may hold a formula.
+func auditCSVRecord(e store.AuditEntry) []string {
+	row := []string{
+		e.Actor, e.TokenID, e.TokenName, e.IP, e.Action,
+		e.TargetType, e.TargetID, e.TargetLabel, string(e.Detail), e.Workspace,
+	}
+	for i := range row {
+		row[i] = escapeCell(row[i])
+	}
+	return append([]string{e.At.UTC().Format(time.RFC3339)}, row...)
 }

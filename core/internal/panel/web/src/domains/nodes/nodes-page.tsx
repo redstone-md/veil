@@ -2,9 +2,8 @@ import { useTranslation } from 'react-i18next';
 import { Server } from 'lucide-react';
 import { useSearchParams } from 'react-router';
 
-import { useMode } from '@/app/mode';
-import { useCan } from '@/domains/access/api';
 import { useGroups } from '@/domains/groups/api';
+import { useCan } from '@/shared/api/me';
 import { useUi } from '@/shared/state/ui';
 import { Button } from '@/shared/ui/button';
 import {
@@ -18,6 +17,7 @@ import {
 import { Skeleton } from '@/shared/ui/skeleton';
 
 import { isJoined, useNodes } from './api';
+import { useMode } from './mode';
 import { useFleetBilling, useSeesCosts } from './details/api';
 import { FleetCosts } from './details/fleet-costs';
 import { NodeInspector } from './components/node-inspector';

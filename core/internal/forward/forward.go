@@ -125,7 +125,11 @@ func NewServer(sess *session.Session, opts Options) *Server {
 		opts.Dialer = &net.Dialer{Timeout: DialTimeout}
 	}
 	d := opts.Dialer
-	if control := dialGuard(opts.AllowPrivateTargets, opts.Deny); control != nil {
+	refuse := errPrivateTarget
+	if opts.AllowPrivateTargets {
+		refuse = nil
+	}
+	if control := dialGuard(refuse, opts.Deny); control != nil {
 		guarded := *d
 		guarded.Control = control
 		d = &guarded
@@ -393,8 +397,12 @@ func counter(acc Accountant, dir string) relay.Counter {
 	}
 }
 
-// errNonPublic is returned for targets in non-public address space.
-var errNonPublic = errors.New("forward: target address is not public (allow_private_targets is off)")
+// ErrNonPublic is returned for a dial to non-public address space.
+var ErrNonPublic = errors.New("dial refused: the address is not public")
+
+// errPrivateTarget refuses a client's dial to non-public address space,
+// naming the setting that allows it.
+var errPrivateTarget = fmt.Errorf("%w (allow_private_targets is off)", ErrNonPublic)
 
 // deniedError is a dial the deny policy refused: the resolved address
 // and the network rule it falls in.
@@ -409,13 +417,12 @@ func (e *deniedError) Error() string {
 
 // dialGuard returns a net.Dialer Control hook that vets the resolved
 // address of every connection attempt, so names pointing at private
-// space (DNS rebinding) or at a denied network are caught too. Unless
-// allowPrivate, it rejects loopback, private, link-local, CGNAT,
-// multicast and unspecified addresses with errNonPublic; it rejects
-// addresses in deny's networks with a *deniedError. nil means there is
-// nothing to check.
-func dialGuard(allowPrivate bool, deny *route.Rules) func(network, address string, c syscall.RawConn) error {
-	if allowPrivate && deny.Empty() {
+// space (DNS rebinding) or at a denied network are caught too. It
+// rejects every address IsPublic does with refuse, which wraps
+// ErrNonPublic (nil lets them through), and addresses in deny's networks
+// with a *deniedError. nil means there is nothing to check.
+func dialGuard(refuse error, deny *route.Rules) func(network, address string, c syscall.RawConn) error {
+	if refuse == nil && deny.Empty() {
 		return nil
 	}
 	return func(_, address string, _ syscall.RawConn) error {
@@ -424,8 +431,8 @@ func dialGuard(allowPrivate bool, deny *route.Rules) func(network, address strin
 			return err
 		}
 		ip := ap.Addr()
-		if !allowPrivate && !IsPublic(ip) {
-			return errNonPublic
+		if refuse != nil && !IsPublic(ip) {
+			return refuse
 		}
 		if rule, ok := deny.MatchAddr(ip); ok {
 			return &deniedError{addr: ip, rule: rule}
@@ -433,6 +440,12 @@ func dialGuard(allowPrivate bool, deny *route.Rules) func(network, address strin
 		return nil
 	}
 }
+
+// PublicOnly is a net.Dialer Control hook that refuses every address
+// IsPublic rejects. It vets the address each connection goes to, not a
+// name checked once, so a name later pointed at the dialing host or its
+// networks (DNS rebinding) is refused too.
+var PublicOnly = dialGuard(ErrNonPublic, nil)
 
 // logDialError logs a failed dial of st: as a denial when the deny
 // policy refused it, at debug otherwise (not Warn: destinations are
@@ -465,11 +478,41 @@ func (s *Server) logDenied(st *session.Stream, rule string, addr netip.Addr) {
 	}
 }
 
-var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+// nonPublic lists address space outside the public internet that the
+// netip predicates leave in, and the IPv6 ranges that carry an IPv4
+// address a gateway would reach for the dialer, unvetted: IPv4-compatible
+// addresses, local-use NAT64, Teredo and 6to4.
+var nonPublic = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"), // benchmarking
+	netip.MustParsePrefix("240.0.0.0/4"),   // reserved, and broadcast
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("2002::/16"),
+}
 
-// IsPublic reports whether ip is a globally routable unicast address.
+// nat64 is the well-known NAT64 prefix, which an IPv6-only host dials
+// IPv4 addresses through; the address it reaches is its last 32 bits.
+var nat64 = netip.MustParsePrefix("64:ff9b::/96")
+
+// IsPublic reports whether ip is a globally routable unicast address. A
+// NAT64 address is as public as the IPv4 address it reaches.
 func IsPublic(ip netip.Addr) bool {
 	ip = ip.Unmap()
-	return ip.IsValid() && ip.IsGlobalUnicast() && !ip.IsPrivate() &&
-		!ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !cgnat.Contains(ip)
+	if nat64.Contains(ip) {
+		b := ip.As16()
+		ip = netip.AddrFrom4([4]byte(b[12:]))
+	}
+	if !ip.IsValid() || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+		return false
+	}
+	for _, p := range nonPublic {
+		if p.Contains(ip) {
+			return false
+		}
+	}
+	return true
 }

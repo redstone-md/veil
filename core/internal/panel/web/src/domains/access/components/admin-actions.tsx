@@ -3,10 +3,12 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
-import type { Admin, Role } from '@/shared/api/types';
+import { useCan } from '@/shared/api/me';
+import type { Admin } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
+import { SecretOnceDialog } from '@/shared/components/secret-once';
+import { oneOf } from '@/shared/lib/one-of';
 import { Button } from '@/shared/ui/button';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20,16 +22,11 @@ import {
   DropdownMenuTrigger,
 } from '@/shared/ui/dropdown-menu';
 
-import { useResetAdmin2fa } from '@/domains/account/api';
-
-import { useCan, useDeleteAdmin, usePatchAdmin, useResetAdminPassword } from '../api';
+import { useDeleteAdmin, usePatchAdmin, useResetAdmin2fa, useResetAdminPassword } from '../api';
 import { roleName } from '../labels';
 import { AccessDialog } from './access-dialog';
 import { useAccessChoice } from './access-fields';
 import { useGrantableRoles } from './role-select';
-import { SecretOnce } from './secret-once';
-
-const failed = (e: Error) => toast.error(e.message);
 
 /** The row menu of another admin: role, sign-in on or off, a new password, removal. */
 export function AdminActions({ admin }: { admin: Admin }) {
@@ -67,16 +64,17 @@ export function AdminActions({ admin }: { admin: Admin }) {
               <DropdownMenuSubContent>
                 <DropdownMenuRadioGroup
                   value={admin.role}
-                  onValueChange={(role) =>
+                  onValueChange={(value) => {
+                    const role = oneOf(roles, value);
+                    if (!role) return;
                     patch.mutate(
-                      { username: name, role: role as Role },
+                      { username: name, role },
                       {
                         onSuccess: () =>
-                          toast.success(t('roleChanged', { name, role: roleName(role as Role) })),
-                        onError: failed,
+                          toast.success(t('roleChanged', { name, role: roleName(role) })),
                       },
-                    )
-                  }
+                    );
+                  }}
                 >
                   {roles.map((r) => (
                     <DropdownMenuRadioItem key={r} value={r}>
@@ -88,9 +86,7 @@ export function AdminActions({ admin }: { admin: Admin }) {
             </DropdownMenuSub>
           )}
           <DropdownMenuItem
-            onSelect={() =>
-              patch.mutate({ username: name, disabled: !admin.disabled }, { onError: failed })
-            }
+            onSelect={() => patch.mutate({ username: name, disabled: !admin.disabled })}
           >
             {admin.disabled ? t('enable') : t('disable')}
           </DropdownMenuItem>
@@ -118,7 +114,6 @@ export function AdminActions({ admin }: { admin: Admin }) {
         onConfirm={() =>
           reset.mutate(name, {
             onSuccess: (res) => setPassword(res.password ?? null),
-            onError: failed,
           })
         }
       />
@@ -131,7 +126,6 @@ export function AdminActions({ admin }: { admin: Admin }) {
         onConfirm={() =>
           reset2fa.mutate(name, {
             onSuccess: () => toast.success(t('reset2faDone', { name })),
-            onError: failed,
           })
         }
       />
@@ -144,21 +138,15 @@ export function AdminActions({ admin }: { admin: Admin }) {
         onConfirm={() =>
           remove.mutate(name, {
             onSuccess: () => toast.success(t('removed', { name })),
-            onError: failed,
           })
         }
       />
-      <Dialog open={password !== null} onOpenChange={(o) => !o && setPassword(null)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t('newPasswordTitle', { name })}</DialogTitle>
-          </DialogHeader>
-          {password && <SecretOnce title={t('oneTimePassword')} secret={password} />}
-          <DialogFooter>
-            <Button onClick={() => setPassword(null)}>{t('done')}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <SecretOnceDialog
+        title={t('newPasswordTitle', { name })}
+        label={t('oneTimePassword')}
+        secret={password}
+        onClose={() => setPassword(null)}
+      />
     </>
   );
 }

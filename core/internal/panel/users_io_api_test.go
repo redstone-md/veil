@@ -11,12 +11,6 @@ import (
 	"github.com/redstone-md/veil/core/internal/panelsync"
 )
 
-type importReport struct {
-	DryRun  bool           `json:"dry_run"`
-	Created int            `json:"created"`
-	Rows    []importResult `json:"rows"`
-}
-
 // A CSV export of one panel imports into another: names, settings, tags,
 // notes and groups (by name) come across, with fresh keys, and a cell a
 // spreadsheet would run as a formula is exported behind a quote. A dry run checks
@@ -95,6 +89,31 @@ func TestUsersExportImportRoundTrip(t *testing.T) {
 	]`}), http.StatusOK, &bad)
 	if bad.Created != 1 || bad.Rows[0].Error != errUnknownGroup || bad.Rows[1].Error != errBadTags || bad.Rows[2].Error != "" {
 		t.Errorf("json import: %+v", bad)
+	}
+}
+
+// A row imported as revoked is created revoked in the one write that adds
+// it, so no node ever syncs it as active and no half-imported user is left
+// behind: it takes one revision, as the plain row before it does.
+func TestImportRevokedUserInOneWrite(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	var rep importReport
+	mustDecode(t, f.call("POST", "/api/users/import", map[string]any{"format": "json",
+		"data": `[{"name": "sam"}, {"name": "rita", "status": "revoked"}]`}), http.StatusOK, &rep)
+	if rep.Created != 2 {
+		t.Fatalf("import: %+v", rep)
+	}
+	sam, err := f.p.Store.GetUser(context.Background(), store.AllWorkspaces(), rep.Rows[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rita, err := f.p.Store.GetUser(context.Background(), store.AllWorkspaces(), rep.Rows[1].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rita.Status != "revoked" || rita.Revision != sam.Revision+1 {
+		t.Errorf("rita %s at revision %d, sam at %d; want revoked at the next revision", rita.Status, rita.Revision, sam.Revision)
 	}
 }
 

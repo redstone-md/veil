@@ -2,12 +2,13 @@ import { LogOut, UserRound } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { NavLink as RouterLink, useLocation, useNavigate } from 'react-router';
 
-import { useMe } from '@/domains/access/api';
 import { roleName } from '@/domains/access/labels';
 import { useLogout } from '@/domains/auth/api';
-import { useVersion } from '@/domains/overview/api';
+import { type Mode, useMode } from '@/domains/nodes/mode';
 import { WorkspaceSwitcher } from '@/domains/workspaces/components/workspace-switcher';
+import { useMe } from '@/shared/api/me';
 import type { Me } from '@/shared/api/types';
+import { useVersion } from '@/shared/api/version';
 import { LanguageMenu } from '@/shared/components/language-menu';
 import { VeilMark } from '@/shared/components/veil-mark';
 import { i18n } from '@/shared/i18n';
@@ -25,7 +26,6 @@ import {
 } from '@/shared/ui/sidebar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
 
-import { type Mode, useMode } from '../mode';
 import { locate, type NavCategory, useNav } from '../nav';
 
 const TONE = { bad: 'text-destructive', warn: 'text-chart-3' } as const;
@@ -63,7 +63,7 @@ function Rail({ nav, active }: { nav: NavCategory[]; active?: string }) {
                 size="icon"
                 aria-label={category.label}
                 aria-current={on ? 'true' : undefined}
-                onClick={() => navigate(category.links[0]?.to ?? '/')}
+                onClick={() => navigate(category.links.find((l) => !l.quiet)?.to ?? '/')}
                 className={cn('relative size-10', on && 'bg-accent text-accent-foreground')}
               >
                 <Icon className="size-[18px]" />
@@ -86,27 +86,29 @@ function Pages({ category, path }: { category: NavCategory; path: string }) {
     <div className="flex min-w-0 flex-1 flex-col gap-2 px-2 py-3">
       <h2 className="px-2 pt-1 text-sm font-semibold">{category.label}</h2>
       <SidebarMenu>
-        {category.links.map((link) => (
-          <SidebarMenuItem key={link.to}>
-            <SidebarMenuButton
-              asChild
-              isActive={link.to === path}
-              className="data-[active=true]:bg-accent data-[active=true]:text-accent-foreground data-[active=true]:shadow-[inset_2px_0_0_var(--primary)]"
-            >
-              <RouterLink to={link.to}>{link.label}</RouterLink>
-            </SidebarMenuButton>
-            {link.badge && (
-              <SidebarMenuBadge
-                className={cn(
-                  'font-mono tabular-nums',
-                  link.tone && link.to !== path && TONE[link.tone],
-                )}
+        {category.links
+          .filter((link) => !link.quiet)
+          .map((link) => (
+            <SidebarMenuItem key={link.to}>
+              <SidebarMenuButton
+                asChild
+                isActive={link.to === path}
+                className="data-[active=true]:bg-accent data-[active=true]:text-accent-foreground data-[active=true]:shadow-[inset_2px_0_0_var(--primary)]"
               >
-                {link.badge}
-              </SidebarMenuBadge>
-            )}
-          </SidebarMenuItem>
-        ))}
+                <RouterLink to={link.to}>{link.label}</RouterLink>
+              </SidebarMenuButton>
+              {link.badge && (
+                <SidebarMenuBadge
+                  className={cn(
+                    'font-mono tabular-nums',
+                    link.tone && link.to !== path && TONE[link.tone],
+                  )}
+                >
+                  {link.badge}
+                </SidebarMenuBadge>
+              )}
+            </SidebarMenuItem>
+          ))}
       </SidebarMenu>
     </div>
   );

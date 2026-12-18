@@ -1,13 +1,10 @@
 // Package update implements `veil update`: a self-contained
 // release-channel client that talks to the GitHub Releases API,
 // downloads the asset matching the running platform, verifies its
-// SHA-256 against the published `checksums.txt`, and atomically
-// replaces the running binary.
-//
-// The integrity story today is checksums-only. Sigstore (cosign
-// keyless) signature verification is the immediate next step and is
-// tracked under Phase 6 (release machinery); this package defines
-// the seam — Verifier — that the cosign integration will plug into.
+// SHA-256 against the published `checksums.txt` and, when the caller
+// asks for it, its Sigstore (cosign keyless) signature against the
+// release workflow's identity, and atomically replaces the running
+// binary. Each check is a Verifier.
 //
 // Cross-platform replace semantics:
 //   - On Unix-like systems we rename the running binary aside,
@@ -66,6 +63,11 @@ type Asset struct {
 type Client struct {
 	Repo       string
 	HTTPClient *http.Client
+	// SigstoreCache is the directory the verifiers Signature returns cache
+	// Sigstore's trusted root in; empty means $HOME/.sigstore/root. A
+	// service whose home is missing or read-only points it at its own
+	// state directory.
+	SigstoreCache string
 }
 
 // New constructs a Client targeting repo (defaults to DefaultRepo).
@@ -108,7 +110,7 @@ func (c *Client) Latest(ctx context.Context) (*Release, error) {
 // Verifier validates a downloaded blob. Implementations include:
 //
 //   - ChecksumVerifier  — SHA-256 of the blob against an expected hex.
-//   - (planned) CosignVerifier — Sigstore keyless signature.
+//   - CosignVerifier    — Sigstore keyless signature.
 //
 // Apply runs every registered verifier in order and aborts on the
 // first failure.

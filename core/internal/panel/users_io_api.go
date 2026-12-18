@@ -91,18 +91,30 @@ type importResult struct {
 	Error string `json:"error,omitempty"`
 }
 
+// importRequest is the body of POST /api/users/import: the file, as text,
+// in format "csv" or "json".
+type importRequest struct {
+	Format    string `json:"format"`
+	Data      string `json:"data"`
+	DryRun    bool   `json:"dry_run"`
+	Workspace string `json:"workspace"`
+}
+
+// importReport is the answer of an import: each row's outcome, and how many
+// users were created.
+type importReport struct {
+	DryRun  bool           `json:"dry_run"`
+	Created int            `json:"created"`
+	Rows    []importResult `json:"rows" nullable:"false"`
+}
+
 // handleImportUsers creates a user, with a fresh key pair, for each row of a
 // CSV or JSON file in the body ({"format", "data", "dry_run", "workspace"})
 // in that workspace, whose groups the rows name. Each row stands alone: a
 // bad row, or one past the workspace's quota, is reported and the others
 // are still created. A dry run checks every row and creates nothing.
 func (p *Panel) handleImportUsers(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Format    string `json:"format"`
-		Data      string `json:"data"`
-		DryRun    bool   `json:"dry_run"`
-		Workspace string `json:"workspace"`
-	}
+	var req importRequest
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportBody)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "request body is not valid JSON")
@@ -134,11 +146,7 @@ func (p *Panel) handleImportUsers(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "list users", err)
 		return
 	}
-	out := struct {
-		DryRun  bool           `json:"dry_run"`
-		Created int            `json:"created"`
-		Rows    []importResult `json:"rows"`
-	}{DryRun: req.DryRun, Rows: make([]importResult, 0, len(rows))}
+	out := importReport{DryRun: req.DryRun, Rows: make([]importResult, 0, len(rows))}
 	for i, row := range rows {
 		res := importResult{Row: i + 1, Name: row.Name}
 		f, code := row.fields(ids)
@@ -170,27 +178,19 @@ func (p *Panel) handleImportUsers(w http.ResponseWriter, r *http.Request) {
 // importUser creates one checked row's user and returns its ID, or an error
 // code when the store refuses it.
 func (p *Panel) importUser(ctx context.Context, ws string, row userRow, f userFields) (id, code string) {
-	u, err := p.createUser(ctx, row.Name, ws, f)
-	if err == nil && row.Status == string(users.StatusRevoked) {
-		u, err = p.Store.UpdateUser(ctx, u.ID, p.now(), func(u *store.User) error {
-			u.Status = users.StatusRevoked
-			return nil
-		})
+	var status users.Status
+	if row.Status == string(users.StatusRevoked) {
+		status = users.StatusRevoked
 	}
-	switch {
-	case err == nil:
+	u, err := p.createUser(ctx, row.Name, ws, f, status)
+	if err == nil {
 		return u.ID, ""
-	case errors.Is(err, store.ErrDuplicateName):
-		return "", errDuplicateName
-	case metaErrCode(err) != "":
-		return "", metaErrCode(err)
-	default:
-		if code, _ := quotaErrCode(err); code != "" {
-			return "", code
-		}
-		p.logger().Error("import user", "err", err)
-		return "", "internal_error"
 	}
+	if r, ok := refusalOf(err, refusal{err: store.ErrDuplicateName, code: errDuplicateName}); ok {
+		return "", r.code
+	}
+	p.logger().Error("import user", "err", err)
+	return "", errInternal
 }
 
 // fields checks a row and turns it into user settings, mapping group names

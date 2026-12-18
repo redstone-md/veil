@@ -7,7 +7,7 @@
     "perTb": "{{cost}} per TB served this month"
   },
   "country": {
-    "filter": "Filter by country",
+    "filter": "Filter by location",
     "any": "Every country"
   },
   "details": {
@@ -176,6 +176,7 @@
     "bulkTitle_other": "{{command}} {{count}} nodes?",
     "bulkDrain": "They stop accepting new connections and leave clients’ links. Sessions in progress carry on.",
     "bulkRestart": "Each node restarts at its next poll; its sessions end and clients reconnect.",
+    "bulkUpdate": "Each node installs the latest release at its next poll, checks its checksum and restarts; its sessions end and clients reconnect.",
     "history": "Commands",
     "command": "Command",
     "statusCol": "Status",

@@ -1,12 +1,15 @@
 package notify
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/redstone-md/veil/core/internal/forward"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
@@ -22,7 +25,7 @@ func TestGuardRefusesLoopbackUnlessAllowed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got[0].OK() || !strings.Contains(got[0].Error, ErrPrivateAddress.Error()) {
+	if got[0].OK() || !strings.Contains(got[0].Error, forward.ErrNonPublic.Error()) {
 		t.Errorf("attempt to %s = %+v, want refused as private", rc.URL, got[0])
 	}
 	if n := len(rc.types(t)); n != 0 {
@@ -119,5 +122,35 @@ func TestTelegramRequestShape(t *testing.T) {
 	}
 	if strings.Contains(got[0].Error, token) {
 		t.Error("the error holds the bot token")
+	}
+}
+
+// A delivery cut short by shutdown or a lost leadership is not an attempt:
+// it stays due, with its retries intact, for whoever dispatches next.
+func TestCancelledDeliveryIsNotAnAttempt(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithCancel(f.ctx)
+	defer cancel()
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cancel()
+		<-release // answers only after the dispatcher gave up
+	}))
+	defer srv.Close()
+	defer close(release)
+	c := f.channel(store.Channel{Kind: store.ChannelWebhook, Name: "slow", URL: srv.URL, AllowPrivate: true})
+	f.node("n1")
+	f.now = f.now.Add(10 * time.Minute)
+	if err := f.svc.CheckConditions(f.ctx); err != nil { // node.offline
+		t.Fatal(err)
+	}
+
+	_ = f.svc.Dispatch(ctx)
+	if log, err := f.st.ListAttempts(f.ctx, c.ID, 10); err != nil || len(log) != 0 {
+		t.Errorf("attempts after the cancel = %+v, %v; want none", log, err)
+	}
+	due, err := f.st.DueDeliveries(f.ctx, f.now, 10)
+	if err != nil || len(due) != 1 || due[0].Attempts != 0 {
+		t.Errorf("due after the cancel = %+v, %v; want the delivery, not attempted", due, err)
 	}
 }

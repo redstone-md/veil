@@ -4,31 +4,54 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/redstone-md/veil/core/internal/panel/authz"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
-// signInRoutes are the endpoints of the sign-in methods (ADR-0010).
-func (p *Panel) signInRoutes() []apiRoute {
-	return []apiRoute{
-		{"GET /api/auth/methods", p.handleSignInMethods},
-		{"POST /api/auth/2fa", p.handleSecondFactor},
-		{"POST /api/auth/passkey/begin", p.handleBeginPasskeyLogin},
-		{"POST /api/auth/passkey", p.handleFinishPasskeyLogin},
-		{"POST /api/auth/oidc/start", p.handleOIDCStart},
-		{"GET /api/auth/oidc/callback", p.handleOIDCCallback},
-		{"GET /api/auth/settings", p.handleGetSignInSettings},
-		{"PUT /api/auth/settings", p.handlePutSignInSettings},
-		{"GET /api/me/2fa", p.handleMySignIn},
-		{"POST /api/me/2fa/totp", p.handleStartTOTP},
-		{"POST /api/me/2fa/totp/confirm", p.handleConfirmTOTP},
-		{"POST /api/me/2fa/totp/disable", p.handleDisableTOTP},
-		{"POST /api/me/2fa/recovery-codes", p.handleRenewRecoveryCodes},
-		{"POST /api/me/passkeys/begin", p.handleBeginPasskey},
-		{"POST /api/me/passkeys", p.handleAddPasskey},
-		{"DELETE /api/me/passkeys/{id}", p.handleDeletePasskey},
-		{"POST /api/me/oidc/link", p.handleOIDCLink},
-		{"DELETE /api/me/oidc/{id}", p.handleOIDCUnlink},
-		{"POST /api/admins/{username}/2fa/reset", p.handleResetAdmin2FA},
+// signInRoutes are the endpoints of the sign-in methods (ADR-0010). The
+// sign-in steps are public: each proves on its own who is signing in.
+func (p *Panel) signInRoutes() []route {
+	self := routeRule{signedIn: true, consoleOnly: true}
+	enrolling := routeRule{signedIn: true, consoleOnly: true, enroll: true}
+	ownerOnly := routeRule{perm: authz.OwnersManage, consoleOnly: true, panelOnly: true}
+	return []route{
+		get("/api/auth/methods", p.handleSignInMethods, publicRule, "The sign-in methods the panel offers").returns(signInMethods{}),
+		post("/api/auth/2fa", p.handleSecondFactor, publicRule, records("auth.login", "admin"),
+			"Finish a sign-in with a TOTP or recovery code").accepts(codeRequest{}).answers(http.StatusNoContent),
+		post("/api/auth/passkey/begin", p.handleBeginPasskeyLogin, publicRule, records("auth.passkey_challenge", ""),
+			"Start a passkey sign-in").returns(ceremonyView{}),
+		post("/api/auth/passkey", p.handleFinishPasskeyLogin, publicRule, records("auth.login", "admin"),
+			"Finish a passkey sign-in").accepts(passkeyAssertion{}).answers(http.StatusNoContent),
+		post("/api/auth/oidc/start", p.handleOIDCStart, publicRule, records("auth.oidc_start", ""),
+			"Start a sign-in at the identity provider").returns(providerRedirect{}),
+		// A redirect from the identity provider: a GET, so outside the JSON
+		// rule; the state it carries must match the cookie its start set.
+		get("/api/auth/oidc/callback", p.handleOIDCCallback, publicRule, "Where the identity provider returns the browser"),
+		get("/api/auth/settings", p.handleGetSignInSettings, ownerOnly, "The panel's sign-in settings").
+			returns(signInSettingsView{}),
+		put("/api/auth/settings", p.handlePutSignInSettings, ownerOnly, records("auth.settings_update", ""),
+			"Change the panel's sign-in settings").accepts(signInSettingsView{}).returns(signInSettingsView{}),
+		get("/api/me/2fa", p.handleMySignIn, enrolling, "The caller's sign-in methods").returns(mySignInView{}),
+		post("/api/me/2fa/totp", p.handleStartTOTP, enrolling, records("auth.2fa_started", "admin"),
+			"Start setting up an authenticator app").returns(totpSetupView{}),
+		post("/api/me/2fa/totp/confirm", p.handleConfirmTOTP, enrolling, records("auth.2fa_enabled", "admin"),
+			"Confirm the authenticator app and answer recovery codes").accepts(codeRequest{}).returns(recoveryCodesView{}),
+		post("/api/me/2fa/totp/disable", p.handleDisableTOTP, self, records("auth.2fa_disabled", "admin"),
+			"Turn off the caller's authenticator app").accepts(totpDisableRequest{}).answers(http.StatusNoContent),
+		post("/api/me/2fa/recovery-codes", p.handleRenewRecoveryCodes, self, records("auth.recovery_codes_renewed", "admin"),
+			"Replace the caller's recovery codes").accepts(codeRequest{}).returns(recoveryCodesView{}),
+		post("/api/me/passkeys/begin", p.handleBeginPasskey, enrolling, records("auth.passkey_challenge", ""),
+			"Start adding a passkey").returns(ceremonyView{}),
+		post("/api/me/passkeys", p.handleAddPasskey, enrolling, records("auth.passkey_added", "passkey"),
+			"Finish adding a passkey").accepts(passkeyRegistration{}).returns(passkeyView{}).answers(http.StatusCreated),
+		del("/api/me/passkeys/{id}", p.handleDeletePasskey, self, records("auth.passkey_removed", "passkey"),
+			"Remove one of the caller's passkeys"),
+		post("/api/me/oidc/link", p.handleOIDCLink, self, records("auth.oidc_link_start", ""),
+			"Start linking an identity-provider account to the caller").returns(providerRedirect{}),
+		del("/api/me/oidc/{id}", p.handleOIDCUnlink, self, records("auth.oidc_unlinked", "identity"),
+			"Unlink an identity-provider account from the caller"),
+		post("/api/admins/{username}/2fa/reset", p.handleResetAdmin2FA, ownerOnly, records("admin.2fa_reset", "admin"),
+			"Remove another admin's second factors and end their sessions").answers(http.StatusNoContent),
 	}
 }
 

@@ -82,11 +82,7 @@ func (s *server) bind(cfg *config.ServerConfig, b binder) (*generation, error) {
 	g := &generation{srv: *s, fanIn: transport.NewFanIn(slog.Default())}
 	g.srv.deny, g.srv.denyPolicy = deny, denyPolicy
 	for i, t := range cfg.Transports {
-		addrs := t.Listens
-		if len(addrs) == 0 {
-			addrs = []string{t.Listen}
-		}
-		for _, addr := range addrs {
+		for _, addr := range t.Addrs() {
 			leaf := t
 			leaf.Listen = addr
 			leaf.Listens = nil

@@ -5,21 +5,28 @@
 // with Apply, which runs the same checks and then the server's own.
 //
 // Keys, file paths, certificates, the panel credential, bridge upstreams and
-// tunnel listeners are never part of a profile: a profile cannot read
-// secrets off a node or cut the node off from its panel, which it reaches
-// with outbound polls that no listener setting affects.
+// tunnel listeners are never part of a profile, and a Reality target must
+// lie outside the node's own networks, checked when the profile arrives
+// (CheckTargets) and on every connection to it (PublicTargetOnly on the
+// listeners Apply returns): a profile cannot read secrets off a node, or
+// reach its local services through the probes Reality splices to the
+// target, or cut the node off from its panel, which it reaches with
+// outbound polls that no listener setting affects.
 package nodeprofile
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/redstone-md/veil/core/internal/config"
+	"github.com/redstone-md/veil/core/internal/forward"
 	"github.com/redstone-md/veil/core/internal/route"
 	"github.com/redstone-md/veil/core/internal/session"
 )
@@ -102,6 +109,60 @@ func (t Transport) validate() error {
 		if err != nil || host == "" || !validPort(port) {
 			return errors.New("target_addr: must be host:port")
 		}
+		if addr, err := netip.ParseAddr(host); err == nil {
+			if !forward.IsPublic(addr) {
+				return errors.New("target_addr: must be a public address, not one of the node's own networks")
+			}
+		} else if len(host) > 253 || !hostname.MatchString(host) {
+			return errors.New("target_addr: the host must be a host name or an IP address")
+		}
+	}
+	return nil
+}
+
+// target is where Reality splices the probes of t: TargetAddr, or the
+// SNI's port 443.
+func (t Transport) target() string {
+	if t.TargetAddr != "" {
+		return t.TargetAddr
+	}
+	return net.JoinHostPort(t.TargetSNI, "443")
+}
+
+// LookupNetIP resolves a host name, as net.Resolver.LookupNetIP does.
+type LookupNetIP func(ctx context.Context, network, host string) ([]netip.Addr, error)
+
+// CheckTargets resolves the host name of each Reality target in s and
+// refuses one that does not resolve or leads to an address Validate
+// refuses as a literal: probes are spliced to the target, so a name of a
+// node-local or private service would expose it to anyone who connects.
+// The node runs it before taking a profile; Validate stays free of DNS,
+// since the panel resolves names differently than the node does. A name
+// can be pointed elsewhere after this check, so the listeners Apply
+// returns also refuse such addresses on every connection
+// (config.ServerTransport.PublicTargetOnly); this check reports the
+// target to the panel up front.
+func (s Settings) CheckTargets(ctx context.Context, lookup LookupNetIP) error {
+	for i, t := range s.Transports {
+		if t.Type != string(config.TransportReality) {
+			continue
+		}
+		host, _, err := net.SplitHostPort(t.target())
+		if err != nil {
+			return fmt.Errorf("transports[%d].target: %w", i, err)
+		}
+		if _, err := netip.ParseAddr(host); err == nil {
+			continue // Validate checked it
+		}
+		addrs, err := lookup(ctx, "ip", host)
+		if err != nil {
+			return fmt.Errorf("transports[%d].target: %w", i, err)
+		}
+		for _, a := range addrs {
+			if !forward.IsPublic(a) {
+				return fmt.Errorf("transports[%d].target: %s leads into the node's own networks", i, host)
+			}
+		}
 	}
 	return nil
 }
@@ -154,7 +215,7 @@ func (s Settings) serverTransports() []config.ServerTransport {
 	for _, t := range s.Transports {
 		out = append(out, config.ServerTransport{
 			Type: config.TransportType(t.Type), Listen: t.Listen, Path: t.Path,
-			TargetSNI: t.TargetSNI, TargetAddr: t.TargetAddr,
+			TargetSNI: t.TargetSNI, TargetAddr: t.TargetAddr, PublicTargetOnly: true,
 		})
 	}
 	return out
@@ -163,7 +224,8 @@ func (s Settings) serverTransports() []config.ServerTransport {
 // Apply returns base with s merged over it. Profile transports replace the
 // YAML's, except tunnel listeners, which bridges configure in YAML and which
 // stay; a profile WSS listener takes the certificate, key and ACME domain of
-// the YAML's first WSS listener. The result passes Validate and the server's
+// the YAML's first WSS listener, and every profile listener has
+// PublicTargetOnly set. The result passes Validate and the server's
 // own config checks, or Apply returns the error and base is untouched.
 func Apply(base *config.ServerConfig, s Settings) (*config.ServerConfig, error) {
 	if err := s.Validate(); err != nil {
@@ -215,11 +277,7 @@ func checkListeners(ts []config.ServerTransport) error {
 		if t.Type == config.TransportQUIC || t.Type == config.TransportMASQUE {
 			network = "udp"
 		}
-		listens := t.Listens
-		if len(listens) == 0 {
-			listens = []string{t.Listen}
-		}
-		for _, l := range listens {
+		for _, l := range t.Addrs() {
 			host, port, err := net.SplitHostPort(l)
 			if err != nil {
 				continue // the server's own checks report it

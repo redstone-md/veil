@@ -18,8 +18,8 @@ describe('fuzzy', () => {
 
 describe('parseQuery', () => {
   it('reads the scope from the first character', () => {
-    expect(parseQuery('> add')).toEqual({ scope: 'Commands', text: 'add' });
-    expect(parseQuery('#ams')).toEqual({ scope: 'Nodes', text: 'ams' });
+    expect(parseQuery('> add')).toEqual({ scope: 'commands', text: 'add' });
+    expect(parseQuery('#ams')).toEqual({ scope: 'nodes', text: 'ams' });
     expect(parseQuery('alice ')).toEqual({ text: 'alice' });
   });
 });

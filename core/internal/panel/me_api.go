@@ -1,7 +1,6 @@
 package panel
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
@@ -42,7 +41,7 @@ type tokenRef struct {
 func (p *Panel) handleMe(w http.ResponseWriter, r *http.Request) {
 	pr := principalFrom(r.Context())
 	me := meView{Username: pr.Admin, Role: pr.Role, Permissions: pr.Perms.List(), WorkspaceAdmin: pr.scoped(),
-		Workspaces: []meWorkspace{}, EnrollmentRequired: pr.stage == store.StageEnroll}
+		Workspaces: []meWorkspace{}, EnrollmentRequired: pr.session.stage == store.StageEnroll}
 	if pr.viaToken() {
 		me.Token = &tokenRef{pr.TokenID, pr.TokenName}
 	}
@@ -72,13 +71,20 @@ func (p *Panel) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, me)
 }
 
+// actionPasswordChangeFailed records a wrong current password given to
+// change one's own.
+const actionPasswordChangeFailed = "admin.password_change_failed"
+
+// passwordChange is the body of POST /api/me/password.
+type passwordChange struct {
+	Current string `json:"current_password"`
+	New     string `json:"new_password"`
+}
+
 // handleChangeOwnPassword sets the caller's password after checking the
 // current one, and signs out their other sessions.
 func (p *Panel) handleChangeOwnPassword(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Current string `json:"current_password"`
-		New     string `json:"new_password"`
-	}
+	var req passwordChange
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -89,29 +95,14 @@ func (p *Panel) handleChangeOwnPassword(w http.ResponseWriter, r *http.Request) 
 	pr := principalFrom(r.Context())
 	auditTarget(r, "admin", pr.Admin, "")
 	a, ok := p.ownAttempt(w, r)
-	if !ok {
-		return
-	}
-	_, err := p.verifyPassword(r.Context(), pr.Admin, req.Current)
-	if errors.Is(err, store.ErrBadCredentials) {
-		auditEvent(r, "admin.password_change_failed")
-		a.refused(w, errWrongPassword)
-		return
-	}
-	switch {
-	case r.Context().Err() != nil:
-		a.notAGuess()
-		return
-	case err != nil:
-		a.notAGuess()
-		p.fail(w, "verify admin", err)
+	if !ok || !p.checkOwnPassword(w, r, a, req.Current, actionPasswordChangeFailed) {
 		return
 	}
 	a.succeeded()
 	if !p.storeOK(w, "set admin password", p.Store.SetAdminPassword(r.Context(), pr.Admin, req.New)) {
 		return
 	}
-	if !p.storeOK(w, "revoke sessions", p.Store.RevokeSessions(r.Context(), pr.Admin, pr.session)) {
+	if !p.storeOK(w, "revoke sessions", p.Store.RevokeSessions(r.Context(), pr.Admin, pr.session.token)) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -119,7 +110,16 @@ func (p *Panel) handleChangeOwnPassword(w http.ResponseWriter, r *http.Request) 
 
 type roleView struct {
 	Role        authz.Role         `json:"role"`
-	Permissions []authz.Permission `json:"permissions"`
+	Permissions []authz.Permission `json:"permissions" nullable:"false"`
+}
+
+// rolesView is the permission matrix: every permission, the panel-wide
+// roles, the permissions an API token may hold, and the workspace roles.
+type rolesView struct {
+	Permissions      []authz.Permission `json:"permissions" nullable:"false"`
+	Roles            []roleView         `json:"roles" nullable:"false"`
+	TokenPermissions []authz.Permission `json:"token_permissions" nullable:"false"`
+	WorkspaceRoles   []roleView         `json:"workspace_roles" nullable:"false"`
 }
 
 // handleRoles answers the permission matrix, so the console shows the
@@ -129,7 +129,7 @@ func (p *Panel) handleRoles(w http.ResponseWriter, _ *http.Request) {
 	for _, role := range authz.Roles {
 		roles = append(roles, roleView{role, role.Permissions().List()})
 	}
-	var grantable []authz.Permission
+	grantable := []authz.Permission{}
 	for _, perm := range authz.All {
 		if perm.TokenGrantable() {
 			grantable = append(grantable, perm)
@@ -139,7 +139,5 @@ func (p *Panel) handleRoles(w http.ResponseWriter, _ *http.Request) {
 	for _, role := range authz.WorkspaceRoles {
 		inWorkspace = append(inWorkspace, roleView{role, role.WorkspacePermissions().List()})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"permissions": authz.All, "roles": roles, "token_permissions": grantable, "workspace_roles": inWorkspace,
-	})
+	writeJSON(w, http.StatusOK, rolesView{authz.All, roles, grantable, inWorkspace})
 }

@@ -1,18 +1,21 @@
 import { useTranslation } from 'react-i18next';
-import { useMode } from '@/app/mode';
-import { useCan } from '@/domains/access/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
 import { useFleetBilling, useSeesCosts } from '@/domains/nodes/details/api';
+import { useMode } from '@/domains/nodes/mode';
 import { TopUsersCard } from '@/domains/usage/components/top-users-card';
 import { useUsers } from '@/domains/users/api';
+import { useWorkspaceChrome } from '@/domains/workspaces/api';
+import { useCan, useMe } from '@/shared/api/me';
+import { useVersion } from '@/shared/api/version';
 import { KpiCard } from '@/shared/components/kpi-card';
 import { PageTitle } from '@/shared/components/page-title';
 import { useClock } from '@/shared/lib/clock';
 import { bytesFigure, formatNumber, monthName } from '@/shared/lib/format';
+import { cn } from '@/shared/lib/utils';
 import { useUi } from '@/shared/state/ui';
 import { Skeleton } from '@/shared/ui/skeleton';
 
-import { useOverview, useVersion } from './api';
+import { useOverview } from './api';
 import { attentionItems } from './components/attention';
 import { AttentionCard } from './components/attention-card';
 import { BillingCard } from './components/billing-card';
@@ -26,6 +29,8 @@ export function OverviewPage() {
   const mode = useMode();
   const fleet = mode === 'fleet';
   const can = useCan();
+  const workspaceAdmin = useMe().data?.workspace_admin ?? false;
+  const filtered = useWorkspaceChrome().current !== '';
   const overview = useOverview().data;
   const nodes = (useNodes().data ?? []).filter(isJoined);
   const users = useUsers().data ?? [];
@@ -51,30 +56,39 @@ export function OverviewPage() {
   }
 
   const month = bytesFigure(overview.bytes_used_month);
-  const rate = overview.rate_bps / 1e6;
   const attention = attentionItems(nodes, users, version, now);
+  const located = nodes.some((n) => n.country || n.region);
   const atLimit = t('summary.atLimit', { count: overview.users_at_quota });
   const summary = fleet
     ? `${t('summary.online', { online: overview.nodes_online, count: nodes.length })} · ${atLimit}`
     : `${t('summary.active', { count: overview.users_active })} · ${atLimit}`;
   const scope = fleet ? t('scope.fleet') : t('scope.single');
+  // The panel samples throughput for the whole fleet only.
+  const live = workspaceAdmin || filtered ? undefined : overview.rate_series;
 
   return (
     <div className="grid gap-4 p-4 md:p-6">
       <PageTitle title={t('title')} summary={summary} />
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard
-          live
-          label={t('kpi.throughput')}
-          value={rate}
-          decimals={2}
-          unit={t('common:units.mb') + t('common:units.perSecond')}
-          foot={
-            fleet
-              ? t('kpi.throughputFleet', { count: overview.nodes_online })
-              : t('kpi.throughputSingle')
-          }
-        />
+      <div
+        className={cn(
+          'grid gap-4 sm:grid-cols-2',
+          overview.rate_bps === undefined ? 'xl:grid-cols-3' : 'xl:grid-cols-4',
+        )}
+      >
+        {overview.rate_bps !== undefined && (
+          <KpiCard
+            live
+            label={t('kpi.throughput')}
+            value={overview.rate_bps / 1e6}
+            decimals={2}
+            unit={t('common:units.mb') + t('common:units.perSecond')}
+            foot={
+              fleet
+                ? t('kpi.throughputFleet', { count: overview.nodes_online })
+                : t('kpi.throughputSingle')
+            }
+          />
+        )}
         <KpiCard
           label={t('kpi.active')}
           value={overview.users_active}
@@ -113,11 +127,11 @@ export function OverviewPage() {
       </div>
       {can('users:read') ? (
         <div className="grid gap-4 xl:grid-cols-[2fr_1fr]">
-          <TrafficCard live={overview.rate_series} scope={scope} />
+          <TrafficCard live={live} scope={scope} />
           <TopUsersCard />
         </div>
       ) : (
-        <TrafficCard live={overview.rate_series} scope={scope} />
+        <TrafficCard live={live} scope={scope} />
       )}
       <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
         {fleet ? <NodesCard nodes={nodes} /> : <ServerCard node={nodes[0]} />}
@@ -130,9 +144,9 @@ export function OverviewPage() {
           </div>
         )}
       </div>
-      {fleet && (billing || nodes.some((n) => n.country)) && (
+      {fleet && (billing || located) && (
         <div className="grid gap-4 lg:grid-cols-2">
-          {nodes.some((n) => n.country) && <CountriesCard nodes={nodes} />}
+          {located && <CountriesCard nodes={nodes} />}
           {billing && <BillingCard billing={billing} />}
         </div>
       )}

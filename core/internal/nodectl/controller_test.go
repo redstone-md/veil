@@ -1,8 +1,10 @@
 package nodectl_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -179,6 +181,114 @@ func TestLogsAreRedactedAndCapped(t *testing.T) {
 	for _, leak := range []string{"vjt1", "203.0.113.7", "example.com"} {
 		if strings.Contains(out, leak) {
 			t.Fatalf("log answer %q leaks %q", out, leak)
+		}
+	}
+}
+
+// A profile whose Reality target names a node-local service is refused
+// before it is taken, the way an invalid one is.
+func TestProfileWithALocalTargetIsRefused(t *testing.T) {
+	c, err := nodectl.Open(filepath.Join(t.TempDir(), "s.json"), yaml())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetProfile(&panelsync.Profile{ID: "prof-1", Revision: 1, Settings: nodeprofile.Settings{
+		Transports: []nodeprofile.Transport{{Type: "reality", Listen: ":443", TargetSNI: "www.example.com", TargetAddr: "localhost:6060"}},
+	}})
+	if st := c.Status(); reloaded(c) || st.Revision != 1 || !strings.Contains(st.Error, "own networks") {
+		t.Fatalf("status = %+v; a profile splicing probes to localhost must fail without touching the listeners", st)
+	}
+}
+
+// Reality target names resolve through Lookup: an answer in the node's own
+// networks refuses the profile, a public one lets it through.
+func TestProfileTargetsResolveThroughLookup(t *testing.T) {
+	c, err := nodectl.Open(filepath.Join(t.TempDir(), "s.json"), yaml())
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := netip.MustParseAddr("10.1.2.3")
+	c.Lookup = func(context.Context, string, string) ([]netip.Addr, error) { return []netip.Addr{answer}, nil }
+	reality := func(rev int64) *panelsync.Profile {
+		return &panelsync.Profile{ID: "prof-1", Revision: rev, Settings: nodeprofile.Settings{
+			Transports: []nodeprofile.Transport{{Type: "reality", Listen: ":443", TargetSNI: "www.example.com"}},
+		}}
+	}
+	c.SetProfile(reality(1))
+	if st := c.Status(); reloaded(c) || !strings.Contains(st.Error, "own networks") {
+		t.Fatalf("status = %+v, want the private answer refused", st)
+	}
+	answer = netip.MustParseAddr("203.0.113.10")
+	c.SetProfile(reality(2))
+	if _, p := c.Config(); !reloaded(c) || p == nil || p.Revision != 2 {
+		t.Fatalf("profile = %+v, want revision 2 taken", p)
+	}
+}
+
+// A kept profile the YAML no longer takes, edited since, is reported
+// failed as the node starts, before anything asks for its configuration,
+// and the node runs its YAML.
+func TestProfileTheNewYAMLRefusesFailsAtStart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.json")
+	c, err := nodectl.Open(path, yaml())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetProfile(profile(1, ":8443"))
+
+	edited := yaml()
+	edited.Upstreams = []config.UpstreamConfig{{Name: "exit", Link: "veil://exit"}}
+	edited.Transports = append(edited.Transports, config.ServerTransport{Type: config.TransportQUIC, Listen: ":8443", Tunnel: true})
+	again, err := nodectl.Open(path, edited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := again.Status(); st.Revision != 1 || !strings.Contains(st.Error, "8443") {
+		t.Fatalf("status = %+v, want revision 1 failed on the port the YAML now holds", st)
+	}
+	if cfg, p := again.Config(); p != nil || len(cfg.Transports) != 2 {
+		t.Fatalf("config = %+v with profile %v, want the YAML alone", cfg.Transports, p)
+	}
+}
+
+// Draining, the profile and pending results belong to the panel that set
+// them: a node that joins as another node, of another panel or after being
+// removed, starts without them, at once and after a restart.
+func TestJoiningAsAnotherNodeDropsControlState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.json")
+	c, err := nodectl.Open(path, yaml())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Joined("n1")
+	c.SetProfile(profile(1, ":8443"))
+	_, p := c.Config()
+	c.Bound(p, nil)
+	reloaded(c)
+	c.Run(panelsync.Command{ID: "c1", Kind: panelsync.CommandDrain})
+
+	same, err := nodectl.Open(path, yaml())
+	if err != nil {
+		t.Fatal(err)
+	}
+	same.Joined("n1")
+	if !same.Draining() || len(same.Results()) != 1 {
+		t.Fatal("a restart as the same node dropped its control state")
+	}
+
+	c.Joined("n2")
+	if !reloaded(c) {
+		t.Fatal("dropping the profile did not rebuild the listeners")
+	}
+	moved, err := nodectl.Open(path, yaml())
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved.Joined("n2")
+	for _, n := range []*nodectl.Controller{c, moved} {
+		cfg, p := n.Config()
+		if n.Draining() || len(n.Results()) != 0 || p != nil || cfg.Transports[0].Listen != ":443" {
+			t.Fatalf("draining %v, results %v, profile %v: the old panel's state survived", n.Draining(), n.Results(), p)
 		}
 	}
 }

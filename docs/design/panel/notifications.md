@@ -26,7 +26,7 @@ Notifications; nothing lives in YAML. Code: `core/internal/panel/notify`
 | `node.traffic_cap_reached` | A node's raw traffic in its cap period reaches its cap; clients stop getting it until the period resets; once per node and cap period | node + traffic |
 | `node.renewal_due` | A node with a renewal day renews within 7 days; once per node and renewal date | node + `renews_on` (YYYY-MM-DD), `days_left`, `provider`, `monthly_cost`, `currency` |
 | `admin.login_failed` | 5 failed sign-ins from one address within 15 minutes; at most once per address and hour | `ip`, `failures`, `window_minutes`, `username` |
-| `backup.failed` | A scheduled snapshot of the panel database failed; at most once per attempt, and attempts after a failure are an hour apart | `dir`, `error` |
+| `backup.failed` | A scheduled snapshot of the panel database failed, or the check before one could not read the backup settings or the backup directory; once per failure, and after a failure the scheduler waits an hour before it checks again | `dir`, `error` |
 | `test` | "Send test" in the console; always delivered | `message` |
 
 User data: `id`, `name`, `status`, `expires_at`, `quota` and `used`
@@ -39,7 +39,10 @@ receive them.
 The first seven `user.*` and `node.joined` come from the audit log: the
 dispatcher reads entries past a watermark (`meta.notify_audit_id`) and
 stores the events and the new watermark in one transaction, so each entry
-is announced once. Migration v10 starts the watermark at the newest
+is announced once. On PostgreSQL an entry is numbered at insert but seen
+at commit, so the reader first takes an advisory lock that every audit
+write holds shared, and waits out the writes in flight; an entry
+committed late cannot fall below the watermark unread. Migration v10 starts the watermark at the newest
 entry, so an upgrade announces nothing from before it. The other events
 are conditions the panel checks every 30 seconds; `notify_marks`
 remembers which ones were announced.
@@ -157,11 +160,15 @@ delivery log; the token never is.
 
 Events go into an outbox (`notify_events`) with one row per destination
 in `notify_deliveries`, a webhook or one Telegram chat, written in the
-transaction that stores the event. A dispatcher goroutine started by
-`Panel.Serve` picks up due deliveries every 5 seconds, and at once after
-an API change is audited, sending up to four at a time. A failed
-delivery is retried 1 minute, 5 minutes, 30 minutes, 2 hours and 12 hours
-later, then given up: six attempts. Order is not guaranteed.
+transaction that stores the event. A dispatcher goroutine, which runs on
+the leading panel only (`runLeader`, see ADR-0008), picks up due
+deliveries every 5 seconds, and at once after an API change is audited,
+sending up to four at a time. A failed delivery is retried 1 minute,
+5 minutes, 30 minutes, 2 hours and 12 hours later, then given up: six
+attempts. A shutdown or a change of leader stops the dispatcher from
+starting deliveries, and an attempt it cuts off before an answer is not
+counted: the delivery stays due for the next leader. Order is not
+guaranteed.
 
 A channel created with a `workspace` (always the case when a workspace
 admin creates it) receives only events about that workspace's users;

@@ -2,7 +2,8 @@ import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import type { JoinedNode } from '@/shared/api/types';
+import { wordsOrCode, wordsOrGeneric } from '@/shared/api/client';
+import type { FullNode } from '@/shared/api/types';
 import { formatNumber } from '@/shared/lib/format';
 import { Confirm } from '@/shared/components/confirm';
 import { Button } from '@/shared/ui/button';
@@ -17,15 +18,19 @@ import { useBulkCommand } from '../api';
 import { commandLabel } from '../labels';
 import type { CommandKind } from '../types';
 
-const KINDS: CommandKind[] = ['restart', 'update', 'drain', 'undrain'];
+/** The commands that ask first, with what each does to the nodes. */
+const ASKS = { restart: 'bulkRestart', update: 'bulkUpdate', drain: 'bulkDrain' } as const;
+type Asked = keyof typeof ASKS;
 
-type Props = { nodes: JoinedNode[]; onClear: () => void };
+const KINDS: (Asked | 'undrain')[] = ['restart', 'update', 'drain', 'undrain'];
+
+type Props = { nodes: FullNode[]; onClear: () => void };
 
 /** Runs one command on every selected node and says which refused it. */
 export function BulkActions({ nodes, onClear }: Props) {
   const { t } = useTranslation('nodes', { keyPrefix: 'command' });
   const bulk = useBulkCommand();
-  const [kind, setKind] = useState<CommandKind | null>(null);
+  const [kind, setKind] = useState<Asked | null>(null);
   const names = new Map(nodes.map((n) => [n.id, n.name]));
 
   const run = (k: CommandKind) =>
@@ -46,13 +51,15 @@ export function BulkActions({ nodes, onClear }: Props) {
           if (refused.length > 0) {
             toast.error(t('bulkRefused', { count: refused.length, command: commandLabel(k) }), {
               description: refused
-                .map((r) => `${names.get(r.node_id) ?? r.node_id}: ${r.error}`)
+                .map(
+                  (r) =>
+                    `${names.get(r.node_id) ?? r.node_id}: ${r.code ? wordsOrGeneric(r.code) : wordsOrCode(r.error ?? '')}`,
+                )
                 .join('\n'),
             });
           }
           onClear();
         },
-        onError: (e) => toast.error(e.message),
       },
     );
 
@@ -81,7 +88,7 @@ export function BulkActions({ nodes, onClear }: Props) {
           open
           onOpenChange={(open) => !open && setKind(null)}
           title={t('bulkTitle', { command: commandLabel(kind), count: nodes.length })}
-          description={kind === 'drain' ? t('bulkDrain') : t('bulkRestart')}
+          description={t(ASKS[kind])}
           action={commandLabel(kind)}
           onConfirm={() => {
             run(kind);

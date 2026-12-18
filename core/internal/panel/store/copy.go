@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -37,12 +36,37 @@ type TableCount struct {
 const copyBatch = 200
 
 // Copy copies every row of src into dst, which must be at the same schema
-// and hold no admins, users or nodes; what its migrations seeded (the
-// Default group, settings, counters) is replaced by src's. Sealed keys and
-// hashes are copied as they are, so the target needs the same panel secret.
-// The source is read in one transaction and the target written in another,
-// which commits only when every table's row count matches the source.
+// and hold no admins, users or nodes (see Empty); what its migrations
+// seeded (the Default group, settings, counters) is replaced by src's.
+// Sealed keys and hashes are copied as they are, so the target needs the
+// same panel secret. The source is read in one transaction and the target
+// written in another, which commits only when every table's row count
+// matches the source.
 func Copy(ctx context.Context, src, dst *Store) ([]TableCount, error) {
+	return copyAll(ctx, src, dst, false)
+}
+
+// Replace copies src into dst as Copy does, but replaces whatever dst
+// holds. A failure leaves dst as it was.
+func Replace(ctx context.Context, src, dst *Store) ([]TableCount, error) {
+	return copyAll(ctx, src, dst, true)
+}
+
+// Empty reports whether the store holds no admins, users or nodes: no
+// panel anyone has set up, so Copy may write into it.
+func (s *Store) Empty(ctx context.Context) (bool, error) { return isEmpty(ctx, s.db) }
+
+func isEmpty(ctx context.Context, q execer) (bool, error) {
+	var used bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM admins) OR EXISTS (SELECT 1 FROM users)
+    OR EXISTS (SELECT 1 FROM nodes)`).Scan(&used); err != nil {
+		return false, fmt.Errorf("panel store: check target: %w", err)
+	}
+	return !used, nil
+}
+
+// copyAll is Copy, or with replace Replace.
+func copyAll(ctx context.Context, src, dst *Store, replace bool) ([]TableCount, error) {
 	have, err := src.tables(ctx)
 	if err != nil {
 		return nil, err
@@ -52,28 +76,23 @@ func Copy(ctx context.Context, src, dst *Store) ([]TableCount, error) {
 			return nil, fmt.Errorf("panel store: copy does not know table %s", t)
 		}
 	}
-	// A PostgreSQL source may be live (a backup): read every table in one
-	// snapshot. A SQLite read transaction is one already.
-	var opts *sql.TxOptions
-	if src.Postgres() {
-		opts = &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
-	}
-	rtx, err := src.db.raw.BeginTx(ctx, opts)
+	rtx, err := src.db.raw.BeginTx(ctx, src.db.d.readTxOptions)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: begin source: %w", err)
 	}
 	defer func() { _ = rtx.Rollback() }()
-	read := &sqlTx{raw: rtx, d: src.db.d}
+	read := copyEnd{tx: &sqlTx{raw: rtx, d: src.db.d}, store: src}
 	var counts []TableCount
 	err = dst.inTx(ctx, func(tx *sqlTx) error {
 		counts = nil
-		var used bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM admins) OR EXISTS (SELECT 1 FROM users)
-    OR EXISTS (SELECT 1 FROM nodes)`).Scan(&used); err != nil {
-			return fmt.Errorf("panel store: check target: %w", err)
-		}
-		if used {
-			return ErrTargetNotEmpty
+		if !replace {
+			empty, err := isEmpty(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if !empty {
+				return ErrTargetNotEmpty
+			}
 		}
 		for _, t := range slices.Backward(copyTables) {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM `+t); err != nil {
@@ -81,18 +100,15 @@ func Copy(ctx context.Context, src, dst *Store) ([]TableCount, error) {
 			}
 		}
 		for _, t := range copyTables {
-			n, err := copyTable(ctx, read, tx, src, dst, t)
+			n, err := copyTable(ctx, read, copyEnd{tx: tx, store: dst}, t)
 			if err != nil {
 				return err
 			}
 			counts = append(counts, TableCount{Table: t, Rows: n})
 		}
-		if dst.Postgres() {
-			for _, t := range identityTables {
-				if _, err := tx.ExecContext(ctx, `SELECT setval(pg_get_serial_sequence('`+t+`', 'id'),
-    COALESCE((SELECT MAX(id) FROM `+t+`), 0) + 1, false)`); err != nil {
-					return fmt.Errorf("panel store: move %s ids: %w", t, err)
-				}
+		for _, t := range identityTables {
+			if err := dst.db.d.moveIdentity(ctx, tx, t); err != nil {
+				return fmt.Errorf("panel store: move %s ids: %w", t, err)
 			}
 		}
 		return nil
@@ -100,16 +116,23 @@ func Copy(ctx context.Context, src, dst *Store) ([]TableCount, error) {
 	return counts, err
 }
 
+// copyEnd is one side of Copy: the transaction it reads or writes in and
+// the store that transaction belongs to.
+type copyEnd struct {
+	tx    *sqlTx
+	store *Store
+}
+
 // copyTable copies one table's rows in batches and checks the target ends
 // with as many rows as the source has. Only the columns both databases
 // have are copied: a SQLite panel keeps columns it can no longer drop
 // (nodes.group_id), which PostgreSQL never had.
-func copyTable(ctx context.Context, from, to *sqlTx, src, dst *Store, table string) (int64, error) {
-	all, err := dst.columns(ctx, to, table)
+func copyTable(ctx context.Context, from, to copyEnd, table string) (int64, error) {
+	all, err := to.store.columns(ctx, to.tx, table)
 	if err != nil {
 		return 0, err
 	}
-	have, err := src.columns(ctx, from, table)
+	have, err := from.store.columns(ctx, from.tx, table)
 	if err != nil {
 		return 0, err
 	}
@@ -122,7 +145,7 @@ func copyTable(ctx context.Context, from, to *sqlTx, src, dst *Store, table stri
 			cols, names = append(cols, c), append(names, c.name)
 		}
 	}
-	rows, err := from.QueryContext(ctx, `SELECT `+strings.Join(names, ", ")+` FROM `+table)
+	rows, err := from.tx.QueryContext(ctx, `SELECT `+strings.Join(names, ", ")+` FROM `+table)
 	if err != nil {
 		return 0, fmt.Errorf("panel store: read %s: %w", table, err)
 	}
@@ -139,7 +162,7 @@ func copyTable(ctx context.Context, from, to *sqlTx, src, dst *Store, table stri
 		}
 		k := len(batch) / len(cols)
 		q := insert + strings.TrimSuffix(strings.Repeat(row+", ", k), ", ")
-		if _, err := to.ExecContext(ctx, q, batch...); err != nil {
+		if _, err := to.tx.ExecContext(ctx, q, batch...); err != nil {
 			return fmt.Errorf("panel store: write %s: %w", table, err)
 		}
 		batch = batch[:0]
@@ -170,7 +193,7 @@ func copyTable(ctx context.Context, from, to *sqlTx, src, dst *Store, table stri
 		return 0, err
 	}
 	var got int64
-	if err := to.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table).Scan(&got); err != nil {
+	if err := to.tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table).Scan(&got); err != nil {
 		return 0, fmt.Errorf("panel store: count %s: %w", table, err)
 	}
 	if got != n {
@@ -179,10 +202,23 @@ func copyTable(ctx context.Context, from, to *sqlTx, src, dst *Store, table stri
 	return n, nil
 }
 
-// column is a target column and whether it holds bytes.
+// column is a table column as either database declares it. class is the
+// kind of value it holds, the same in both for a column that matches:
+// "int64", "float", "text" or "bytes", or the declared type itself when it
+// is none of those (such as PostgreSQL's 32-bit "integer"). def is its
+// default as the database prints it, "" for none.
 type column struct {
-	name  string
-	bytes bool
+	name, class string
+	notNull     bool
+	def         string
+}
+
+// typeClasses maps the column types of both schemas to their class.
+var typeClasses = map[string]string{
+	"INTEGER": "int64", "bigint": "int64",
+	"REAL": "float", "double precision": "float",
+	"TEXT": "text", "text": "text",
+	"BLOB": "bytes", "bytea": "bytes",
 }
 
 // adapt gives a source value the Go type the target column takes: SQLite
@@ -190,34 +226,37 @@ type column struct {
 func (c column) adapt(v any) any {
 	switch x := v.(type) {
 	case string:
-		if c.bytes {
+		if c.class == "bytes" {
 			return []byte(x)
 		}
 	case []byte:
-		if !c.bytes {
+		if c.class != "bytes" {
 			return string(x)
 		}
 	}
 	return v
 }
 
-// columns lists a table's columns in the target.
+// columns lists a table's columns in schema order, read through q. A
+// SQLite primary key column counts as NOT NULL, as PostgreSQL makes it.
 func (s *Store) columns(ctx context.Context, q execer, table string) ([]column, error) {
-	query := `SELECT name, upper(type) = 'BLOB' FROM pragma_table_info(?)`
-	if s.Postgres() {
-		query = `SELECT column_name, data_type = 'bytea' FROM information_schema.columns
-WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_position`
-	}
-	rows, err := q.QueryContext(ctx, query, table)
+	rows, err := q.QueryContext(ctx, s.db.d.columnsSQL, table)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: columns of %s: %w", table, err)
 	}
 	defer rows.Close()
 	var out []column
 	for rows.Next() {
-		var c column
-		if err := rows.Scan(&c.name, &c.bytes); err != nil {
+		var (
+			c   column
+			typ string
+		)
+		if err := rows.Scan(&c.name, &typ, &c.notNull, &c.def); err != nil {
 			return nil, fmt.Errorf("panel store: columns of %s: %w", table, err)
+		}
+		c.class = typ
+		if class, ok := typeClasses[typ]; ok {
+			c.class = class
 		}
 		out = append(out, c)
 	}
@@ -226,13 +265,8 @@ WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_positi
 
 // tables lists the store's tables other than the migrations bookkeeping.
 func (s *Store) tables(ctx context.Context) ([]string, error) {
-	query := `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('migrations', 'sqlite_sequence')`
-	if s.Postgres() {
-		query = `SELECT table_name FROM information_schema.tables
-WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name <> 'migrations'`
-	}
 	var out []string
-	rows, err := s.db.QueryContext(ctx, query)
+	rows, err := s.db.QueryContext(ctx, s.db.d.tablesSQL)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: list tables: %w", err)
 	}

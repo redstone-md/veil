@@ -47,10 +47,21 @@ type ListenConfig struct {
 	// connections to. Defaults to "<TargetSNI>:443" when empty.
 	TargetAddr string
 
+	// Dialer connects to TargetAddr, for probe splices and for measuring
+	// the target's certificate; nil means a plain dialer. Its Timeout
+	// defaults to 10s. A target the node's operator does not choose
+	// needs one whose Control refuses addresses of the node itself and
+	// its networks on every connection, since the name may be pointed
+	// there after it was checked.
+	Dialer *net.Dialer
+
 	// Logger receives operational events (auth misses leading to
 	// splice, dial failures, etc). Nil means slog.Default().
 	Logger *slog.Logger
 }
+
+// targetDialTimeout bounds connecting to the target.
+const targetDialTimeout = 10 * time.Second
 
 // Listener accepts inbound Reality connections, returning only those
 // that carried a valid auth tag. Probe traffic is silently spliced
@@ -60,6 +71,7 @@ type Listener struct {
 	tcpLn     net.Listener
 	verifiers []*Verifier
 	tlsCfgs   []*tls.Config
+	target    *net.Dialer
 	logger    *slog.Logger
 
 	accepts chan transport.Conn
@@ -77,6 +89,13 @@ func Listen(cfg ListenConfig) (*Listener, error) {
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
+	}
+	var target net.Dialer
+	if cfg.Dialer != nil {
+		target = *cfg.Dialer
+	}
+	if target.Timeout == 0 {
+		target.Timeout = targetDialTimeout
 	}
 	if len(cfg.Secret) < 16 {
 		return nil, ErrAuthShortSecret
@@ -101,7 +120,7 @@ func Listen(cfg ListenConfig) (*Listener, error) {
 		_ = tcpLn.Close()
 		return nil, err
 	}
-	go forged.matchTarget(cfg.TargetAddr, cfg.TargetSNI, cfg.Logger.Info)
+	go forged.matchTarget(&target, cfg.TargetAddr, cfg.TargetSNI, cfg.Logger.Info)
 	verifiers := make([]*Verifier, len(secrets))
 	tlsCfgs := make([]*tls.Config, len(secrets))
 	for i, sec := range secrets {
@@ -114,6 +133,7 @@ func Listen(cfg ListenConfig) (*Listener, error) {
 		tcpLn:     tcpLn,
 		verifiers: verifiers,
 		tlsCfgs:   tlsCfgs,
+		target:    &target,
 		logger:    cfg.Logger,
 		accepts:   make(chan transport.Conn, 16),
 		closed:    make(chan struct{}),
@@ -243,8 +263,7 @@ func (l *Listener) splice(raw net.Conn, br *bufio.Reader, helloRaw []byte) {
 	_ = raw.SetDeadline(time.Time{})
 	defer raw.Close()
 
-	d := &net.Dialer{Timeout: 10 * time.Second}
-	target, err := d.Dial("tcp", l.cfg.TargetAddr)
+	target, err := l.target.Dial("tcp", l.cfg.TargetAddr)
 	if err != nil {
 		l.logger.Warn("reality splice dial failed",
 			"target", l.cfg.TargetAddr, "err", err)

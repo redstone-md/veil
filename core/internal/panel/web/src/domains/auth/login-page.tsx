@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 
-import { ApiError, reason } from '@/shared/api/client';
+import { ApiError, wordsOrCode } from '@/shared/api/client';
 import { LanguageMenu } from '@/shared/components/language-menu';
 import { VeilMark } from '@/shared/components/veil-mark';
 import { i18n } from '@/shared/i18n';
@@ -61,7 +61,7 @@ function FirstStep({ onSecondStep }: { onSecondStep: (f: SecondStepFactors) => v
   const other = passkey.error ?? oidc.error;
   const error = login.error
     ? errorText(login.error)
-    : (other?.message ?? (returned && reason(returned)));
+    : (other?.message ?? (returned && wordsOrCode(returned)));
 
   return (
     <>

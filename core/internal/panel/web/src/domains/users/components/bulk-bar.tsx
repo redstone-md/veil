@@ -1,8 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
-import { toast } from 'sonner';
 
-import { useCan } from '@/domains/access/api';
+import { useCan } from '@/shared/api/me';
 import type { Group, User } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { Button } from '@/shared/ui/button';
@@ -16,54 +15,34 @@ import {
 import { Input } from '@/shared/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
 
-import { useDeleteUsers, usePatchUsers, useResetUsage } from '../api';
+import { useUserActions } from './user-actions';
 
-const MONTH = 30 * 86_400;
+/** The days Extend adds, as its label says. */
+const EXTEND_DAYS = 30;
 
-/** Thirty days from the later of now and the current expiry, so extending never shortens. */
-export function extended(u: User, now: number): number {
-  return Math.max(now, u.expires_at ?? now) + MONTH;
-}
-
-/** Extends a user by 30 days: their expiry, or the days an on-hold user gets from the first connection. */
-function extendPatch(u: User, now: number) {
-  return u.on_hold_days !== undefined
-    ? { id: u.id, on_hold_days: u.on_hold_days + 30 }
-    : { id: u.id, expires_at: extended(u, now) };
-}
-
-/** The user's tags with tag added, unless they have it already (in any case). */
-function withTag(u: User, tag: string): string[] {
-  const has = u.tags.some((t) => t.toLowerCase() === tag.toLowerCase());
-  return has ? u.tags : [...u.tags, tag];
-}
-
-type Props = { selected: User[]; groups: Group[]; fleet: boolean; now: number; onDone: () => void };
+type Props = {
+  selected: User[];
+  groups: Group[];
+  fleet: boolean;
+  /** The users an action reached; they leave the selection, the refused stay for another try. */
+  onApplied: (ids: string[]) => void;
+  onClear: () => void;
+};
 
 /** Actions on every selected user at once. */
-export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
+export function BulkBar({ selected, groups: all, fleet, onApplied, onClear }: Props) {
   // Users join only groups of their own workspace, so only groups of the
   // one workspace every selected user is in are offered.
   const groups = all.filter((g) => selected.every((u) => u.workspace === g.workspace));
   const { t } = useTranslation(['users', 'common']);
-  const patch = usePatchUsers();
-  const remove = useDeleteUsers();
-  const resetUsage = useResetUsage();
+  const actions = useUserActions();
   const [tag, setTag] = useState('');
   const can = useCan();
   const write = can('users:write');
   const billing = can('users:billing');
   const n = selected.length;
-  const busy = patch.isPending || remove.isPending || resetUsage.isPending;
-
-  const apply = (label: string, patches: Parameters<typeof patch.mutate>[0]) =>
-    patch.mutate(patches, {
-      onSuccess: () => {
-        toast.success(t('bulk.done', { label, count: n }));
-        onDone();
-      },
-      onError: (e) => toast.error(e.message),
-    });
+  const busy = actions.busy;
+  const applied = (reached: Promise<string[]>) => void reached.then(onApplied);
 
   return (
     <div
@@ -80,12 +59,7 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
             size="sm"
             variant="outline"
             disabled={busy}
-            onClick={() =>
-              apply(
-                t('bulk.extended'),
-                selected.map((u) => extendPatch(u, now)),
-              )
-            }
+            onClick={() => applied(actions.extend(t('bulk.extended'), selected, EXTEND_DAYS))}
           >
             {t('bulk.extend')}
           </Button>
@@ -104,9 +78,8 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
               <DropdownMenuItem
                 key={g.id}
                 onSelect={() =>
-                  apply(
-                    t('bulk.moved', { group: g.name }),
-                    selected.map((u) => ({ id: u.id, groups: [g.id] })),
+                  applied(
+                    actions.apply(t('bulk.moved', { group: g.name }), selected, { groups: [g.id] }),
                   )
                 }
               >
@@ -131,10 +104,7 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
                   e.preventDefault();
                   const name = tag.trim();
                   if (!name) return;
-                  apply(
-                    t('bulk.tagged', { tag: name }),
-                    selected.map((u) => ({ id: u.id, tags: withTag(u, name) })),
-                  );
+                  applied(actions.addTag(t('bulk.tagged', { tag: name }), selected, name));
                   setTag('');
                 }}
               >
@@ -164,18 +134,7 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
             title={t('bulk.resetTitle', { count: n })}
             description={t('bulk.resetDescription')}
             action={t('bulk.reset')}
-            onConfirm={() =>
-              resetUsage.mutate(
-                selected.map((u) => u.id),
-                {
-                  onSuccess: () => {
-                    toast.success(t('bulk.done', { label: t('bulk.resetDone'), count: n }));
-                    onDone();
-                  },
-                  onError: (e) => toast.error(e.message),
-                },
-              )
-            }
+            onConfirm={() => applied(actions.resetUsage(selected))}
           />
         </>
       )}
@@ -185,12 +144,7 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
             size="sm"
             variant="outline"
             disabled={busy}
-            onClick={() =>
-              apply(
-                t('bulk.enabled'),
-                selected.map((u) => ({ id: u.id, status: 'active' as const })),
-              )
-            }
+            onClick={() => applied(actions.setStatus(selected, 'active'))}
           >
             {t('bulk.enable')}
           </Button>
@@ -198,12 +152,7 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
             size="sm"
             variant="outline"
             disabled={busy}
-            onClick={() =>
-              apply(
-                t('bulk.disabled'),
-                selected.map((u) => ({ id: u.id, status: 'revoked' as const })),
-              )
-            }
+            onClick={() => applied(actions.setStatus(selected, 'revoked'))}
           >
             {t('bulk.disable')}
           </Button>
@@ -220,22 +169,11 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
             title={t('bulk.deleteTitle', { count: n })}
             description={t('bulk.deleteDescription')}
             action={t('common:delete')}
-            onConfirm={() =>
-              remove.mutate(
-                selected.map((u) => u.id),
-                {
-                  onSuccess: () => {
-                    toast.success(t('bulk.done', { label: t('bulk.deleted'), count: n }));
-                    onDone();
-                  },
-                  onError: (e) => toast.error(e.message),
-                },
-              )
-            }
+            onConfirm={() => applied(actions.remove(selected))}
           />
         </>
       )}
-      <Button size="sm" variant="ghost" className="ml-auto" onClick={onDone}>
+      <Button size="sm" variant="ghost" className="ml-auto" onClick={onClear}>
         {t('bulk.clear')}
       </Button>
     </div>

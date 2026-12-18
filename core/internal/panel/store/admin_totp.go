@@ -93,18 +93,6 @@ func (s *Store) UseTOTPStep(ctx context.Context, admin string, step int64) (bool
 	return n == 1, nil
 }
 
-// DisableTOTP removes admin's secret and recovery codes.
-func (s *Store) DisableTOTP(ctx context.Context, admin string) error {
-	return s.inTx(ctx, func(tx *sqlTx) error {
-		for _, q := range []string{`DELETE FROM admin_totp WHERE admin = ?`, `DELETE FROM admin_recovery_codes WHERE admin = ?`} {
-			if _, err := tx.ExecContext(ctx, q, admin); err != nil {
-				return fmt.Errorf("panel store: disable totp: %w", err)
-			}
-		}
-		return nil
-	})
-}
-
 // ReplaceRecoveryCodes makes codes admin's only recovery codes.
 func (s *Store) ReplaceRecoveryCodes(ctx context.Context, admin string, codes []string) error {
 	return s.inTx(ctx, func(tx *sqlTx) error { return writeRecoveryCodes(ctx, tx, admin, codes) })

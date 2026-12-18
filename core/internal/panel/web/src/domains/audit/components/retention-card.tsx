@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
-import { useSetDefaults } from '@/domains/groups/api';
+import { useSetDefaults } from '@/shared/api/defaults';
 import type { Defaults } from '@/shared/api/types';
 import { text } from '@/shared/lib/form';
 import { COUNT_PATTERN, parseCount } from '@/shared/lib/limits';
@@ -12,7 +12,7 @@ import { Input } from '@/shared/ui/input';
 
 /** How long the audit log keeps entries; maintenance drops older ones. */
 export function RetentionCard({ defaults, canSave }: { defaults: Defaults; canSave: boolean }) {
-  const save = useSetDefaults();
+  const save = useSetDefaults({ inline: true });
   const { t } = useTranslation(['audit', 'common']);
   return (
     <Card className="max-w-xl">

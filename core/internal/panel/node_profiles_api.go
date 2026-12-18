@@ -144,7 +144,10 @@ func (p *Panel) handlePatchProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	before, _ := p.Store.GetNodeProfile(r.Context(), id)
+	before, err := p.Store.GetNodeProfile(r.Context(), id)
+	if !p.storeOK(w, "get profile", err) {
+		return
+	}
 	pr, err := p.Store.UpdateNodeProfile(r.Context(), id, req.Name, req.Settings, p.now())
 	if err != nil {
 		p.writeProfileErr(w, "update profile", err)
@@ -160,8 +163,11 @@ func (p *Panel) handlePatchProfile(w http.ResponseWriter, r *http.Request) {
 
 func (p *Panel) handleDeleteProfile(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	before, _ := p.Store.GetNodeProfile(r.Context(), id)
-	err := p.Store.DeleteNodeProfile(r.Context(), id)
+	before, err := p.Store.GetNodeProfile(r.Context(), id)
+	if !p.storeOK(w, "get profile", err) {
+		return
+	}
+	err = p.Store.DeleteNodeProfile(r.Context(), id)
 	if errors.Is(err, store.ErrProfileInUse) {
 		writeError(w, http.StatusConflict, "this profile is assigned to nodes; assign them another profile or none first")
 		return
@@ -172,12 +178,15 @@ func (p *Panel) handleDeleteProfile(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// profileChoice is the body of PUT /api/nodes/{id}/profile.
+type profileChoice struct {
+	ProfileID *string `json:"profile_id"`
+}
+
 // handleSetNodeProfile assigns a profile to a joined node, or none with a
 // null or empty profile_id.
 func (p *Panel) handleSetNodeProfile(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		ProfileID *string `json:"profile_id"`
-	}
+	var req profileChoice
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -185,10 +194,18 @@ func (p *Panel) handleSetNodeProfile(w http.ResponseWriter, r *http.Request) {
 	if req.ProfileID != nil {
 		profileID = *req.ProfileID
 	}
-	before, err := p.Store.GetNodeProfile(r.Context(), profileID)
-	if profileID != "" && errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusBadRequest, "unknown profile")
-		return
+	var profile store.NodeProfile
+	if profileID != "" {
+		var err error
+		profile, err = p.Store.GetNodeProfile(r.Context(), profileID)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusBadRequest, "unknown profile")
+			return
+		}
+		if err != nil {
+			p.fail(w, "get profile", err)
+			return
+		}
 	}
 	node, err := p.Store.GetNode(r.Context(), id)
 	if !p.storeOK(w, "get node", err) || !p.storeOK(w, "set node profile", p.Store.SetNodeProfile(r.Context(), id, profileID)) {
@@ -199,5 +216,5 @@ func (p *Panel) handleSetNodeProfile(w http.ResponseWriter, r *http.Request) {
 	c.add("profile_id", node.ProfileID, profileID)
 	auditChanges(r, c)
 	node.ProfileID = profileID
-	writeJSON(w, http.StatusOK, p.toNodeView(node, map[string]int64{profileID: before.Revision}))
+	writeJSON(w, http.StatusOK, p.toNodeView(node, map[string]int64{profileID: profile.Revision}))
 }

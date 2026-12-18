@@ -26,7 +26,7 @@ function intervalLabel(hours: number): string {
 
 /** Whether scheduled snapshots run, how often, and how many are kept. */
 export function ScheduleForm({ settings }: { settings: BackupSettings }) {
-  const save = useSetBackupSettings();
+  const save = useSetBackupSettings({ inline: true });
   const [enabled, setEnabled] = useState(settings.enabled);
   const [hours, setHours] = useState(String(settings.interval_hours));
   const [keep, setKeep] = useState(String(settings.keep));

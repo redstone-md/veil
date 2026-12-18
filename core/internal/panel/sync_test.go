@@ -296,7 +296,7 @@ func TestUserLeavingGroupIsDeletedOnTheNode(t *testing.T) {
 	u1 := f.addMember(t, "u1", defaultGroup(t, f.p.Store))
 	first := f.pollOK(t, panelsync.PollRequest{})
 
-	if _, err := f.p.Store.UpdateUser(context.Background(), u1.ID, time.Now(), func(u *store.User) error {
+	if _, err := f.p.Store.UpdateUser(context.Background(), store.AllWorkspaces(), u1.ID, time.Now(), func(u *store.User) error {
 		u.Groups = []string{g2}
 		return nil
 	}); err != nil {
@@ -397,7 +397,7 @@ func TestPollRecordsDevicesAndRejectsOverLimit(t *testing.T) {
 	if rec == nil || !slices.Equal(rec.Devices, []string{"aa01"}) || rec.DeviceLimit != 1 {
 		t.Fatalf("u1 record = %+v, want device aa01 and limit 1", rec)
 	}
-	if devs, err := f.p.Store.ListDevices(ctx, u2.ID); err != nil || len(devs) != 0 {
+	if devs, err := f.p.Store.ListDevices(ctx, store.AllWorkspaces(), u2.ID); err != nil || len(devs) != 0 {
 		t.Fatalf("u2 devices = %v, %v; another group's node must not record them", devs, err)
 	}
 }

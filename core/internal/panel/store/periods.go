@@ -40,9 +40,9 @@ func rollDuePeriods(ctx context.Context, tx *sqlTx, now time.Time) ([]string, er
 // ResetUsage zeroes a user's Used and starts a new usage period at now, so a
 // rolling_30 user's next reset is 30 days away. The status is settled, which
 // lets a user shut out by the quota back in. Per-node monthly usage is history
-// and stays. An unknown user is ErrNotFound.
-func (s *Store) ResetUsage(ctx context.Context, id string, now time.Time) (User, error) {
-	return s.UpdateUser(ctx, id, now, func(u *User) error {
+// and stays. An unknown user, or one outside sc, is ErrNotFound.
+func (s *Store) ResetUsage(ctx context.Context, sc Scope, id string, now time.Time) (User, error) {
+	return s.UpdateUser(ctx, sc, id, now, func(u *User) error {
 		u.Used = 0
 		u.PeriodStart, u.PeriodEnd = u.ResetStrategy.period(now, now)
 		return nil

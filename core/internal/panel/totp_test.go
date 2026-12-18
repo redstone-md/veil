@@ -129,3 +129,24 @@ func TestOwnCodeGuessesAreLimited(t *testing.T) {
 		t.Fatalf("old session: %q", body["error"])
 	}
 }
+
+// The code that confirms a new TOTP secret is a guess too: a stolen
+// session cannot try codes for the pending secret faster than a sign-in.
+func TestConfirmTOTPGuessesAreLimited(t *testing.T) {
+	noDelay(t)
+	f := newAPIFixture(t)
+	f.login(t)
+	var setup totpSetupView
+	mustDecode(t, f.call("POST", "/api/me/2fa/totp", nil), http.StatusOK, &setup)
+	last := 0
+	for range loginAttemptsPerIP + 1 {
+		last = f.call("POST", "/api/me/2fa/totp/confirm", map[string]string{"code": "000000"}).Code
+	}
+	if last != http.StatusTooManyRequests {
+		t.Fatalf("guess past the limit: %d, want 429", last)
+	}
+	f.p.logins = loginLimiter{}
+	if rec := f.call("POST", "/api/me/2fa/totp/confirm", map[string]string{"code": f.totpCode(t, setup.Secret)}); rec.Code != http.StatusOK {
+		t.Fatalf("right code: %d %s", rec.Code, rec.Body)
+	}
+}

@@ -8,7 +8,6 @@
   },
   "page": {
     "title": "Users",
-    "export": "Export",
     "import": "Import",
     "add": "Add user",
     "search": "Search users",
@@ -54,6 +53,8 @@
   "bulk": {
     "done_one": "{{label}}: {{count}} user",
     "done_other": "{{label}}: {{count}} users",
+    "refused_one": "{{count}} user refused: {{label}}",
+    "refused_other": "{{count}} users refused: {{label}}",
     "toolbar": "Selected users",
     "selected_one": "{{count}} selected",
     "selected_other": "{{count}} selected",
@@ -94,6 +95,8 @@
     "noName": "No name",
     "imported_one": "Imported {{count}} user",
     "imported_other": "Imported {{count}} users",
+    "result_one": "Imported {{created}} of {{count}} user",
+    "result_other": "Imported {{created}} of {{count}} users",
     "submit_one": "Import {{count}} user",
     "submit_other": "Import {{count}} users"
   },
@@ -124,6 +127,8 @@
     "fromFirst": "From first connection",
     "holdDays": "Days after first connection",
     "panelDefault": "Panel default",
+    "panelDefaultOf": "Panel default ({{limit}})",
+    "panelDefaultUnlimited": "Panel default (unlimited)",
     "unlimited": "Unlimited",
     "custom": "Set a number",
     "howMany": "How many",
@@ -150,5 +155,19 @@
     "resetTrafficTitle": "Reset this user's traffic?",
     "deleteTitle": "Delete {{name}}?",
     "deleteDescription": "Their link stops working at once. This cannot be undone."
+  },
+  "defaults": {
+    "title": "Defaults",
+    "summary": "Applied to new users, and to users whose limit says “Panel default”.",
+    "newUsers": "New users",
+    "newUsersHint": "Changes apply from the next sync, within a few seconds.",
+    "saved": "Defaults saved",
+    "group": "Group for new users",
+    "devices": "Devices per user",
+    "unlimited": "Unlimited",
+    "devicesHint": "Empty for no limit.",
+    "reset": "Traffic resets",
+    "resetHint": "For new users. Existing users keep theirs.",
+    "readOnly": "Your role can view these defaults but not change them."
   }
 }

@@ -2,20 +2,32 @@ package update
 
 import (
 	"context"
+	"fmt"
 	"strings"
+
+	"golang.org/x/mod/semver"
 )
 
-// IsNewer is a deliberately conservative version comparison: it reports
-// whether latestTag differs from currentVersion, treating a "dev" or empty
-// current version as older than any release. Release tags are linear
-// "vX.Y.Z", so a difference means a newer release.
-func IsNewer(latestTag, currentVersion string) bool {
-	latest := strings.TrimPrefix(latestTag, "v")
-	current := strings.TrimPrefix(currentVersion, "v")
-	if current == "dev" || current == "" {
-		return latest != ""
+// IsNewer reports whether latestTag is a later release than
+// currentVersion by semantic versioning, so an older release is never
+// newer and a pre-release precedes its release. The leading "v" is
+// optional. It fails when either is no semantic version: a development
+// build ("dev") cannot tell which release is newer, and installs one only
+// when forced.
+func IsNewer(latestTag, currentVersion string) (bool, error) {
+	latest, current := canonicalVersion(latestTag), canonicalVersion(currentVersion)
+	if !semver.IsValid(current) {
+		return false, fmt.Errorf("update: the running build %q is not a release", currentVersion)
 	}
-	return latest != current
+	if !semver.IsValid(latest) {
+		return false, fmt.Errorf("update: the latest release %q has no semantic version", latestTag)
+	}
+	return semver.Compare(latest, current) > 0, nil
+}
+
+// canonicalVersion is v with the leading "v" semver requires.
+func canonicalVersion(v string) string {
+	return "v" + strings.TrimPrefix(v, "v")
 }
 
 // Install downloads r's asset for the running platform, checks it against

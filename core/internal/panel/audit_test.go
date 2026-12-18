@@ -1,19 +1,19 @@
 package panel
 
 import (
+	"context"
+	"encoding/csv"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
+	"github.com/redstone-md/veil/core/internal/panel/store"
 )
-
-type auditPage struct {
-	Items      []auditView `json:"items"`
-	NextCursor *string     `json:"next_cursor"`
-}
 
 func (f *apiFixture) audit(t *testing.T, query string) auditPage {
 	t.Helper()
@@ -22,24 +22,18 @@ func (f *apiFixture) audit(t *testing.T, query string) auditPage {
 	return page
 }
 
-// Every route that changes state records an action, so a new route cannot
-// slip past the audit log, and the table names no route that is not served.
+// Every route that changes state records an action in area.verb form.
+// post, put, patch and del take the action; this catches a route declared
+// another way.
 func TestEveryWriteRouteIsAudited(t *testing.T) {
 	code := regexp.MustCompile(`^[a-z]+\.[a-z0-9_]+$`)
-	served := map[string]bool{}
 	for _, rt := range (&Panel{}).apiRoutes() {
-		served[rt.pattern] = true
-		method, _, _ := strings.Cut(rt.pattern, " ")
-		if _, ok := auditActions[rt.pattern]; isStateChanging(method) && !ok {
-			t.Errorf("%s changes state but has no audit action", rt.pattern)
-		}
-	}
-	for pattern, a := range auditActions {
-		if !served[pattern] {
-			t.Errorf("audit action for %s, which no handler serves", pattern)
-		}
-		if !code.MatchString(a.action) {
-			t.Errorf("%s: action %q is not area.verb", pattern, a.action)
+		a := rt.audit
+		switch {
+		case a.action == "" && isStateChanging(rt.method):
+			t.Errorf("%s changes state but has no audit action", rt.pattern())
+		case a.action != "" && !code.MatchString(a.action):
+			t.Errorf("%s: action %q is not area.verb", rt.pattern(), a.action)
 		}
 	}
 }
@@ -145,5 +139,86 @@ func TestAuditPagination(t *testing.T) {
 	}
 	if got := strings.Join(names, ""); got != "edcba" {
 		t.Errorf("pages = %q, want newest first without repeats", got)
+	}
+}
+
+// A sign-in name is written to the log before anyone is authenticated, so
+// the CSV export must keep every cell that a spreadsheet would run as a
+// formula as text, not only the labels operators type.
+func TestAuditCSVExportEscapesFormulas(t *testing.T) {
+	failedLoginDelay = 0
+	t.Cleanup(func() { failedLoginDelay = time.Second })
+	f := newAPIFixture(t)
+	const evil = `=HYPERLINK("http://evil.example","x")`
+	if rec := f.call("POST", "/api/login", map[string]string{"username": evil, "password": "wrong"}); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("bad login: %d", rec.Code)
+	}
+	f.login(t)
+
+	rec := f.call("GET", "/api/audit/export?format=csv", nil)
+	recs, err := csv.NewReader(rec.Body).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, rec := range recs[1:] {
+		for i, cell := range rec {
+			if cell != "" && strings.ContainsRune("=+-@\t\r", rune(cell[0])) {
+				t.Errorf("column %s starts a formula: %q", auditCSVColumns[i], cell)
+			}
+			found = found || cell == "'"+evil
+		}
+	}
+	if !found {
+		t.Errorf("the export lacks the escaped sign-in name:\n%v", recs)
+	}
+}
+
+// cancelOnWrite cancels the request at its first byte of answer, as a
+// client that hangs up mid-download does.
+type cancelOnWrite struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+}
+
+func (c cancelOnWrite) Write(b []byte) (int, error) {
+	c.cancel()
+	return c.ResponseRecorder.Write(b)
+}
+
+// An export longer than a page holds every entry, newest first, in either
+// format, and is written page by page: a client gone after the first page
+// stops the reading of the rest.
+func TestAuditExportStreamsPages(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t) // one entry, the oldest
+	ctx := context.Background()
+	const added = store.MaxAuditPage + 10
+	for i := range added {
+		if err := f.p.Store.AddAudit(ctx, store.AuditEntry{At: f.now, Actor: "root", Action: "user.create", TargetID: strconv.Itoa(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var all []auditView
+	mustDecode(t, f.call("GET", "/api/audit/export", nil), http.StatusOK, &all)
+	if len(all) != added+1 || all[0].Target.ID != strconv.Itoa(added-1) || all[len(all)-1].Action != "auth.login" {
+		t.Fatalf("JSON export: %d entries, want %d newest first", len(all), added+1)
+	}
+	recs, err := csv.NewReader(f.call("GET", "/api/audit/export?format=csv", nil).Body).ReadAll()
+	if err != nil || len(recs) != added+2 {
+		t.Fatalf("CSV export: %d rows, %v; want %d and a header", len(recs), err, added+1)
+	}
+
+	for _, format := range []string{"json", "csv"} {
+		rctx, cancel := context.WithCancel(ctx)
+		req := httptest.NewRequestWithContext(rctx, "GET", "/api/audit/export?format="+format, nil)
+		req.AddCookie(f.cookie)
+		w := cancelOnWrite{httptest.NewRecorder(), cancel}
+		f.h.ServeHTTP(w, req)
+		cancel()
+		if n := strings.Count(w.Body.String(), "user.create"); n > store.MaxAuditPage {
+			t.Errorf("%s: %d entries written after the client left, want at most a page", format, n)
+		}
 	}
 }

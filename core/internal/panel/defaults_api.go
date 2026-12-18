@@ -1,7 +1,6 @@
 package panel
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/redstone-md/veil/core/internal/panel/store"
@@ -51,16 +50,8 @@ func (p *Panel) handlePutDefaults(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		p.auditDefaults(r, before)
 	}
-	switch {
-	case metaErrCode(err) != "":
-		writeError(w, http.StatusBadRequest, metaErrCode(err))
-	case errors.Is(err, store.ErrBadRetention):
-		writeError(w, http.StatusBadRequest, errBadRetention)
-	case errors.Is(err, store.ErrNotFound):
-		writeError(w, http.StatusBadRequest, errUnknownGroup)
-	case err != nil:
-		p.fail(w, "set defaults", err)
-	default:
+	// The default group is a setting here, so an unknown one is a bad request.
+	if p.writeOK(w, "set defaults", err, refusal{store.ErrNotFound, http.StatusBadRequest, errUnknownGroup}) {
 		p.handleGetDefaults(w, r)
 	}
 }

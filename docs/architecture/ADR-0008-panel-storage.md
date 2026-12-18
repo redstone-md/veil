@@ -45,20 +45,50 @@ the background loops) on the assumption that there is one panel.
   the cookie token, on both drivers, so any replica accepts a session
   another opened, and a restart signs nobody out.
 - Work that must run once (maintenance, the notification dispatcher and
-  its condition checks, the per-minute rate samples) runs on the leader
-  only. The leader holds a session advisory lock on a dedicated
-  connection and pings it every 5 seconds; followers try to take the lock
-  every 5 seconds. A leader whose connection fails stops the work. On
-  SQLite the one panel always leads.
+  its condition checks, the per-minute rate samples, scheduled backups)
+  runs on the leader only. The leader holds a session advisory lock on a
+  dedicated connection, keyed by the panel's schema so two panels in
+  separate schemas of one database do not block each other, and pings it
+  every 5 seconds; followers try to take the lock every 5 seconds. A
+  leader whose connection fails stops the work. That connection sets
+  `idle_session_timeout` to a 15-second lease, which the pings keep from
+  expiring, and TCP keepalives with `tcp_user_timeout` that drop a dead
+  peer within about 20 seconds; a setting the server lacks
+  (`idle_session_timeout` before PostgreSQL 14) is skipped. On SQLite the
+  one panel always leads.
+- The notification dispatcher reads audit entries above a watermark.
+  PostgreSQL numbers an entry at insert but shows it at commit, so a
+  later entry can be visible before an earlier one. Audit writes take an
+  advisory lock shared for their transaction and the reader takes it
+  exclusively before it reads, so it waits out the writes in flight and
+  no entry is numbered below what it has already passed. Like the leader
+  lock, it is keyed by the panel's schema.
 - Per replica, by design: the login rate limiter and failure pacing, the
   overview's two-minute throughput chart (each replica samples the shared
-  node rows, so the charts agree), and the Prometheus counters of the
-  requests that replica served.
+  node rows, so the charts agree), the Prometheus counters of the
+  requests that replica served, and the backup directory with the
+  scheduler's last attempt. Snapshots work on both drivers: a PostgreSQL
+  panel is copied into a SQLite snapshot, the same copy `migrate-db`
+  makes, inside the usual archive. The leader takes the scheduled ones
+  into its `--backup-dir` (`backups/` beside the key by default on
+  PostgreSQL), and each replica lists and serves its own directory, so
+  replicas should share one.
 - `veil panel migrate-db --from <file> --to <url>` copies every table
-  into an empty PostgreSQL database in one transaction, checks each
-  table's row count and moves the identity sequences past the copied IDs.
-  Sealed keys are copied as they are; the replicas need the same
+  into a PostgreSQL database that holds no admins, users or nodes, in one
+  transaction, checks each table's row count and moves the identity
+  sequences past the copied IDs. It opens the SQLite source under an
+  exclusive lock, so it refuses while a panel runs on the file and keeps
+  one from starting during the copy, and it neither migrates nor changes
+  the source: a source at another schema version than the build's is
+  refused. Sealed keys are copied as they are; the replicas need the same
   `panel.key`.
+- `veil panel restore --db <url>` restores a snapshot into PostgreSQL
+  through the same copy. It holds the leader lock for the whole restore
+  and refuses while a replica leads, before it touches the target. A
+  target that holds a panel is replaced only with `--force`, after a
+  snapshot of it is kept beside the key as `panel-postgres.<time>.bak`;
+  the copy is one transaction, so a failed restore leaves the database
+  as it was.
 
 ## Alternatives considered
 
@@ -88,10 +118,14 @@ the background loops) on the assumption that there is one panel.
 - A PostgreSQL deployment needs PostgreSQL 13 or later (for
   `gen_random_uuid`), the same `panel.key` on every replica and, with a
   self-signed certificate, the same `panel-tls.key`.
-- Leadership can overlap for up to about 5 seconds when the leader loses
-  its database connection without the server noticing at once; in that
-  window a notification may be sent twice. Maintenance passes are
-  transactions and settle to the same state.
+- A leader that vanishes without closing its connection loses the lock
+  after the 15-second idle lease (PostgreSQL 14 and later), or within
+  about 20 seconds through TCP keepalives on 13. The lease outlasts the
+  leader's own detection of a lost database (a failed ping within 10
+  seconds), so a leader cut off from the database stops before another
+  takes over. Should two lead at once anyway, a notification may be sent
+  twice; maintenance passes are transactions and settle to the same
+  state.
 - A non-leader replica records audit entries and events at once, but
   notifications for them go out at the leader's next dispatch tick,
   within 5 seconds, rather than immediately.

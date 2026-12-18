@@ -41,7 +41,7 @@ function toDraft(s: SignInSettings): OidcDraft {
 }
 
 function SignInForm({ initial }: { initial: SignInSettings }) {
-  const save = useSaveSignInSettings();
+  const save = useSaveSignInSettings({ inline: true });
   const [require2fa, setRequire2fa] = useState(initial.require_2fa);
   const [password, setPassword] = useState(initial.password_login);
   const [oidc, setOidc] = useState(() => toDraft(initial));

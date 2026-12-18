@@ -2,14 +2,14 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 
-import type { JoinedNode } from '@/shared/api/types';
+import type { FullNode } from '@/shared/api/types';
 import { mockApi, renderApp } from '@/test/render';
 
 import { NodeDetailsDialog } from './node-details-dialog';
 
 const server = mockApi();
 
-const NODE: JoinedNode = {
+const NODE: FullNode = {
   id: 'n1',
   name: 'nl1',
   state: 'online',

@@ -27,9 +27,14 @@ type Props = {
 /** The groups a node serves; every user of those groups gets it in their link. */
 export function NodeGroupsDialog({ node, groups, open, onOpenChange }: Props) {
   const { t } = useTranslation(['nodes', 'common']);
-  const save = useSetNodeGroups();
+  const save = useSetNodeGroups({ inline: true });
+  // Closing forgets the last attempt, so the next opening starts clean.
+  const openChange = (next: boolean) => {
+    if (!next) save.reset();
+    onOpenChange(next);
+  };
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={openChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
@@ -52,7 +57,7 @@ export function NodeGroupsDialog({ node, groups, open, onOpenChange }: Props) {
               .filter((g): g is string => typeof g === 'string');
             save.mutate(
               { id: node.id, group_ids: ids },
-              { onSuccess: () => (toast.success(t('groups.saved')), onOpenChange(false)) },
+              { onSuccess: () => (toast.success(t('groups.saved')), openChange(false)) },
             );
           }}
         >
@@ -68,7 +73,7 @@ export function NodeGroupsDialog({ node, groups, open, onOpenChange }: Props) {
         </form>
         {save.error && <FieldError role="alert">{save.error.message}</FieldError>}
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={() => openChange(false)}>
             {t('common:cancel')}
           </Button>
           <Button type="submit" form="node-groups" disabled={save.isPending}>

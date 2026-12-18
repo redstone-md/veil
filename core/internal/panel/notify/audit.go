@@ -106,7 +106,7 @@ func (s *Service) fromAudit(ctx context.Context, e store.AuditEntry) ([]pendingE
 // userData describes the user an entry names as they are now, or by the
 // entry's ID and label when the user is gone.
 func (s *Service) userData(ctx context.Context, e store.AuditEntry) (UserData, error) {
-	u, err := s.Store.GetUser(ctx, e.TargetID)
+	u, err := s.Store.GetUser(ctx, store.AllWorkspaces(), e.TargetID)
 	if errors.Is(err, store.ErrNotFound) {
 		return UserData{ID: e.TargetID, Name: e.TargetLabel}, nil
 	}

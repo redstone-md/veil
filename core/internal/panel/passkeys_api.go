@@ -3,6 +3,7 @@ package panel
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -42,17 +43,17 @@ func (u webAuthnUser) WebAuthnCredentials() []webauthn.Credential { return u.cre
 func (p *Panel) loadWebAuthnUser(r *http.Request, admin string) (webAuthnUser, error) {
 	handle, err := p.Store.WebAuthnHandle(r.Context(), admin)
 	if err != nil {
-		return webAuthnUser{}, err
+		return webAuthnUser{}, fmt.Errorf("webauthn handle of %s: %w", admin, err)
 	}
 	keys, err := p.Store.Passkeys(r.Context(), admin)
 	if err != nil {
-		return webAuthnUser{}, err
+		return webAuthnUser{}, fmt.Errorf("passkeys of %s: %w", admin, err)
 	}
 	u := webAuthnUser{handle: handle, name: admin}
 	for _, k := range keys {
 		var c webauthn.Credential
 		if err := json.Unmarshal(k.Credential, &c); err != nil {
-			return webAuthnUser{}, err
+			return webAuthnUser{}, fmt.Errorf("decode passkey %s of %s: %w", k.ID, admin, err)
 		}
 		u.creds = append(u.creds, c)
 	}
@@ -119,15 +120,19 @@ func (p *Panel) handleBeginPasskey(w http.ResponseWriter, r *http.Request) {
 	p.saveCeremony(w, r, registerKind, admin, session, creation.Response)
 }
 
+// passkeyRegistration is the body of POST /api/me/passkeys: the ceremony,
+// the passkey's name and the browser's new credential, as WebAuthn's JSON.
+type passkeyRegistration struct {
+	Ceremony   string          `json:"ceremony"`
+	Name       string          `json:"name"`
+	Credential json.RawMessage `json:"credential"`
+}
+
 // handleAddPasskey is POST /api/me/passkeys: the browser's new credential
 // for the ceremony begun above. It is verified and stored under name. An
 // enrollment session becomes a full one.
 func (p *Panel) handleAddPasskey(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Ceremony   string          `json:"ceremony"`
-		Name       string          `json:"name"`
-		Credential json.RawMessage `json:"credential"`
-	}
+	var req passkeyRegistration
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -200,25 +205,12 @@ func (p *Panel) handleDeletePasskey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, admin := r.Context(), principalFrom(r.Context()).Admin
-	f, err := p.Store.SecondFactorsOf(ctx, admin)
-	if err != nil {
-		p.fail(w, "read second factors", err)
-		return
-	}
-	if !p.factorMayGo(w, r, f.TOTP || f.Passkeys > 1) {
-		return
-	}
 	guard, err := p.passwordlessGuard(ctx)
 	if err != nil {
 		p.fail(w, "read sign-in settings", err)
 		return
 	}
-	err = p.Store.DeletePasskey(ctx, admin, r.PathValue("id"), guard)
-	if errors.Is(err, store.ErrNoOwnerSignIn) {
-		writeError(w, http.StatusConflict, errNoOwnerSignIn)
-		return
-	}
-	if p.storeOK(w, "delete passkey", err) {
+	if p.factorRemoved(w, "delete passkey", p.Store.RemovePasskey(ctx, admin, r.PathValue("id"), guard)) {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

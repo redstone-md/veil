@@ -21,10 +21,17 @@ const (
 )
 
 // secondStepView tells the console which second factors the admin may use.
+// Its next is "2fa"; a sign-in that must set one up first answers only
+// {"next": "enroll"}, which the API documentation describes with this type.
 type secondStepView struct {
-	Next    string `json:"next"` // "2fa"
+	Next    string `json:"next" enum:"2fa,enroll"`
 	TOTP    bool   `json:"totp"`
 	Passkey bool   `json:"passkey"`
+}
+
+// codeRequest is the body of the routes that take a TOTP or recovery code.
+type codeRequest struct {
+	Code string `json:"code"`
 }
 
 // startSecondStep answers a right password of an admin with factors: the
@@ -38,7 +45,7 @@ func (p *Panel) startSecondStep(w http.ResponseWriter, r *http.Request, admin st
 		return
 	}
 	skipAudit(r)
-	stepCookie(w, r, mfaCookie, token, authPath, mfaTTL, http.SameSiteStrictMode)
+	mfaTokenCookie.set(w, r, token)
 	writeJSON(w, http.StatusOK, secondStepView{Next: "2fa", TOTP: f.TOTP, Passkey: f.Passkeys > 0})
 }
 
@@ -47,9 +54,7 @@ func (p *Panel) startSecondStep(w http.ResponseWriter, r *http.Request, admin st
 // the sign-in pace and the address budget, and also a budget per admin
 // and mfaMaxTries per step, so a stolen password buys few code guesses.
 func (p *Panel) handleSecondFactor(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Code string `json:"code"`
-	}
+	var req codeRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -70,7 +75,7 @@ func (p *Panel) handleSecondFactor(w http.ResponseWriter, r *http.Request) {
 	if _, err := p.Store.TryChallenge(ctx, token, mfaKind, mfaMaxTries, p.now()); err != nil {
 		a.notAGuess()
 		if errors.Is(err, store.ErrNotFound) {
-			stepCookie(w, r, mfaCookie, "", authPath, 0, http.SameSiteStrictMode)
+			mfaTokenCookie.set(w, r, "")
 		}
 		p.challengeOK(w, err)
 		return
@@ -103,7 +108,7 @@ func (p *Panel) finishSecondStep(w http.ResponseWriter, r *http.Request, a *atte
 		a.notAGuess()
 		return
 	}
-	stepCookie(w, r, mfaCookie, "", authPath, 0, http.SameSiteStrictMode)
+	mfaTokenCookie.set(w, r, "")
 	admin, err := p.Store.GetAdmin(ctx, username)
 	if errors.Is(err, store.ErrNotFound) {
 		admin.Username, admin.Disabled = username, true // removed meanwhile: refused below

@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { api, json } from '@/shared/api/client';
 import { KEYS, LIST_POLL_MS } from '@/shared/api/keys';
-import { useWrite } from '@/shared/api/use-write';
+import { useWrite, type WriteOptions } from '@/shared/api/use-write';
 
 import type { Attempt, Channel, ChannelBody, EventType, NotifySettings } from './types';
 
@@ -36,18 +36,20 @@ export function useAttempts(id: string | undefined) {
   });
 }
 
-export function useCreateChannel() {
+export function useCreateChannel(options?: WriteOptions) {
   return useWrite(
     (body: ChannelBody) => api<Channel>(`${BASE}/channels`, { method: 'POST', ...json(body) }),
     [KEYS.channels],
+    options,
   );
 }
 
-export function usePatchChannel() {
+export function usePatchChannel(options?: WriteOptions) {
   return useWrite(
     ({ id, ...body }: ChannelBody & { id: string }) =>
       api<Channel>(channelPath(id), { method: 'PATCH', ...json(body) }),
     [KEYS.channels],
+    options,
   );
 }
 
@@ -82,10 +84,11 @@ export function useNotifySettings() {
   });
 }
 
-export function useSetNotifySettings() {
+export function useSetNotifySettings(options?: WriteOptions) {
   return useWrite(
     (body: NotifySettings) =>
       api<NotifySettings>(`${BASE}/settings`, { method: 'PUT', ...json(body) }),
     [KEYS.channels],
+    options,
   );
 }

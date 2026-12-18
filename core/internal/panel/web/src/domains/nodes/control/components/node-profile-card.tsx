@@ -1,8 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { toast } from 'sonner';
 
-import type { JoinedNode } from '@/shared/api/types';
+import type { FullNode } from '@/shared/api/types';
 import { cn } from '@/shared/lib/utils';
 import { Badge } from '@/shared/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card';
@@ -15,7 +14,7 @@ import { profileStateLabel, PROFILE_STATE_TONE } from '../labels';
 const NONE = 'none';
 
 /** The node's profile: which one is assigned and whether the node runs it. */
-export function NodeProfileCard({ node, manage }: { node: JoinedNode; manage: boolean }) {
+export function NodeProfileCard({ node, manage }: { node: FullNode; manage: boolean }) {
   const { t } = useTranslation('nodes', { keyPrefix: 'profileCard' });
   const profiles = useProfiles().data ?? [];
   const assign = useSetNodeProfile();
@@ -42,12 +41,7 @@ export function NodeProfileCard({ node, manage }: { node: JoinedNode; manage: bo
         {manage ? (
           <Select
             value={node.profile_id || NONE}
-            onValueChange={(v) =>
-              assign.mutate(
-                { id: node.id, profile_id: v === NONE ? null : v },
-                { onError: (e) => toast.error(e.message) },
-              )
-            }
+            onValueChange={(v) => assign.mutate({ id: node.id, profile_id: v === NONE ? null : v })}
           >
             <SelectTrigger aria-label={t('title')} className="w-full">
               <SelectValue />

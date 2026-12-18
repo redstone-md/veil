@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 )
@@ -22,8 +23,31 @@ func TestSnapshotIsASQLitePanel(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer snap.Close()
-	if got, err := snap.GetUser(ctx, u.ID); err != nil || string(got.PrivkeySealed) != "sealed-alice" {
+	if got, err := snap.GetUser(ctx, AllWorkspaces(), u.ID); err != nil || string(got.PrivkeySealed) != "sealed-alice" {
 		t.Fatalf("user in the snapshot = %+v, %v", got, err)
+	}
+}
+
+// DataSize gives either database's size, which a snapshot's disk-space
+// check needs, and it grows with the data.
+func TestDataSizeGrows(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	before, err := s.DataSize(ctx)
+	if err != nil || before <= 0 {
+		t.Fatalf("empty panel: %d bytes, %v", before, err)
+	}
+	for i := range 200 {
+		mustUser(t, s, fmt.Sprint("user-", i), nil)
+	}
+	if s.Path() != "" {
+		// SQLite grows the file at checkpoints; fold the WAL in first.
+		if _, err := s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after, err := s.DataSize(ctx); err != nil || after <= before {
+		t.Errorf("after 200 users: %d bytes (was %d), %v", after, before, err)
 	}
 }
 

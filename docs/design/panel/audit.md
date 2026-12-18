@@ -27,7 +27,9 @@ the workspace it concerns (empty for panel-wide changes such as nodes
 and settings; see ADR-0009). A workspace admin reads only the entries of
 their workspaces.
 Edits record `{"changes": {"field": {"from": …, "to": …}}}`; a user's
-note records only that it changed. Passwords, keys, join and API token
+note records only that it changed, and a webhook's URL only its scheme
+and host, since services such as Slack and Discord put the webhook's
+token in its path. Passwords, keys, join and API token
 secrets are never put in an entry: password routes record only whether a
 one-time password was generated. A label is cut to 128 characters, and a
 detail larger than 4 KiB is replaced by `{"truncated": true, "keys": […]}`.
@@ -37,7 +39,7 @@ detail larger than 4 KiB is replaced by `{"truncated": true, "keys": […]}`.
 `auth.login`, `auth.login_failed`, `auth.logout`, `access.denied`,
 `user.create`, `user.update`, `user.delete`, `user.reset_key`,
 `user.reset_usage`, `user.remove_device`, `user.period_reset`,
-`user.hold_ended`, `user.status_change`, `users.import`,
+`user.hold_ended`, `user.status_change`, `users.import`, `users.bulk`,
 `users.month_reset`, `group.create`, `group.update`, `group.delete`,
 `node.create`, `node.update`, `node.delete`, `node.join_command`,
 `node.joined`, `node.set_details`, `node.set_profile`, `node.command`, `nodes.command`,
@@ -45,6 +47,7 @@ detail larger than 4 KiB is replaced by `{"truncated": true, "keys": […]}`.
 `profile.delete`, `defaults.update`, `admin.create`, `admin.update`,
 `admin.delete`, `admin.reset_password`, `admin.password_change`,
 `admin.password_change_failed`, `token.create`, `token.delete`,
+`workspace.create`, `workspace.update`, `workspace.delete`,
 `channel.create`, `channel.update`, `channel.delete`,
 `channel.rotate_secret`, `channel.test`,
 `notifications.settings_update`, `backup.settings_update`,
@@ -55,6 +58,14 @@ detail larger than 4 KiB is replaced by `{"truncated": true, "keys": […]}`.
 `auth.oidc_failed`, `auth.oidc_linked`, `auth.oidc_unlinked`,
 `auth.settings_update`, `admin.2fa_reset`.
 
+`POST /api/users/bulk` records one `users.bulk` entry for the request
+and, beside it, the entry each user's change would get from its own route
+(`user.update`, `user.reset_usage`, `user.delete`); extending and tagging
+are recorded as edits, `user.update`. The routes that only
+begin a ceremony (`auth.oidc_start`, `auth.oidc_link_start`,
+`auth.passkey_challenge`) and a right password that still needs its
+second step record nothing; the step that finishes them does.
+
 Several entries also become notifications; see
 [notifications](notifications.md).
 
@@ -63,15 +74,18 @@ renamed.
 
 ## How it is wired
 
-`auditActions` in `core/internal/panel/audit_routes.go` maps every
-state-changing route pattern to its action and target type.
-`apiHandler` runs each route through `serveAudited`, which records the
-action once the handler answers 2xx. Handlers add the target's label and
-the detail with `auditTarget`, `auditDetail` and `auditChanges`; a write
-that changed nothing (an import dry run) calls `skipAudit`.
-`TestEveryWriteRouteIsAudited` fails when a state-changing route has no
-action, so a new route is audited by default. A failure to write an
-entry is logged and does not undo the request.
+Each route's declaration in the route registry,
+`core/internal/panel/routes.go`, names the action and target type a
+successful call records (`records(action, target)`); `post`, `put`,
+`patch` and `del` cannot be declared without one. `apiHandler` runs each
+route through `serveAudited`, which records the action once the handler
+answers 2xx. Handlers add the target's label and the detail with
+`auditTarget`, `auditDetail` and `auditChanges`, name an event of their own
+with `auditEvent`, and call `skipAudit` for a write that changed nothing
+(an import dry run). `TestEveryWriteRouteIsAudited` fails when a
+state-changing route has no action, so a new route is audited by
+default. A failure to write an entry is logged and does not undo the
+request.
 
 ## Retention
 
@@ -92,9 +106,14 @@ records what every admin does.
   seconds (inclusive). `limit` is 50 by default and at most 1000; pass
   `next_cursor` as `cursor` for the next page (`null` on the last).
 - `GET /api/audit/export?format=csv|json` with the same filters answers a
-  file of up to 100 000 entries. CSV columns: `time` (RFC 3339), `actor`,
-  `token_id`, `token_name`, `ip`, `action`, `target_type`, `target_id`,
-  `target_label`, `detail` (JSON), `workspace`.
+  file of up to 100 000 entries, written page by page as they are read. A
+  store failure after the answer has started drops the connection, so a
+  cut-off file never looks complete. CSV columns: `time` (RFC 3339),
+  `actor`, `token_id`, `token_name`, `ip`, `action`, `target_type`,
+  `target_id`, `target_label`, `detail` (JSON), `workspace`. A text cell
+  starting with `=`, `+`, `-`, `@`, a tab, a carriage return or `'` is
+  written behind a `'`, as in the user export, since a failed sign-in
+  records whatever username was typed.
 - Both take `workspace=<id>` to narrow to one workspace.
 
 ## Console

@@ -13,7 +13,8 @@ import (
 
 // Dispatch sends every delivery due now, a batch at a time with a few in
 // parallel, and records each attempt. A failed attempt is retried on the
-// schedule of NextRetry.
+// schedule of NextRetry. Once ctx is done it starts no more deliveries and
+// returns ctx's error after those under way.
 func (s *Service) Dispatch(ctx context.Context) error {
 	for {
 		due, err := s.Store.DueDeliveries(ctx, s.now(), dispatchBatch)
@@ -27,8 +28,14 @@ func (s *Service) Dispatch(ctx context.Context) error {
 			errs []error
 		)
 		for _, d := range due {
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+			}
+			if ctx.Err() != nil {
+				break
+			}
 			wg.Add(1)
-			sem <- struct{}{}
 			go func() {
 				defer func() { <-sem; wg.Done() }()
 				if err := s.deliver(ctx, d); err != nil {
@@ -39,20 +46,25 @@ func (s *Service) Dispatch(ctx context.Context) error {
 			}()
 		}
 		wg.Wait()
-		if err := errors.Join(errs...); err != nil || len(due) < dispatchBatch {
+		if err := errors.Join(append(errs, ctx.Err())...); err != nil || len(due) < dispatchBatch {
 			return err
 		}
 	}
 }
 
-// deliver makes one attempt at d and records it.
+// deliver makes one attempt at d and records it. An attempt that got no
+// answer because ctx ended, on shutdown or a lost leadership, is not
+// counted: d stays due for whoever dispatches next.
 func (s *Service) deliver(ctx context.Context, d store.Delivery) error {
 	a := s.attempt(ctx, d.Channel, d.EventID, d.EventType, d.Target, d.Payload)
+	if a.StatusCode == 0 && ctx.Err() != nil {
+		return nil
+	}
 	var next *time.Time
 	if !a.OK() {
 		next = NextRetry(d.Attempts+1, a.At)
 	}
-	// The attempt happened; record it even when ctx ends meanwhile.
+	// The endpoint answered; record that even when ctx ends meanwhile.
 	return s.Store.RecordAttempt(context.WithoutCancel(ctx), a, d.ID, next)
 }
 

@@ -1,8 +1,6 @@
 package panel
 
 import (
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"net/http"
 	"regexp"
@@ -43,15 +41,9 @@ func toAdminView(a store.Admin) adminView {
 		CreatedAt: a.CreatedAt.Unix(), LastLogin: unixPtr(a.LastLogin)}
 }
 
-// oneTimePassword returns a random password for an admin to sign in with
-// once and then change: 120 bits as 20 URL-safe characters.
-func oneTimePassword() (string, error) {
-	var b [15]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b[:]), nil
-}
+// oneTimePasswordSize is the size of a random password for an admin to
+// sign in with once and then change: 120 bits, 20 URL-safe characters.
+const oneTimePasswordSize = 15
 
 // passwordOrGenerated returns pw when it is long enough, a fresh one-time
 // password (and generated true) when it is empty, or answers 400.
@@ -63,7 +55,7 @@ func (p *Panel) passwordOrGenerated(w http.ResponseWriter, pw string) (string, b
 		}
 		return pw, false, true
 	}
-	pw, err := oneTimePassword()
+	pw, err := randomToken(oneTimePasswordSize)
 	if err != nil {
 		p.fail(w, "generate password", err)
 		return "", false, false
@@ -100,13 +92,16 @@ func (p *Panel) handleListAdmins(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// adminRequest is the body of POST /api/admins.
+type adminRequest struct {
+	Username   string      `json:"username"`
+	Password   string      `json:"password"`   // empty: generate a one-time password
+	Role       authz.Role  `json:"role"`       // a panel-wide role, or
+	Workspaces []grantView `json:"workspaces"` // roles in workspaces
+}
+
 func (p *Panel) handleCreateAdmin(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Username   string      `json:"username"`
-		Password   string      `json:"password"`   // empty: generate a one-time password
-		Role       authz.Role  `json:"role"`       // a panel-wide role, or
-		Workspaces []grantView `json:"workspaces"` // roles in workspaces
-	}
+	var req adminRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -184,12 +179,15 @@ func (p *Panel) adminWriteOK(w http.ResponseWriter, op string, err error) bool {
 	return false
 }
 
+// adminPatch is the body of PATCH /api/admins/{username}.
+type adminPatch struct {
+	Role       *authz.Role  `json:"role"`       // a panel-wide role, replacing workspace roles
+	Workspaces *[]grantView `json:"workspaces"` // workspace roles, replacing a panel-wide role
+	Disabled   *bool        `json:"disabled"`
+}
+
 func (p *Panel) handlePatchAdmin(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Role       *authz.Role  `json:"role"`       // a panel-wide role, replacing workspace roles
-		Workspaces *[]grantView `json:"workspaces"` // workspace roles, replacing a panel-wide role
-		Disabled   *bool        `json:"disabled"`
-	}
+	var req adminPatch
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -244,10 +242,13 @@ func (p *Panel) handlePatchAdmin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toAdminView(a))
 }
 
+// passwordRequest is the body of POST /api/admins/{username}/password.
+type passwordRequest struct {
+	Password string `json:"password"` // empty: generate a one-time password
+}
+
 func (p *Panel) handleResetAdminPassword(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Password string `json:"password"` // empty: generate a one-time password
-	}
+	var req passwordRequest
 	if !readJSON(w, r, &req) {
 		return
 	}

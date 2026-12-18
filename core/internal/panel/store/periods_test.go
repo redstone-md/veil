@@ -51,7 +51,7 @@ func TestMaintainResetsEachStrategyAtItsBoundary(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, u := range []User{day, week, rolling, never, month} {
-			got, err := s.GetUser(ctx, u.ID)
+			got, err := s.GetUser(ctx, AllWorkspaces(), u.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -88,7 +88,7 @@ func TestMaintainResetsEachStrategyAtItsBoundary(t *testing.T) {
 	setUsed()
 	check(start.Add(30*24*time.Hour), "rolling")
 
-	got, err := s.GetUser(ctx, rolling.ID)
+	got, err := s.GetUser(ctx, AllWorkspaces(), rolling.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

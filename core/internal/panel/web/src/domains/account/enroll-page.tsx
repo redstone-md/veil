@@ -19,7 +19,7 @@ export function EnrollPage() {
   const mine = useMySignIn().data;
   const logout = useLogout();
   const { t } = useTranslation('account');
-  const [dialog, setDialog] = useState<'totp' | 'passkey' | null>(null);
+  const [addingPasskey, setAddingPasskey] = useState(false);
 
   return (
     <main className="grid min-h-svh place-items-center bg-background p-6">
@@ -34,12 +34,16 @@ export function EnrollPage() {
             <CardDescription>{t('enroll.description')}</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-3">
-            <Button onClick={() => setDialog('totp')}>
-              <Smartphone />
-              {t('enroll.app')}
-            </Button>
+            <TotpSetupDialog
+              trigger={
+                <Button>
+                  <Smartphone />
+                  {t('enroll.app')}
+                </Button>
+              }
+            />
             {mine?.passkeys_available && (
-              <Button variant="outline" onClick={() => setDialog('passkey')}>
+              <Button variant="outline" onClick={() => setAddingPasskey(true)}>
                 <KeyRound />
                 {t('enroll.passkey')}
               </Button>
@@ -50,14 +54,7 @@ export function EnrollPage() {
           </CardContent>
         </Card>
       </div>
-      <TotpSetupDialog
-        open={dialog === 'totp'}
-        onOpenChange={(o) => setDialog(o ? 'totp' : null)}
-      />
-      <AddPasskeyDialog
-        open={dialog === 'passkey'}
-        onOpenChange={(o) => setDialog(o ? 'passkey' : null)}
-      />
+      <AddPasskeyDialog open={addingPasskey} onOpenChange={setAddingPasskey} />
     </main>
   );
 }

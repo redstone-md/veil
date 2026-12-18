@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/redstone-md/veil/core/internal/nodectl"
 	"github.com/redstone-md/veil/core/internal/panel/store"
@@ -50,7 +51,7 @@ type commandRequest struct {
 // check reports what is wrong with the request, "" when nothing.
 func (req commandRequest) check() string {
 	if !slices.Contains(panelsync.CommandKinds, req.Kind) {
-		return "kind must be restart, update, logs, drain or undrain"
+		return "kind must be one of " + strings.Join(panelsync.CommandKinds, ", ")
 	}
 	if req.Lines < 0 || req.Lines > nodectl.MaxLogLines || (req.Lines != 0 && req.Kind != panelsync.CommandLogs) {
 		return fmt.Sprintf("lines is for logs only, up to %d", nodectl.MaxLogLines)
@@ -58,9 +59,16 @@ func (req commandRequest) check() string {
 	return ""
 }
 
-// errCommandRefused is a command the node cannot take; its text is the
-// answer's.
-type errCommandRefused struct{ msg string }
+// Why a node refuses a command, as codes the console translates.
+const (
+	codeCommandUnsupported = "command_unsupported" // the node lacks the capability
+	codeCommandInFlight    = "command_in_flight"   // one of this kind is still waiting
+	codeUnknownNode        = "unknown_node"        // bulk only: no node has the ID
+)
+
+// errCommandRefused is a command the node cannot take: a stable code, and a
+// sentence naming the node for API users.
+type errCommandRefused struct{ code, msg string }
 
 func (e errCommandRefused) Error() string { return e.msg }
 
@@ -72,7 +80,8 @@ func (p *Panel) queueCommand(r *http.Request, id string, req commandRequest) (st
 		return store.NodeCommand{}, node, err
 	}
 	if node.Info == nil || !hasCapability(node.Info, panelsync.CommandCapability(req.Kind)) {
-		return store.NodeCommand{}, node, errCommandRefused{fmt.Sprintf("%s cannot %s: update it to this release first", node.Name, req.Kind)}
+		return store.NodeCommand{}, node, errCommandRefused{codeCommandUnsupported,
+			fmt.Sprintf("%s cannot %s: update it to this release first", node.Name, req.Kind)}
 	}
 	pr := principalFrom(r.Context())
 	by := pr.Admin
@@ -81,7 +90,7 @@ func (p *Panel) queueCommand(r *http.Request, id string, req commandRequest) (st
 	}
 	c, err := p.Store.QueueCommand(r.Context(), id, req.Kind, req.Lines, by, p.now())
 	if errors.Is(err, store.ErrCommandInFlight) {
-		err = errCommandRefused{fmt.Sprintf("%s already has a %s command waiting", node.Name, req.Kind)}
+		err = errCommandRefused{codeCommandInFlight, fmt.Sprintf("%s already has a %s command waiting", node.Name, req.Kind)}
 	}
 	return c, node, err
 }
@@ -98,7 +107,7 @@ func (p *Panel) handleQueueCommand(w http.ResponseWriter, r *http.Request) {
 	c, node, err := p.queueCommand(r, r.PathValue("id"), req)
 	var refused errCommandRefused
 	if errors.As(err, &refused) {
-		writeError(w, http.StatusConflict, refused.msg)
+		writeJSON(w, http.StatusConflict, errorBody{Code: refused.code, Error: refused.msg})
 		return
 	}
 	if p.storeOK(w, "queue command", err) {
@@ -109,13 +118,31 @@ func (p *Panel) handleQueueCommand(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// bulkCommandRequest is the body of POST /api/nodes/commands: a command
+// and the nodes it goes to.
+type bulkCommandRequest struct {
+	commandRequest
+	NodeIDs []string `json:"node_ids"`
+}
+
+// nodeOutcome is one node's outcome of a bulk command: the command queued,
+// or a refusal's code, for the console, and its sentence.
+type nodeOutcome struct {
+	NodeID  string       `json:"node_id"`
+	Command *commandView `json:"command,omitempty"`
+	Code    string       `json:"code,omitempty"`
+	Error   string       `json:"error,omitempty"`
+}
+
+// bulkCommandAnswer lists the outcomes by node ID.
+type bulkCommandAnswer struct {
+	Results []nodeOutcome `json:"results" nullable:"false"`
+}
+
 // handleBulkCommand queues one command kind on several nodes and answers
 // per node, so some may be refused while the rest are queued.
 func (p *Panel) handleBulkCommand(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		commandRequest
-		NodeIDs []string `json:"node_ids"`
-	}
+	var req bulkCommandRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -127,12 +154,7 @@ func (p *Panel) handleBulkCommand(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("node_ids must name 1 to %d nodes", maxBulkNodes))
 		return
 	}
-	type outcome struct {
-		NodeID  string       `json:"node_id"`
-		Command *commandView `json:"command,omitempty"`
-		Error   string       `json:"error,omitempty"`
-	}
-	out := make([]outcome, 0, len(req.NodeIDs))
+	out := make([]nodeOutcome, 0, len(req.NodeIDs))
 	queued := 0
 	for _, id := range slices.Compact(slices.Sorted(slices.Values(req.NodeIDs))) {
 		c, _, err := p.queueCommand(r, id, req.commandRequest)
@@ -140,11 +162,11 @@ func (p *Panel) handleBulkCommand(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case err == nil:
 			v := toCommandView(c, false)
-			out, queued = append(out, outcome{NodeID: id, Command: &v}), queued+1
+			out, queued = append(out, nodeOutcome{NodeID: id, Command: &v}), queued+1
 		case errors.As(err, &refused):
-			out = append(out, outcome{NodeID: id, Error: refused.msg})
+			out = append(out, nodeOutcome{NodeID: id, Code: refused.code, Error: refused.msg})
 		case errors.Is(err, store.ErrNotFound):
-			out = append(out, outcome{NodeID: id, Error: "no such node"})
+			out = append(out, nodeOutcome{NodeID: id, Code: codeUnknownNode, Error: "no such node"})
 		default:
 			p.fail(w, "queue command", err)
 			return
@@ -153,7 +175,7 @@ func (p *Panel) handleBulkCommand(w http.ResponseWriter, r *http.Request) {
 	auditDetail(r, "kind", req.Kind)
 	auditDetail(r, "nodes", len(out))
 	auditDetail(r, "queued", queued)
-	writeJSON(w, http.StatusOK, map[string]any{"results": out})
+	writeJSON(w, http.StatusOK, bulkCommandAnswer{out})
 }
 
 func (p *Panel) handleListCommands(w http.ResponseWriter, r *http.Request) {

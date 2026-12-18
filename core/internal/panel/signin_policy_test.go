@@ -197,3 +197,27 @@ func TestPasswordlessOwnerStays(t *testing.T) {
 		t.Fatalf("demote with another owner's passkey: %d", rec.Code)
 	}
 }
+
+// While the panel requires a second factor, an admin's last one cannot
+// go; one of two can.
+func TestRequiredSecondFactorKeepsTheLast(t *testing.T) {
+	noDelay(t)
+	f := newAPIFixture(t)
+	f.p.ConsoleURL = testConsole
+	f.login(t)
+	f.addSoftKey(t)
+	secret, _ := f.enrollTOTP(t)
+	if code := f.putSignIn(t, true, true); code != http.StatusOK {
+		t.Fatalf("require 2FA: %d", code)
+	}
+	if rec := f.call("POST", "/api/me/2fa/totp/disable", map[string]string{"password": "hunter2", "code": f.totpCode(t, secret)}); rec.Code != http.StatusNoContent {
+		t.Fatalf("disable TOTP with a passkey left: %d %s", rec.Code, rec.Body)
+	}
+	var me mySignInView
+	mustDecode(t, f.call("GET", "/api/me/2fa", nil), http.StatusOK, &me)
+	var body map[string]string
+	mustDecode(t, f.call("DELETE", "/api/me/passkeys/"+me.Passkeys[0].ID, nil), http.StatusConflict, &body)
+	if body["error"] != errFactorRequired {
+		t.Fatalf("last factor: %v", body)
+	}
+}

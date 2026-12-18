@@ -25,9 +25,15 @@ type principal struct {
 	Grants map[string]authz.Set
 	// TokenID and TokenName are set when the request carried an API token.
 	TokenID, TokenName string
-	// session is the cookie token of a console request; stage and
-	// signedInAt are its sign-in's (see store.AdminSession).
-	session    string
+	// session is the console sign-in the request came with; zero for an
+	// API token.
+	session consoleSession
+}
+
+// consoleSession is a console request's session: its cookie token, and
+// its sign-in's stage and time (see store.AdminSession).
+type consoleSession struct {
+	token      string
 	stage      store.SessionStage
 	signedInAt time.Time
 }
@@ -69,14 +75,15 @@ func (p *Panel) authenticate(r *http.Request) (principal, error) {
 		}
 	}
 	pr := newPrincipal(ss.Admin, ss.Role, grants, nil)
-	pr.session, pr.stage, pr.signedInAt = token, ss.Stage, ss.CreatedAt
+	pr.session = consoleSession{token: token, stage: ss.Stage, signedInAt: ss.CreatedAt}
 	return pr, nil
 }
 
-// authenticateToken checks an API token. Its permissions are its scopes
-// within what its creator's role or workspace roles grant today, so
-// demoting the creator also narrows the token, and never include what
-// tokens cannot hold. A token of a workspace admin has their workspaces.
+// authenticateToken checks an API token. Its permissions are its role's or
+// its scopes (tokenPermissions) within what its creator's role or
+// workspace roles grant today, so demoting the creator also narrows the
+// token, and never include what tokens cannot hold. A token of a
+// workspace admin has their workspaces.
 func (p *Panel) authenticateToken(r *http.Request, token string) (principal, error) {
 	now := p.now()
 	t, admin, err := p.Store.AuthAPIToken(r.Context(), token, now)
@@ -86,34 +93,30 @@ func (p *Panel) authenticateToken(r *http.Request, token string) (principal, err
 	if err != nil {
 		return principal{}, err
 	}
+	// The last use is bookkeeping: failing to record it does not refuse a
+	// valid token.
 	if err := p.Store.TouchAPIToken(r.Context(), t.ID, clientIP(r), now); err != nil {
-		return principal{}, err
+		p.logger().Warn("record api token use", "token", t.ID, "err", err)
 	}
-	scopes := authz.NewSet(t.Scopes...)
-	keep := func(p authz.Permission) bool { return scopes.Has(p) && p.TokenGrantable() }
-	pr := newPrincipal(admin.Username, admin.Role, admin.Grants, keep)
-	pr.TokenID, pr.TokenName = t.ID, t.Name
-	return pr, nil
+	return tokenPrincipal(t, admin), nil
 }
 
-// allowed reports whether pr may call the route pattern. A route with no
-// rule is refused, so a new route stays closed until it is given one.
-func allowed(pr principal, pattern string) bool {
-	rule, ok := routeRules[pattern]
+// allowed reports whether pr may call a route with rule. A rule that names
+// no permission and is not signedIn refuses everyone, so a new route stays
+// closed until it is given one.
+func allowed(pr principal, rule routeRule) bool {
 	switch {
-	case !ok:
-		return false
 	case rule.consoleOnly && pr.viaToken():
 		return false
 	case rule.panelOnly && pr.scoped():
 		return false
-	case pr.stage == store.StageEnroll && !rule.enroll:
+	case pr.session.stage == store.StageEnroll && !rule.enroll:
 		// The panel requires a second factor this admin has yet to set up.
 		return false
-	case rule.perm == "":
-		return true
+	case rule.perm != "":
+		return pr.Perms.Has(rule.perm)
 	}
-	return pr.Perms.Has(rule.perm)
+	return rule.signedIn
 }
 
 // forbid answers 403 with the code the console turns into a message.
@@ -129,7 +132,8 @@ const errForbidden = "forbidden"
 // answered 403. Handlers use it for checks finer than the route, such as a
 // user edit that goes past the billing fields.
 func can(w http.ResponseWriter, r *http.Request, perm authz.Permission) bool {
-	pr, perms := principalFrom(r.Context()), principalFrom(r.Context()).Perms
+	pr := principalFrom(r.Context())
+	perms := pr.Perms
 	if ws, ok := objectWorkspace(r.Context()); ok {
 		perms = pr.permsIn(ws)
 	}

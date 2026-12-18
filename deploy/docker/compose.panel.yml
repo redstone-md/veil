@@ -1,0 +1,20 @@
+# Runs the panel inside the server (`veil serve --panel`), for one host
+# whose users are managed in the panel's web console. Use it on top of
+# compose.yml; see README.md, "One server with the panel":
+#
+#   docker compose -f compose.yml -f compose.panel.yml run --rm veil panel admin create --username admin
+#   docker compose -f compose.yml -f compose.panel.yml up -d veil
+
+services:
+  veil:
+    # A published port cannot reach the container's loopback, so the
+    # console listens on all of the container's addresses and is published
+    # on the host's loopback only: open it through an SSH tunnel. The
+    # panel's warning that its UI address is not a loopback one is
+    # expected here.
+    command: ["serve", "--config", "/etc/veil/server.yaml", "--panel", "--panel-ui-listen", "0.0.0.0:8080"]
+    ports:
+      - "127.0.0.1:${VEIL_UI_PORT:-8080}:8080/tcp"
+      # Other servers joining this panel reach it on 8443; publish it
+      # when the first one joins:
+      # - "${VEIL_PANEL_PORT:-8443}:8443/tcp"

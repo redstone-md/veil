@@ -29,7 +29,7 @@ const initial = {
     ssh: {
       host: "", port: "22", user: "root", password: "",
       probe: null, log: [], busy: false,
-      domain: "", admin_email: "",
+      domain: "", admin_email: "", with_panel: false,
       transports: { reality: true, wss: true, quic: true, masque: false },
       decoy: "www.microsoft.com:443",
       progressSteps: [],

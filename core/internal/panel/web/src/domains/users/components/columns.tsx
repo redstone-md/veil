@@ -86,7 +86,7 @@ export function userColumns(
       header: t('devices'),
       cell: ({ row }) => {
         const u = row.original;
-        const limit = u.device_limit === null ? undefined : u.device_limit;
+        const limit = u.device_limit ?? u.effective_device_limit;
         return (
           <span className="tabular-nums">
             {limit

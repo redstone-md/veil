@@ -35,7 +35,11 @@ func run(ctx context.Context, cfgPath, joinToken string, embedded *clipanel.Conf
 		}
 		fail(nil)
 	}()
-	cfg, err := config.LoadServer(cfgPath)
+	load := config.LoadServer
+	if embedded != nil {
+		load = config.LoadPanelServer
+	}
+	cfg, err := load(cfgPath)
 	if err != nil {
 		return err
 	}
@@ -81,7 +85,7 @@ func run(ctx context.Context, cfgPath, joinToken string, embedded *clipanel.Conf
 		return err
 	}
 
-	ctl, err := openControl(cfg, fail)
+	ctl, err := openControl(cfg, link.cred, fail)
 	if err != nil {
 		return err
 	}
@@ -102,9 +106,7 @@ func run(ctx context.Context, cfgPath, joinToken string, embedded *clipanel.Conf
 	if ctl != nil {
 		srv.draining = ctl.Draining
 	}
-	if err := startPanelAgent(ctx, cfg, srv, staticKP.Public, link, ctl); err != nil {
-		return err
-	}
+	startPanelAgent(ctx, cfg, srv, staticKP.Public, link, ctl)
 	var br *bridge
 	if len(cfg.Upstreams) > 0 {
 		if br, err = buildBridge(cfg, staticKP.Public); err != nil {

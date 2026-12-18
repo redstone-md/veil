@@ -1,7 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { useEffect } from 'react';
 
-import { useWorkspaceFilter } from '@/shared/state/workspace';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 
 import { useSwitchWorkspace, useWorkspaceChrome } from '../api';
@@ -16,15 +14,8 @@ const ALL = 'all';
  */
 export function WorkspaceSwitcher() {
   const { shown, workspaces, current } = useWorkspaceChrome();
-  const stored = useWorkspaceFilter((s) => s.workspace);
   const switchTo = useSwitchWorkspace();
   const { t } = useTranslation('workspaces');
-
-  // A stored filter the caller can no longer see (a deleted workspace, or
-  // another admin on this browser) would empty every list: drop it.
-  useEffect(() => {
-    if (stored !== current && workspaces.length > 0) switchTo(current);
-  }, [stored, current, workspaces.length, switchTo]);
 
   if (!shown) return null;
   return (

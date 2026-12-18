@@ -2,7 +2,8 @@ import { Plus, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router';
 
-import { useCan } from '@/domains/access/api';
+import { useMode } from '@/domains/nodes/mode';
+import { useCan } from '@/shared/api/me';
 import { useUi } from '@/shared/state/ui';
 import {
   Breadcrumb,
@@ -16,7 +17,6 @@ import { Kbd, KbdGroup } from '@/shared/ui/kbd';
 import { Separator } from '@/shared/ui/separator';
 import { SidebarTrigger } from '@/shared/ui/sidebar';
 
-import { useMode } from '../mode';
 import { locate, useNav } from '../nav';
 
 /** The bar above every page: where you are, search, and the one action the panel is mostly used for. */

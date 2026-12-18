@@ -138,6 +138,15 @@ func TestAPIRequiresSession(t *testing.T) {
 	}
 }
 
+// A refusal's body is the documented error JSON, the sentence or code alone.
+func TestRefusalBody(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeError(rec, http.StatusBadRequest, errBadTags)
+	if got, want := rec.Body.String(), `{"error":"bad_tags"}`+"\n"; got != want {
+		t.Errorf("body %q, want %q", got, want)
+	}
+}
+
 func TestLoginCookieAttributes(t *testing.T) {
 	f := newAPIFixture(t)
 	f.login(t)
@@ -341,7 +350,7 @@ func TestCreateUserThenLinkForNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, err := f.p.Store.GetUser(context.Background(), u.ID)
+	stored, err := f.p.Store.GetUser(context.Background(), store.AllWorkspaces(), u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,6 +421,29 @@ func TestLinkWithoutNodes409(t *testing.T) {
 	check()
 }
 
+// A user a server handed over when it started running its panel came
+// without a private key: their link is refused with a code that says to
+// reset the key, and the reset gives them one.
+func TestLinkOfImportedUserAsksForAKeyReset(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	f.addNode(t, "nl1", realityNode(), 0)
+	ctx := context.Background()
+	local := []*users.User{{ID: "u-carol", Name: "carol", PubkeyB64: "pk-carol", CreatedAt: f.now, QuotaPeriodStart: f.now,
+		Status: users.StatusActive}}
+	if err := f.p.Store.ImportLocalUsers(ctx, local, defaultGroup(t, f.p.Store), f.now); err != nil {
+		t.Fatal(err)
+	}
+
+	var e struct{ Error string }
+	mustDecode(t, f.call("GET", "/api/users/u-carol/link", nil), http.StatusConflict, &e)
+	if e.Error != errNoPrivateKey {
+		t.Fatalf("error %q, want %q", e.Error, errNoPrivateKey)
+	}
+	mustDecode(t, f.call("POST", "/api/users/u-carol/reset-key", nil), http.StatusOK, nil)
+	mustDecode(t, f.call("GET", "/api/users/u-carol/link", nil), http.StatusOK, nil)
+}
+
 // The common support case: a user hits their quota and the operator raises
 // it. The user is back in at once, not on the 1st; un-revoking a user who is
 // over quota or past expiry never admits them, even briefly.
@@ -459,7 +491,7 @@ func TestCreateSettlesStatus(t *testing.T) {
 	} {
 		var u userView
 		mustDecode(t, f.call("POST", "/api/users", c.body), http.StatusCreated, &u)
-		stored, err := f.p.Store.GetUser(context.Background(), u.ID)
+		stored, err := f.p.Store.GetUser(context.Background(), store.AllWorkspaces(), u.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -474,10 +506,10 @@ func TestResetKeyChangesPubkeyAndRevision(t *testing.T) {
 	f.login(t)
 	var u userView
 	mustDecode(t, f.call("POST", "/api/users", map[string]any{"name": "alice"}), http.StatusCreated, &u)
-	before, _ := f.p.Store.GetUser(context.Background(), u.ID)
+	before, _ := f.p.Store.GetUser(context.Background(), store.AllWorkspaces(), u.ID)
 
 	mustDecode(t, f.call("POST", "/api/users/"+u.ID+"/reset-key", nil), http.StatusOK, &u)
-	after, _ := f.p.Store.GetUser(context.Background(), u.ID)
+	after, _ := f.p.Store.GetUser(context.Background(), store.AllWorkspaces(), u.ID)
 	if after.PubkeyB64 == before.PubkeyB64 || after.Revision <= before.Revision {
 		t.Errorf("pubkey or revision unchanged: %+v -> %+v", before, after)
 	}
@@ -569,12 +601,6 @@ func TestNodesAndOverview(t *testing.T) {
 	if rec := f.call("DELETE", "/api/nodes/"+nodes[0].ID, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("delete node twice: %d", rec.Code)
 	}
-}
-
-// joinCommandView is the answer to POST /api/nodes and to a re-issue.
-type joinCommandView struct {
-	Token, Command string
-	ExpiresAt      int64 `json:"expires_at"`
 }
 
 // listNodes returns GET /api/nodes item by item, as raw JSON objects.
@@ -899,7 +925,7 @@ func TestUserGroupsAndDeviceLimit(t *testing.T) {
 		t.Errorf("patch unknown group: %q", e.Error)
 	}
 	// The refused patch changed nothing.
-	stored, _ := f.p.Store.GetUser(context.Background(), u.ID)
+	stored, _ := f.p.Store.GetUser(context.Background(), store.AllWorkspaces(), u.ID)
 	if len(stored.Groups) != 2 {
 		t.Errorf("groups after refused patch: %v", stored.Groups)
 	}

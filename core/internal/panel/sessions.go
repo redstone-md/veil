@@ -51,21 +51,3 @@ func (p *Panel) hasSession(r *http.Request) bool {
 	_, _, ok := p.sessionOf(r)
 	return ok
 }
-
-// setSessionCookie hands the browser a session token, or clears it when
-// token is empty.
-func setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
-	maxAge := int(sessionTTL / time.Second)
-	if token == "" {
-		maxAge = -1
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookie,
-		Value:    token,
-		Path:     "/",
-		MaxAge:   maxAge,
-		HttpOnly: true,
-		Secure:   r.TLS != nil,
-		SameSite: http.SameSiteStrictMode,
-	})
-}

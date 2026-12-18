@@ -107,6 +107,11 @@ func (p *Panel) handleSetNodeDetails(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	revs, err := p.profileRevisions(r.Context())
+	if err != nil {
+		p.fail(w, "list profiles", err)
+		return
+	}
 	id := r.PathValue("id")
 	d, err := req.details()
 	var before store.Node
@@ -126,7 +131,7 @@ func (p *Panel) handleSetNodeDetails(w http.ResponseWriter, r *http.Request) {
 	}
 	auditTarget(r, "node", n.ID, n.Name)
 	auditChanges(r, detailChanges(before.Details, n.Details))
-	writeJSON(w, http.StatusOK, p.toNodeView(n, p.profileRevisions(r.Context())))
+	writeJSON(w, http.StatusOK, p.toNodeView(n, revs))
 }
 
 // detailChanges lists the fields that differ, notes by name only.

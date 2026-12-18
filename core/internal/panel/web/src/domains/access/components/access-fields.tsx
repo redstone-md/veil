@@ -1,9 +1,10 @@
 import { Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import { useMe } from '@/domains/access/api';
 import { useWorkspaceChrome } from '@/domains/workspaces/api';
+import { useMe } from '@/shared/api/me';
 import type { Role, WorkspaceGrant } from '@/shared/api/types';
+import { oneOf } from '@/shared/lib/one-of';
 import { Button } from '@/shared/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
@@ -113,7 +114,12 @@ export function AccessFields({ value, onChange }: Props) {
                   ))}
                 </SelectContent>
               </Select>
-              <Select value={g.role} onValueChange={(role) => setGrant(i, { role: role as Role })}>
+              <Select
+                value={g.role}
+                onValueChange={(role) =>
+                  setGrant(i, { role: oneOf(WORKSPACE_ROLES, role) ?? g.role })
+                }
+              >
                 <SelectTrigger aria-label={t('roleInWorkspace')} className="w-32">
                   <SelectValue />
                 </SelectTrigger>
@@ -126,6 +132,7 @@ export function AccessFields({ value, onChange }: Props) {
                 </SelectContent>
               </Select>
               <Button
+                type="button"
                 variant="ghost"
                 size="icon"
                 aria-label={t('removeWorkspaceRole')}
@@ -140,6 +147,7 @@ export function AccessFields({ value, onChange }: Props) {
           ))}
           {value.grants.length < workspaces.length && (
             <Button
+              type="button"
               variant="outline"
               size="sm"
               className="w-fit"

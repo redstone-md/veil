@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -90,10 +91,30 @@ type oidcClient struct {
 }
 
 // oidcCache keeps the client of the current configuration, so discovery
-// runs once per configuration and process rather than per sign-in.
+// runs once per configuration and process rather than per sign-in. The
+// lock guards the client only: discovery runs outside it, so a slow
+// provider holds back only the requests waiting for it, each until its
+// own deadline. Sign-ins that miss a cold cache together each discover.
 type oidcCache struct {
 	mu     sync.Mutex
 	client *oidcClient
+}
+
+// get returns the cached client of configuration key, or nil.
+func (c *oidcCache) get(key string) *oidcClient {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.client != nil && c.client.key == key {
+		return c.client
+	}
+	return nil
+}
+
+// put caches client.
+func (c *oidcCache) put(client *oidcClient) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.client = client
 }
 
 // errOIDCOff: no identity provider is enabled.
@@ -109,27 +130,34 @@ func (p *Panel) oidcClient(ctx context.Context) (*oidcClient, error) {
 	if !cfg.Enabled {
 		return nil, errOIDCOff
 	}
-	redirect := p.oidcRedirectURL()
-	raw, _ := json.Marshal(cfg)
-	sum := sha256.Sum256(append(raw, redirect...))
-	key := hex.EncodeToString(sum[:])
-	p.oidc.mu.Lock()
-	defer p.oidc.mu.Unlock()
-	if c := p.oidc.client; c != nil && c.key == key {
-		return c, nil
-	}
-	c, err := p.discoverOIDC(ctx, cfg, redirect)
+	// The provider sends the browser back to the console, so there is no
+	// sign-in without a console URL.
+	origin, _, err := p.consoleOrigin()
 	if err != nil {
 		return nil, err
 	}
-	c.key = key
-	p.oidc.client = c
+	redirect := origin + oidcCallbackPath
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("encode oidc settings: %w", err)
+	}
+	sum := sha256.Sum256(append(raw, redirect...))
+	key := hex.EncodeToString(sum[:])
+	if c := p.oidc.get(key); c != nil {
+		return c, nil
+	}
+	c, err := p.discoverOIDC(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	c.key, c.oauth.RedirectURL = key, redirect
+	p.oidc.put(c)
 	return c, nil
 }
 
 // discoverOIDC reads the provider's discovery document and builds its
-// client.
-func (p *Panel) discoverOIDC(ctx context.Context, cfg oidcConfig, redirect string) (*oidcClient, error) {
+// client, without the redirect URL.
+func (p *Panel) discoverOIDC(ctx context.Context, cfg oidcConfig) (*oidcClient, error) {
 	secret, err := Unseal(p.Secret, cfg.SecretSealed)
 	if len(cfg.SecretSealed) == 0 {
 		secret, err = nil, nil
@@ -147,20 +175,11 @@ func (p *Panel) discoverOIDC(ctx context.Context, cfg oidcConfig, redirect strin
 		cfg: cfg,
 		oauth: oauth2.Config{
 			ClientID: cfg.ClientID, ClientSecret: string(secret), Endpoint: provider.Endpoint(),
-			RedirectURL: redirect, Scopes: cfg.Scopes,
+			Scopes: cfg.Scopes,
 		},
 		verifier: provider.VerifierContext(oidc.ClientContext(context.Background(), oidcHTTP),
 			&oidc.Config{ClientID: cfg.ClientID}),
 	}, nil
-}
-
-// oidcRedirectURL is where the provider sends the browser back to.
-func (p *Panel) oidcRedirectURL() string {
-	origin, _, err := p.consoleOrigin()
-	if err != nil {
-		return ""
-	}
-	return origin + "/api/auth/oidc/callback"
 }
 
 // issuerAllowed reports whether issuer may be used: https://, or http://

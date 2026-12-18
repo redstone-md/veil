@@ -2,8 +2,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 
-import { SettingsPage } from '@/domains/groups/settings-page';
-import { meHandler, mockApi, renderApp } from '@/test/render';
+import { mockApi, renderApp } from '@/test/render';
 
 import { BackupsCard } from './components/backups-card';
 import type { Backups, BackupSettings } from './types';
@@ -47,18 +46,19 @@ describe('BackupsCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saved).toEqual({ enabled: true, interval_hours: 24, keep: 14 }));
   });
+});
 
-  it('is hidden from admins who cannot manage backups', async () => {
+describe('BackupsCard without a backup directory', () => {
+  it('says the panel has nowhere to write snapshots', async () => {
     server.use(
-      meHandler('admin', ['settings:read', 'settings:write']),
-      http.get('/api/defaults', () =>
-        HttpResponse.json({ group_id: 'g1', device_limit: 0, reset_strategy: 'month' }),
+      http.get('/api/backups', () =>
+        HttpResponse.json({ ...BACKUPS, available: false, dir: undefined, snapshots: [] }),
       ),
-      http.get('/api/groups', () => HttpResponse.json([])),
     );
-    renderApp(<SettingsPage />, '/settings');
+    renderApp(<BackupsCard />, '/settings');
 
-    expect(await screen.findByText('New users')).toBeTruthy();
-    expect(screen.queryByText('Backups')).toBeNull();
+    expect(await screen.findByText(/without a backup directory/)).toBeTruthy();
+    expect(screen.queryByText(/pg_dump/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Back up now' })).toBeNull();
   });
 });

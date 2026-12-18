@@ -16,13 +16,12 @@ func (p *Panel) finishOIDCLink(w http.ResponseWriter, r *http.Request, admin, is
 	err := p.Store.LinkIdentity(r.Context(), store.Identity{Admin: admin, Issuer: issuer, Subject: c.Subject, Email: c.Email}, p.now())
 	switch {
 	case errors.Is(err, store.ErrIdentityLinked):
-		p.oidcFailed(w, r, true, "oidc_linked_elsewhere")
+		p.oidcFailed(w, r, true, errOIDCLinkedElsewhere)
 	case err != nil:
-		p.logger().Error("link identity", "err", err)
-		p.oidcFailed(w, r, true, errOIDCUnavailable)
+		p.oidcUnavailable(w, r, true, "link identity", err)
 	default:
-		auditEvent(r, "auth.oidc_linked")
-		movePage(w, "/account")
+		auditEvent(r, actionOIDCLinked)
+		p.movePage(w, "/account")
 	}
 }
 
@@ -34,79 +33,81 @@ func (p *Panel) finishOIDCLogin(w http.ResponseWriter, r *http.Request, cfg oidc
 	ctx := r.Context()
 	role, grants, mapped := mappedAccess(cfg, c.Groups)
 	if !mapped {
-		p.oidcFailed(w, r, false, "oidc_no_role")
+		p.oidcFailed(w, r, false, errOIDCNoRole)
 		return
 	}
 	admin, err := p.Store.AdminByIdentity(ctx, issuer, c.Subject, p.now())
 	switch {
 	case errors.Is(err, store.ErrNotFound) && cfg.AutoCreate:
-		admin, err = p.createOIDCAdmin(w, r, issuer, c, role, grants)
-		if err != nil {
-			return // createOIDCAdmin has answered
+		var ok bool
+		if admin, ok = p.createOIDCAdmin(w, r, issuer, c, role, grants); !ok {
+			return
 		}
 	case errors.Is(err, store.ErrNotFound):
-		p.oidcFailed(w, r, false, "oidc_not_linked")
+		p.oidcFailed(w, r, false, errOIDCNotLinked)
 		return
 	case err != nil:
-		p.logger().Error("find identity", "err", err)
-		p.oidcFailed(w, r, false, errOIDCUnavailable)
+		p.oidcUnavailable(w, r, false, "find identity", err)
 		return
 	default:
 		if admin, err = p.syncOIDCRole(r, admin, cfg, role, grants); err != nil {
-			p.logger().Error("apply mapped role", "err", err)
-			p.oidcFailed(w, r, false, errOIDCUnavailable)
+			p.oidcUnavailable(w, r, false, "apply mapped role", err)
 			return
 		}
 	}
 	if admin.Disabled {
 		auditActor(r, admin.Username)
-		p.oidcFailed(w, r, false, "oidc_disabled")
+		p.oidcFailed(w, r, false, errOIDCDisabled)
 		return
 	}
-	auditEvent(r, "auth.oidc_login")
+	auditEvent(r, actionOIDCLogin)
 	if p.completeSignIn(w, r, admin, methodOIDC, store.StageFull) {
-		movePage(w, "/")
+		p.movePage(w, "/")
 	}
 }
 
-// errOIDCCreate is returned once createOIDCAdmin has answered.
-var errOIDCCreate = errors.New("panel: OIDC admin not created")
-
 // createOIDCAdmin makes an admin for a provider account on its first
-// sign-in: named by the username claim, with the mapped role or viewer,
-// and a random password nobody is shown. A name taken by another admin
-// is refused rather than linked, so a provider account can never take
-// over an existing admin.
+// sign-in: named by the username claim, with the mapped role or viewer
+// and a random password nobody is shown, and linked to the account in the
+// same transaction. A name taken by another admin is refused rather than
+// linked, so a provider account can never take over an existing admin.
+// Otherwise it has answered and reports false.
 func (p *Panel) createOIDCAdmin(w http.ResponseWriter, r *http.Request, issuer string, c oidcClaims,
-	role authz.Role, grants []store.WorkspaceGrant) (store.Admin, error) {
+	role authz.Role, grants []store.WorkspaceGrant) (store.Admin, bool) {
 	ctx := r.Context()
 	if !usernamePattern.MatchString(c.Username) {
-		p.oidcFailed(w, r, false, "oidc_bad_username")
-		return store.Admin{}, errOIDCCreate
+		p.oidcFailed(w, r, false, errOIDCBadUsername)
+		return store.Admin{}, false
 	}
 	if role == "" && len(grants) == 0 {
 		role = authz.RoleViewer
 	}
-	pw, err := oneTimePassword()
-	if err == nil {
-		err = p.Store.CreateAdmin(ctx, c.Username, pw, role, grants...)
+	pw, err := randomToken(oneTimePasswordSize)
+	if err != nil {
+		p.oidcUnavailable(w, r, false, "generate password", err)
+		return store.Admin{}, false
 	}
+	link := store.Identity{Issuer: issuer, Subject: c.Subject, Email: c.Email}
+	err = p.Store.CreateLinkedAdmin(ctx, c.Username, pw, role, grants, link, p.now())
 	switch {
 	case errors.Is(err, store.ErrDuplicateName):
-		p.oidcFailed(w, r, false, "oidc_username_taken")
-		return store.Admin{}, errOIDCCreate
+		p.oidcFailed(w, r, false, errOIDCUsernameTaken)
+		return store.Admin{}, false
+	case errors.Is(err, store.ErrUnknownWorkspace):
+		// The role map names a workspace that no longer exists.
+		p.oidcFailed(w, r, false, errOIDCNoRole)
+		return store.Admin{}, false
 	case err != nil:
-		p.logger().Error("create admin from OIDC", "err", err)
-		p.oidcFailed(w, r, false, "oidc_no_role")
-		return store.Admin{}, errOIDCCreate
-	}
-	if err := p.Store.LinkIdentity(ctx, store.Identity{Admin: c.Username, Issuer: issuer, Subject: c.Subject, Email: c.Email}, p.now()); err != nil {
-		p.logger().Error("link identity", "err", err)
-		p.oidcFailed(w, r, false, errOIDCUnavailable)
-		return store.Admin{}, errOIDCCreate
+		p.oidcUnavailable(w, r, false, "create admin from OIDC", err)
+		return store.Admin{}, false
 	}
 	auditDetail(r, "created", true)
-	return p.Store.GetAdmin(ctx, c.Username)
+	admin, err := p.Store.GetAdmin(ctx, c.Username)
+	if err != nil {
+		p.oidcUnavailable(w, r, false, "get admin", err)
+		return store.Admin{}, false
+	}
+	return admin, true
 }
 
 // syncOIDCRole gives a linked admin the mapped role when role mapping is

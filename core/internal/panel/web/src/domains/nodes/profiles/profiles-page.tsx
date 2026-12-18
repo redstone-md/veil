@@ -1,9 +1,8 @@
 import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { toast } from 'sonner';
 
-import { useCan } from '@/domains/access/api';
+import { useCan } from '@/shared/api/me';
 import { i18n } from '@/shared/i18n';
 import { formatNumber } from '@/shared/lib/format';
 import { Confirm } from '@/shared/components/confirm';
@@ -12,7 +11,7 @@ import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table';
 
-import { isJoined, useNodes } from '../api';
+import { isFullNode, useNodes } from '../api';
 import { useDeleteProfile, useProfiles } from '../control/api';
 import { profileStateLabel } from '../control/labels';
 import type { NodeProfile } from '../control/types';
@@ -32,7 +31,7 @@ function summary(p: NodeProfile): string {
 export function ProfilesPage() {
   const { t } = useTranslation(['nodes', 'common']);
   const profiles = useProfiles().data ?? [];
-  const nodes = (useNodes().data ?? []).filter(isJoined);
+  const nodes = (useNodes().data ?? []).filter(isFullNode);
   const remove = useDeleteProfile();
   const manage = useCan()('nodes:manage');
   const [editing, setEditing] = useState<{ profile?: NodeProfile } | null>(null);
@@ -107,9 +106,7 @@ export function ProfilesPage() {
                         title={t('profiles.deleteTitle', { name: p.name })}
                         description={t('profiles.deleteDescription')}
                         action={t('common:delete')}
-                        onConfirm={() =>
-                          remove.mutate(p.id, { onError: (e) => toast.error(e.message) })
-                        }
+                        onConfirm={() => remove.mutate(p.id)}
                       />
                     </div>
                   )}

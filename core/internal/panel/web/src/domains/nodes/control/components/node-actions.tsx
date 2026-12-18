@@ -3,7 +3,7 @@ import { ChevronDown } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import type { JoinedNode, NodeCapability } from '@/shared/api/types';
+import type { FullNode, NodeCapability } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { Button } from '@/shared/ui/button';
 import {
@@ -22,7 +22,7 @@ import { commandLabel } from '../labels';
 const CONFIRMED = ['restart', 'update', 'drain'] as const;
 type Confirmed = (typeof CONFIRMED)[number];
 
-type Props = { node: JoinedNode; fleet: boolean; onLogs: () => void };
+type Props = { node: FullNode; fleet: boolean; onLogs: () => void };
 
 /** The node's Actions menu: restart, update, drain or undrain, and its log. */
 export function NodeActions({ node, fleet, onLogs }: Props) {
@@ -39,7 +39,6 @@ export function NodeActions({ node, fleet, onLogs }: Props) {
       {
         onSuccess: () =>
           toast.success(t('queued', { name: node.name, command: commandLabel(kind) })),
-        onError: (e) => toast.error(e.message),
       },
     );
 

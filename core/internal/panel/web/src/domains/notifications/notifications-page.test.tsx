@@ -16,6 +16,33 @@ const EVENTS: EventType[] = [
 ];
 
 describe('NotificationsPage', () => {
+  it('shows a workspace admin the warning thresholds without a way to change them', async () => {
+    server.use(
+      http.get('/api/me', () =>
+        HttpResponse.json({
+          username: 'ws',
+          role: 'admin',
+          permissions: ['notifications:manage'],
+          workspaces: [{ id: 'acme', name: 'Acme' }],
+          workspace_admin: true,
+        }),
+      ),
+      http.get('/api/notifications/channels', () => HttpResponse.json([])),
+      http.get('/api/notifications/settings', () =>
+        HttpResponse.json({
+          expiry_warning_days: 3,
+          quota_warning_percent: 80,
+          node_offline_minutes: 5,
+        }),
+      ),
+    );
+    renderApp(<NotificationsPage />, '/notifications');
+
+    const days = await screen.findByLabelText(/days/i);
+    expect((days as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
   it('adds a webhook for chosen events and shows its secret once', async () => {
     let sent: ChannelBody | undefined;
     server.use(

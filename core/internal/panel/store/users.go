@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"slices"
 	"time"
@@ -30,11 +31,16 @@ type User struct {
 	PeriodEnd     *time.Time    // per-user reset time; nil for month and never
 	OnHoldDays    *int          // set while on hold: the expiry that starts at first connection
 	Workspace     string        // "" on CreateUser = DefaultWorkspace; never changes
+
+	// deviceCap is the workspace's device cap as read with the user, nil
+	// for none; EffectiveLimit holds the user to it.
+	deviceCap *int
 }
 
 const selectUserSQL = `SELECT id, name, pubkey_b64, privkey_sealed, created_at, expires_at,
     quota, used, last_seen, status, revision, device_limit,
-    note, tags, reset_strategy, period_start, period_end, on_hold_days, workspace_id FROM users`
+    note, tags, reset_strategy, period_start, period_end, on_hold_days, workspace_id,
+    (SELECT max_device_limit FROM workspaces WHERE workspaces.id = users.workspace_id) FROM users`
 
 // CreateUser inserts u, assigning its ID, creation time and revision. An
 // empty Status becomes active, an empty ResetStrategy the panel default, and
@@ -68,7 +74,7 @@ func (s *Store) CreateUser(ctx context.Context, u User) (User, error) {
 		if u.ResetStrategy == "" {
 			u.ResetStrategy = d.ResetStrategy
 		}
-		if err := admitUser(ctx, tx, &u, d.DeviceLimit, u.CreatedAt); err != nil {
+		if err := admitUser(ctx, tx, &u, u.CreatedAt); err != nil {
 			return err
 		}
 		if err := CheckMeta(&u); err != nil {
@@ -124,10 +130,11 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 // limit must keep within the workspace's cap (ErrQuotaDevices). A new
 // ResetStrategy starts a new usage period at now, without resetting Used.
 // If fn returns an error, or the result fails CheckMeta, nothing is written.
-func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn func(*User) error) (User, error) {
+// A user outside sc is ErrNotFound, as an unknown one is.
+func (s *Store) UpdateUser(ctx context.Context, sc Scope, id string, now time.Time, fn func(*User) error) (User, error) {
 	var out User
 	err := s.inTx(ctx, func(tx *sqlTx) error {
-		u, err := scanUser(tx.QueryRowContext(ctx, selectUserSQL+` WHERE id = ?`, id))
+		u, err := scanUser(queryUserIn(ctx, tx, sc, id))
 		if err != nil {
 			return err
 		}
@@ -143,11 +150,7 @@ func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn fun
 		}
 		u.Workspace = workspace
 		if !sameLimit(limit, u.DeviceLimit) {
-			maxLimit, err := workspaceDeviceCap(ctx, tx, workspace)
-			if err != nil {
-				return err
-			}
-			if err := checkDeviceCap(u.DeviceLimit, maxLimit); err != nil {
+			if err := checkDeviceCap(u.DeviceLimit, u.deviceCap); err != nil {
 				return err
 			}
 		}
@@ -186,10 +189,12 @@ UPDATE users SET name = ?, pubkey_b64 = ?, privkey_sealed = ?, expires_at = ?, q
 	return out, err
 }
 
-// DeleteUser removes the user and records a tombstone at a new revision.
-func (s *Store) DeleteUser(ctx context.Context, id string) error {
+// DeleteUser removes the user and records a tombstone at a new revision. A
+// user outside sc is ErrNotFound, as an unknown one is.
+func (s *Store) DeleteUser(ctx context.Context, sc Scope, id string) error {
 	return s.inTx(ctx, func(tx *sqlTx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
+		where, args := sc.where("workspace_id")
+		res, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ? AND `+where, append([]any{id}, args...)...)
 		if err != nil {
 			return fmt.Errorf("panel store: delete user: %w", err)
 		}
@@ -211,9 +216,10 @@ INSERT INTO tombstones(id, revision) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET
 	})
 }
 
-// GetUser fetches a user by ID.
-func (s *Store) GetUser(ctx context.Context, id string) (User, error) {
-	u, err := scanUser(s.db.QueryRowContext(ctx, selectUserSQL+` WHERE id = ?`, id))
+// GetUser fetches a user by ID. A user outside sc is ErrNotFound, as an
+// unknown one is.
+func (s *Store) GetUser(ctx context.Context, sc Scope, id string) (User, error) {
+	u, err := scanUser(queryUserIn(ctx, s.db, sc, id))
 	if err != nil {
 		return User{}, err
 	}
@@ -221,6 +227,22 @@ func (s *Store) GetUser(ctx context.Context, id string) (User, error) {
 		return User{}, err
 	}
 	return u, nil
+}
+
+// queryUserIn reads user id when its workspace is in sc.
+func queryUserIn(ctx context.Context, q execer, sc Scope, id string) *sql.Row {
+	where, args := sc.where("workspace_id")
+	return q.QueryRowContext(ctx, selectUserSQL+` WHERE id = ? AND `+where, append([]any{id}, args...)...)
+}
+
+// CountUsers returns how many users the workspaces in sc hold.
+func (s *Store) CountUsers(ctx context.Context, sc Scope) (int, error) {
+	where, args := sc.where("workspace_id")
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE `+where, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("panel store: count users: %w", err)
+	}
+	return n, nil
 }
 
 // ListUsers returns the users of the workspaces in sc, oldest first.

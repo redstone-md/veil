@@ -11,6 +11,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/acme"
 	"github.com/redstone-md/veil/core/internal/auth"
 	"github.com/redstone-md/veil/core/internal/config"
+	"github.com/redstone-md/veil/core/internal/forward"
 	"github.com/redstone-md/veil/core/internal/route"
 	"github.com/redstone-md/veil/core/internal/session"
 	"github.com/redstone-md/veil/core/internal/transport"
@@ -120,12 +121,17 @@ func buildListener(t config.ServerTransport, serverStaticPub []byte, extraSecret
 		if err != nil {
 			return nil, err
 		}
+		var target *net.Dialer
+		if t.PublicTargetOnly {
+			target = &net.Dialer{Control: forward.PublicOnly}
+		}
 		return realitytr.Listen(realitytr.ListenConfig{
 			Addr:         t.Listen,
 			Secret:       secret,
 			ExtraSecrets: extraSecrets,
 			TargetSNI:    t.TargetSNI,
 			TargetAddr:   t.TargetAddr,
+			Dialer:       target,
 			Logger:       slog.Default(),
 		})
 	case config.TransportMASQUE:

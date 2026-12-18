@@ -7,31 +7,15 @@ import type {
   ApiToken,
   CreateAdminBody,
   CreateTokenBody,
-  Me,
   PasswordAnswer,
-  Permission,
   Role,
   RoleMatrix,
   TokenCreated,
   WorkspaceGrant,
 } from '@/shared/api/types';
-import { useWrite } from '@/shared/api/use-write';
+import { useWrite, type WriteOptions } from '@/shared/api/use-write';
 
 const adminPath = (username: string) => `/api/admins/${encodeURIComponent(username)}`;
-
-/** The signed-in admin, their role and permissions. */
-export function useMe() {
-  return useQuery({ queryKey: KEYS.me, queryFn: () => api<Me>('/api/me'), staleTime: 60_000 });
-}
-
-/**
- * Whether the signed-in admin holds a permission. False until /api/me
- * answers, so an action appears once allowed rather than vanishing.
- */
-export function useCan(): (perm: Permission) => boolean {
-  const permissions = useMe().data?.permissions;
-  return (perm) => permissions?.includes(perm) ?? false;
-}
 
 /** The built-in roles and what each grants, as the API enforces them. */
 export function useRoles() {
@@ -51,15 +35,16 @@ export function useAdmins(enabled = true) {
   });
 }
 
-export function useCreateAdmin() {
+export function useCreateAdmin(options?: WriteOptions) {
   return useWrite(
     (body: CreateAdminBody) =>
       api<PasswordAnswer>('/api/admins', { method: 'POST', ...json(body) }),
     [KEYS.admins],
+    options,
   );
 }
 
-export function usePatchAdmin() {
+export function usePatchAdmin(options?: WriteOptions) {
   return useWrite(
     ({
       username,
@@ -71,6 +56,7 @@ export function usePatchAdmin() {
       disabled?: boolean;
     }) => api<Admin>(adminPath(username), { method: 'PATCH', ...json(body) }),
     [KEYS.admins],
+    options,
   );
 }
 
@@ -90,14 +76,6 @@ export function useDeleteAdmin() {
   );
 }
 
-export function useChangeOwnPassword() {
-  return useWrite(
-    (body: { current_password: string; new_password: string }) =>
-      api<void>('/api/me/password', { method: 'POST', ...json(body) }),
-    [],
-  );
-}
-
 export function useTokens(enabled = true) {
   return useQuery({
     queryKey: KEYS.tokens,
@@ -107,10 +85,11 @@ export function useTokens(enabled = true) {
   });
 }
 
-export function useCreateToken() {
+export function useCreateToken(options?: WriteOptions) {
   return useWrite(
     (body: CreateTokenBody) => api<TokenCreated>('/api/tokens', { method: 'POST', ...json(body) }),
     [KEYS.tokens],
+    options,
   );
 }
 
@@ -118,5 +97,14 @@ export function useRevokeToken() {
   return useWrite(
     (id: string) => api<void>(`/api/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     [KEYS.tokens],
+  );
+}
+
+/** Removes another admin's authenticator app and passkeys; owners only. */
+export function useResetAdmin2fa() {
+  return useWrite(
+    (username: string) =>
+      api<void>(`${adminPath(username)}/2fa/reset`, { method: 'POST', ...json({}) }),
+    [KEYS.admins],
   );
 }

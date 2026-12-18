@@ -2,7 +2,7 @@ import { Trans, useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import type { JoinedNode } from '@/shared/api/types';
+import type { FullNode } from '@/shared/api/types';
 import { GB_PATTERN } from '@/shared/lib/limits';
 import { Button } from '@/shared/ui/button';
 import {
@@ -30,7 +30,7 @@ import { useSetNodeDetails } from './api';
 import { countries, flag } from './countries';
 import { initialFields, NO_COUNTRY, readDetails } from './details-form';
 
-type Props = { node: JoinedNode; open: boolean; onOpenChange: (open: boolean) => void };
+type Props = { node: FullNode; open: boolean; onOpenChange: (open: boolean) => void };
 
 /** One labelled input of the dialog. */
 function TextField({
@@ -51,7 +51,7 @@ function TextField({
 /** Where a node is, how much it may move, how its traffic counts, and what it costs. */
 export function NodeDetailsDialog({ node, open, onOpenChange }: Props) {
   const { t } = useTranslation(['nodes', 'common']);
-  const save = useSetNodeDetails();
+  const save = useSetNodeDetails({ inline: true });
   const [country, setCountry] = useState(node.country || NO_COUNTRY);
   const f = initialFields(node);
   return (

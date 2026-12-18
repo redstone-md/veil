@@ -31,15 +31,16 @@ func Create(ctx context.Context, st *store.Store, out string, o Options) (Manife
 	if o.Now.IsZero() {
 		o.Now = time.Now()
 	}
-	m := Manifest{Format: FormatVersion, CreatedAt: o.Now.UTC().Truncate(time.Second), PanelVersion: buildinfo.Version, Source: "sqlite"}
-	if st.Postgres() {
-		m.Source = "postgres"
-	}
+	m := Manifest{Format: FormatVersion, CreatedAt: o.Now.UTC().Truncate(time.Second), PanelVersion: buildinfo.Version, Source: st.Driver()}
 	dir := filepath.Dir(out)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return m, fmt.Errorf("backup: %w", err)
 	}
-	if err := checkSpace(dir, dbSize(st.Path())); err != nil {
+	size, err := st.DataSize(ctx)
+	if err != nil {
+		return m, err
+	}
+	if err := checkSpace(dir, size); err != nil {
 		return m, err
 	}
 	tmpDB, err := tempName(dir, ".veil-snapshot-*.db")
@@ -86,21 +87,6 @@ func inspect(ctx context.Context, path string) (int, error) {
 		return 0, err
 	}
 	return sqlitedb.Version(ctx, db)
-}
-
-// dbSize is the bytes of a SQLite database with its WAL, 0 when unknown
-// (PostgreSQL).
-func dbSize(path string) int64 {
-	if path == "" {
-		return 0
-	}
-	var n int64
-	for _, p := range []string{path, path + "-wal"} {
-		if info, err := os.Stat(p); err == nil {
-			n += info.Size()
-		}
-	}
-	return n
 }
 
 // tempName returns an unused path in dir matching pattern, for a file a

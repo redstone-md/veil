@@ -3,6 +3,7 @@ package panel
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
@@ -98,8 +99,14 @@ func (b channelBody) apply(c *store.Channel, ch changes) {
 		}
 	}
 	set("name", &c.Name, b.Name)
-	set("url", &c.URL, b.URL)
 	set("language", &c.Language, b.Language)
+	if b.URL != nil {
+		u := strings.TrimSpace(*b.URL)
+		if u != c.URL {
+			ch["url"] = change{webhookOrigin(c.URL), webhookOrigin(u)}
+		}
+		c.URL = u
+	}
 	if b.ChatIDs != nil {
 		ch.add("chat_ids", c.ChatIDs, *b.ChatIDs)
 		c.ChatIDs = *b.ChatIDs
@@ -118,6 +125,18 @@ func (b channelBody) apply(c *store.Channel, ch changes) {
 	}
 }
 
+// webhookOrigin is the scheme and host of a webhook URL, as the audit log
+// records it: chat services put the webhook's token in the path or query,
+// and audit:read can be given to API tokens. A URL that does not parse is
+// "".
+func webhookOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
 // ownerGuard reports whether the caller may make the change from before to
 // after: only an owner may let a webhook reach private networks, or point
 // one that may at another address.
@@ -126,19 +145,6 @@ func ownerGuard(r *http.Request, before, after store.Channel) bool {
 		return true
 	}
 	return after.AllowPrivate == before.AllowPrivate && (!after.AllowPrivate || after.URL == before.URL)
-}
-
-// writeChannelError answers err: 400 with its code for a validation error,
-// else as storeOK does.
-func (p *Panel) writeChannelError(w http.ResponseWriter, op string, err error) {
-	for _, e := range []error{notify.ErrBadName, notify.ErrBadURL, notify.ErrInsecureURL, notify.ErrPrivateURL,
-		notify.ErrBadChats, notify.ErrBadToken, notify.ErrBadEvents, notify.ErrBadLanguage} {
-		if errors.Is(err, e) {
-			writeError(w, http.StatusBadRequest, e.Error())
-			return
-		}
-	}
-	p.storeOK(w, op, err)
 }
 
 func (p *Panel) handleListChannels(w http.ResponseWriter, r *http.Request) {
@@ -174,8 +180,7 @@ func (p *Panel) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 		c.Workspace = ws
 	}
 	req.apply(&c, changes{})
-	if err := notify.Check(&c); err != nil {
-		p.writeChannelError(w, "create channel", err)
+	if err := notify.Check(&c); !p.writeOK(w, "create channel", err) {
 		return
 	}
 	if !ownerGuard(r, store.Channel{}, c) {
@@ -183,8 +188,7 @@ func (p *Panel) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret, err := p.channelSecret(req.Kind, req.BotToken)
-	if err != nil {
-		p.writeChannelError(w, "create channel", err)
+	if !p.writeOK(w, "create channel", err) {
 		return
 	}
 	if c.SecretSealed, err = Seal(p.Secret, []byte(secret)); err != nil {
@@ -226,8 +230,7 @@ func (p *Panel) handlePatchChannel(w http.ResponseWriter, r *http.Request) {
 	var sealed []byte
 	if req.BotToken != nil {
 		token := strings.TrimSpace(*req.BotToken)
-		if err := notify.CheckToken(token); err != nil {
-			p.writeChannelError(w, "update channel", err)
+		if err := notify.CheckToken(token); !p.writeOK(w, "update channel", err) {
 			return
 		}
 		var err error
@@ -259,8 +262,7 @@ func (p *Panel) handlePatchChannel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, errOwnerOnly)
 		return
 	}
-	if err != nil {
-		p.writeChannelError(w, "update channel", err)
+	if !p.writeOK(w, "update channel", err) {
 		return
 	}
 	auditTarget(r, "channel", c.ID, c.Name)

@@ -66,7 +66,7 @@ func TestProbeTargetAndSpoofDetection(t *testing.T) {
 	defer target.Close()
 	addr := target.Listener.Addr().String()
 
-	p, err := probeTarget(context.Background(), addr, "example.com")
+	p, err := probeTarget(context.Background(), &net.Dialer{}, addr, "example.com")
 	if err != nil {
 		t.Fatal(err)
 	}

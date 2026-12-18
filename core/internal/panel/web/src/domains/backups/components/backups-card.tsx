@@ -47,7 +47,6 @@ function SnapshotRow({ file }: { file: BackupFile }) {
             onConfirm={() =>
               remove.mutate(file.name, {
                 onSuccess: () => toast.success(t('deleted')),
-                onError: (e) => toast.error(e.message),
               })
             }
           />
@@ -70,7 +69,7 @@ export function BackupsCard() {
       <Card className="max-w-3xl">
         <CardHeader>
           <CardTitle>{t('title')}</CardTitle>
-          <CardDescription>{t('postgres')}</CardDescription>
+          <CardDescription>{t('noDir')}</CardDescription>
         </CardHeader>
       </Card>
     );
@@ -108,7 +107,6 @@ export function BackupsCard() {
               onClick={() =>
                 backUp.mutate(undefined, {
                   onSuccess: (f) => toast.success(t('written', { size: formatBytes(f.size) })),
-                  onError: (e) => toast.error(e.message),
                 })
               }
             >

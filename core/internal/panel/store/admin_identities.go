@@ -2,9 +2,7 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -30,30 +28,11 @@ type Identity struct {
 // the same admin again only refreshes the email; to another admin it is
 // ErrIdentityLinked.
 func (s *Store) LinkIdentity(ctx context.Context, id Identity, now time.Time) error {
-	var raw [8]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return fmt.Errorf("panel store: generate identity id: %w", err)
+	rowID, err := newIdentityID()
+	if err != nil {
+		return err
 	}
-	return s.inTx(ctx, func(tx *sqlTx) error {
-		var owner string
-		err := tx.QueryRowContext(ctx, `SELECT admin FROM admin_identities WHERE issuer = ? AND subject = ?`,
-			id.Issuer, id.Subject).Scan(&owner)
-		switch {
-		case err == nil && owner != id.Admin:
-			return ErrIdentityLinked
-		case err == nil:
-			_, err = tx.ExecContext(ctx, `UPDATE admin_identities SET email = ? WHERE issuer = ? AND subject = ?`,
-				id.Email, id.Issuer, id.Subject)
-		case errors.Is(err, sql.ErrNoRows):
-			_, err = tx.ExecContext(ctx, `
-INSERT INTO admin_identities(id, admin, issuer, subject, email, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-				hex.EncodeToString(raw[:]), id.Admin, id.Issuer, id.Subject, id.Email, now.Unix())
-		}
-		if err != nil {
-			return fmt.Errorf("panel store: link identity: %w", err)
-		}
-		return nil
-	})
+	return s.inTx(ctx, func(tx *sqlTx) error { return linkIdentity(ctx, tx, rowID, id, now) })
 }
 
 // AdminByIdentity returns the admin linked to issuer and subject, stamping

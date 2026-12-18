@@ -1,3 +1,4 @@
+import { isFullNode } from '@/domains/nodes/api';
 import type { JoinedNode, User } from '@/shared/api/types';
 import { i18n } from '@/shared/i18n';
 import { isOlder } from '@/shared/lib/version';
@@ -36,10 +37,12 @@ export function attentionItems(
   const expiring = users.filter(
     (u) => u.status === 'active' && u.expires_at !== undefined && u.expires_at - now < SOON,
   );
+  // A workspace admin's nodes carry neither their version nor their cap.
+  const full = nodes.filter(isFullNode);
   const outdated = panelVersion
-    ? nodes.filter((n) => n.info && isOlder(n.info.version, panelVersion))
+    ? full.filter((n) => n.info && isOlder(n.info.version, panelVersion))
     : [];
-  const capped = nodes
+  const capped = full
     .filter((n) => n.traffic.cap_reached)
     .map<Attention>((n) => ({
       id: `capped:${n.id}`,

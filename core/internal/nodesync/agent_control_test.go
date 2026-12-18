@@ -65,3 +65,27 @@ func TestProtocol2AnswerReachesControl(t *testing.T) {
 		t.Fatalf("delivered = %+v, want the result the poll carried", ctl.delivered)
 	}
 }
+
+// The panel marks commands delivered once its answer leaves, so a node that
+// fails to store the answer's users still runs them and drops the results
+// the panel already has.
+func TestCommandsRunWhenTheUsersFailToApply(t *testing.T) {
+	p := newFakePanel(t)
+	p.reply = func(panelsync.PollRequest) panelsync.PollResponse {
+		return panelsync.PollResponse{Full: true, Protocol: 2,
+			Users:    []panelsync.UserRecord{rec("u1", "suspended")},
+			Commands: []panelsync.Command{{ID: "c1", Kind: panelsync.CommandDrain}}}
+	}
+	a := newAgent(t, p)
+	ctl := &recordingControl{pending: []panelsync.CommandResult{{ID: "c0", Status: panelsync.ResultOK}}}
+	a.Control = ctl
+	if _, err := a.PollOnce(context.Background()); err == nil {
+		t.Fatal("a user with an unknown status was applied")
+	}
+	if len(ctl.ran) != 1 || ctl.ran[0].ID != "c1" {
+		t.Fatalf("ran %+v, want the delivered command c1", ctl.ran)
+	}
+	if len(ctl.delivered) != 1 || ctl.delivered[0].ID != "c0" {
+		t.Fatalf("delivered = %+v, want the result the poll carried", ctl.delivered)
+	}
+}

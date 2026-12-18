@@ -5,10 +5,9 @@ import { toast } from 'sonner';
 
 import { i18n } from '@/shared/i18n';
 
-import { SecretOnce } from '@/domains/access/components/secret-once';
 import { Confirm } from '@/shared/components/confirm';
+import { SecretOnceDialog } from '@/shared/components/secret-once';
 import { Button } from '@/shared/ui/button';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20,8 +19,6 @@ import {
 import { useDeleteChannel, usePatchChannel, useRotateSecret, useTestChannel } from '../api';
 import type { Attempt, Channel } from '../types';
 import { attemptResult } from './delivery-status';
-
-const failed = (e: Error) => toast.error(e.message);
 
 /** A test's outcome in one line per destination. */
 function testSummary(name: string, attempts: Attempt[]) {
@@ -56,9 +53,7 @@ export function ChannelActions({ channel, onEdit, onLog }: Props) {
         variant="outline"
         size="sm"
         disabled={test.isPending}
-        onClick={() =>
-          test.mutate(id, { onSuccess: (res) => testSummary(name, res.attempts), onError: failed })
-        }
+        onClick={() => test.mutate(id, { onSuccess: (res) => testSummary(name, res.attempts) })}
       >
         {t('actions.test')}
       </Button>
@@ -71,9 +66,7 @@ export function ChannelActions({ channel, onEdit, onLog }: Props) {
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={onLog}>{t('actions.log')}</DropdownMenuItem>
           <DropdownMenuItem onSelect={onEdit}>{t('common:edit')}</DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={() => patch.mutate({ id, enabled: !channel.enabled }, { onError: failed })}
-          >
+          <DropdownMenuItem onSelect={() => patch.mutate({ id, enabled: !channel.enabled })}>
             {channel.enabled ? t('actions.pause') : t('actions.resume')}
           </DropdownMenuItem>
           {channel.kind === 'webhook' && (
@@ -93,9 +86,7 @@ export function ChannelActions({ channel, onEdit, onLog }: Props) {
         title={t('actions.rotateTitle', { name })}
         description={t('actions.rotateText')}
         action={t('actions.rotate')}
-        onConfirm={() =>
-          rotate.mutate(id, { onSuccess: (res) => setSecret(res.secret ?? null), onError: failed })
-        }
+        onConfirm={() => rotate.mutate(id, { onSuccess: (res) => setSecret(res.secret ?? null) })}
       />
       <Confirm
         open={confirm === 'delete'}
@@ -106,21 +97,15 @@ export function ChannelActions({ channel, onEdit, onLog }: Props) {
         onConfirm={() =>
           remove.mutate(id, {
             onSuccess: () => toast.success(t('actions.removed', { name })),
-            onError: failed,
           })
         }
       />
-      <Dialog open={secret !== null} onOpenChange={(o) => !o && setSecret(null)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t('actions.secretTitle', { name })}</DialogTitle>
-          </DialogHeader>
-          {secret && <SecretOnce title={t('actions.secret')} secret={secret} />}
-          <DialogFooter>
-            <Button onClick={() => setSecret(null)}>{t('common:done')}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <SecretOnceDialog
+        title={t('actions.secretTitle', { name })}
+        label={t('actions.secret')}
+        secret={secret}
+        onClose={() => setSecret(null)}
+      />
     </div>
   );
 }

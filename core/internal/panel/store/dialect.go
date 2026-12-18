@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"strconv"
 	"strings"
@@ -10,27 +11,68 @@ import (
 
 // dialect is what differs between the SQLite and PostgreSQL drivers once
 // the store's SQL is written portably: placeholders, argument types, how a
-// unique violation reads, and how write transactions are isolated.
+// unique violation reads, how transactions are isolated, the catalog
+// queries, how the whole database is copied and backed up, and whether
+// replicas share it. The advisory locks of the leader election and the
+// audit fence are PostgreSQL's alone and stay with the code that takes
+// them.
 type dialect struct {
+	// name is the driver, "sqlite" or "postgres", as a backup records its
+	// source (see Store.Driver).
 	name string
-	// numbered rewrites "?" placeholders as PostgreSQL's $1, $2, ...
-	numbered bool
 	// txOptions start every write transaction. SQLite takes the write lock
 	// at BEGIN (_txlock=immediate in the DSN), so nil is enough; PostgreSQL
 	// runs them SERIALIZABLE and retries a serialization failure.
 	txOptions *sql.TxOptions
+	// readTxOptions start the transaction Copy reads a source in. A
+	// PostgreSQL source may be live (a backup), so every table is read in
+	// one snapshot; a SQLite read transaction is one already.
+	readTxOptions *sql.TxOptions
+	// tablesSQL lists the tables other than the migrations bookkeeping.
+	// columnsSQL lists the columns of the table it is given, in schema
+	// order: name, type, whether NOT NULL (a SQLite primary key counts, as
+	// PostgreSQL makes it) and the default as printed, "" for none.
+	tablesSQL, columnsSQL string
+	// vacuumInto: Snapshot copies the database with VACUUM INTO. Without
+	// it the rows are copied into a new SQLite file (see Copy).
+	vacuumInto bool
+	// shared: several panel replicas may share the database, so one of
+	// them leads the background work (see Store.Lead).
+	shared bool
+	// uniques resolves a PostgreSQL unique violation's constraint name to
+	// "table.column" (see pgdb.UniqueKeys); each PostgreSQL store reads it
+	// from its own schema when it opens.
+	uniques map[string]string
 }
 
 var (
-	sqliteDialect   = &dialect{name: "sqlite"}
-	postgresDialect = &dialect{name: "postgres", numbered: true,
-		txOptions: &sql.TxOptions{Isolation: sql.LevelSerializable}}
+	sqliteDialect = &dialect{
+		name:       "sqlite",
+		tablesSQL:  `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('migrations', 'sqlite_sequence')`,
+		columnsSQL: `SELECT name, upper(type), "notnull" = 1 OR pk > 0, COALESCE(dflt_value, '') FROM pragma_table_info(?)`,
+		vacuumInto: true,
+	}
+	postgresDialect = &dialect{
+		name:          "postgres",
+		txOptions:     &sql.TxOptions{Isolation: sql.LevelSerializable},
+		readTxOptions: &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true},
+		tablesSQL: `SELECT table_name FROM information_schema.tables
+WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name <> 'migrations'`,
+		columnsSQL: `SELECT column_name, data_type, is_nullable = 'NO', COALESCE(column_default, '') FROM information_schema.columns
+WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_position`,
+		shared: true,
+	}
 )
+
+// postgres reports whether d speaks to PostgreSQL. It decides the parts of
+// the dialect that are code rather than settings: placeholders, argument
+// types, unique violations, retries and identity sequences.
+func (d *dialect) postgres() bool { return d.name == postgresDialect.name }
 
 // rebind returns query with "?" placeholders numbered for PostgreSQL. A "?"
 // inside a quoted string, a quoted identifier or a line comment is kept.
 func (d *dialect) rebind(query string) string {
-	if !d.numbered || !strings.Contains(query, "?") {
+	if !d.postgres() || !strings.Contains(query, "?") {
 		return query
 	}
 	var b strings.Builder
@@ -69,7 +111,7 @@ func (d *dialect) rebind(query string) string {
 // args adapts arguments to the driver. Flags are 0/1 integers in both
 // schemas; SQLite stores a Go bool that way itself, pgx needs the integer.
 func (d *dialect) args(args []any) []any {
-	if !d.numbered {
+	if !d.postgres() {
 		return args
 	}
 	out := args
@@ -93,9 +135,9 @@ func (d *dialect) isUnique(err error, column string) bool {
 	if err == nil {
 		return false
 	}
-	if d.numbered {
-		table, cols, ok := pgdb.UniqueColumns(err)
-		return ok && (column == "" || table+"."+cols == column)
+	if d.postgres() {
+		name, ok := pgdb.UniqueConstraint(err)
+		return ok && (column == "" || d.uniques[name] == column)
 	}
 	msg := err.Error()
 	return strings.Contains(msg, "UNIQUE constraint failed") && strings.Contains(msg, column)
@@ -104,7 +146,7 @@ func (d *dialect) isUnique(err error, column string) bool {
 // retryable reports whether a failed transaction may succeed when run
 // again: a PostgreSQL serialization failure or deadlock.
 func (d *dialect) retryable(err error) bool {
-	if !d.numbered {
+	if !d.postgres() {
 		return false
 	}
 	switch pgdb.SQLState(err) {
@@ -112,4 +154,15 @@ func (d *dialect) retryable(err error) bool {
 		return true
 	}
 	return false
+}
+
+// moveIdentity moves the id sequence of table, one of identityTables, past
+// the ids Copy wrote into it. SQLite's AUTOINCREMENT follows them itself.
+func (d *dialect) moveIdentity(ctx context.Context, tx *sqlTx, table string) error {
+	if !d.postgres() {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `SELECT setval(pg_get_serial_sequence('`+table+`', 'id'),
+    COALESCE((SELECT MAX(id) FROM `+table+`), 0) + 1, false)`)
+	return err
 }

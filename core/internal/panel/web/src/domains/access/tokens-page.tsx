@@ -126,7 +126,6 @@ export function TokensPage() {
                     onConfirm={() =>
                       revoke.mutate(token.id, {
                         onSuccess: () => toast.success(t('revoked', { name: token.name })),
-                        onError: (e) => toast.error(e.message),
                       })
                     }
                   />

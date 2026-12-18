@@ -171,7 +171,7 @@ func (p *Panel) metricsHandler() http.Handler {
 			w.WriteHeader(http.StatusUnauthorized)
 		case err != nil:
 			p.fail(w, "authenticate", err)
-		case pr.stage == store.StageEnroll || !pr.Perms.Has(authz.MetricsRead):
+		case pr.session.stage == store.StageEnroll || !pr.Perms.Has(authz.MetricsRead):
 			// A session that still has to set up a second factor reads nothing.
 			p.auditDenied(r, pr, "GET "+metricsPath)
 			forbid(w)

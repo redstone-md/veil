@@ -74,7 +74,7 @@ func runBackup(ctx context.Context, cmd *cli.Command) error {
 	}
 	fmt.Printf("snapshot written to %s (schema %d, key included: %v, encrypted: %v)\n", out, m.SchemaVersion, m.HasKey, o.Passphrase != "")
 	if s.Postgres() {
-		fmt.Println("the snapshot is a SQLite copy of the PostgreSQL panel: restore it to a file with `veil panel restore`, then `veil panel migrate-db` copies it into PostgreSQL")
+		fmt.Println("the snapshot is a SQLite copy of the PostgreSQL panel: `veil panel restore` puts it back into PostgreSQL or into a SQLite file")
 	}
 	if !m.HasKey {
 		fmt.Println("the sealing key is not in the snapshot: back up", cmd.String("secret"), "separately")
@@ -82,17 +82,18 @@ func runBackup(ctx context.Context, cmd *cli.Command) error {
 	return nil
 }
 
-// restoreCmd is `restore`: it replaces a stopped panel's SQLite database
-// with a snapshot.
+// restoreCmd is `restore`: it replaces a stopped panel's database, SQLite
+// or PostgreSQL, with a snapshot.
 func restoreCmd() *cli.Command {
 	return &cli.Command{
 		Name:  "restore",
-		Usage: "Replace the panel's SQLite database with a snapshot (stop the panel first)",
+		Usage: "Replace the panel's database with a snapshot (stop the panel, every replica of it, first)",
 		Flags: []cli.Flag{
 			dbFlag("db"),
 			secretFlag(),
 			&cli.StringFlag{Name: "from", Usage: "Snapshot file to restore", Required: true},
-			&cli.BoolFlag{Name: "force", Usage: "Replace an existing database, and a key file that differs from the snapshot's (both are kept as .bak files)"},
+			&cli.BoolFlag{Name: "force", Usage: "Replace a database that holds a panel, and a key file that differs from the snapshot's " +
+				"(both are kept as .bak files; a PostgreSQL panel as a snapshot beside the key)"},
 		},
 		Action: runRestore,
 	}
@@ -100,9 +101,6 @@ func restoreCmd() *cli.Command {
 
 func runRestore(ctx context.Context, cmd *cli.Command) error {
 	db := cmd.String("db")
-	if pgdb.IsURL(db) {
-		return errors.New("restore writes a SQLite database: restore into a file, then copy it into PostgreSQL with `veil panel migrate-db`")
-	}
 	o := backup.RestoreOptions{
 		From: cmd.String("from"), DB: db, SecretPath: cmd.String("secret"), Force: cmd.Bool("force"),
 		KnownSchema: store.SchemaVersion(), Passphrase: os.Getenv(passphraseEnv),
@@ -117,18 +115,14 @@ func runRestore(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	// Opening the store migrates a snapshot from an older release.
-	s, err := store.Open(db)
-	if err != nil {
-		return fmt.Errorf("open the restored database: %w", err)
+	// A PostgreSQL target is at this build's schema already, and its copy
+	// checked row by row; a SQLite one is at the snapshot's until opened.
+	if !pgdb.IsURL(db) {
+		if err := migrateRestored(ctx, db); err != nil {
+			return err
+		}
 	}
-	if err := s.Close(); err != nil {
-		return err
-	}
-	if err := checkIntegrity(ctx, db); err != nil {
-		return err
-	}
-	fmt.Printf("restored the snapshot of %s (schema %d) into %s\n", res.Manifest.CreatedAt.Format("2006-01-02 15:04:05 MST"), res.Manifest.SchemaVersion, db)
+	fmt.Printf("restored the snapshot of %s (schema %d) into %s\n", res.Manifest.CreatedAt.Format("2006-01-02 15:04:05 MST"), res.Manifest.SchemaVersion, displayDB(db))
 	if res.Backup != "" {
 		fmt.Println("the replaced database is kept at", res.Backup)
 	}
@@ -141,8 +135,16 @@ func runRestore(ctx context.Context, cmd *cli.Command) error {
 	return nil
 }
 
-// checkIntegrity runs SQLite's integrity check on the database at path.
-func checkIntegrity(ctx context.Context, path string) error {
+// migrateRestored opens the SQLite database restored at path, which
+// migrates a snapshot from an older release, and checks its integrity.
+func migrateRestored(ctx context.Context, path string) error {
+	s, err := store.Open(path)
+	if err != nil {
+		return fmt.Errorf("open the restored database: %w", err)
+	}
+	if err := s.Close(); err != nil {
+		return err
+	}
 	db, err := sqlitedb.OpenReadOnly(path)
 	if err != nil {
 		return err

@@ -46,11 +46,11 @@ type certProfile struct {
 // RSA-2048 chain (leaf + intermediate) — what most HTTPS sites serve.
 var defaultProfile = certProfile{keyAlg: x509.RSA, rsaBits: 2048, chainDER: 2600, certs: 2, h2: true}
 
-// probeTarget performs one TLS handshake with the real target and
-// records the shape of its certificate chain.
-func probeTarget(ctx context.Context, addr, sni string) (*certProfile, error) {
+// probeTarget performs one TLS handshake with the real target, connecting
+// with nd, and records the shape of its certificate chain.
+func probeTarget(ctx context.Context, nd *net.Dialer, addr, sni string) (*certProfile, error) {
 	d := &tls.Dialer{
-		NetDialer: &net.Dialer{Timeout: 8 * time.Second},
+		NetDialer: nd,
 		Config: &tls.Config{
 			ServerName:         sni,
 			NextProtos:         []string{"h2", "http/1.1"},
@@ -222,10 +222,10 @@ func (f *forgedCert) tlsConfig(i int) *tls.Config {
 // matchTarget probes the target and re-forges the certificates in its
 // shape. Runs in the background so a slow or unreachable target never
 // delays startup; until it finishes the default profile is served.
-func (f *forgedCert) matchTarget(addr, sni string, logf func(msg string, args ...any)) {
+func (f *forgedCert) matchTarget(nd *net.Dialer, addr, sni string, logf func(msg string, args ...any)) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	p, err := probeTarget(ctx, addr, sni)
+	p, err := probeTarget(ctx, nd, addr, sni)
 	if err != nil {
 		logf("reality: target probe failed; serving a generic RSA-2048-sized certificate",
 			"target", addr, "err", err)

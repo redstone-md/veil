@@ -41,7 +41,7 @@ func (s *Store) HasAdmin(ctx context.Context) (bool, error) {
 // and workspace roles in grants (ErrBadGrant otherwise). An existing
 // username is ErrDuplicateName, an unknown workspace ErrUnknownWorkspace.
 func (s *Store) CreateAdmin(ctx context.Context, username, password string, role authz.Role, grants ...WorkspaceGrant) error {
-	a := Admin{Role: role, Grants: grants}
+	a := Admin{Username: username, Role: role, Grants: grants}
 	if err := checkAccess(&a); err != nil {
 		return err
 	}
@@ -49,18 +49,7 @@ func (s *Store) CreateAdmin(ctx context.Context, username, password string, role
 	if err != nil {
 		return err
 	}
-	return s.inTx(ctx, func(tx *sqlTx) error {
-		_, err := tx.ExecContext(ctx,
-			`INSERT INTO admins(username, password_hash, created_at, role) VALUES (?, ?, ?, ?)`,
-			username, hash, time.Now().Unix(), string(role))
-		if err != nil {
-			if tx.d.isUnique(err, "admins.username") {
-				return fmt.Errorf("%w: %s", ErrDuplicateName, username)
-			}
-			return fmt.Errorf("panel store: insert admin: %w", err)
-		}
-		return writeGrants(ctx, tx, username, a.Grants)
-	})
+	return s.inTx(ctx, func(tx *sqlTx) error { return insertAdmin(ctx, tx, a, hash, time.Now()) })
 }
 
 // SetAdminPassword replaces an existing admin's password.

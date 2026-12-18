@@ -57,17 +57,37 @@ type AuditFilter struct {
 	Scope Scope
 }
 
+// auditFenceKey is the PostgreSQL advisory lock that keeps AuditAfter from
+// reading past an audit entry still being written. PostgreSQL numbers an
+// entry when it is inserted but shows it only when its transaction
+// commits, so entry 101 can be visible while 100 is not; a reader that
+// moved the notification watermark to 101 would skip 100 for good.
+// Writers take the fence shared, so they never wait for each other, and
+// hold it until they commit; the reader takes it exclusively, which waits
+// out every writer in flight, and reads with a snapshot taken after that.
+// An entry numbered later belongs to a writer that took the fence after
+// the reader, so it is numbered above everything the reader returns. Like
+// the leader lock, the fence is the schema's own (see schemaLockArgs).
+const auditFenceKey int32 = 0x61756474 // "audt"
+
 // AddAudit appends e to the audit log.
 func (s *Store) AddAudit(ctx context.Context, e AuditEntry) error {
-	return addAudit(ctx, s.db, e)
+	return s.inTx(ctx, func(tx *sqlTx) error { return addAudit(ctx, tx, e) })
 }
 
-func addAudit(ctx context.Context, q execer, e AuditEntry) error {
+// addAudit appends e to the audit log in tx, behind the audit fence on
+// PostgreSQL (see auditFenceKey).
+func addAudit(ctx context.Context, tx *sqlTx, e AuditEntry) error {
+	if tx.d.postgres() {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(`+schemaLockArgs+`)`, auditFenceKey); err != nil {
+			return fmt.Errorf("panel store: audit fence: %w", err)
+		}
+	}
 	detail := string(e.Detail)
 	if detail == "" {
 		detail = "{}"
 	}
-	_, err := q.ExecContext(ctx, `
+	_, err := tx.ExecContext(ctx, `
 INSERT INTO audit_log(at, actor, token_id, token_name, ip, action, target_type, target_id, target_label, detail, workspace_id)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.At.Unix(), e.Actor, e.TokenID, e.TokenName, e.IP, e.Action, e.TargetType, e.TargetID, e.TargetLabel, detail,
@@ -155,7 +175,7 @@ func scanAuditRows(rows *sql.Rows) ([]AuditEntry, error) {
 // PruneAudit deletes the entries older than the retention setting at now
 // and returns how many it removed.
 func (s *Store) PruneAudit(ctx context.Context, now time.Time) (int64, error) {
-	days, err := auditRetention(ctx, s.db)
+	days, err := intSetting(ctx, s.db, "audit_retention_days", DefaultAuditRetentionDays)
 	if err != nil {
 		return 0, err
 	}
@@ -165,18 +185,6 @@ func (s *Store) PruneAudit(ctx context.Context, now time.Time) (int64, error) {
 		return 0, fmt.Errorf("panel store: prune audit: %w", err)
 	}
 	return res.RowsAffected()
-}
-
-// auditRetention reads how many days audit entries are kept.
-func auditRetention(ctx context.Context, q execer) (int, error) {
-	var days int
-	err := q.QueryRowContext(ctx,
-		`SELECT COALESCE(CAST((SELECT value FROM settings WHERE key = 'audit_retention_days') AS INTEGER), ?)`,
-		DefaultAuditRetentionDays).Scan(&days)
-	if err != nil {
-		return 0, fmt.Errorf("panel store: read audit retention: %w", err)
-	}
-	return days, nil
 }
 
 // statusChange is the detail of a status the panel changed on its own.

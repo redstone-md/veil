@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -10,14 +9,11 @@ import (
 )
 
 // openStore opens an empty store: on PostgreSQL when VEIL_TEST_POSTGRES_URL
-// is set, else on a SQLite file.
+// is set, else on a SQLite file. It is storetest.Open for this package's
+// own tests, which cannot import storetest: storetest imports the store.
 func openStore(t *testing.T) *Store {
 	t.Helper()
-	dsn := pgtest.URL(t)
-	if dsn == "" {
-		dsn = filepath.Join(t.TempDir(), "panel.db")
-	}
-	s, err := Open(dsn)
+	s, err := Open(pgtest.DSN(t, "panel.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

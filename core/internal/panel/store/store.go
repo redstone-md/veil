@@ -57,11 +57,14 @@ func Open(dsn string) (*Store, error) {
 	if pgdb.IsURL(dsn) {
 		ctx, cancel := context.WithTimeout(context.Background(), openTimeout)
 		defer cancel()
-		db, err := pgdb.Open(ctx, dsn, pgMigrations)
+		s, err := connectPostgres(dsn)
 		if err != nil {
-			return nil, fmt.Errorf("panel store: %w", err)
+			return nil, err
 		}
-		return &Store{db: &sqlDB{raw: db, d: postgresDialect}}, nil
+		if err := s.migratePostgres(ctx); err != nil {
+			return nil, errors.Join(err, s.Close())
+		}
+		return s, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(dsn), 0o700); err != nil {
 		return nil, fmt.Errorf("panel store: %w", err)
@@ -76,9 +79,87 @@ func Open(dsn string) (*Store, error) {
 	return &Store{db: &sqlDB{raw: db, d: sqliteDialect}, path: dsn}, nil
 }
 
+// OpenLockedOut opens the PostgreSQL panel database at url, as Open does,
+// for a tool that rewrites it while the panel is stopped, and holds the
+// leader lock (see LockOut) until release. The lock is taken before the
+// schema is migrated: while a replica leads, the database is
+// ErrReplicaRunning and left as it was. Builds from before the leader lock
+// was made per schema (see schemaLockArgs) take another lock and are not
+// seen; none of them was released.
+func OpenLockedOut(ctx context.Context, url string) (_ *Store, release func(), err error) {
+	s, err := connectPostgres(url)
+	if err != nil {
+		return nil, nil, err
+	}
+	if release, err = s.LockOut(ctx); err == nil {
+		if err = s.migratePostgres(ctx); err != nil {
+			release()
+		}
+	}
+	if err != nil {
+		return nil, nil, errors.Join(err, s.Close())
+	}
+	return s, release, nil
+}
+
+// connectPostgres opens the PostgreSQL database at url without migrating
+// it; migratePostgres makes it usable.
+func connectPostgres(url string) (*Store, error) {
+	db, err := pgdb.Connect(url)
+	if err != nil {
+		return nil, fmt.Errorf("panel store: %w", err)
+	}
+	d := *postgresDialect
+	return &Store{db: &sqlDB{raw: db, d: &d}}, nil
+}
+
+// migratePostgres brings a store connectPostgres opened to this build's
+// schema and reads that schema's unique keys, which name the constraint a
+// write breaks.
+func (s *Store) migratePostgres(ctx context.Context) error {
+	if err := pgdb.Migrate(ctx, s.db.raw, pgMigrations); err != nil {
+		return fmt.Errorf("panel store: %w", err)
+	}
+	var err error
+	if s.db.d.uniques, err = pgdb.UniqueKeys(ctx, s.db.raw); err != nil {
+		return fmt.Errorf("panel store: %w", err)
+	}
+	return nil
+}
+
+// ErrSchemaVersion is returned by OpenSource for a database at another
+// schema version than this build's.
+var ErrSchemaVersion = errors.New("panel store: the database is at another schema version than this panel")
+
+// OpenSource opens the SQLite panel database at path, which must exist, to
+// copy out of it (see Copy) while its panel is stopped. It holds SQLite's
+// exclusive lock until Close, so the panel cannot start writing meanwhile,
+// and fails with sqlitedb.ErrInUse while a panel has the database open.
+// Unlike Open it leaves the file as it is: no migrations, no change of
+// mode. A database at another schema than this build's is ErrSchemaVersion.
+func OpenSource(ctx context.Context, path string) (*Store, error) {
+	db, err := sqlitedb.OpenExclusive(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("panel store: %w", err)
+	}
+	v, err := sqlitedb.Version(ctx, db)
+	if err == nil && v != SchemaVersion() {
+		err = fmt.Errorf("%w: %s is at v%d, this panel at v%d", ErrSchemaVersion, path, v, SchemaVersion())
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return &Store{db: &sqlDB{raw: db, d: sqliteDialect}, path: path}, nil
+}
+
 // Postgres reports whether the store is on PostgreSQL, where several panel
 // replicas may share it.
-func (s *Store) Postgres() bool { return s.db.d == postgresDialect }
+func (s *Store) Postgres() bool { return s.db.d.postgres() }
+
+// Driver names the store's database driver, "sqlite" or "postgres", as a
+// backup records its source.
+func (s *Store) Driver() string { return s.db.d.name }
 
 // restrictDBFiles creates the database file owner-only when it is missing
 // and sets an existing one, with its -wal and -shm files, to 0600. SQLite
@@ -137,6 +218,44 @@ func notFoundIfZero(res sql.Result) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// classifyNameErr reads err from writing a row whose name is unique in
+// column ("table.name"): a unique violation there is ErrDuplicateName,
+// anything else a failed write of what (such as "group").
+func classifyNameErr(d *dialect, err error, column, what, name string) error {
+	switch {
+	case err == nil:
+		return nil
+	case d.isUnique(err, column):
+		return fmt.Errorf("%w: %s", ErrDuplicateName, name)
+	default:
+		return fmt.Errorf("panel store: write %s: %w", what, err)
+	}
+}
+
+// deletion is one DELETE statement of deleteAll with its arguments.
+type deletion struct {
+	sql  string
+	args []any
+}
+
+// deleteAll runs dels in tx and returns how many rows they removed. A
+// failure is wrapped as op, such as "prune usage".
+func deleteAll(ctx context.Context, tx *sqlTx, op string, dels ...deletion) (int64, error) {
+	var removed int64
+	for _, del := range dels {
+		res, err := tx.ExecContext(ctx, del.sql, del.args...)
+		if err != nil {
+			return 0, fmt.Errorf("panel store: %s: %w", op, err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, fmt.Errorf("panel store: %s: %w", op, err)
+		}
+		removed += n
+	}
+	return removed, nil
 }
 
 func unixOrNull(t *time.Time) any {

@@ -1,7 +1,7 @@
 // The node details dialog's fields, between what the operator types and
 // what PUT /api/nodes/{id}/details takes.
 
-import type { JoinedNode, NodeDetailsBody } from '@/shared/api/types';
+import type { FullNode, NodeDetailsBody } from '@/shared/api/types';
 import { text } from '@/shared/lib/form';
 import { gigabytesOf, parseGigabytes } from '@/shared/lib/limits';
 
@@ -9,7 +9,7 @@ import { gigabytesOf, parseGigabytes } from '@/shared/lib/limits';
 export const NO_COUNTRY = 'none';
 
 /** What the form starts with: the node's current details as text. */
-export function initialFields(node: JoinedNode) {
+export function initialFields(node: FullNode) {
   const b = node.billing;
   const t = node.traffic;
   return {

@@ -1,12 +1,14 @@
 import { useTranslation } from 'react-i18next';
 
+import { useCan } from '@/shared/api/me';
 import type { Permission, Role } from '@/shared/api/types';
+import { oneOf } from '@/shared/lib/one-of';
 import { Checkbox } from '@/shared/ui/checkbox';
 import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 import { ToggleGroup, ToggleGroupItem } from '@/shared/ui/toggle-group';
 
-import { useCan, useRoles } from '../api';
+import { useRoles } from '../api';
 import { permissionName, roleName } from '../labels';
 
 /** What a new token may do: the token permissions of a role, or picked one by one. */
@@ -56,7 +58,7 @@ export function TokenScopes({
       {value.kind === 'role' ? (
         <Select
           value={value.role}
-          onValueChange={(r) => onChange({ kind: 'role', role: r as Role })}
+          onValueChange={(r) => onChange({ kind: 'role', role: oneOf(roles, r) ?? value.role })}
         >
           <SelectTrigger aria-label={t('role')} className="w-full">
             <SelectValue />

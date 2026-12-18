@@ -25,16 +25,18 @@ export function fuzzy(text: string, query: string): Match | null {
   return { idx, score: 20 + last - first };
 }
 
-/** Scopes typed as the first character: `>` commands, `@` users, `#` nodes. */
-export const SCOPES = { '>': 'Commands', '@': 'Users', '#': 'Nodes' } as const;
+/** A result group a query can be limited to. */
+export type Scope = 'commands' | 'users' | 'nodes';
 
-export type Scope = (typeof SCOPES)[keyof typeof SCOPES];
+/** Scopes typed as the first character: `>` commands, `@` users, `#` nodes. */
+const SCOPES = new Map<string, Scope>([
+  ['>', 'commands'],
+  ['@', 'users'],
+  ['#', 'nodes'],
+]);
 
 /** Splits a typed query into its scope and the text to match. */
 export function parseQuery(raw: string): { scope?: Scope; text: string } {
-  const first = raw[0];
-  if (first && first in SCOPES) {
-    return { scope: SCOPES[first as keyof typeof SCOPES], text: raw.slice(1).trim() };
-  }
-  return { text: raw.trim() };
+  const scope = SCOPES.get(raw.charAt(0));
+  return scope ? { scope, text: raw.slice(1).trim() } : { text: raw.trim() };
 }
