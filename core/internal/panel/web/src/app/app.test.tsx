@@ -7,6 +7,8 @@ import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import type { Me, WorkspaceNode } from '@/shared/api/types';
 import { useUi } from '@/shared/state/ui';
 import { mockApi, renderApp } from '@/test/render';
+// The router moves once the overview's code has loaded; have it loaded before any test.
+import '@/domains/overview/overview-page';
 
 import { App, SignedIn } from './app';
 
@@ -84,8 +86,7 @@ describe('the routes', () => {
         </>,
         path,
       );
-      // The router moves once the overview's code has loaded, which can take a while cold.
-      expect(await screen.findByText('at /', {}, { timeout: 5000 })).toBeTruthy();
+      expect(await screen.findByText('at /')).toBeTruthy();
     },
   );
 });
