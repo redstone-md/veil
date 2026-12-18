@@ -75,8 +75,9 @@ func TestCopyMovesEverything(t *testing.T) {
 }
 
 // OpenSource reads a stopped panel's database as it is, without migrating
-// or otherwise changing the file. It refuses a database at another schema
-// than this build's, and one a running panel holds open.
+// or otherwise changing the file, and Copy moves it out. It refuses a
+// database at another schema than this build's, and one a running panel
+// holds open.
 func TestOpenSourceLeavesTheDatabaseAlone(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -94,8 +95,12 @@ func TestOpenSourceLeavesTheDatabaseAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if us, err := src.ListUsers(ctx, AllWorkspaces()); err != nil || len(us) != 1 {
-		t.Errorf("users = %d, %v; want alice", len(us), err)
+	counts, err := Copy(ctx, src, openStore(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(counts, func(c TableCount) bool { return c.Table == "users" }); i < 0 || counts[i].Rows != 1 {
+		t.Errorf("copied %v; want alice", counts)
 	}
 	if err := src.Close(); err != nil {
 		t.Fatal(err)

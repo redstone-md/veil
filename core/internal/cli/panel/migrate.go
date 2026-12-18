@@ -43,7 +43,8 @@ func runMigrateDB(ctx context.Context, cmd *cli.Command) error {
 	case errors.Is(err, sqlitedb.ErrInUse):
 		return fmt.Errorf("--from: %s is open in a running panel; stop the panel first", from)
 	case errors.Is(err, store.ErrSchemaVersion):
-		return fmt.Errorf("--from: %w; migrate with the panel version that last ran on it", err)
+		return fmt.Errorf("--from: %w; for an older database start this panel version on it once and stop it, "+
+			"for a newer one use the panel version that wrote it", err)
 	case err != nil:
 		return err
 	}
