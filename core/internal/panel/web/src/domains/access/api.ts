@@ -15,7 +15,7 @@ import type {
   TokenCreated,
   WorkspaceGrant,
 } from '@/shared/api/types';
-import { useWrite } from '@/shared/api/use-write';
+import { useWrite, type WriteOptions } from '@/shared/api/use-write';
 
 const adminPath = (username: string) => `/api/admins/${encodeURIComponent(username)}`;
 
@@ -51,15 +51,16 @@ export function useAdmins(enabled = true) {
   });
 }
 
-export function useCreateAdmin() {
+export function useCreateAdmin(options?: WriteOptions) {
   return useWrite(
     (body: CreateAdminBody) =>
       api<PasswordAnswer>('/api/admins', { method: 'POST', ...json(body) }),
     [KEYS.admins],
+    options,
   );
 }
 
-export function usePatchAdmin() {
+export function usePatchAdmin(options?: WriteOptions) {
   return useWrite(
     ({
       username,
@@ -71,6 +72,7 @@ export function usePatchAdmin() {
       disabled?: boolean;
     }) => api<Admin>(adminPath(username), { method: 'PATCH', ...json(body) }),
     [KEYS.admins],
+    options,
   );
 }
 
@@ -90,11 +92,12 @@ export function useDeleteAdmin() {
   );
 }
 
-export function useChangeOwnPassword() {
+export function useChangeOwnPassword(options?: WriteOptions) {
   return useWrite(
     (body: { current_password: string; new_password: string }) =>
       api<void>('/api/me/password', { method: 'POST', ...json(body) }),
     [],
+    options,
   );
 }
 
@@ -107,10 +110,11 @@ export function useTokens(enabled = true) {
   });
 }
 
-export function useCreateToken() {
+export function useCreateToken(options?: WriteOptions) {
   return useWrite(
     (body: CreateTokenBody) => api<TokenCreated>('/api/tokens', { method: 'POST', ...json(body) }),
     [KEYS.tokens],
+    options,
   );
 }
 

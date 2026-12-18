@@ -15,7 +15,7 @@ const FIELDS = ['expiry_warning_days', 'quota_warning_percent', 'node_offline_mi
 
 /** When the panel warns on its own: before expiry, near the traffic limit, a silent node. */
 export function ThresholdsCard({ settings }: { settings: NotifySettings }) {
-  const save = useSetNotifySettings();
+  const save = useSetNotifySettings({ inline: true });
   const { t } = useTranslation(['notifications', 'common']);
   return (
     <Card className="max-w-xl">

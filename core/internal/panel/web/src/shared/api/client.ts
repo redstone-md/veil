@@ -25,11 +25,14 @@ export function reason(code: string): string {
  */
 export class ApiError extends Error {
   readonly status: number;
+  /** The client already told the operator (a 403 toast, a sign-out), so nothing repeats it. */
+  readonly reported: boolean;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, reported = false) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.reported = reported;
   }
 }
 
@@ -72,14 +75,16 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   const url = read ? withWorkspace(path) : path;
   const res = await fetch(url, { ...init, headers, credentials: 'same-origin' });
-  if (res.status === 401 && path !== LOGIN_PATH) {
+  const expired = res.status === 401 && path !== LOGIN_PATH;
+  if (expired) {
     useUi.getState().setSignedIn(false);
   }
   if (!res.ok) {
-    const error = new ApiError(res.status, await errorMessage(res));
     // The console hides what the role cannot do, so a 403 means the role
     // changed under an open page; say so wherever the request came from.
-    if (res.status === 403) toast.error(error.message, { id: FORBIDDEN_TOAST });
+    const forbidden = res.status === 403;
+    const error = new ApiError(res.status, await errorMessage(res), expired || forbidden);
+    if (forbidden) toast.error(error.message, { id: FORBIDDEN_TOAST });
     throw error;
   }
   if (res.status === 204) {

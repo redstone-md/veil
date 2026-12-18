@@ -6,6 +6,9 @@ import { useUi } from '@/shared/state/ui';
 
 import { signInWithPasskey } from './passkey';
 
+// The sign-in forms show their own errors.
+const SIGN_IN_META = { inline: true };
+
 /** Opens the console once a sign-in step ends with a session. */
 function useSignedIn() {
   const client = useQueryClient();
@@ -21,6 +24,7 @@ export function useLogin() {
   return useMutation({
     mutationFn: (credentials: Credentials) =>
       api<LoginAnswer>(LOGIN_PATH, { method: 'POST', ...json(credentials) }),
+    meta: SIGN_IN_META,
     onSuccess: async (answer) => {
       if (answer?.next !== '2fa') await signedIn();
     },
@@ -32,6 +36,7 @@ export function useSecondFactor() {
   const signedIn = useSignedIn();
   return useMutation({
     mutationFn: (code: string) => api<void>('/api/auth/2fa', { method: 'POST', ...json({ code }) }),
+    meta: SIGN_IN_META,
     onSuccess: signedIn,
   });
 }
@@ -39,13 +44,14 @@ export function useSecondFactor() {
 /** A passkey sign-in, on its own or as the second step. */
 export function usePasskeySignIn() {
   const signedIn = useSignedIn();
-  return useMutation({ mutationFn: signInWithPasskey, onSuccess: signedIn });
+  return useMutation({ mutationFn: signInWithPasskey, meta: SIGN_IN_META, onSuccess: signedIn });
 }
 
 /** Leaves for the OIDC provider, which sends the browser back to the panel. */
 export function useOidcSignIn() {
   return useMutation({
     mutationFn: () => api<{ url: string }>('/api/auth/oidc/start', { method: 'POST', ...json({}) }),
+    meta: SIGN_IN_META,
     onSuccess: ({ url }) => window.location.assign(url),
   });
 }

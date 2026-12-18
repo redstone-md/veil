@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { beforeEach, describe, expect, it } from 'vite-plus/test';
+import { toast } from 'sonner';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import type { User } from '@/shared/api/types';
 import { meHandler, mockApi, renderApp } from '@/test/render';
@@ -62,6 +63,8 @@ beforeEach(() => {
   );
 });
 
+afterEach(() => vi.restoreAllMocks());
+
 describe('UsersPage', () => {
   it('shows only the users of the status in the URL', async () => {
     renderApp(<UsersPage />, '/users?status=quota_exceeded');
@@ -109,5 +112,17 @@ describe('UsersPage', () => {
     expect(screen.getByRole('button', { name: 'Export' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Add user' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
+  });
+
+  it('says so when a write from the user sheet fails', async () => {
+    const error = vi.spyOn(toast, 'error');
+    server.use(
+      http.patch('/api/users/:id', () => HttpResponse.json({ error: 'boom' }, { status: 500 })),
+    );
+    renderApp(<UsersPage />, '/users?user=00000001');
+    const sheet = await screen.findByRole('dialog');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Disable' }));
+    await waitFor(() => expect(error).toHaveBeenCalledWith('boom'));
+    expect(error).toHaveBeenCalledTimes(1);
   });
 });

@@ -27,7 +27,7 @@ type Props = {
 /** The groups a node serves; every user of those groups gets it in their link. */
 export function NodeGroupsDialog({ node, groups, open, onOpenChange }: Props) {
   const { t } = useTranslation(['nodes', 'common']);
-  const save = useSetNodeGroups();
+  const save = useSetNodeGroups({ inline: true });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">

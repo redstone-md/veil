@@ -35,7 +35,7 @@ function formatOf(name: string, data: string): UserFileFormat {
  */
 export function ImportUsersDialog({ open, onOpenChange }: Props) {
   const { t } = useTranslation(['users', 'common']);
-  const importUsers = useImportUsers();
+  const importUsers = useImportUsers({ inline: true });
   const [loaded, setLoaded] = useState<Loaded>();
 
   const close = () => {

@@ -51,8 +51,8 @@ function parseChats(raw: string): string[] {
 
 /** Adds or edits a webhook or Telegram channel; a new webhook's secret shows here once. */
 export function ChannelDialog({ kind, channel, open, onOpenChange }: Props) {
-  const create = useCreateChannel();
-  const patch = usePatchChannel();
+  const create = useCreateChannel({ inline: true });
+  const patch = usePatchChannel({ inline: true });
   const owner = useMe().data?.role === 'owner';
   const [events, setEvents] = useState<EventChoice>(fromEvents(channel?.events ?? []));
   const [enabled, setEnabled] = useState(channel?.enabled ?? true);

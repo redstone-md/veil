@@ -29,8 +29,8 @@ type Props = { open: boolean; onOpenChange: (open: boolean) => void };
  * app to prove it was added, then the recovery codes, shown once.
  */
 export function TotpSetupDialog({ open, onOpenChange }: Props) {
-  const start = useStartTotp();
-  const confirm = useConfirmTotp();
+  const start = useStartTotp({ inline: true });
+  const confirm = useConfirmTotp({ inline: true });
   const [codes, setCodes] = useState<string[] | null>(null);
   const client = useQueryClient();
   const { mutate: begin, reset: resetStart } = start;

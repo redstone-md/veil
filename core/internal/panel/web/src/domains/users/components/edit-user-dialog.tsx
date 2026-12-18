@@ -27,7 +27,7 @@ type Props = {
 /** Changes a user's limits and groups. */
 export function EditUserDialog({ user, groups, fleet, open, onOpenChange }: Props) {
   const { t } = useTranslation(['users', 'common']);
-  const patch = usePatchUser();
+  const patch = usePatchUser({ inline: true });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">

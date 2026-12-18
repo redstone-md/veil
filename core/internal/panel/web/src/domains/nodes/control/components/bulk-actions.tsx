@@ -52,7 +52,6 @@ export function BulkActions({ nodes, onClear }: Props) {
           }
           onClear();
         },
-        onError: (e) => toast.error(e.message),
       },
     );
 

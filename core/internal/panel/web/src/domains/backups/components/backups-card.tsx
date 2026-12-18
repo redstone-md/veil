@@ -47,7 +47,6 @@ function SnapshotRow({ file }: { file: BackupFile }) {
             onConfirm={() =>
               remove.mutate(file.name, {
                 onSuccess: () => toast.success(t('deleted')),
-                onError: (e) => toast.error(e.message),
               })
             }
           />
@@ -108,7 +107,6 @@ export function BackupsCard() {
               onClick={() =>
                 backUp.mutate(undefined, {
                   onSuccess: (f) => toast.success(t('written', { size: formatBytes(f.size) })),
-                  onError: (e) => toast.error(e.message),
                 })
               }
             >

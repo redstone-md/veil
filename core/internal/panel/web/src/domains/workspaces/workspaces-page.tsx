@@ -1,6 +1,5 @@
 import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
-import { toast } from 'sonner';
 
 import type { Workspace } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
@@ -104,9 +103,7 @@ export function WorkspacesPage() {
                       title={t('deleteTitle', { name: workspaceName(w) })}
                       description={t('deleteText')}
                       action={t('common:delete')}
-                      onConfirm={() =>
-                        remove.mutate(w.id, { onError: (e) => toast.error(e.message) })
-                      }
+                      onConfirm={() => remove.mutate(w.id)}
                     />
                   </div>
                 </TableCell>

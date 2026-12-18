@@ -34,7 +34,7 @@ export function AddNodeDialog() {
   const groups = useGroups().data ?? [];
   const defaults = useDefaults().data;
   const nodes = useNodes().data ?? [];
-  const create = useCreateNode();
+  const create = useCreateNode({ inline: true });
   const now = useClock((s) => Math.floor(s / 60) * 60);
   const [issued, setIssued] = useState<Issued>();
 

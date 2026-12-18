@@ -47,8 +47,8 @@ type Props = { profile?: NodeProfile; open: boolean; onOpenChange: (open: boolea
 /** Adds or edits a node profile; the panel checks it as the node would. */
 export function ProfileDialog({ profile, open, onOpenChange }: Props) {
   const { t } = useTranslation(['nodes', 'common']);
-  const create = useCreateProfile();
-  const update = useUpdateProfile();
+  const create = useCreateProfile({ inline: true });
+  const update = useUpdateProfile({ inline: true });
   const write = profile ? update : create;
   const [name, setName] = useState(profile?.name ?? '');
   const [transports, setTransports] = useState<ProfileTransport[]>(

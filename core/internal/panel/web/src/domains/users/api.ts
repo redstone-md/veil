@@ -10,7 +10,7 @@ import type {
   User,
   UserLink,
 } from '@/shared/api/types';
-import { useWrite } from '@/shared/api/use-write';
+import { useWrite, type WriteOptions } from '@/shared/api/use-write';
 import { useWorkspaceFilter } from '@/shared/state/workspace';
 
 const path = (id: string) => `/api/users/${encodeURIComponent(id)}`;
@@ -61,18 +61,20 @@ export function useUserLink(id: string) {
 
 const AFFECTED = [KEYS.users, KEYS.overview, KEYS.groups];
 
-export function useCreateUser() {
+export function useCreateUser(options?: WriteOptions) {
   return useWrite(
     (body: CreateUserBody) => api<User>('/api/users', { method: 'POST', ...json(body) }),
     AFFECTED,
+    options,
   );
 }
 
-export function usePatchUser() {
+export function usePatchUser(options?: WriteOptions) {
   return useWrite(
     ({ id, ...body }: PatchUserBody & { id: string }) =>
       api<User>(path(id), { method: 'PATCH', ...json(body) }),
     AFFECTED,
+    options,
   );
 }
 
@@ -115,14 +117,18 @@ export const exportUrl = (format: UserFileFormat) =>
  * Creates a user for each row of a CSV or JSON file; a dry run only checks
  * the rows. The users go in the workspace the console is filtered to.
  */
-export function useImportUsers() {
-  return useWrite((body: { format: UserFileFormat; data: string; dry_run: boolean }) => {
-    const workspace = useWorkspaceFilter.getState().workspace || undefined;
-    return api<ImportReport>('/api/users/import', {
-      method: 'POST',
-      ...json({ ...body, workspace }),
-    });
-  }, AFFECTED);
+export function useImportUsers(options?: WriteOptions) {
+  return useWrite(
+    (body: { format: UserFileFormat; data: string; dry_run: boolean }) => {
+      const workspace = useWorkspaceFilter.getState().workspace || undefined;
+      return api<ImportReport>('/api/users/import', {
+        method: 'POST',
+        ...json({ ...body, workspace }),
+      });
+    },
+    AFFECTED,
+    options,
+  );
 }
 
 export function useDeleteUsers() {
@@ -139,9 +145,11 @@ export function useRemoveDevice(userId: string) {
     (deviceId: string) =>
       api<void>(`${path(userId)}/devices/${encodeURIComponent(deviceId)}`, { method: 'DELETE' }),
     [KEYS.users],
-    (_, deviceId) =>
-      client.setQueryData<Device[]>(devicesKey(userId), (list) =>
-        list?.filter((d) => d.id !== deviceId),
-      ),
+    {
+      done: (_, deviceId) =>
+        client.setQueryData<Device[]>(devicesKey(userId), (list) =>
+          list?.filter((d) => d.id !== deviceId),
+        ),
+    },
   );
 }

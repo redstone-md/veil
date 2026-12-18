@@ -78,7 +78,6 @@ export function PasskeysCard({ mine }: { mine: MySignIn }) {
           removing &&
           remove.mutate(removing.id, {
             onSuccess: () => toast.success(t('passkeys.removed')),
-            onError: (e) => toast.error(e.message),
           })
         }
       />
@@ -89,7 +88,7 @@ export function PasskeysCard({ mine }: { mine: MySignIn }) {
 type DialogProps = { open: boolean; onOpenChange: (open: boolean) => void };
 
 export function AddPasskeyDialog({ open, onOpenChange }: DialogProps) {
-  const add = useAddPasskey();
+  const add = useAddPasskey({ inline: true });
   const close = () => (onOpenChange(false), add.reset());
   const { t } = useTranslation(['account', 'common']);
   return (

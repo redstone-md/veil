@@ -13,7 +13,7 @@ import { useLinkOidc, useUnlinkOidc } from '../api';
 
 /** Accounts at the OIDC provider that sign in as this admin. */
 export function LinkedAccountsCard({ mine, name }: { mine: MySignIn; name: string }) {
-  const link = useLinkOidc();
+  const link = useLinkOidc({ inline: true });
   const unlink = useUnlinkOidc();
   const [removing, setRemoving] = useState<Identity | null>(null);
   const { t } = useTranslation('account');
@@ -64,7 +64,6 @@ export function LinkedAccountsCard({ mine, name }: { mine: MySignIn; name: strin
           removing &&
           unlink.mutate(removing.id, {
             onSuccess: () => toast.success(t('linked.unlinked')),
-            onError: (e) => toast.error(e.message),
           })
         }
       />

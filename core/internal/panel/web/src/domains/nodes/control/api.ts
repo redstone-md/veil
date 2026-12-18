@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api, json } from '@/shared/api/client';
 import { KEYS, LIST_POLL_MS } from '@/shared/api/keys';
 import type { JoinedNode } from '@/shared/api/types';
-import { useWrite } from '@/shared/api/use-write';
+import { useWrite, type WriteOptions } from '@/shared/api/use-write';
 
 import type { BulkResult, CommandKind, NodeCommand, NodeProfile, ProfileBody } from './types';
 
@@ -20,18 +20,20 @@ export function useProfiles() {
   });
 }
 
-export function useCreateProfile() {
+export function useCreateProfile(options?: WriteOptions) {
   return useWrite(
     (body: ProfileBody) => api<NodeProfile>(PROFILES, { method: 'POST', ...json(body) }),
     [KEYS.profiles],
+    options,
   );
 }
 
-export function useUpdateProfile() {
+export function useUpdateProfile(options?: WriteOptions) {
   return useWrite(
     ({ id, ...body }: ProfileBody & { id: string }) =>
       api<NodeProfile>(`${PROFILES}/${encodeURIComponent(id)}`, { method: 'PATCH', ...json(body) }),
     [KEYS.profiles, KEYS.nodes],
+    options,
   );
 }
 
@@ -76,11 +78,12 @@ export function useCommand(nodeId: string, id: string | undefined) {
   });
 }
 
-export function useQueueCommand() {
+export function useQueueCommand(options?: WriteOptions) {
   return useWrite(
     ({ id, kind, lines }: { id: string; kind: CommandKind; lines?: number }) =>
       api<NodeCommand>(`${nodePath(id)}/commands`, { method: 'POST', ...json({ kind, lines }) }),
     [KEYS.commands],
+    options,
   );
 }
 

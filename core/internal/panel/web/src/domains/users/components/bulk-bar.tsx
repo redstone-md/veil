@@ -62,7 +62,6 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
         toast.success(t('bulk.done', { label, count: n }));
         onDone();
       },
-      onError: (e) => toast.error(e.message),
     });
 
   return (
@@ -172,7 +171,6 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
                     toast.success(t('bulk.done', { label: t('bulk.resetDone'), count: n }));
                     onDone();
                   },
-                  onError: (e) => toast.error(e.message),
                 },
               )
             }
@@ -228,7 +226,6 @@ export function BulkBar({ selected, groups: all, fleet, now, onDone }: Props) {
                     toast.success(t('bulk.done', { label: t('bulk.deleted'), count: n }));
                     onDone();
                   },
-                  onError: (e) => toast.error(e.message),
                 },
               )
             }

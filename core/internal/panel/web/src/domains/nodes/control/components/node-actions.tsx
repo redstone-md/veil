@@ -39,7 +39,6 @@ export function NodeActions({ node, fleet, onLogs }: Props) {
       {
         onSuccess: () =>
           toast.success(t('queued', { name: node.name, command: commandLabel(kind) })),
-        onError: (e) => toast.error(e.message),
       },
     );
 

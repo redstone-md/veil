@@ -6,7 +6,7 @@ import { useMe } from '@/domains/access/api';
 import { api, json } from '@/shared/api/client';
 import { KEYS, LIST_POLL_MS } from '@/shared/api/keys';
 import type { MeWorkspace, Workspace, WorkspaceQuota } from '@/shared/api/types';
-import { useWrite } from '@/shared/api/use-write';
+import { useWrite, type WriteOptions } from '@/shared/api/use-write';
 import { useWorkspaceFilter } from '@/shared/state/workspace';
 
 const path = (id: string) => `/api/workspaces/${encodeURIComponent(id)}`;
@@ -25,20 +25,22 @@ export function useWorkspaces(enabled = true) {
 // console shows workspace controls at all.
 const AFFECTED = [KEYS.workspaces, KEYS.me];
 
-export function useCreateWorkspace() {
+export function useCreateWorkspace(options?: WriteOptions) {
   return useWrite(
     (body: { name: string; quota: WorkspaceQuota }) =>
       api<Workspace>('/api/workspaces', { method: 'POST', ...json(body) }),
     AFFECTED,
+    options,
   );
 }
 
 /** A quota replaces all four limits; null removes one. */
-export function usePatchWorkspace() {
+export function usePatchWorkspace(options?: WriteOptions) {
   return useWrite(
     ({ id, ...body }: { id: string; name?: string; quota?: WorkspaceQuota }) =>
       api<Workspace>(path(id), { method: 'PATCH', ...json(body) }),
     AFFECTED,
+    options,
   );
 }
 

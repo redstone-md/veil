@@ -1,5 +1,4 @@
 import { useTranslation } from 'react-i18next';
-import { toast } from 'sonner';
 
 import { useCan } from '@/domains/access/api';
 import type { WaitingNode } from '@/shared/api/types';
@@ -58,7 +57,7 @@ export function WaitingNodeView({ node, onRemoved }: { node: WaitingNode; onRemo
               variant="outline"
               className="w-fit"
               disabled={reissue.isPending}
-              onClick={() => reissue.mutate(node.id, { onError: (e) => toast.error(e.message) })}
+              onClick={() => reissue.mutate(node.id)}
             >
               {reissue.data ? t('another') : t('issue')}
             </Button>
