@@ -69,7 +69,7 @@ export function BackupsCard() {
       <Card className="max-w-3xl">
         <CardHeader>
           <CardTitle>{t('title')}</CardTitle>
-          <CardDescription>{t('postgres')}</CardDescription>
+          <CardDescription>{t('noDir')}</CardDescription>
         </CardHeader>
       </Card>
     );

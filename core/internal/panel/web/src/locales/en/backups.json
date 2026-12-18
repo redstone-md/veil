@@ -4,7 +4,7 @@
   "deleteText": "{{name}} is removed from the server. Copies you downloaded stay.",
   "deleted": "Snapshot deleted",
   "title": "Backups",
-  "postgres": "This panel stores its data in PostgreSQL, so it takes no snapshots of its own. Back the database up with pg_dump, or run “veil panel backup” for a SQLite copy.",
+  "noDir": "No snapshots: this panel was started without a backup directory.",
   "where": "Snapshots of the panel database go to <code>{{dir}}</code>. They do not hold panel.key: copy it off this server once, and the snapshots regularly.",
   "lastFailed": "The last backup failed {{when}}",
   "snapshots": "Snapshots",
