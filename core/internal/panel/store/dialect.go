@@ -19,6 +19,10 @@ type dialect struct {
 	// at BEGIN (_txlock=immediate in the DSN), so nil is enough; PostgreSQL
 	// runs them SERIALIZABLE and retries a serialization failure.
 	txOptions *sql.TxOptions
+	// uniques resolves a PostgreSQL unique violation's constraint name to
+	// "table.column" (see pgdb.UniqueKeys); each PostgreSQL store reads it
+	// from its own schema when it opens.
+	uniques map[string]string
 }
 
 var (
@@ -94,8 +98,8 @@ func (d *dialect) isUnique(err error, column string) bool {
 		return false
 	}
 	if d.numbered {
-		table, cols, ok := pgdb.UniqueColumns(err)
-		return ok && (column == "" || table+"."+cols == column)
+		name, ok := pgdb.UniqueConstraint(err)
+		return ok && (column == "" || d.uniques[name] == column)
 	}
 	msg := err.Error()
 	return strings.Contains(msg, "UNIQUE constraint failed") && strings.Contains(msg, column)

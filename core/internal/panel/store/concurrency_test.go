@@ -3,11 +3,14 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/redstone-md/veil/core/internal/panelsync"
 	"github.com/redstone-md/veil/core/internal/pgdb/pgtest"
@@ -21,6 +24,22 @@ func TestRebindNumbersPlaceholdersOutsideQuotes(t *testing.T) {
 	}
 	if q := "SELECT ?"; sqliteDialect.rebind(q) != q {
 		t.Fatal("SQLite placeholders must stay as they are")
+	}
+}
+
+// A unique violation is matched by its constraint name, which PostgreSQL
+// never translates, so a server with lc_messages in another language still
+// reports duplicates as such.
+func TestIsUniqueIgnoresServerLanguage(t *testing.T) {
+	d := *postgresDialect
+	d.uniques = map[string]string{"users_name_key": "users.name"}
+	err := fmt.Errorf("insert: %w", &pgconn.PgError{Code: "23505", TableName: "users", ConstraintName: "users_name_key",
+		Detail: `Ключ "(name)=(alice)" уже существует.`})
+	if !d.isUnique(err, "users.name") || !d.isUnique(err, "") {
+		t.Fatal("a localized unique violation on users.name was not recognised")
+	}
+	if d.isUnique(err, "users.pubkey_b64") {
+		t.Fatal("the violation matched another column")
 	}
 }
 

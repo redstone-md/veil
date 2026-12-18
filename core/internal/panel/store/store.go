@@ -61,7 +61,12 @@ func Open(dsn string) (*Store, error) {
 		if err != nil {
 			return nil, fmt.Errorf("panel store: %w", err)
 		}
-		return &Store{db: &sqlDB{raw: db, d: postgresDialect}}, nil
+		d := *postgresDialect
+		if d.uniques, err = pgdb.UniqueKeys(ctx, db); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("panel store: %w", err)
+		}
+		return &Store{db: &sqlDB{raw: db, d: &d}}, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(dsn), 0o700); err != nil {
 		return nil, fmt.Errorf("panel store: %w", err)
@@ -78,7 +83,7 @@ func Open(dsn string) (*Store, error) {
 
 // Postgres reports whether the store is on PostgreSQL, where several panel
 // replicas may share it.
-func (s *Store) Postgres() bool { return s.db.d == postgresDialect }
+func (s *Store) Postgres() bool { return s.db.d.name == postgresDialect.name }
 
 // restrictDBFiles creates the database file owner-only when it is missing
 // and sets an existing one, with its -wal and -shm files, to 0600. SQLite

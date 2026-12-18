@@ -107,19 +107,50 @@ func SQLState(err error) string {
 	return ""
 }
 
-// UniqueColumns returns the table and the comma-separated columns of a
-// PostgreSQL unique violation (primary key or UNIQUE), read from its detail
-// "Key (a, b)=(...) already exists.", or ok false for any other error.
-func UniqueColumns(err error) (table, columns string, ok bool) {
+// UniqueConstraint returns the name of the primary key, UNIQUE constraint
+// or unique index a PostgreSQL unique violation broke, or ok false for any
+// other error. Unlike the message and its detail, the name is never
+// translated, so it reads the same whatever the server's lc_messages.
+func UniqueConstraint(err error) (name string, ok bool) {
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
-		return "", "", false
+		return "", false
 	}
-	cols, _, found := strings.Cut(strings.TrimPrefix(pgErr.Detail, "Key ("), ")=")
-	if !found {
-		return pgErr.TableName, "", true
+	return pgErr.ConstraintName, true
+}
+
+// UniqueKeys maps the name of every unique index in the current schema
+// (a primary key's, a UNIQUE constraint's or one made by CREATE UNIQUE
+// INDEX) to its table and columns, as "table.column" or
+// "table.column1,column2". A constraint's index has the constraint's name,
+// so the map resolves what UniqueConstraint returns.
+func UniqueKeys(ctx context.Context, db *sql.DB) (map[string]string, error) {
+	rows, err := db.QueryContext(ctx, `
+SELECT i.relname, t.relname || '.' || string_agg(a.attname, ',' ORDER BY k.ord)
+FROM pg_index x
+JOIN pg_class i ON i.oid = x.indexrelid
+JOIN pg_class t ON t.oid = x.indrelid
+JOIN pg_namespace n ON n.oid = t.relnamespace
+CROSS JOIN LATERAL unnest(x.indkey) WITH ORDINALITY AS k(attnum, ord)
+JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+WHERE x.indisunique AND n.nspname = current_schema()
+GROUP BY i.relname, t.relname`)
+	if err != nil {
+		return nil, fmt.Errorf("pgdb: list unique keys: %w", err)
 	}
-	return pgErr.TableName, cols, true
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var name, cols string
+		if err := rows.Scan(&name, &cols); err != nil {
+			return nil, fmt.Errorf("pgdb: list unique keys: %w", err)
+		}
+		out[name] = cols
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("pgdb: list unique keys: %w", err)
+	}
+	return out, nil
 }
 
 // Redact returns dsn with any password replaced, for logs and messages.
