@@ -56,10 +56,13 @@ type Profile struct {
 	Settings nodeprofile.Settings `json:"settings"`
 }
 
-// ProfileStatus is what a node runs: the profile ID and revision it last
-// applied ("" and 0 for its own YAML alone), or the one it could not apply
-// with Error saying why. A failed profile revision is not retried; the node
-// keeps its YAML until the panel sends another revision.
+// ProfileStatus is what a node reports of its profile: the ID and revision
+// of the one it runs ("" and 0 for its own YAML alone), or, once a revision
+// failed, that revision with Error saying why. A revision that fails its
+// checks leaves the node on the profile it had (or its YAML, when that one
+// failed too); one whose listeners fail to bind leaves it on its YAML. A
+// failed revision is not retried: the node waits for the panel to send
+// another.
 type ProfileStatus struct {
 	ID       string `json:"id"`
 	Revision int64  `json:"revision"`
