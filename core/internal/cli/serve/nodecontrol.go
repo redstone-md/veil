@@ -40,6 +40,11 @@ var errRestart = errors.New("restart requested by the panel")
 // panel credential.
 const stateFile = "node-state.json"
 
+// sigstoreCache is where a node caches Sigstore's trusted root for
+// verifying updates, beside its panel credential: a systemd unit often
+// gives the service no home, or a read-only one (ProtectHome).
+const sigstoreCache = "sigstore"
+
 // openControl sets up panel control for a node that can join a panel; nil
 // without panel_credential_path. cred is the credential the node joined
 // with, nil when it has none; control state kept for another node is
@@ -50,7 +55,8 @@ func openControl(cfg *config.ServerConfig, cred *panelsync.Credential, fail cont
 	if cfg.PanelCredentialPath == "" {
 		return nil, nil
 	}
-	ctl, err := nodectl.Open(filepath.Join(filepath.Dir(cfg.PanelCredentialPath), stateFile), cfg)
+	dir := filepath.Dir(cfg.PanelCredentialPath)
+	ctl, err := nodectl.Open(filepath.Join(dir, stateFile), cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -63,20 +69,24 @@ func openControl(cfg *config.ServerConfig, cred *panelsync.Credential, fail cont
 	if canReexec {
 		ctl.Restart = func() { fail(errRestart) }
 		if !inContainer() {
-			ctl.Update = selfUpdate
+			cache := filepath.Join(dir, sigstoreCache)
+			ctl.Update = func(ctx context.Context) (string, error) { return selfUpdate(ctx, cache) }
 		}
 	}
 	return ctl, nil
 }
 
-// selfUpdate installs the latest release over the running binary; "" means
-// the node runs it, or a later one, already.
-func selfUpdate(ctx context.Context) (string, error) {
+// selfUpdate installs the latest release over the running binary, caching
+// Sigstore's trusted root in sigstoreDir; "" means the node runs it, or a
+// later one, already.
+func selfUpdate(ctx context.Context, sigstoreDir string) (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	return installLatest(ctx, update.New(""), buildinfo.Version, exe)
+	c := update.New("")
+	c.SigstoreCache = sigstoreDir
+	return installLatest(ctx, c, buildinfo.Version, exe)
 }
 
 // installLatest installs c's latest release at target when it is newer than

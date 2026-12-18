@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -60,6 +61,10 @@ func newControlNode(t *testing.T, f *apiFixture) *controlNode {
 	ctl, err := nodectl.Open(filepath.Join(t.TempDir(), "node-state.json"), base)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Reality targets resolve to a public address without the network.
+	ctl.Lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("203.0.113.10")}, nil
 	}
 	ctl.Journal = applog.New(nodectl.JournalBytes)
 	fmt.Fprintf(ctl.Journal, "INFO client authenticated peer=198.51.100.9:5000\nINFO listening addr=:443\n")

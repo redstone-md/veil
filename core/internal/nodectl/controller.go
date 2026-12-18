@@ -24,7 +24,8 @@ import (
 
 // Controller is a node's panel control. Its exported function fields are
 // optional and set before the agent starts; each one missing takes away the
-// capability it backs.
+// capability it backs, except Lookup, which falls back to the system
+// resolver.
 type Controller struct {
 	// Journal holds the recent log, for the logs command.
 	Journal *applog.Journal
@@ -33,6 +34,9 @@ type Controller struct {
 	// Update installs the latest release, returning its tag, or "" when
 	// it is not newer than the running one.
 	Update func(ctx context.Context) (string, error)
+	// Lookup resolves the host names of a new profile's Reality targets
+	// (nodeprofile.Settings.CheckTargets).
+	Lookup nodeprofile.LookupNetIP
 	Logger *slog.Logger
 
 	base   *config.ServerConfig
@@ -41,16 +45,25 @@ type Controller struct {
 
 	mu      sync.Mutex
 	st      state
-	applied *panelsync.Profile // bound now; nil = the YAML alone
+	merged  *config.ServerConfig // st.Profile over base, when it applies
+	applied *panelsync.Profile   // bound now; nil = the YAML alone
 }
 
-// Open loads the state kept at path over base, the node's YAML.
+// Open loads the state kept at path over base, the node's YAML. A kept
+// profile that base no longer takes, the YAML having changed since, is
+// recorded failed, and the node runs its YAML.
 func Open(path string, base *config.ServerConfig) (*Controller, error) {
 	st, err := loadState(path)
 	if err != nil {
 		return nil, err
 	}
-	return &Controller{base: base, path: path, st: st, reload: make(chan struct{}, 1)}, nil
+	c := &Controller{base: base, path: path, st: st, reload: make(chan struct{}, 1)}
+	if p := c.wanted(); p != nil {
+		if c.merged, err = nodeprofile.Apply(base, p.Settings); err != nil {
+			c.fail(p, err)
+		}
+	}
+	return c, nil
 }
 
 func (c *Controller) logger() *slog.Logger {
@@ -69,16 +82,10 @@ func (c *Controller) Reload() <-chan struct{} { return c.reload }
 func (c *Controller) Config() (*config.ServerConfig, *panelsync.Profile) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	p := c.wanted()
-	if p == nil {
-		return c.base, nil
+	if p := c.wanted(); p != nil {
+		return c.merged, p
 	}
-	cfg, err := nodeprofile.Apply(c.base, p.Settings)
-	if err != nil { // the YAML changed since the profile was checked
-		c.fail(p, err)
-		return c.base, nil
-	}
-	return cfg, p
+	return c.base, nil
 }
 
 // wanted is the profile to run: the assigned one unless it failed. The
@@ -124,9 +131,12 @@ func (c *Controller) SetProfile(p *panelsync.Profile) {
 	if !c.isNew(p) {
 		return
 	}
-	var err error
+	var (
+		merged *config.ServerConfig
+		err    error
+	)
 	if p != nil {
-		err = check(c.base, p.Settings)
+		merged, err = c.check(p.Settings)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -140,7 +150,7 @@ func (c *Controller) SetProfile(p *panelsync.Profile) {
 	if p != nil {
 		c.logger().Info("node profile received", "profile", p.ID, "revision", p.Revision)
 	}
-	c.st.Profile, c.st.Failed = p, nil
+	c.st.Profile, c.st.Failed, c.merged = p, nil, merged
 	c.saveLocked()
 	c.reloadIfStale()
 }
@@ -171,7 +181,7 @@ func (c *Controller) Joined(nodeID string) {
 	if st := c.st; st.Profile != nil || st.Failed != nil || st.Drained || len(st.Results) > 0 {
 		c.logger().Info("joined as another node; dropping the profile, draining and command results kept for the previous one")
 	}
-	c.st = state{Node: nodeID}
+	c.st, c.merged = state{Node: nodeID}, nil
 	c.saveLocked()
 	c.reloadIfStale()
 }
@@ -190,14 +200,23 @@ func (c *Controller) isNew(p *panelsync.Profile) bool {
 // targetLookupTimeout bounds resolving a new profile's Reality targets.
 const targetLookupTimeout = 10 * time.Second
 
-// check runs a new profile's checks: Apply's over base, then its targets'.
-func check(base *config.ServerConfig, s nodeprofile.Settings) error {
-	if _, err := nodeprofile.Apply(base, s); err != nil {
-		return err
+// check runs a new profile's checks, Apply's over the YAML and then its
+// targets', and returns the profile over the YAML.
+func (c *Controller) check(s nodeprofile.Settings) (*config.ServerConfig, error) {
+	merged, err := nodeprofile.Apply(c.base, s)
+	if err != nil {
+		return nil, err
+	}
+	lookup := c.Lookup
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupNetIP
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), targetLookupTimeout)
 	defer cancel()
-	return s.CheckTargets(ctx, net.DefaultResolver.LookupNetIP)
+	if err := s.CheckTargets(ctx, lookup); err != nil {
+		return nil, err
+	}
+	return merged, nil
 }
 
 // Status is the profile the node runs, or the one that failed.

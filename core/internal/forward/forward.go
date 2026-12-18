@@ -393,8 +393,8 @@ func counter(acc Accountant, dir string) relay.Counter {
 	}
 }
 
-// errNonPublic is returned for targets in non-public address space.
-var errNonPublic = errors.New("forward: target address is not public (allow_private_targets is off)")
+// errNonPublic is returned for a dial to non-public address space.
+var errNonPublic = errors.New("dial refused: the address is not public")
 
 // deniedError is a dial the deny policy refused: the resolved address
 // and the network rule it falls in.
@@ -433,6 +433,12 @@ func dialGuard(allowPrivate bool, deny *route.Rules) func(network, address strin
 		return nil
 	}
 }
+
+// PublicOnly is a net.Dialer Control hook that refuses every address
+// IsPublic rejects. It vets the address each connection goes to, not a
+// name checked once, so a name later pointed at the dialing host or its
+// networks (DNS rebinding) is refused too.
+var PublicOnly = dialGuard(false, nil)
 
 // logDialError logs a failed dial of st: as a denial when the deny
 // policy refused it, at debug otherwise (not Warn: destinations are

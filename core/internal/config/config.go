@@ -78,6 +78,22 @@ type ServerTransport struct {
 	// (handled locally), and routes each tunnel client to the exit
 	// whose key it authenticated against. Requires upstreams.
 	Tunnel bool `yaml:"tunnel"`
+
+	// PublicTargetOnly makes Reality splice probes to public addresses
+	// only, vetting every connection rather than the target name once.
+	// Set on the listeners a panel profile supplies (nodeprofile.Apply),
+	// whose target the node's operator did not choose; never read from
+	// YAML.
+	PublicTargetOnly bool `yaml:"-"`
+}
+
+// Addrs lists the addresses the transport binds: Listens, or Listen when
+// Listens is empty.
+func (t ServerTransport) Addrs() []string {
+	if len(t.Listens) > 0 {
+		return t.Listens
+	}
+	return []string{t.Listen}
 }
 
 // UpstreamConfig is one exit server a bridge forwards to.
@@ -228,11 +244,7 @@ type ServerEndpoint struct {
 func (c *ServerConfig) Endpoints(publicHost string) []ServerEndpoint {
 	var eps []ServerEndpoint
 	for _, t := range c.Transports {
-		listens := t.Listens
-		if len(listens) == 0 {
-			listens = []string{t.Listen}
-		}
-		for _, l := range listens {
+		for _, l := range t.Addrs() {
 			eps = append(eps, ServerEndpoint{
 				Type: t.Type,
 				Addr: withPublicHost(l, publicHost),
