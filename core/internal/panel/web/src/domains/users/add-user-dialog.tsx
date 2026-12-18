@@ -2,8 +2,8 @@ import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { useMode } from '@/app/mode';
 import { useDefaults, useGroups } from '@/domains/groups/api';
+import { useMode } from '@/domains/nodes/mode';
 import { useWorkspaceChrome } from '@/domains/workspaces/api';
 import { useStartWorkspace, WorkspaceField } from '@/domains/workspaces/components/workspace-field';
 import { FormDialog } from '@/shared/components/form-dialog';

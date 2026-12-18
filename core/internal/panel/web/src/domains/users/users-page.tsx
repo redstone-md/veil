@@ -9,9 +9,9 @@ import {
 import { Search, Upload } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
-import { useMode } from '@/app/mode';
 import { useGroups } from '@/domains/groups/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
+import { useMode } from '@/domains/nodes/mode';
 import { useWorkspaceChrome } from '@/domains/workspaces/api';
 import { useCan } from '@/shared/api/me';
 import { ExportMenu } from '@/shared/components/export-menu';

@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router';
 
 import { useLogout } from '@/domains/auth/api';
 import { isFullNode, isJoined, useNodes } from '@/domains/nodes/api';
+import { useMode } from '@/domains/nodes/mode';
 import { useUsers } from '@/domains/users/api';
 import { useSwitchWorkspace, useWorkspaceChrome } from '@/domains/workspaces/api';
 import { useCan } from '@/shared/api/me';
@@ -10,7 +11,6 @@ import { i18n } from '@/shared/i18n';
 import { formatBytes, formatDate, formatRate } from '@/shared/lib/format';
 import { useUi } from '@/shared/state/ui';
 
-import { useMode } from '../mode';
 import { useNav } from '../nav';
 import type { Scope } from './fuzzy';
 

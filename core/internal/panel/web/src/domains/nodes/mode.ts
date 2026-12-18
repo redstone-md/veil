@@ -1,4 +1,4 @@
-import { isJoined, useNodes } from '@/domains/nodes/api';
+import { isJoined, useNodes } from './api';
 
 /**
  * How the panel presents itself. One server reads as a single box to look

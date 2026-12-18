@@ -1,10 +1,9 @@
 import { type ComponentType, lazy, type LazyExoticComponent } from 'react';
 
+import { useMode } from '@/domains/nodes/mode';
 import type en from '@/locales/en';
 import { useCan, useMe } from '@/shared/api/me';
 import type { Permission } from '@/shared/api/types';
-
-import { useMode } from './mode';
 
 // Pages load on first visit: the overview's chart library alone outweighs the shell.
 const OverviewPage = lazy(() =>

@@ -4,6 +4,7 @@ import { NavLink as RouterLink, useLocation, useNavigate } from 'react-router';
 
 import { roleName } from '@/domains/access/labels';
 import { useLogout } from '@/domains/auth/api';
+import { type Mode, useMode } from '@/domains/nodes/mode';
 import { WorkspaceSwitcher } from '@/domains/workspaces/components/workspace-switcher';
 import { useMe } from '@/shared/api/me';
 import type { Me } from '@/shared/api/types';
@@ -25,7 +26,6 @@ import {
 } from '@/shared/ui/sidebar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/shared/ui/tooltip';
 
-import { type Mode, useMode } from '../mode';
 import { locate, type NavCategory, useNav } from '../nav';
 
 const TONE = { bad: 'text-destructive', warn: 'text-chart-3' } as const;

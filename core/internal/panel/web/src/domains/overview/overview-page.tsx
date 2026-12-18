@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
-import { useMode } from '@/app/mode';
 import { isJoined, useNodes } from '@/domains/nodes/api';
 import { useFleetBilling, useSeesCosts } from '@/domains/nodes/details/api';
+import { useMode } from '@/domains/nodes/mode';
 import { TopUsersCard } from '@/domains/usage/components/top-users-card';
 import { useUsers } from '@/domains/users/api';
 import { useCan } from '@/shared/api/me';
