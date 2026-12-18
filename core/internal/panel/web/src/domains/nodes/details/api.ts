@@ -3,14 +3,14 @@ import { useQuery } from '@tanstack/react-query';
 import { useCan, useMe } from '@/domains/access/api';
 import { api, json } from '@/shared/api/client';
 import { KEYS, LIST_POLL_MS } from '@/shared/api/keys';
-import type { FleetBilling, JoinedNode, NodeDetailsBody } from '@/shared/api/types';
+import type { FleetBilling, FullNode, NodeDetailsBody } from '@/shared/api/types';
 import { useWrite, type WriteOptions } from '@/shared/api/use-write';
 
 /** Replaces a node's location, traffic cap, multiplier and billing details. */
 export function useSetNodeDetails(options?: WriteOptions) {
   return useWrite(
     ({ id, body }: { id: string; body: NodeDetailsBody }) =>
-      api<JoinedNode>(`/api/nodes/${encodeURIComponent(id)}/details`, {
+      api<FullNode>(`/api/nodes/${encodeURIComponent(id)}/details`, {
         method: 'PUT',
         ...json(body),
       }),

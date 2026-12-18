@@ -1,11 +1,11 @@
 import { useTranslation } from 'react-i18next';
-import type { JoinedNode } from '@/shared/api/types';
+import type { FullNode } from '@/shared/api/types';
 import { UsageBar } from '@/shared/components/usage-bar';
 import { formatDate, formatNumber } from '@/shared/lib/format';
 import { Badge } from '@/shared/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card';
 
-import { countryName, flag } from './countries';
+import { placeOf } from './countries';
 import { formatMoney } from './money';
 
 /** One fact row of the card. */
@@ -19,7 +19,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 }
 
 /** A node's location, its traffic cap this period, and what it costs when the admin may see it. */
-export function NodeDetailsCard({ node }: { node: JoinedNode }) {
+export function NodeDetailsCard({ node }: { node: FullNode }) {
   const { t } = useTranslation('nodes', { keyPrefix: 'details' });
   const traffic = node.traffic;
   const b = node.billing;
@@ -43,10 +43,7 @@ export function NodeDetailsCard({ node }: { node: JoinedNode }) {
           <UsageBar used={traffic.used} limit={traffic.cap_bytes} />
         </div>
         <dl className="flex flex-col gap-2 text-sm">
-          <Fact label={t('location')}>
-            {node.country ? `${flag(node.country)} ${countryName(node.country)}` : t('notSet')}
-            {node.region && ` · ${node.region}`}
-          </Fact>
+          <Fact label={t('location')}>{placeOf(node) || t('notSet')}</Fact>
           <Fact label={t('multiplier')}>×{formatNumber(traffic.multiplier)}</Fact>
           {traffic.alert_pct !== null && (
             <Fact label={t('alertAt')}>{formatNumber(traffic.alert_pct)}%</Fact>

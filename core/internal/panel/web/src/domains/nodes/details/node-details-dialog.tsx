@@ -2,7 +2,7 @@ import { Trans, useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import type { JoinedNode } from '@/shared/api/types';
+import type { FullNode } from '@/shared/api/types';
 import { GB_PATTERN } from '@/shared/lib/limits';
 import { Button } from '@/shared/ui/button';
 import {
@@ -30,7 +30,7 @@ import { useSetNodeDetails } from './api';
 import { countries, flag } from './countries';
 import { initialFields, NO_COUNTRY, readDetails } from './details-form';
 
-type Props = { node: JoinedNode; open: boolean; onOpenChange: (open: boolean) => void };
+type Props = { node: FullNode; open: boolean; onOpenChange: (open: boolean) => void };
 
 /** One labelled input of the dialog. */
 function TextField({

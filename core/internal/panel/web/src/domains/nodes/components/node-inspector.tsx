@@ -1,11 +1,11 @@
 import { useTranslation } from 'react-i18next';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { toast } from 'sonner';
 
-import { useCan, useMe } from '@/domains/access/api';
+import { useCan } from '@/domains/access/api';
 import { useVersion } from '@/domains/overview/api';
 import { UsageHistoryCard } from '@/domains/usage/components/usage-history-card';
-import type { Group, JoinedNode } from '@/shared/api/types';
+import type { FullNode, Group, JoinedNode } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { useClock } from '@/shared/lib/clock';
 import {
@@ -23,12 +23,12 @@ import { Button } from '@/shared/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table';
 
-import { useDeleteNode } from '../api';
+import { isFullNode, useDeleteNode } from '../api';
 import { CommandHistory } from '../control/components/command-history';
 import { LogsSheet } from '../control/components/logs-sheet';
 import { NodeActions } from '../control/components/node-actions';
 import { NodeProfileCard } from '../control/components/node-profile-card';
-import { countryName, flag } from '../details/countries';
+import { placeOf } from '../details/countries';
 import { NodeDetailsCard } from '../details/node-details-card';
 import { NodeDetailsDialog } from '../details/node-details-dialog';
 import { NodeGroupsDialog } from './node-groups-dialog';
@@ -47,8 +47,86 @@ function Stat({ label, value, foot }: { label: string; value: string; foot?: str
 
 type Props = { node: JoinedNode; groups: Group[]; fleet: boolean; onRemoved: () => void };
 
-/** One joined node: what it serves, how busy it is, and what it runs. */
-export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
+/**
+ * One joined node: what it serves, how busy it is, and what it runs. A
+ * workspace admin sees only where it is, whether it is up and its groups.
+ */
+export function NodeInspector({ node, ...rest }: Props) {
+  return isFullNode(node) ? (
+    <FullInspector node={node} {...rest} />
+  ) : (
+    <div className="grid min-w-0 flex-1 content-start gap-4 p-4 md:p-6">
+      <NodeTitle node={node} />
+      <FactsCard node={node} groups={rest.groups} fleet={rest.fleet} location />
+    </div>
+  );
+}
+
+/** The node's name and whether it is online; `children` adds badges. */
+function NodeTitle({ node, children }: { node: JoinedNode; children?: ReactNode }) {
+  const { t } = useTranslation('nodes', { keyPrefix: 'inspector' });
+  const online = node.state === 'online';
+  return (
+    <h1 className="flex items-center gap-2 font-mono text-2xl font-semibold">
+      {node.name}
+      <Badge variant="outline" className={cn(online ? 'text-emerald-400' : 'text-destructive')}>
+        {online ? t('online') : t('offline')}
+      </Badge>
+      {children}
+    </h1>
+  );
+}
+
+/**
+ * The node's facts: `lead` first, then when it last polled and joined,
+ * with `location` where it is, and in fleet mode the groups it serves.
+ */
+function FactsCard({
+  node,
+  groups,
+  fleet,
+  lead = [],
+  location = false,
+}: {
+  node: JoinedNode;
+  groups: Group[];
+  fleet: boolean;
+  lead?: [string, string][];
+  location?: boolean;
+}) {
+  const { t } = useTranslation('nodes');
+  const now = useClock((s) => Math.floor(s / 10) * 10);
+  const groupName = new Map(groups.map((g) => [g.id, g.name]));
+  const place = placeOf(node);
+  const facts: [string, string][] = [
+    ...lead,
+    [t('facts.lastPoll'), node.last_poll ? formatAgo(node.last_poll, now) : t('facts.never')],
+    [t('facts.joined'), formatDate(node.created_at)],
+  ];
+  if (location && place) facts.push([t('details.location'), place]);
+  if (fleet)
+    facts.push([t('facts.groups'), node.group_ids.map((g) => groupName.get(g) ?? g).join(', ')]);
+  return (
+    <Card className="gap-3">
+      <CardHeader>
+        <CardTitle>{t('inspector.facts')}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <dl className="grid gap-2 text-sm">
+          {facts.map(([k, v]) => (
+            <div key={k} className="flex justify-between gap-4">
+              <dt className="text-muted-foreground">{k}</dt>
+              <dd className="truncate text-right">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** A node the admin sees in full: its load, transports, details and controls. */
+function FullInspector({ node, groups, fleet, onRemoved }: Props & { node: FullNode }) {
   const { t } = useTranslation(['nodes', 'common']);
   const [editing, setEditing] = useState(false);
   const [details, setDetails] = useState(false);
@@ -56,50 +134,25 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
   const can = useCan();
   const manage = fleet && can('nodes:write');
   const control = can('nodes:manage');
-  // Profiles are panel infrastructure, outside what a workspace admin reads.
-  const workspaceAdmin = useMe().data?.workspace_admin ?? false;
   const [logs, setLogs] = useState(false);
   const panel = useVersion().data?.version;
-  const now = useClock((s) => Math.floor(s / 10) * 10);
   const online = node.state === 'online';
   const info = node.info;
   const outdated = info && panel ? isOlder(info.version, panel) : false;
-  const groupName = new Map(groups.map((g) => [g.id, g.name]));
-  const facts: [string, string][] = [
+  const lead: [string, string][] = [
     [t('facts.address'), node.remote_addr],
     [t('facts.publicHost'), info?.public_host ?? '—'],
     [
       t('facts.version'),
       info ? `${info.version}${outdated ? ` · ${t('facts.panelIs', { panel })}` : ''}` : '—',
     ],
-    [t('facts.lastPoll'), node.last_poll ? formatAgo(node.last_poll, now) : t('facts.never')],
-    [t('facts.joined'), formatDate(node.created_at)],
-    ...(!fleet && node.country
-      ? ([[t('details.country'), `${flag(node.country)} ${countryName(node.country)}`]] as [
-          string,
-          string,
-        ][])
-      : []),
-    ...(fleet
-      ? ([[t('facts.groups'), node.group_ids.map((g) => groupName.get(g) ?? g).join(', ')]] as [
-          string,
-          string,
-        ][])
-      : []),
   ];
 
   return (
     <div className="grid min-w-0 flex-1 content-start gap-4 p-4 md:p-6">
       <div className="flex flex-wrap items-start gap-3">
         <div className="grid gap-1">
-          <h1 className="flex items-center gap-2 font-mono text-2xl font-semibold">
-            {node.name}
-            <Badge
-              variant="outline"
-              className={cn(online ? 'text-emerald-400' : 'text-destructive')}
-            >
-              {online ? t('inspector.online') : t('inspector.offline')}
-            </Badge>
+          <NodeTitle node={node}>
             {info?.draining && (
               <Badge variant="outline" className="text-chart-3">
                 {t('inspector.draining')}
@@ -110,14 +163,14 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
                 {t('inspector.update')}
               </Badge>
             )}
-          </h1>
+          </NodeTitle>
           <p className="text-sm text-muted-foreground">
             {info ? t('inspector.up', { span: formatSpan(info.uptime_s) }) : t('inspector.waiting')}
           </p>
         </div>
         <div className="ml-auto flex gap-2">
           {control && <NodeActions node={node} fleet={fleet} onLogs={() => setLogs(true)} />}
-          {fleet && control && !workspaceAdmin && (
+          {fleet && control && (
             <Button variant="outline" onClick={() => setDetails(true)}>
               {t('details.title')}
             </Button>
@@ -201,25 +254,11 @@ export function NodeInspector({ node, groups, fleet, onRemoved }: Props) {
             </Table>
           </CardContent>
         </Card>
-        <Card className="gap-3">
-          <CardHeader>
-            <CardTitle>{t('inspector.facts')}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <dl className="grid gap-2 text-sm">
-              {facts.map(([k, v]) => (
-                <div key={k} className="flex justify-between gap-4">
-                  <dt className="text-muted-foreground">{k}</dt>
-                  <dd className="truncate text-right">{v}</dd>
-                </div>
-              ))}
-            </dl>
-          </CardContent>
-        </Card>
+        <FactsCard node={node} groups={groups} fleet={fleet} lead={lead} location={!fleet} />
       </div>
       {control && (
         <div className="grid gap-4 xl:grid-cols-[1fr_1.5fr]">
-          {fleet && !workspaceAdmin && <NodeProfileCard node={node} manage={control} />}
+          {fleet && <NodeProfileCard node={node} manage={control} />}
           <CommandHistory nodeId={node.id} />
         </div>
       )}

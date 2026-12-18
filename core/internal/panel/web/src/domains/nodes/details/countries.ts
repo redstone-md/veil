@@ -33,6 +33,13 @@ export function flag(code: string): string {
   return String.fromCodePoint(0x1f1a5 + c.charCodeAt(0), 0x1f1a5 + c.charCodeAt(1));
 }
 
+/** Where a node is, as "🇳🇱 Netherlands · Amsterdam"; "" when neither is set. */
+export function placeOf({ country, region }: { country: string; region: string }): string {
+  return [country && `${flag(country)} ${countryName(country)}`, region]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 /** Every country as code and name, sorted by name in the console's language. */
 export function countries(): { code: string; name: string }[] {
   const locale = intlLocale();

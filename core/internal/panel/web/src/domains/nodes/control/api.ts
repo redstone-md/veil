@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { api, json } from '@/shared/api/client';
 import { KEYS, LIST_POLL_MS } from '@/shared/api/keys';
-import type { JoinedNode } from '@/shared/api/types';
+import type { FullNode } from '@/shared/api/types';
 import { useWrite, type WriteOptions } from '@/shared/api/use-write';
 
 import type { BulkResult, CommandKind, NodeCommand, NodeProfile, ProfileBody } from './types';
@@ -48,7 +48,7 @@ export function useDeleteProfile() {
 export function useSetNodeProfile() {
   return useWrite(
     ({ id, profile_id }: { id: string; profile_id: string | null }) =>
-      api<JoinedNode>(`${nodePath(id)}/profile`, { method: 'PUT', ...json({ profile_id }) }),
+      api<FullNode>(`${nodePath(id)}/profile`, { method: 'PUT', ...json({ profile_id }) }),
     [KEYS.nodes, KEYS.profiles],
   );
 }

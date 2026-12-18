@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 
-import type { JoinedNode } from '@/shared/api/types';
+import type { FullNode } from '@/shared/api/types';
 import { cn } from '@/shared/lib/utils';
 import { Badge } from '@/shared/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card';
@@ -14,7 +14,7 @@ import { profileStateLabel, PROFILE_STATE_TONE } from '../labels';
 const NONE = 'none';
 
 /** The node's profile: which one is assigned and whether the node runs it. */
-export function NodeProfileCard({ node, manage }: { node: JoinedNode; manage: boolean }) {
+export function NodeProfileCard({ node, manage }: { node: FullNode; manage: boolean }) {
   const { t } = useTranslation('nodes', { keyPrefix: 'profileCard' });
   const profiles = useProfiles().data ?? [];
   const assign = useSetNodeProfile();

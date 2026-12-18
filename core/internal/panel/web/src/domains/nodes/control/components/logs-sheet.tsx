@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 
-import type { JoinedNode } from '@/shared/api/types';
+import type { FullNode } from '@/shared/api/types';
 import { Button } from '@/shared/ui/button';
 import {
   Sheet,
@@ -18,7 +18,7 @@ import { commandStatusLabel } from '../labels';
 /** Lines a logs request asks for. */
 const LINES = 500;
 
-type Props = { node: JoinedNode; open: boolean; onOpenChange: (open: boolean) => void };
+type Props = { node: FullNode; open: boolean; onOpenChange: (open: boolean) => void };
 
 /**
  * The node's newest log lines. Opening the sheet asks the node for them; they

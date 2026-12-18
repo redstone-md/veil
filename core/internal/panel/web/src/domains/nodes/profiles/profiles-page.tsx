@@ -11,7 +11,7 @@ import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table';
 
-import { isJoined, useNodes } from '../api';
+import { isFullNode, useNodes } from '../api';
 import { useDeleteProfile, useProfiles } from '../control/api';
 import { profileStateLabel } from '../control/labels';
 import type { NodeProfile } from '../control/types';
@@ -31,7 +31,7 @@ function summary(p: NodeProfile): string {
 export function ProfilesPage() {
   const { t } = useTranslation(['nodes', 'common']);
   const profiles = useProfiles().data ?? [];
-  const nodes = (useNodes().data ?? []).filter(isJoined);
+  const nodes = (useNodes().data ?? []).filter(isFullNode);
   const remove = useDeleteProfile();
   const manage = useCan()('nodes:manage');
   const [editing, setEditing] = useState<{ profile?: NodeProfile } | null>(null);

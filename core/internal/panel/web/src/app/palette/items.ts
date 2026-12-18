@@ -2,7 +2,7 @@ import { useNavigate } from 'react-router';
 
 import { useCan } from '@/domains/access/api';
 import { useLogout } from '@/domains/auth/api';
-import { isJoined, useNodes } from '@/domains/nodes/api';
+import { isFullNode, isJoined, useNodes } from '@/domains/nodes/api';
 import { useUsers } from '@/domains/users/api';
 import { useSwitchWorkspace, useWorkspaceChrome } from '@/domains/workspaces/api';
 import type { JoinedNode, User } from '@/shared/api/types';
@@ -79,23 +79,27 @@ function userItem(u: User, open: (id: string) => void): PaletteItem {
 
 function nodeItem(n: JoinedNode, open: (id: string) => void): PaletteItem {
   const online = n.state === 'online';
+  // A workspace admin sees neither a node's load nor its setup.
+  const full = isFullNode(n) ? n : undefined;
   return {
     id: `node:${n.id}`,
     group: 'Nodes',
     title: n.name,
     mono: true,
-    meta: online ? formatRate(n.rate_bps) : t('offlineMeta'),
+    meta: online ? full && formatRate(full.rate_bps) : t('offlineMeta'),
     tone: online ? undefined : 'bad',
     preview: {
       kind: t('kind.node'),
       sub: online ? t('online') : t('offline'),
       subTone: online ? 'ok' : 'bad',
-      facts: [
-        [t('fact.sessions'), String(n.info?.sessions ?? 0)],
-        [t('fact.trafficMonth'), formatBytes(n.used_month)],
-        [t('fact.version'), n.info?.version ?? t('unknown')],
-        [t('fact.address'), n.info?.public_host ?? n.remote_addr],
-      ],
+      facts: full
+        ? [
+            [t('fact.sessions'), String(full.info?.sessions ?? 0)],
+            [t('fact.trafficMonth'), formatBytes(full.used_month)],
+            [t('fact.version'), full.info?.version ?? t('unknown')],
+            [t('fact.address'), full.info?.public_host ?? full.remote_addr],
+          ]
+        : [],
     },
     run: () => open(n.id),
   };

@@ -110,30 +110,44 @@ export type ProfileState = {
   error?: string;
 };
 
-/** A node that has joined: online when it polled within the last 30 s. */
-export type JoinedNode = {
+/**
+ * A joined node as a workspace admin sees it (ADR-0009): that it serves
+ * their groups, where it is and whether it is up. Online when it polled
+ * within the last 30 s.
+ */
+export type WorkspaceNode = {
   id: string;
   name: string;
   state: 'online' | 'offline';
   created_at: number;
   last_poll?: number;
+  /** The groups it serves the users of; never empty. */
+  group_ids: string[];
+  /** ISO 3166-1 alpha-2, "" when not set. */
+  country: string;
+  region: string;
+};
+
+/**
+ * A joined node as panel-wide readers see it: also its address, load,
+ * setup and cap, which are the panel's and every tenant's.
+ */
+export type FullNode = WorkspaceNode & {
   remote_addr: string;
   /** Absent until the node's first poll. */
   info?: NodeInfo;
   rate_bps: number;
   used_month: number;
-  /** The groups it serves the users of; never empty. */
-  group_ids: string[];
   /** The node profile assigned, "" for none. */
   profile_id: string;
   profile: ProfileState;
-  /** ISO 3166-1 alpha-2, "" when not set. */
-  country: string;
-  region: string;
   traffic: NodeTraffic;
-  /** What the node costs; absent for workspace admins. */
+  /** What the node costs; absent under a workspace filter. */
   billing?: NodeBilling;
 };
+
+/** A node that has joined, in whichever view the caller gets. */
+export type JoinedNode = FullNode | WorkspaceNode;
 
 /** A node's traffic cap and consumption multiplier; `used` is raw bytes this cap period. */
 export type NodeTraffic = {
@@ -248,7 +262,8 @@ export type Overview = {
   bytes_used_month: number;
   nodes_total: number;
   nodes_online: number;
-  rate_bps: number;
+  /** Absent for a workspace admin: a node's load is every tenant's. */
+  rate_bps?: number;
   rate_series: RatePoint[];
 };
 
