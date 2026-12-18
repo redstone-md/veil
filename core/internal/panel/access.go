@@ -86,8 +86,10 @@ func (p *Panel) authenticateToken(r *http.Request, token string) (principal, err
 	if err != nil {
 		return principal{}, err
 	}
+	// The last use is bookkeeping: failing to record it does not refuse a
+	// valid token.
 	if err := p.Store.TouchAPIToken(r.Context(), t.ID, clientIP(r), now); err != nil {
-		return principal{}, err
+		p.logger().Warn("record api token use", "token", t.ID, "err", err)
 	}
 	scopes := authz.NewSet(t.Scopes...)
 	keep := func(p authz.Permission) bool { return scopes.Has(p) && p.TokenGrantable() }

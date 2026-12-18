@@ -20,7 +20,7 @@ import (
 const APITokenPrefix = "vpt_"
 
 // touchEvery bounds how often a token's last use is written: at most once a
-// minute per token unless the address changes.
+// minute per token, whatever address it comes from (ADR-0006).
 const touchEvery = time.Minute
 
 // APIToken is an issued API token. Only its secret's hash is stored, so the
@@ -119,12 +119,12 @@ func (s *Store) AuthAPIToken(ctx context.Context, token string, now time.Time) (
 }
 
 // TouchAPIToken records a use of the token from ip at now. It writes at most
-// once per touchEvery unless the address changed.
+// once per touchEvery, so the last use shown may be up to that old.
 func (s *Store) TouchAPIToken(ctx context.Context, id, ip string, now time.Time) error {
 	_, err := s.db.ExecContext(ctx, `
 UPDATE api_tokens SET last_used_at = ?, last_used_ip = ?
-WHERE id = ? AND (last_used_at IS NULL OR last_used_at <= ? OR last_used_ip != ?)`,
-		now.Unix(), ip, id, now.Add(-touchEvery).Unix(), ip)
+WHERE id = ? AND (last_used_at IS NULL OR last_used_at <= ?)`,
+		now.Unix(), ip, id, now.Add(-touchEvery).Unix())
 	if err != nil {
 		return fmt.Errorf("panel store: touch api token: %w", err)
 	}
