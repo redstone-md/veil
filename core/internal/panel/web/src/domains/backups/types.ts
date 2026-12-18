@@ -10,7 +10,7 @@ export type BackupSettings = {
 /** One snapshot in the backup directory; created_at is unix seconds. */
 export type BackupFile = { name: string; size: number; created_at: number };
 
-/** GET /api/backups. `available` is false on PostgreSQL, where the panel takes no snapshots. */
+/** GET /api/backups. `available` is false when the panel has no backup directory, and so takes no snapshots. */
 export type Backups = {
   available: boolean;
   dir?: string;

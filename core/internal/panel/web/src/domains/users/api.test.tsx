@@ -46,4 +46,30 @@ describe('bulk user writes', () => {
     );
     expect(results.find((r) => r.id === 'u1000')?.error).toBe('boom');
   });
+
+  it("put each refusal code in the panel's words, and an unknown one in generic ones", async () => {
+    const codes: Record<string, string> = {
+      a: 'no_private_key',
+      b: 'internal_error',
+      c: 'workspace_user_limit',
+      d: 'brand_new_code',
+    };
+    server.use(
+      http.post('/api/users/bulk', async ({ request }) => {
+        const { ids } = (await request.json()) as Bulk;
+        return HttpResponse.json({ results: ids.map((id) => ({ id, code: codes[id] })) });
+      }),
+    );
+    const { result } = renderHook(() => useDeleteUsers(), { wrapper });
+
+    const results = await result.current.mutateAsync(['a', 'b', 'c', 'd', 'e']);
+
+    expect(Object.fromEntries(results.map((r) => [r.id, r.error]))).toEqual({
+      a: 'This user has no stored key yet. Reset the key to make one.',
+      b: 'The panel failed on its side. Its log has the details.',
+      c: 'This workspace has reached its user limit.',
+      d: 'The panel refused this (brand_new_code).',
+      e: undefined,
+    });
+  });
 });

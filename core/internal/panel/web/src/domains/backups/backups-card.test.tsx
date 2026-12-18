@@ -47,3 +47,18 @@ describe('BackupsCard', () => {
     await waitFor(() => expect(saved).toEqual({ enabled: true, interval_hours: 24, keep: 14 }));
   });
 });
+
+describe('BackupsCard without a backup directory', () => {
+  it('says the panel has nowhere to write snapshots', async () => {
+    server.use(
+      http.get('/api/backups', () =>
+        HttpResponse.json({ ...BACKUPS, available: false, dir: undefined, snapshots: [] }),
+      ),
+    );
+    renderApp(<BackupsCard />, '/settings');
+
+    expect(await screen.findByText(/without a backup directory/)).toBeTruthy();
+    expect(screen.queryByText(/pg_dump/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Back up now' })).toBeNull();
+  });
+});

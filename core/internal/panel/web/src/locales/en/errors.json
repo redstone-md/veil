@@ -60,7 +60,7 @@
   "invalid_cost": "The cost cannot be negative and needs a currency.",
   "text_too_long": "Region and provider take up to 64 characters, notes up to 2000.",
   "bad_backup_setting": "Back up every 1 to 720 hours and keep 1 to 365 snapshots.",
-  "backups_unavailable": "This panel stores its data in PostgreSQL. Back it up with pg_dump.",
+  "backups_unavailable": "This panel has no backup directory to write snapshots to.",
   "low_disk_space": "The backup directory is short of free space. Free some, then try again.",
   "password_login_disabled": "Password sign-in is turned off. Use a passkey or single sign-on.",
   "reauth_required": "Sign out and in again to change how you sign in.",
@@ -97,5 +97,8 @@
   "command_in_flight": "A command of this kind is already waiting for this node.",
   "unknown_node": "That node no longer exists.",
   "not_found": "It no longer exists or is outside your workspaces.",
+  "no_private_key": "This user has no stored key yet. Reset the key to make one.",
+  "internal_error": "The panel failed on its side. Its log has the details.",
+  "unknownCode": "The panel refused this ({{code}}).",
   "requestFailed": "Request failed ({{status}})"
 }
