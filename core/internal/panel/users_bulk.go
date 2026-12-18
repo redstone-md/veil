@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/redstone-md/veil/core/internal/panel/authz"
 )
 
 // maxBulkUsers bounds the IDs one bulk user request may name.
@@ -102,7 +104,10 @@ func (p *Panel) handleBulkUsers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !allowed(principalFrom(r.Context()), act.route.rule) {
+	// Refused here, rather than once per user (each an access.denied
+	// entry), when the caller may not do it in any workspace.
+	pr := principalFrom(r.Context())
+	if !allowed(pr, act.route.rule) || (req.Patch != nil && req.Patch.beyondBilling() && !pr.Perms.Has(authz.UsersWrite)) {
 		forbid(w)
 		return
 	}

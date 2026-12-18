@@ -104,8 +104,8 @@ func TestBulkNeedsTheSingleRoutesPermission(t *testing.T) {
 	if got := f.bulk(t, map[string]any{"action": "patch", "ids": ids, "patch": map[string]any{"expires_at": f.now.Unix() + 86400}}, billing); !slices.Equal(got, []bulkUserResult{{ID: alice.ID}}) {
 		t.Errorf("billing extends: %+v", got)
 	}
-	if got := f.bulk(t, map[string]any{"action": "patch", "ids": ids, "patch": map[string]any{"tags": []string{"x"}}}, billing); !slices.Equal(got, []bulkUserResult{{ID: alice.ID, Code: errForbidden}}) {
-		t.Errorf("billing tags: %+v", got)
+	if rec := f.send("POST", "/api/users/bulk", map[string]any{"action": "patch", "ids": ids, "patch": map[string]any{"tags": []string{"x"}}}, billing); rec.Code != http.StatusForbidden {
+		t.Errorf("billing tags: %d, want 403", rec.Code)
 	}
 	if rec := f.send("POST", "/api/users/bulk", map[string]any{"action": "delete", "ids": ids}, billing); rec.Code != http.StatusForbidden {
 		t.Errorf("billing deletes: %d, want 403", rec.Code)

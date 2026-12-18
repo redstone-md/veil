@@ -219,11 +219,19 @@ type userPatch struct {
 	ClearOnHold      bool `json:"clear_on_hold"`
 }
 
+// checkStatus returns what is wrong with the patch's status, or "".
+func (req userPatch) checkStatus() string {
+	if req.Status != nil && *req.Status != users.StatusActive && *req.Status != users.StatusRevoked {
+		return `status must be "active" or "revoked"`
+	}
+	return ""
+}
+
 // check returns what is wrong with the patch whatever user it applies to,
 // or "". Groups are checked against the user's workspace separately.
 func (req userPatch) check() string {
-	if req.Status != nil && *req.Status != users.StatusActive && *req.Status != users.StatusRevoked {
-		return `status must be "active" or "revoked"`
+	if code := req.checkStatus(); code != "" {
+		return code
 	}
 	return req.validate()
 }
@@ -245,7 +253,7 @@ func (p *Panel) patchUser(w http.ResponseWriter, r *http.Request) (store.User, b
 	if !readJSON(w, r, &req) {
 		return store.User{}, false
 	}
-	if code := req.check(); code != "" {
+	if code := req.checkStatus(); code != "" {
 		writeError(w, http.StatusBadRequest, code)
 		return store.User{}, false
 	}
@@ -253,6 +261,7 @@ func (p *Panel) patchUser(w http.ResponseWriter, r *http.Request) (store.User, b
 	if req.beyondBilling() && !can(w, r, authz.UsersWrite) {
 		return store.User{}, false
 	}
+	// The other fields are checked here, with the user's groups.
 	ws, _ := objectWorkspace(r.Context())
 	if !p.checkUserFields(w, r.Context(), ws, req.userFields) {
 		return store.User{}, false
