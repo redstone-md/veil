@@ -91,18 +91,17 @@ func (p *Panel) toNodeView(n store.Node, revs map[string]int64) nodeView {
 	}
 }
 
-// profileRevisions maps every profile ID to its revision. A failure is
-// logged and leaves the map empty, so assigned profiles read as pending.
-func (p *Panel) profileRevisions(ctx context.Context) map[string]int64 {
+// profileRevisions maps every profile ID to its revision.
+func (p *Panel) profileRevisions(ctx context.Context) (map[string]int64, error) {
 	list, err := p.Store.ListNodeProfiles(ctx)
 	if err != nil {
-		p.logger().Error("list profiles", "err", err)
+		return nil, err
 	}
 	revs := make(map[string]int64, len(list))
 	for _, pr := range list {
 		revs[pr.ID] = pr.Revision
 	}
-	return revs
+	return revs, nil
 }
 
 func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
@@ -116,8 +115,12 @@ func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "list nodes", err)
 		return
 	}
+	revs, err := p.profileRevisions(r.Context())
+	if err != nil {
+		p.fail(w, "list profiles", err)
+		return
+	}
 	out := make([]any, 0, len(nodes)+len(pending))
-	revs := p.profileRevisions(r.Context())
 	for _, n := range nodes {
 		v := p.toNodeView(n, revs)
 		if !sc.All() {

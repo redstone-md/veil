@@ -227,7 +227,15 @@ func (p *Panel) handlePatchNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	before, _ := p.Store.GetNode(r.Context(), id)
+	before, err := p.Store.GetNode(r.Context(), id)
+	if !p.storeOK(w, "get node", err) {
+		return
+	}
+	revs, err := p.profileRevisions(r.Context())
+	if err != nil {
+		p.fail(w, "list profiles", err)
+		return
+	}
 	if !p.storeOK(w, "set node groups", p.Store.SetNodeGroups(r.Context(), id, req.GroupIDs)) {
 		return
 	}
@@ -237,6 +245,6 @@ func (p *Panel) handlePatchNode(w http.ResponseWriter, r *http.Request) {
 		c := changes{}
 		c.add("group_ids", before.GroupIDs, n.GroupIDs)
 		auditChanges(r, c)
-		writeJSON(w, http.StatusOK, p.toNodeView(n, p.profileRevisions(r.Context())))
+		writeJSON(w, http.StatusOK, p.toNodeView(n, revs))
 	}
 }
