@@ -16,6 +16,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ## [Unreleased]
 
+## [0.9.0] – 2026-12-18
+
 ### Added
 
 - `veil serve --panel` runs the panel in the server's process on
@@ -1357,7 +1359,8 @@ Release-pipeline iterations on top of alpha.1.
 
 ---
 
-[Unreleased]: https://github.com/redstone-md/veil/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/redstone-md/veil/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/redstone-md/veil/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/redstone-md/veil/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/redstone-md/veil/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/redstone-md/veil/compare/v0.6.0...v0.7.0
