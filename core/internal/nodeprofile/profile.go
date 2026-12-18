@@ -5,21 +5,26 @@
 // with Apply, which runs the same checks and then the server's own.
 //
 // Keys, file paths, certificates, the panel credential, bridge upstreams and
-// tunnel listeners are never part of a profile: a profile cannot read
-// secrets off a node or cut the node off from its panel, which it reaches
-// with outbound polls that no listener setting affects.
+// tunnel listeners are never part of a profile, and a Reality target must
+// lie outside the node's own networks (CheckTargets): a profile cannot read
+// secrets off a node, or reach its local services through the probes
+// Reality splices to the target, or cut the node off from its panel, which
+// it reaches with outbound polls that no listener setting affects.
 package nodeprofile
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/redstone-md/veil/core/internal/config"
+	"github.com/redstone-md/veil/core/internal/forward"
 	"github.com/redstone-md/veil/core/internal/route"
 	"github.com/redstone-md/veil/core/internal/session"
 )
@@ -101,6 +106,56 @@ func (t Transport) validate() error {
 		host, port, err := net.SplitHostPort(t.TargetAddr)
 		if err != nil || host == "" || !validPort(port) {
 			return errors.New("target_addr: must be host:port")
+		}
+		if addr, err := netip.ParseAddr(host); err == nil {
+			if !forward.IsPublic(addr) {
+				return errors.New("target_addr: must be a public address, not one of the node's own networks")
+			}
+		} else if len(host) > 253 || !hostname.MatchString(host) {
+			return errors.New("target_addr: the host must be a host name or an IP address")
+		}
+	}
+	return nil
+}
+
+// target is where Reality splices the probes of t: TargetAddr, or the
+// SNI's port 443.
+func (t Transport) target() string {
+	if t.TargetAddr != "" {
+		return t.TargetAddr
+	}
+	return net.JoinHostPort(t.TargetSNI, "443")
+}
+
+// LookupNetIP resolves a host name, as net.Resolver.LookupNetIP does.
+type LookupNetIP func(ctx context.Context, network, host string) ([]netip.Addr, error)
+
+// CheckTargets resolves the host name of each Reality target in s and
+// refuses one that does not resolve or leads to an address Validate
+// refuses as a literal: probes are spliced to the target, so a name of a
+// node-local or private service would expose it to anyone who connects.
+// The node runs it before taking a profile; Validate stays free of DNS,
+// since the panel resolves names differently than the node does.
+func (s Settings) CheckTargets(ctx context.Context, lookup LookupNetIP) error {
+	for i, t := range s.Transports {
+		if t.Type != string(config.TransportReality) {
+			continue
+		}
+		host, _, err := net.SplitHostPort(t.target())
+		if err != nil {
+			return fmt.Errorf("transports[%d].target: %w", i, err)
+		}
+		if _, err := netip.ParseAddr(host); err == nil {
+			continue // Validate checked it
+		}
+		addrs, err := lookup(ctx, "ip", host)
+		if err != nil {
+			return fmt.Errorf("transports[%d].target: %w", i, err)
+		}
+		for _, a := range addrs {
+			if !forward.IsPublic(a) {
+				return fmt.Errorf("transports[%d].target: %s leads into the node's own networks", i, host)
+			}
 		}
 	}
 	return nil

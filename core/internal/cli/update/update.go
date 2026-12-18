@@ -59,7 +59,9 @@ func checkCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
+			newer, cmpErr := upd.IsNewer(r.TagName, buildinfo.Version)
 			if cmd.Bool("json") {
+				// A build that cannot be compared has no update to offer.
 				out := struct {
 					Current         string `json:"current"`
 					Latest          string `json:"latest"`
@@ -69,7 +71,7 @@ func checkCmd() *cli.Command {
 				}{
 					Current:         buildinfo.Version,
 					Latest:          r.TagName,
-					UpdateAvailable: upd.IsNewer(r.TagName, buildinfo.Version),
+					UpdateAvailable: newer,
 					URL:             r.HTMLURL,
 					PublishedAt:     r.PublishedAt.UTC().Format("2006-01-02"),
 				}
@@ -79,9 +81,12 @@ func checkCmd() *cli.Command {
 			fmt.Printf("Published      : %s\n", r.PublishedAt.UTC().Format("2006-01-02"))
 			fmt.Printf("URL            : %s\n", r.HTMLURL)
 			fmt.Printf("Running version: %s\n", buildinfo.Version)
-			if upd.IsNewer(r.TagName, buildinfo.Version) {
+			switch {
+			case cmpErr != nil:
+				fmt.Printf("\n%v.\n", cmpErr)
+			case newer:
 				fmt.Println("\nA newer release is available. Run `veil update apply` to install.")
-			} else {
+			default:
 				fmt.Println("\nUp to date.")
 			}
 			fmt.Println()
@@ -102,7 +107,7 @@ func applyCmd() *cli.Command {
 			repoFlag(),
 			&cli.BoolFlag{
 				Name:  "force",
-				Usage: "Install even if the latest tag matches the running version",
+				Usage: "Install the latest release even when it is not newer than the running version, or the running build is not a release",
 			},
 			&cli.StringFlag{
 				Name:  "target",
@@ -119,7 +124,7 @@ func applyCmd() *cli.Command {
 			&cli.StringFlag{
 				Name:  "cosign-issuer",
 				Usage: "Expected OIDC issuer for the signing certificate",
-				Value: "https://token.actions.githubusercontent.com",
+				Value: upd.GitHubActionsIssuer,
 			},
 			&cli.StringFlag{
 				Name:  "cosign-trusted-root",
@@ -132,9 +137,15 @@ func applyCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			if !cmd.Bool("force") && !upd.IsNewer(r.TagName, buildinfo.Version) {
-				fmt.Printf("Already on %s; pass --force to reinstall.\n", buildinfo.Version)
-				return nil
+			if !cmd.Bool("force") {
+				newer, err := upd.IsNewer(r.TagName, buildinfo.Version)
+				if err != nil {
+					return fmt.Errorf("%w; pass --force to install %s", err, r.TagName)
+				}
+				if !newer {
+					fmt.Printf("Already on %s, no older than %s; pass --force to install it.\n", buildinfo.Version, r.TagName)
+					return nil
+				}
 			}
 			asset, err := upd.AssetForPlatform(r)
 			if err != nil {
@@ -142,21 +153,11 @@ func applyCmd() *cli.Command {
 			}
 			var extra []upd.Verifier
 			if cmd.Bool("cosign") {
-				bundle, err := fetchCosignBundle(ctx, c, r, asset.Name+".sigstore")
+				sig, err := signature(ctx, cmd, c, r, asset)
 				if err != nil {
 					return fmt.Errorf("cosign: %w", err)
 				}
-				subject := cmd.String("cosign-subject")
-				if subject == "" {
-					subject = defaultCosignSubject(cmd.String("repo"), r.TagName)
-				}
-				extra = append(extra, upd.CosignVerifier{
-					BundleJSON:      bundle,
-					Subject:         subject,
-					Issuer:          cmd.String("cosign-issuer"),
-					TrustedRootPath: cmd.String("cosign-trusted-root"),
-				})
-				fmt.Printf("Verifying the Sigstore signature too (subject=%s)\n", subject)
+				extra = append(extra, sig)
 			}
 			fmt.Printf("Downloading %s (%d bytes) and verifying its SHA-256…\n", asset.Name, asset.Size)
 
@@ -186,23 +187,18 @@ func applyCmd() *cli.Command {
 	}
 }
 
-// fetchCosignBundle pulls the Sigstore bundle blob (typically named
-// `<asset>.sigstore`) attached to the release.
-func fetchCosignBundle(ctx context.Context, c *upd.Client, r *upd.Release, name string) ([]byte, error) {
-	for i := range r.Assets {
-		if r.Assets[i].Name == name {
-			return c.Download(ctx, &r.Assets[i])
-		}
+// signature is the verifier of asset's Sigstore signature, with the
+// identity and trusted root apply's --cosign-* flags set.
+func signature(ctx context.Context, cmd *cli.Command, c *upd.Client, r *upd.Release, asset *upd.Asset) (upd.CosignVerifier, error) {
+	sig, err := c.Signature(ctx, r, asset)
+	if err != nil {
+		return sig, err
 	}
-	return nil, fmt.Errorf("no %q asset on release", name)
-}
-
-// defaultCosignSubject builds the canonical SAN URI for a release
-// signed by the project's GitHub Actions release workflow. Operators
-// who use a different workflow should pass --cosign-subject.
-func defaultCosignSubject(repo, tag string) string {
-	return fmt.Sprintf(
-		"https://github.com/%s/.github/workflows/release.yml@refs/tags/%s",
-		repo, tag,
-	)
+	if subject := cmd.String("cosign-subject"); subject != "" {
+		sig.Subject = subject
+	}
+	sig.Issuer = cmd.String("cosign-issuer")
+	sig.TrustedRootPath = cmd.String("cosign-trusted-root")
+	fmt.Printf("Verifying the Sigstore signature too (subject=%s)\n", sig.Subject)
+	return sig, nil
 }

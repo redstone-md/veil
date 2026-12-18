@@ -151,7 +151,11 @@ func (a *Agent) PollOnce(ctx context.Context) (next time.Duration, err error) {
 		}
 		return 0, fmt.Errorf("poll: %w", err)
 	}
-	if err := a.apply(ctx, req, resp); err != nil {
+	err = a.apply(ctx, req, resp)
+	// The panel counts its commands delivered once it has answered, so they
+	// run even when the answer's users could not be stored.
+	a.control(req, resp)
+	if err != nil {
 		// Reports the panel may have applied already are safe to resend.
 		a.Devices.Unsent(req.Devices, req.RemovedDevices)
 		return 0, err
@@ -184,11 +188,7 @@ func (a *Agent) apply(ctx context.Context, req panelsync.PollRequest, resp panel
 	}
 	a.Devices.Reject(resp.RejectedDevices)
 	a.Directory.Update(resp.Directory, resp.DirectoryDigest, resp.Load)
-	if err := a.closeStaleSessions(ctx, changed, resp.Deleted); err != nil {
-		return err
-	}
-	a.control(req, resp)
-	return nil
+	return a.closeStaleSessions(ctx, changed, resp.Deleted)
 }
 
 // control hands a protocol 2 answer to Control: the panel has the results

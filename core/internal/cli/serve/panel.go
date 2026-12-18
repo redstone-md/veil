@@ -98,18 +98,28 @@ func samePanel(cred panelsync.Credential, token panelsync.JoinToken) bool {
 		strings.EqualFold(cred.PinSHA256, token.PinSHA256)
 }
 
-// startPanelAgent begins syncing with the panel when the node has joined one,
-// reaching it the way link says.
-func startPanelAgent(ctx context.Context, cfg *config.ServerConfig, srv *server, staticPub []byte, link panelLink, ctl *nodectl.Controller) error {
+// savedCredential loads the credential the node joined its panel with; nil
+// without one, or without panel_credential_path.
+func savedCredential(cfg *config.ServerConfig) (*panelsync.Credential, error) {
 	if cfg.PanelCredentialPath == "" {
-		return nil
+		return nil, nil
 	}
 	cred, err := panelsync.LoadCredential(cfg.PanelCredentialPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("load panel credential: %w", err)
+		return nil, fmt.Errorf("load panel credential: %w", err)
+	}
+	return &cred, nil
+}
+
+// startPanelAgent begins syncing with the panel the node joined, reaching it
+// the way link says; nothing when it has joined none.
+func startPanelAgent(ctx context.Context, cfg *config.ServerConfig, srv *server, staticPub []byte, link panelLink, ctl *nodectl.Controller) {
+	cred := link.cred
+	if cred == nil {
+		return
 	}
 	journal.Redact(cred.NodeSecret)
 	started := time.Now()
@@ -118,7 +128,7 @@ func startPanelAgent(ctx context.Context, cfg *config.ServerConfig, srv *server,
 		Sessions:  srv.sessions,
 		Devices:   srv.devices,
 		Directory: srv.directory,
-		Cred:      cred,
+		Cred:      *cred,
 		Client:    link.client,
 		Logger:    slog.Default(),
 		Info: func() panelsync.NodeInfo {
@@ -134,12 +144,15 @@ func startPanelAgent(ctx context.Context, cfg *config.ServerConfig, srv *server,
 	}
 	if link.rejoin != nil {
 		agent.Rejoin = func(ctx context.Context) (panelsync.Credential, error) {
-			return nodesync.Enroll(ctx, *link.rejoin, srv.store, cfg.PanelCredentialPath)
+			joined, err := nodesync.Enroll(ctx, *link.rejoin, srv.store, cfg.PanelCredentialPath)
+			if err == nil && ctl != nil {
+				ctl.Joined(joined.NodeID)
+			}
+			return joined, err
 		}
 	}
 	slog.Info("syncing users with panel", "url", cred.URL, "node_id", cred.NodeID)
 	go agent.Run(ctx)
-	return nil
 }
 
 func nodeInfo(cfg *config.ServerConfig, staticPub []byte, sessions *users.Sessions, started time.Time) panelsync.NodeInfo {
