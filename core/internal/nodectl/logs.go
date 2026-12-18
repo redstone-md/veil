@@ -49,15 +49,25 @@ func redact(m string) string {
 const maxAddressLen = 80
 
 // redactAddress redacts m when it is an IP address, alone or with a port,
-// that names a host. A match may run into the colons and full stops that
-// follow an address, so those are dropped one at a time until what is left
-// parses, and kept after the redaction. The wildcard and loopback addresses
-// a node binds name no host and stay readable; a match that is no address,
-// such as a time of day, stays as it is.
+// that names a host. A match may run into the colon before an address and
+// the colons and full stops after it, so a leading colon is dropped when
+// the rest is an address, and trailing ones one at a time until what is
+// left parses; both stay beside the redaction. The wildcard and loopback
+// addresses a node binds name no host and stay readable; a match that is
+// no address, such as a time of day, stays as it is.
 func redactAddress(m string) string {
 	if len(m) > maxAddressLen {
 		return redacted
 	}
+	if r := redactTrailing(m); r != m || !strings.HasPrefix(m, ":") {
+		return r
+	}
+	return ":" + redactTrailing(m[1:])
+}
+
+// redactTrailing is redactAddress for a match that starts where an address
+// would.
+func redactTrailing(m string) string {
 	for s := m; s != ""; s = s[:len(s)-1] {
 		if addr, ok := parseAddress(s); ok {
 			if addr.IsUnspecified() || addr.IsLoopback() {

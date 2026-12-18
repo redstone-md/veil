@@ -31,6 +31,8 @@ func TestTailRedactsAddressesAndSecrets(t *testing.T) {
 		{"IPv6 with a port before a comma", `to [2001:db8::7]:443, again`, `to <redacted>, again`},
 		{"IPv6 with a zone", `via fe80::1%eth0 up`, `via <redacted> up`},
 		{"IPv6 ending a sentence", `client was 2001:db8::7.`, `client was <redacted>.`},
+		{"IPv6 after a colon", `udp:2001:db8::7 closed`, `udp:<redacted> closed`},
+		{"IPv6 after a hex word", `via:2001:db8::7: closed`, `vi<redacted>: closed`},
 		{"destination", `target=example.com:443 user=u1`, `target=<redacted> user=u1`},
 		{"secret suffix", `client_secret=abc node_secret="x y"`, `client_secret=<redacted> node_secret=<redacted>`},
 		{"token suffix", `join_token=abc.def token=xyz`, `join_token=<redacted> token=<redacted>`},
