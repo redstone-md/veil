@@ -3,6 +3,7 @@ package panel
 import (
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
@@ -111,17 +112,16 @@ var (
 
 // apiRoutes declares every operator API endpoint.
 func (p *Panel) apiRoutes() []route {
+	return slices.Concat(p.accountRoutes(), p.userRoutes(), p.nodeRoutes(), p.logRoutes(), p.backupRoutes(), p.signInRoutes())
+}
+
+// accountRoutes are the routes of signing in, admins, API tokens and
+// workspaces.
+func (p *Panel) accountRoutes() []route {
 	admins := routeRule{perm: authz.AdminsManage, consoleOnly: true}
 	tokens := routeRule{perm: authz.TokensManage, consoleOnly: true}
 	workspaces := routeRule{perm: authz.WorkspacesManage, panelOnly: true}
-	user := func(perm authz.Permission) routeRule { return routeRule{perm: perm, object: store.ObjectUser} }
-	group := routeRule{perm: authz.GroupsWrite, object: store.ObjectGroup}
-	nodes := func(perm authz.Permission) routeRule { return routeRule{perm: perm, panelOnly: true} }
-	channels := routeRule{perm: authz.NotificationsManage, consoleOnly: true}
-	channel := routeRule{perm: authz.NotificationsManage, consoleOnly: true, object: store.ObjectChannel}
-	notifySettings := routeRule{perm: authz.NotificationsManage, consoleOnly: true, panelOnly: true}
-
-	routes := []route{
+	return []route{
 		post("/api/login", p.handleLogin, publicRule, records("auth.login", "admin"), "Sign in with a username and password"),
 		post("/api/logout", p.handleLogout, routeRule{signedIn: true, consoleOnly: true, enroll: true},
 			records("auth.logout", "admin"), "Sign out of the console"),
@@ -151,7 +151,14 @@ func (p *Panel) apiRoutes() []route {
 			"Rename a workspace or replace its quota").returns(workspaceView{}),
 		del("/api/workspaces/{id}", p.handleDeleteWorkspace, workspaces, records("workspace.delete", "workspace"),
 			"Delete an empty workspace"),
+	}
+}
 
+// userRoutes are the routes of users, groups and the defaults for them.
+func (p *Panel) userRoutes() []route {
+	user := func(perm authz.Permission) routeRule { return routeRule{perm: perm, object: store.ObjectUser} }
+	group := routeRule{perm: authz.GroupsWrite, object: store.ObjectGroup}
+	return []route{
 		get("/api/overview", p.handleOverview, routeRule{perm: authz.OverviewRead}, "Fleet or workspace figures for the dashboard").
 			returns(overviewView{}),
 		// The scope's read permission is checked by the handler.
@@ -188,7 +195,14 @@ func (p *Panel) apiRoutes() []route {
 			returns(defaultsBody{}),
 		put("/api/defaults", p.handlePutDefaults, routeRule{perm: authz.SettingsWrite, panelOnly: true}, records("defaults.update", ""),
 			"Change the panel's defaults").accepts(defaultsBody{}).returns(defaultsBody{}),
+	}
+}
 
+// nodeRoutes are the routes of nodes and node profiles, which belong to the
+// panel.
+func (p *Panel) nodeRoutes() []route {
+	nodes := func(perm authz.Permission) routeRule { return routeRule{perm: perm, panelOnly: true} }
+	return []route{
 		// A workspace admin sees the nodes of their groups.
 		get("/api/nodes", p.handleListNodes, routeRule{perm: authz.NodesRead}, "List nodes and the nodes waiting to join"),
 		post("/api/nodes", p.handleCreateNode, nodes(authz.NodesWrite), records("node.create", "node"),
@@ -220,6 +234,16 @@ func (p *Panel) apiRoutes() []route {
 			"Change a node profile").accepts(profileRequest{}).returns(profileView{}),
 		del("/api/node-profiles/{id}", p.handleDeleteProfile, nodes(authz.NodesManage), records("profile.delete", "profile"),
 			"Delete a node profile no node uses"),
+	}
+}
+
+// logRoutes are the routes of the audit log and the notifications sent
+// from it.
+func (p *Panel) logRoutes() []route {
+	channels := routeRule{perm: authz.NotificationsManage, consoleOnly: true}
+	channel := routeRule{perm: authz.NotificationsManage, consoleOnly: true, object: store.ObjectChannel}
+	notifySettings := routeRule{perm: authz.NotificationsManage, consoleOnly: true, panelOnly: true}
+	return []route{
 		get("/api/audit", p.handleListAudit, routeRule{perm: authz.AuditRead}, "Page through the audit log"),
 		get("/api/audit/export", p.handleExportAudit, routeRule{perm: authz.AuditRead}, "Export the audit log as CSV or JSON"),
 
@@ -242,5 +266,4 @@ func (p *Panel) apiRoutes() []route {
 		put("/api/notifications/settings", p.handlePutNotifySettings, notifySettings, records("notifications.settings_update", ""),
 			"Change the notification thresholds").accepts(notifySettingsBody{}).returns(notifySettingsBody{}),
 	}
-	return append(append(routes, p.backupRoutes()...), p.signInRoutes()...)
 }
