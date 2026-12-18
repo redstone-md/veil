@@ -48,9 +48,9 @@ including the panel.)
 
 The desktop Installer's **VPS via SSH** flow sets up a Linux server
 with systemd, signing in as root with a password. Before it signs in it
-shows the server's host key fingerprint: compare it with
-`ssh-keygen -lf /etc/ssh/ssh_host_*_key.pub` on the server, and trust it
-only if it matches. The install then accepts that key alone. It
+shows the server's host key type and fingerprint: compare them with
+what `for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$f"; done`
+lists on the server, and trust the key only if they match. The install then accepts that key alone. It
 downloads the latest release for the server's architecture, checks it
 against the release's `checksums.txt`, installs it in `/opt/veil/bin`, writes
 `/etc/veil/server.yaml` and `veil.service`, applies the network tuning

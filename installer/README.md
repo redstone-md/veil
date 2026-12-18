@@ -24,9 +24,10 @@ Pre-alpha. Three workflows:
   save and deploy with the provider's CLI.
 
 The SSH flow pins the server's host key on first use. Probe reads the
-key before signing in and shows its SHA256 fingerprint; compare it with
-`ssh-keygen -lf /etc/ssh/ssh_host_*_key.pub` on the server before
-trusting it. Every later connect accepts that key alone and stops with
+key before signing in and shows its type and SHA256 fingerprint;
+compare it with what
+`for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$f"; done`
+lists on the server before trusting it. Every later connect accepts that key alone and stops with
 "host key changed" on any other.
 
 ## Prerequisites
