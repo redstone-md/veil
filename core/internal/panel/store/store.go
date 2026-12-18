@@ -82,8 +82,10 @@ func Open(dsn string) (*Store, error) {
 // OpenLockedOut opens the PostgreSQL panel database at url, as Open does,
 // for a tool that rewrites it while the panel is stopped, and holds the
 // leader lock (see LockOut) until release. The lock is taken before the
-// schema is migrated: while a replica leads, whatever build it runs, the
-// database is ErrReplicaRunning and left as it was.
+// schema is migrated: while a replica leads, the database is
+// ErrReplicaRunning and left as it was. Builds from before the leader lock
+// was made per schema (see schemaLockArgs) take another lock and are not
+// seen; none of them was released.
 func OpenLockedOut(ctx context.Context, url string) (_ *Store, release func(), err error) {
 	s, err := connectPostgres(url)
 	if err != nil {
