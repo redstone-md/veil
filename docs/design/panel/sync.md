@@ -44,7 +44,7 @@ as "none assigned" and drop the one it runs. So:
 
 | Field | Meaning |
 |---|---|
-| `capabilities` | What the node does on command: `profile`, `drain`, `logs`, and `restart` and `update` where the process can replace itself (Unix, outside a container) |
+| `capabilities` | What the node does on command: `profile`, `drain`, `logs`, `restart` where the process can re-execute itself (Unix), and `update` where it can also replace its binary (Unix, outside a container) |
 | `draining` | The node refuses new sessions. The panel leaves draining nodes out of the directory, so clients stop getting them |
 
 `PollRequest`:

@@ -56,8 +56,9 @@ route admits `users:billing` and asks for `users:write` when the request
 touches other fields; the admin routes ask for `owners:manage` when the
 target is, or would become, an owner.
 
-`POST /api/users/bulk` is the one write whose rule asks only for a
-signed-in caller: it runs each user through the single route's rule,
+`POST /api/users/bulk` asks only for a signed-in caller at the gate,
+since the permission it needs depends on the action: it runs each user
+through the single route's rule,
 `guardObject`, handler and audit entry, so a user outside the caller's
 workspaces answers `not_found` and a refusal carries the single route's
 code. The whole request is refused (403) when the caller holds the

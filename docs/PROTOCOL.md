@@ -882,9 +882,10 @@ In `PollRequest.info` (sent with every poll):
 }
 ```
 
-`capabilities` lists what the node does on command; `restart` and
-`update` are present only where the process can replace itself (Unix,
-outside a container). `draining` is present while the node refuses new
+`capabilities` lists what the node does on command; `restart` is
+present only where the process can re-execute itself (Unix), and
+`update` only where it can also replace its binary (Unix, outside a
+container). `draining` is present while the node refuses new
 sessions; the panel then leaves it out of the client directory.
 
 In `PollRequest`:

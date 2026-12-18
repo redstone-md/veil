@@ -257,7 +257,7 @@ and of the [Veil Wire Protocol spec](PROTOCOL.md).
 |--------|-----------|------------|
 | Lost client device | A6, opportunistic | Per-user revocation in the panel (or `veil user revoke` on a standalone node); nodes apply it on their next poll and close the user's open sessions |
 | Node-side dump | A3 | A node stores only users' public keys; the private key is in the user's link and client |
-| Panel-side dump | A3, external | The panel keeps every user's private key, sealed at rest with `panel.key`, so it can issue a link again for any node. A copy of `panel.db` alone does not reveal them; `panel.db` together with `panel.key` does. Run the panel on a host of its own and back the two up separately |
+| Panel-side dump | A3, external | The panel keeps every user's private key, sealed at rest with `panel.key`, so it can issue a link again for any node (users a server brought along when it started running its panel have none until their key is reset). A copy of `panel.db` alone does not reveal them; `panel.db` together with `panel.key` does. Run the panel on a host of its own and back the two up separately |
 
 ### AS9 — Release artifacts
 

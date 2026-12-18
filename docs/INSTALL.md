@@ -149,9 +149,9 @@ joins it again as a new node. On a panel with no users yet, the server's
 own users move into it on that start, with their keys, quotas, usage,
 expiry, notes and tags, on rolling 30-day traffic resets, with no device
 limit and in the group the node joins. The panel holds only their public
-keys, so until a user's key is reset in the panel it cannot show their
-link, and the actions that need the private key answer 409
-`no_private_key`; their apps keep connecting with the links they have.
+keys, so until a user's key is reset in the panel their link answers
+409 `no_private_key`; their apps keep connecting with the links they
+have.
 A panel that has users replaces the server's own, as in step 2d.
 
 To grow into a fleet later, keep this server as it is and add the next
@@ -781,8 +781,9 @@ the `nodes:manage` permission (owners, admins and operators).
   then restarts. The service must be able to write the binary's
   directory: the installer's unit keeps the binary in `/opt/veil/bin`,
   linked from `/usr/local/bin`, and lists that directory in
-  `ReadWritePaths`. The node needs HTTPS to github.com and
-  tuf-repo-cdn.sigstore.dev, and caches Sigstore's trusted root in
+  `ReadWritePaths`. The node needs HTTPS to api.github.com and GitHub's
+  release downloads (github.com and the githubusercontent.com hosts it
+  redirects to) and to tuf-repo-cdn.sigstore.dev, and caches Sigstore's trusted root in
   `sigstore/` beside its panel credential (`/var/lib/veil/sigstore`).
   Containers refuse it: pull a new image instead.
 - **Logs** returns the newest lines of the node's log from memory (up to
