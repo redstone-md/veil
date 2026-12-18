@@ -201,25 +201,12 @@ func (p *Panel) handleDeletePasskey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, admin := r.Context(), principalFrom(r.Context()).Admin
-	f, err := p.Store.SecondFactorsOf(ctx, admin)
-	if err != nil {
-		p.fail(w, "read second factors", err)
-		return
-	}
-	if !p.factorMayGo(w, r, f.TOTP || f.Passkeys > 1) {
-		return
-	}
 	guard, err := p.passwordlessGuard(ctx)
 	if err != nil {
 		p.fail(w, "read sign-in settings", err)
 		return
 	}
-	err = p.Store.DeletePasskey(ctx, admin, r.PathValue("id"), guard)
-	if errors.Is(err, store.ErrNoOwnerSignIn) {
-		writeError(w, http.StatusConflict, errNoOwnerSignIn)
-		return
-	}
-	if p.storeOK(w, "delete passkey", err) {
+	if p.factorRemoved(w, "delete passkey", p.Store.RemovePasskey(ctx, admin, r.PathValue("id"), guard)) {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

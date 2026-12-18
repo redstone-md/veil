@@ -118,7 +118,7 @@ func (p *Panel) handleConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 // handleDisableTOTP is POST /api/me/2fa/totp/disable: with the password and
 // a current code (or a recovery code) it turns TOTP off and drops the
 // recovery codes. When the panel requires a second factor, the last one
-// cannot go.
+// cannot go (see factorRemoved).
 func (p *Panel) handleDisableTOTP(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Password string `json:"password"`
@@ -144,18 +144,9 @@ func (p *Panel) handleDisableTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.succeeded()
-	f, err := p.Store.SecondFactorsOf(ctx, pr.Admin)
-	if err != nil {
-		p.fail(w, "read second factors", err)
-		return
+	if p.factorRemoved(w, "disable totp", p.Store.RemoveTOTP(ctx, pr.Admin)) {
+		w.WriteHeader(http.StatusNoContent)
 	}
-	if !p.factorMayGo(w, r, f.Passkeys > 0) {
-		return
-	}
-	if !p.storeOK(w, "disable totp", p.Store.DisableTOTP(ctx, pr.Admin)) {
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleRenewRecoveryCodes is POST /api/me/2fa/recovery-codes: a current
@@ -200,23 +191,20 @@ func (p *Panel) handleRenewRecoveryCodes(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string][]string{"recovery_codes": codes})
 }
 
-// factorMayGo reports whether the caller may remove a second factor when
-// othersLeft says whether another remains; otherwise it has answered 409:
-// the panel requires one.
-func (p *Panel) factorMayGo(w http.ResponseWriter, r *http.Request, othersLeft bool) bool {
-	if othersLeft {
-		return true
-	}
-	a, err := p.Store.GetAuthSettings(r.Context())
-	if err != nil {
-		p.fail(w, "read sign-in settings", err)
-		return false
-	}
-	if a.Require2FA {
+// factorRemoved reports whether removing a second factor, as what,
+// succeeded; otherwise it has answered: 409 when it was the last one and
+// the panel requires one, or when it was an owner's last way in while
+// passwords are off.
+func (p *Panel) factorRemoved(w http.ResponseWriter, what string, err error) bool {
+	switch {
+	case errors.Is(err, store.ErrLastFactor):
 		writeError(w, http.StatusConflict, errFactorRequired)
 		return false
+	case errors.Is(err, store.ErrNoOwnerSignIn):
+		writeError(w, http.StatusConflict, errNoOwnerSignIn)
+		return false
 	}
-	return true
+	return p.storeOK(w, what, err)
 }
 
 // checkOwnPassword checks the caller's password as attempt a; otherwise
