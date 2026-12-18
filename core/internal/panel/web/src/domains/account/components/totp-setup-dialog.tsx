@@ -18,9 +18,10 @@ import { RecoveryCodes } from './recovery-codes';
  * Sets up an authenticator app: a new secret as a QR code, a code from the
  * app to prove it was added, then the recovery codes, shown once. `trigger`
  * opens it; each opening starts over with a fresh secret, since an
- * unconfirmed one never counts.
+ * unconfirmed one never counts. Keep it mounted without a trigger once the
+ * app is on, or the recovery codes vanish with it.
  */
-export function TotpSetupDialog({ trigger }: { trigger: ReactNode }) {
+export function TotpSetupDialog({ trigger }: { trigger?: ReactNode }) {
   const start = useStartTotp({ inline: true });
   const confirm = useConfirmTotp({ inline: true });
   const [open, setOpen] = useState(false);

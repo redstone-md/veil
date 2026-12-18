@@ -22,7 +22,10 @@ describe('AccountPage', () => {
   it('turns on an authenticator app and shows the recovery codes once', async () => {
     let confirmed: unknown;
     server.use(
-      http.get('/api/me/2fa', () => HttpResponse.json(OFF)),
+      // Like the server: once confirmed, the app is on.
+      http.get('/api/me/2fa', () =>
+        HttpResponse.json(confirmed ? { ...OFF, totp: true, recovery_codes_left: 2 } : OFF),
+      ),
       http.post('/api/me/2fa/totp', () =>
         HttpResponse.json({ secret: 'JBSWY3DPEHPK3PXP', uri: 'otpauth://totp/x', qr_png: 'AA==' }),
       ),
@@ -44,6 +47,9 @@ describe('AccountPage', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Turn on' }));
     expect(await within(dialog).findByText('aaaa-bbbb-cccc-dddd')).toBeTruthy();
     expect(confirmed).toEqual({ code: '123456' });
+    // The page learns the app is on; the codes stay until Done.
+    expect(await screen.findByText('On · 2 of 10 recovery codes left')).toBeTruthy();
+    expect(screen.getByText('aaaa-bbbb-cccc-dddd')).toBeTruthy();
   });
 
   it('starts a fresh authenticator secret each time setup opens', async () => {

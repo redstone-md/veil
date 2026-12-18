@@ -38,7 +38,7 @@ export function TwoStepCard({ mine }: { mine: MySignIn }) {
                 : t('twoStep.off')}
             </span>
           </div>
-          {mine.totp ? (
+          {mine.totp && (
             <>
               <Button variant="ghost" size="sm" onClick={() => setDialog('renew')}>
                 {t('twoStep.newCodes')}
@@ -47,15 +47,17 @@ export function TwoStepCard({ mine }: { mine: MySignIn }) {
                 {t('twoStep.turnOff')}
               </Button>
             </>
-          ) : (
-            <TotpSetupDialog
-              trigger={
+          )}
+          {/* Stays mounted once the app is on, so the recovery codes stay until Done. */}
+          <TotpSetupDialog
+            trigger={
+              !mine.totp && (
                 <Button variant="outline" size="sm">
                   {t('twoStep.setUp')}
                 </Button>
-              }
-            />
-          )}
+              )
+            }
+          />
         </div>
       </CardContent>
       <DisableTotpDialog open={dialog === 'disable'} onOpenChange={opener('disable')} />
