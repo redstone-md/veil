@@ -87,11 +87,13 @@ describe('the palette', () => {
       </MotionConfig>,
     );
     act(() => useUi.getState().open('palette'));
-    fireEvent.change(await screen.findByRole('combobox'), { target: { value: '@' } });
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Search or run a command' }), {
+      target: { value: '@' },
+    });
     const option = (name: RegExp) => screen.getByRole('option', { name });
     await waitFor(() => expect(option(/alice/).getAttribute('aria-selected')).toBe('true'));
 
-    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'ArrowDown' });
+    fireEvent.keyDown(screen.getByRole('listbox', { name: 'Results' }), { key: 'ArrowDown' });
     expect(option(/bob/).getAttribute('aria-selected')).toBe('true');
     expect(option(/alice/).getAttribute('aria-selected')).toBe('false');
   });

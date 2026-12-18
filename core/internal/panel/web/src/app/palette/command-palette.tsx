@@ -117,6 +117,7 @@ function PaletteBody({ close }: { close: () => void }) {
       loop
       value={selected}
       onValueChange={setSelected}
+      label={t('inputLabel')}
       className="rounded-none! bg-transparent p-0"
     >
       <DialogTitle className="sr-only">{t('title')}</DialogTitle>
@@ -124,7 +125,6 @@ function PaletteBody({ close }: { close: () => void }) {
       <div className="flex h-13 items-center gap-3 border-b px-4">
         <Search className="size-4 text-muted-foreground" aria-hidden />
         <CommandPrimitive.Input
-          aria-label={t('inputLabel')}
           value={query}
           onValueChange={setQuery}
           placeholder={mode === 'fleet' ? t('placeholderFleet') : t('placeholderSingle')}
@@ -137,7 +137,7 @@ function PaletteBody({ close }: { close: () => void }) {
         <Kbd>esc</Kbd>
       </div>
       <div className="grid min-h-0 sm:grid-cols-[1fr_280px]">
-        <CommandList aria-label={t('resultsLabel')} className="max-h-[420px] p-1.5">
+        <CommandList label={t('resultsLabel')} className="max-h-[420px] p-1.5">
           <CommandEmpty className="px-4 py-10 text-muted-foreground">
             {t('nothing', { query })}
           </CommandEmpty>
