@@ -84,7 +84,8 @@ func (p *Panel) writeUser(w http.ResponseWriter, r *http.Request, status int, u 
 }
 
 func (p *Panel) handleListUsers(w http.ResponseWriter, r *http.Request) {
-	list, err := p.Store.ListUsers(r.Context(), listScope(r, authz.UsersRead))
+	sc := listScope(r, authz.UsersRead)
+	list, err := p.Store.ListUsers(r.Context(), sc)
 	if err != nil {
 		p.fail(w, "list users", err)
 		return
@@ -94,14 +95,14 @@ func (p *Panel) handleListUsers(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "usage by node", err)
 		return
 	}
+	devices, err := p.Store.DeviceCounts(r.Context(), sc)
+	if err != nil {
+		p.fail(w, "count devices", err)
+		return
+	}
 	out := make([]userView, 0, len(list))
 	for _, u := range list {
-		devices, err := p.Store.ListDevices(r.Context(), u.ID)
-		if err != nil {
-			p.fail(w, "list devices", err)
-			return
-		}
-		out = append(out, toUserView(u, usage[u.ID], len(devices), p.now()))
+		out = append(out, toUserView(u, usage[u.ID], devices[u.ID], p.now()))
 	}
 	writeJSON(w, http.StatusOK, out)
 }

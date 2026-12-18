@@ -46,6 +46,30 @@ WHERE user_id = ? ORDER BY first_seen, id`, userID)
 	return out, rows.Err()
 }
 
+// DeviceCounts returns how many devices each user of the workspaces in sc
+// has, keyed by user ID; a user without devices is absent.
+func (s *Store) DeviceCounts(ctx context.Context, sc Scope) (map[string]int, error) {
+	where, args := sc.where("u.workspace_id")
+	rows, err := s.db.QueryContext(ctx, `
+SELECT d.user_id, COUNT(*) FROM devices d JOIN users u ON u.id = d.user_id WHERE `+where+` GROUP BY d.user_id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("panel store: count devices: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var (
+			id string
+			n  int
+		)
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, fmt.Errorf("panel store: count devices: %w", err)
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
+}
+
 // RemoveDevice frees a device's slot at a new revision, so nodes close its
 // sessions. It is not a ban: the device can take a free slot again. An
 // unknown device is ErrNotFound.

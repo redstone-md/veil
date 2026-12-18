@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -124,5 +125,30 @@ func TestRemoveDeviceFreesSlotAndBumpsRevision(t *testing.T) {
 	}
 	if got := deviceIDs(t, s, u.ID); !slices.Equal(got, []string{"d2"}) {
 		t.Errorf("devices = %v, want [d2]", got)
+	}
+}
+
+// DeviceCounts counts the devices of every user in scope at once, leaving
+// out users without devices and users of other workspaces.
+func TestDeviceCountsByScope(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	alice, bob := mustLimitedUser(t, s, "alice", 0), mustLimitedUser(t, s, "bob", 0)
+	mustLimitedUser(t, s, "carol", 0)
+	w, _ := mustWorkspace(t, s, "acme", WorkspaceQuota{})
+	dave, err := s.CreateUser(ctx, User{Name: "dave", PubkeyB64: "pk-dave", PrivkeySealed: []byte("k"), Workspace: w.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []panelsync.DeviceSeen
+	for _, d := range []struct{ user, id string }{{alice.ID, "a1"}, {alice.ID, "a2"}, {bob.ID, "b1"}, {dave.ID, "d1"}} {
+		seen = append(seen, panelsync.DeviceSeen{UserID: d.user, ID: d.id, Name: d.id})
+	}
+	if _, err := s.RecordDevices(ctx, "node-a", seen, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.DeviceCounts(ctx, InWorkspaces(DefaultWorkspace))
+	if want := map[string]int{alice.ID: 2, bob.ID: 1}; err != nil || !maps.Equal(got, want) {
+		t.Errorf("counts = %v, %v; want %v", got, err, want)
 	}
 }
