@@ -56,7 +56,7 @@ func Copy(ctx context.Context, src, dst *Store) ([]TableCount, error) {
 		return nil, fmt.Errorf("panel store: begin source: %w", err)
 	}
 	defer func() { _ = rtx.Rollback() }()
-	read := &sqlTx{raw: rtx, d: src.db.d}
+	read := copyEnd{tx: &sqlTx{raw: rtx, d: src.db.d}, store: src}
 	var counts []TableCount
 	err = dst.inTx(ctx, func(tx *sqlTx) error {
 		counts = nil
@@ -74,7 +74,7 @@ func Copy(ctx context.Context, src, dst *Store) ([]TableCount, error) {
 			}
 		}
 		for _, t := range copyTables {
-			n, err := copyTable(ctx, read, tx, src, dst, t)
+			n, err := copyTable(ctx, read, copyEnd{tx: tx, store: dst}, t)
 			if err != nil {
 				return err
 			}
@@ -90,16 +90,23 @@ func Copy(ctx context.Context, src, dst *Store) ([]TableCount, error) {
 	return counts, err
 }
 
+// copyEnd is one side of Copy: the transaction it reads or writes in and
+// the store that transaction belongs to.
+type copyEnd struct {
+	tx    *sqlTx
+	store *Store
+}
+
 // copyTable copies one table's rows in batches and checks the target ends
 // with as many rows as the source has. Only the columns both databases
 // have are copied: a SQLite panel keeps columns it can no longer drop
 // (nodes.group_id), which PostgreSQL never had.
-func copyTable(ctx context.Context, from, to *sqlTx, src, dst *Store, table string) (int64, error) {
-	all, err := dst.columns(ctx, to, table)
+func copyTable(ctx context.Context, from, to copyEnd, table string) (int64, error) {
+	all, err := to.store.columns(ctx, to.tx, table)
 	if err != nil {
 		return 0, err
 	}
-	have, err := src.columns(ctx, from, table)
+	have, err := from.store.columns(ctx, from.tx, table)
 	if err != nil {
 		return 0, err
 	}
@@ -112,7 +119,7 @@ func copyTable(ctx context.Context, from, to *sqlTx, src, dst *Store, table stri
 			cols, names = append(cols, c), append(names, c.name)
 		}
 	}
-	rows, err := from.QueryContext(ctx, `SELECT `+strings.Join(names, ", ")+` FROM `+table)
+	rows, err := from.tx.QueryContext(ctx, `SELECT `+strings.Join(names, ", ")+` FROM `+table)
 	if err != nil {
 		return 0, fmt.Errorf("panel store: read %s: %w", table, err)
 	}
@@ -129,7 +136,7 @@ func copyTable(ctx context.Context, from, to *sqlTx, src, dst *Store, table stri
 		}
 		k := len(batch) / len(cols)
 		q := insert + strings.TrimSuffix(strings.Repeat(row+", ", k), ", ")
-		if _, err := to.ExecContext(ctx, q, batch...); err != nil {
+		if _, err := to.tx.ExecContext(ctx, q, batch...); err != nil {
 			return fmt.Errorf("panel store: write %s: %w", table, err)
 		}
 		batch = batch[:0]
@@ -160,7 +167,7 @@ func copyTable(ctx context.Context, from, to *sqlTx, src, dst *Store, table stri
 		return 0, err
 	}
 	var got int64
-	if err := to.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table).Scan(&got); err != nil {
+	if err := to.tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table).Scan(&got); err != nil {
 		return 0, fmt.Errorf("panel store: count %s: %w", table, err)
 	}
 	if got != n {
