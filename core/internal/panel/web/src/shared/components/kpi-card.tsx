@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 
 import { decimalMark } from '@/shared/lib/format';
-import { cn } from '@/shared/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card';
 
 import CountUp from './count-up';
@@ -44,7 +43,7 @@ export function KpiCard({ label, value, decimals = 0, unit, foot, live }: Props)
           />
           {unit && <span className="text-sm text-muted-foreground">{unit}</span>}
         </div>
-        <p className={cn('text-xs text-muted-foreground')}>{foot}</p>
+        <p className="text-xs text-muted-foreground">{foot}</p>
       </CardContent>
     </Card>
   );
