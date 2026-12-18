@@ -119,7 +119,7 @@ func applyCmd() *cli.Command {
 			&cli.StringFlag{
 				Name:  "cosign-issuer",
 				Usage: "Expected OIDC issuer for the signing certificate",
-				Value: "https://token.actions.githubusercontent.com",
+				Value: upd.GitHubActionsIssuer,
 			},
 			&cli.StringFlag{
 				Name:  "cosign-trusted-root",
@@ -142,21 +142,17 @@ func applyCmd() *cli.Command {
 			}
 			var extra []upd.Verifier
 			if cmd.Bool("cosign") {
-				bundle, err := fetchCosignBundle(ctx, c, r, asset.Name+".sigstore")
+				sig, err := c.Signature(ctx, r, asset)
 				if err != nil {
 					return fmt.Errorf("cosign: %w", err)
 				}
-				subject := cmd.String("cosign-subject")
-				if subject == "" {
-					subject = defaultCosignSubject(cmd.String("repo"), r.TagName)
+				if subject := cmd.String("cosign-subject"); subject != "" {
+					sig.Subject = subject
 				}
-				extra = append(extra, upd.CosignVerifier{
-					BundleJSON:      bundle,
-					Subject:         subject,
-					Issuer:          cmd.String("cosign-issuer"),
-					TrustedRootPath: cmd.String("cosign-trusted-root"),
-				})
-				fmt.Printf("Verifying the Sigstore signature too (subject=%s)\n", subject)
+				sig.Issuer = cmd.String("cosign-issuer")
+				sig.TrustedRootPath = cmd.String("cosign-trusted-root")
+				extra = append(extra, sig)
+				fmt.Printf("Verifying the Sigstore signature too (subject=%s)\n", sig.Subject)
 			}
 			fmt.Printf("Downloading %s (%d bytes) and verifying its SHA-256…\n", asset.Name, asset.Size)
 
@@ -184,25 +180,4 @@ func applyCmd() *cli.Command {
 			}
 		},
 	}
-}
-
-// fetchCosignBundle pulls the Sigstore bundle blob (typically named
-// `<asset>.sigstore`) attached to the release.
-func fetchCosignBundle(ctx context.Context, c *upd.Client, r *upd.Release, name string) ([]byte, error) {
-	for i := range r.Assets {
-		if r.Assets[i].Name == name {
-			return c.Download(ctx, &r.Assets[i])
-		}
-	}
-	return nil, fmt.Errorf("no %q asset on release", name)
-}
-
-// defaultCosignSubject builds the canonical SAN URI for a release
-// signed by the project's GitHub Actions release workflow. Operators
-// who use a different workflow should pass --cosign-subject.
-func defaultCosignSubject(repo, tag string) string {
-	return fmt.Sprintf(
-		"https://github.com/%s/.github/workflows/release.yml@refs/tags/%s",
-		repo, tag,
-	)
 }

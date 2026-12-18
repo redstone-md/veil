@@ -7,11 +7,11 @@ package update
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 
-	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/tuf"
 	"github.com/sigstore/sigstore-go/pkg/verify"
@@ -22,9 +22,9 @@ import (
 // expected GitHub Actions release workflow.
 //
 // Wire shape: the GitHub release MUST publish a Sigstore bundle
-// alongside the binary, named `<asset>.sigstore` (the cosign default
-// output of `cosign sign-blob ... --bundle`). The verifier loads
-// the bundle, fetches Sigstore's trusted root via TUF (cached on
+// alongside the binary, named `<asset>.sigstore`, as written by
+// `cosign sign-blob ... --bundle`, in the protobuf bundle format or
+// cosign's legacy one. The verifier loads the bundle, fetches Sigstore's trusted root via TUF (cached on
 // disk after the first call), and asserts:
 //
 //   - the bundle's cryptographic chain validates,
@@ -36,7 +36,7 @@ import (
 // If any check fails the binary is NOT installed.
 type CosignVerifier struct {
 	// BundleJSON is the raw bytes of the `*.sigstore` file
-	// produced by cosign sign-blob --bundle.
+	// produced by cosign sign-blob --bundle, in either format.
 	BundleJSON []byte
 
 	// Subject is the expected SAN URI inside the leaf certificate.
@@ -63,11 +63,8 @@ func (v CosignVerifier) Verify(blob []byte) error {
 		return errors.New("update/cosign: Subject and Issuer are required")
 	}
 
-	b, err := bundle.NewBundle(nil)
+	b, err := parseBundle(v.BundleJSON, blob)
 	if err != nil {
-		return fmt.Errorf("update/cosign: bundle scaffold: %w", err)
-	}
-	if err := b.UnmarshalJSON(v.BundleJSON); err != nil {
 		return fmt.Errorf("update/cosign: bundle parse: %w", err)
 	}
 
@@ -121,4 +118,32 @@ func (v CosignVerifier) loadTrustedRoot() (root.TrustedMaterial, error) {
 		return nil, fmt.Errorf("update/cosign: live trusted root: %w", err)
 	}
 	return live, nil
+}
+
+// GitHubActionsIssuer is the OIDC issuer of the certificates GitHub
+// Actions workflows sign with.
+const GitHubActionsIssuer = "https://token.actions.githubusercontent.com"
+
+// ReleaseSubject is the certificate identity of repo's release workflow
+// run for tag, the signer of that release's assets.
+func ReleaseSubject(repo, tag string) string {
+	return fmt.Sprintf("https://github.com/%s/.github/workflows/release.yml@refs/tags/%s", repo, tag)
+}
+
+// Signature fetches the Sigstore bundle published beside asset,
+// "<asset>.sigstore", and returns the verifier that checks the asset was
+// signed by c.Repo's release workflow for r's tag, against Sigstore's live
+// trusted root.
+func (c *Client) Signature(ctx context.Context, r *Release, asset *Asset) (CosignVerifier, error) {
+	name := asset.Name + ".sigstore"
+	for i := range r.Assets {
+		if r.Assets[i].Name == name {
+			b, err := c.Download(ctx, &r.Assets[i])
+			if err != nil {
+				return CosignVerifier{}, err
+			}
+			return CosignVerifier{BundleJSON: b, Subject: ReleaseSubject(c.Repo, r.TagName), Issuer: GitHubActionsIssuer}, nil
+		}
+	}
+	return CosignVerifier{}, fmt.Errorf("update: release %s has no %s signature", r.TagName, name)
 }

@@ -98,3 +98,45 @@ type failingVerifier struct{}
 func (failingVerifier) Verify(_ []byte) error {
 	return errors.New("nope")
 }
+
+func TestCosignVerifierRefusesAMalformedBundle(t *testing.T) {
+	t.Parallel()
+	v := update.CosignVerifier{BundleJSON: []byte("{}"), Subject: "s", Issuer: "i"}
+	if err := v.Verify([]byte("blob")); err == nil {
+		t.Fatal("an empty bundle verified")
+	}
+}
+
+// The fixtures are v0.8.1's checksums.txt and the legacy cosign bundle the
+// release workflow published with it, checked against a snapshot of
+// Sigstore's trusted root.
+func TestCosignVerifierChecksAReleaseBundle(t *testing.T) {
+	t.Parallel()
+	bundle, err := os.ReadFile(filepath.Join("testdata", "checksums.txt.sigstore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob, err := os.ReadFile(filepath.Join("testdata", "checksums.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := update.CosignVerifier{
+		BundleJSON:      bundle,
+		Subject:         update.ReleaseSubject(update.DefaultRepo, "v0.8.1"),
+		Issuer:          update.GitHubActionsIssuer,
+		TrustedRootPath: filepath.Join("testdata", "trusted_root.json"),
+	}
+	if err := signed.Verify(blob); err != nil {
+		t.Fatalf("the release's own signature: %v", err)
+	}
+	altered := append([]byte(nil), blob...)
+	altered[0] ^= 1
+	if err := signed.Verify(altered); err == nil {
+		t.Fatal("an altered file verified")
+	}
+	other := signed
+	other.Subject = update.ReleaseSubject(update.DefaultRepo, "v0.8.0")
+	if err := other.Verify(blob); err == nil {
+		t.Fatal("the signature of v0.8.1 verified as v0.8.0's")
+	}
+}
