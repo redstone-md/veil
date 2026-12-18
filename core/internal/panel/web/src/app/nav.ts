@@ -9,7 +9,7 @@ import {
 
 import { useCan, useMe } from '@/domains/access/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
-import { useUsers } from '@/domains/users/api';
+import { useUserCount } from '@/domains/overview/api';
 import type { Permission } from '@/shared/api/types';
 import { i18n } from '@/shared/i18n';
 import { formatNumber } from '@/shared/lib/format';
@@ -128,12 +128,12 @@ export function buildNav(
 /** The navigation with live counts. */
 export function useNav(): NavCategory[] {
   const mode = useMode();
-  const users = useUsers().data;
-  const nodes = useNodes().data?.filter(isJoined);
   const can = useCan();
+  const users = useUserCount(can('overview:read'));
+  const nodes = useNodes().data?.filter(isJoined);
   const down = nodes?.filter((n) => n.state === 'offline').length ?? 0;
   const workspaceAdmin = useMe().data?.workspace_admin ?? false;
-  return buildNav(mode, users?.length, nodes?.length, down, can, workspaceAdmin);
+  return buildNav(mode, users, nodes?.length, down, can, workspaceAdmin);
 }
 
 /** The category and page a path belongs to. */
