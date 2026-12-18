@@ -113,7 +113,7 @@ func (p *Panel) startOIDC(w http.ResponseWriter, r *http.Request, linkTo string)
 		return
 	}
 	skipAudit(r)
-	setTokenCookie(w, r, oidcCookie, token, oidcPath, oidcTTL, http.SameSiteLaxMode)
+	oidcTokenCookie.set(w, r, token)
 	url := client.oauth.AuthCodeURL(step.State, oidc.Nonce(step.Nonce), oauth2.S256ChallengeOption(step.Verifier))
 	writeJSON(w, http.StatusOK, map[string]string{"url": url})
 }
@@ -128,7 +128,7 @@ func (p *Panel) startOIDC(w http.ResponseWriter, r *http.Request, linkTo string)
 func (p *Panel) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	token := cookieValue(r, oidcCookie)
-	setTokenCookie(w, r, oidcCookie, "", oidcPath, 0, http.SameSiteLaxMode)
+	oidcTokenCookie.set(w, r, "")
 	c, err := p.Store.TakeChallenge(ctx, token, oidcKind, p.now())
 	if errors.Is(err, store.ErrNotFound) {
 		p.oidcFailed(w, r, false, errOIDCExpired)

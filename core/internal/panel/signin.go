@@ -136,7 +136,7 @@ func (p *Panel) completeSignIn(w http.ResponseWriter, r *http.Request, admin sto
 	if stage == store.StageEnroll {
 		auditDetail(r, "enrollment_required", true)
 	}
-	setSessionCookie(w, r, token)
+	sessionTokenCookie.set(w, r, token)
 	return true
 }
 
@@ -166,21 +166,35 @@ func (p *Panel) upgradeSession(w http.ResponseWriter, r *http.Request) bool {
 		p.fail(w, "open session", err)
 		return false
 	}
-	setSessionCookie(w, r, token)
+	sessionTokenCookie.set(w, r, token)
 	return true
 }
 
-// setTokenCookie sets or, with an empty value, clears an HttpOnly cookie
-// that carries a session or sign-in step token. sameSite is Strict but for
-// the OIDC redirect, which comes back from the provider's site.
-func setTokenCookie(w http.ResponseWriter, r *http.Request, name, value, path string, ttl time.Duration, sameSite http.SameSite) {
-	maxAge := int(ttl / time.Second)
+// tokenCookie is an HttpOnly cookie that carries a session or a sign-in
+// step's token. sameSite is Strict but for the OIDC step, which comes back
+// from the provider's site.
+type tokenCookie struct {
+	name, path string
+	ttl        time.Duration
+	sameSite   http.SameSite
+}
+
+// The cookies of a session and of the sign-in steps.
+var (
+	sessionTokenCookie = tokenCookie{sessionCookie, "/", sessionTTL, http.SameSiteStrictMode}
+	mfaTokenCookie     = tokenCookie{mfaCookie, authPath, mfaTTL, http.SameSiteStrictMode}
+	oidcTokenCookie    = tokenCookie{oidcCookie, oidcPath, oidcTTL, http.SameSiteLaxMode}
+)
+
+// set hands the browser value, or clears the cookie when value is empty.
+func (c tokenCookie) set(w http.ResponseWriter, r *http.Request, value string) {
+	maxAge := int(c.ttl / time.Second)
 	if value == "" {
 		maxAge = -1
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name: name, Value: value, Path: path, MaxAge: maxAge,
-		HttpOnly: true, Secure: r.TLS != nil, SameSite: sameSite,
+		Name: c.name, Value: value, Path: c.path, MaxAge: maxAge,
+		HttpOnly: true, Secure: r.TLS != nil, SameSite: c.sameSite,
 	})
 }
 
