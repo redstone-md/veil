@@ -47,24 +47,31 @@ func (f *apiFixture) signIn(t *testing.T, username string, role authz.Role) *htt
 	return nil
 }
 
-// Every route the API serves is either public or has a rule in the
-// permission table, and the table names no route that does not exist: a
-// route left out would be refused to everyone.
+// Every route is public, admits anyone signed in, or names a valid
+// permission, and exactly one of these: a rule with none refuses everyone,
+// and a public route ignores the rest of its rule. Every route says what
+// it does.
 func TestEveryRouteHasARule(t *testing.T) {
-	served := map[string]bool{}
 	for _, rt := range (&Panel{}).apiRoutes() {
-		served[rt.pattern] = true
-		_, ruled := routeRules[rt.pattern]
-		if ruled == publicRoutes[rt.pattern] {
-			t.Errorf("%s: want exactly one of a rule or public access", rt.pattern)
+		rule := rt.rule
+		kinds := 0
+		for _, set := range []bool{rule.public, rule.signedIn, rule.perm != ""} {
+			if set {
+				kinds++
+			}
 		}
-	}
-	for pattern, rule := range routeRules {
-		if !served[pattern] {
-			t.Errorf("rule for %s, which no handler serves", pattern)
+		switch {
+		case kinds != 1:
+			t.Errorf("%s: want exactly one of public, signedIn or a permission", rt.pattern)
+		case rule.perm != "" && !rule.perm.Valid():
+			t.Errorf("%s requires unknown permission %q", rt.pattern, rule.perm)
+		case rule.public && rule != (routeRule{public: true}):
+			t.Errorf("%s: a public route takes no other rule", rt.pattern)
+		case rule.object != "" && rule.perm == "":
+			t.Errorf("%s: an object route needs a permission to check in its workspace", rt.pattern)
 		}
-		if rule.perm != "" && !rule.perm.Valid() {
-			t.Errorf("%s requires unknown permission %q", pattern, rule.perm)
+		if rt.summary == "" {
+			t.Errorf("%s has no summary", rt.pattern)
 		}
 	}
 }

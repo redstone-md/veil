@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"net/http"
 
+	"github.com/redstone-md/veil/core/internal/panel/authz"
 	"github.com/redstone-md/veil/core/internal/panel/backup"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 )
@@ -18,13 +19,18 @@ const (
 
 // backupRoutes are the routes of Settings → Backups; owners only (see
 // authz.BackupsManage).
-func (p *Panel) backupRoutes() []apiRoute {
-	return []apiRoute{
-		{"GET /api/backups", p.handleListBackups},
-		{"PUT /api/backups/settings", p.handlePutBackupSettings},
-		{"POST /api/backups", p.handleBackUpNow},
-		{"GET /api/backups/{name}", p.handleDownloadBackup},
-		{"DELETE /api/backups/{name}", p.handleDeleteBackup},
+func (p *Panel) backupRoutes() []route {
+	owner := routeRule{perm: authz.BackupsManage, consoleOnly: true, panelOnly: true}
+	return []route{
+		get("/api/backups", p.handleListBackups, owner, "The backup schedule and the snapshots on disk").returns(backupsBody{}),
+		put("/api/backups/settings", p.handlePutBackupSettings, owner, records("backup.settings_update", ""),
+			"Change the backup schedule").accepts(backupSettingsBody{}).returns(backupSettingsBody{}),
+		post("/api/backups", p.handleBackUpNow, owner, records("backup.create", "backup"), "Take a snapshot now").
+			returns(backupFileBody{}),
+		// A download hands out every secret the panel holds, so it is recorded.
+		get("/api/backups/{name}", p.handleDownloadBackup, owner, "Download a snapshot").
+			audited(records("backup.download", "backup")),
+		del("/api/backups/{name}", p.handleDeleteBackup, owner, records("backup.delete", "backup"), "Delete a snapshot"),
 	}
 }
 

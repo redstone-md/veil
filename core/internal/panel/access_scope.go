@@ -124,8 +124,7 @@ func objectWorkspace(ctx context.Context) (string, bool) {
 // permission there. A workspace admin gets 404 for an object outside
 // their workspaces, so its existence stays hidden, and 403 for one inside
 // that their role does not cover. The workspace goes in the audit entry.
-func (p *Panel) guardObject(pattern string, h http.HandlerFunc) http.HandlerFunc {
-	rule := routeRules[pattern]
+func (p *Panel) guardObject(rule routeRule, h http.HandlerFunc) http.HandlerFunc {
 	if rule.object == "" {
 		return h
 	}

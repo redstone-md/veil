@@ -101,30 +101,30 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 // Unwrap lets http.ResponseController reach the underlying writer.
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// serveAudited runs h for a route and then records it: its action from
-// auditActions when it succeeded, access.denied when it answered 403, or the
+// serveAudited runs h for route rt and then records it: rt's audit action
+// when it succeeded, access.denied when it answered 403, or the
 // event a handler named. A request whose client went away, and so got no
 // answer, is not recorded.
-func (p *Panel) serveAudited(h http.Handler, w http.ResponseWriter, r *http.Request, pattern string, pr principal) {
+func (p *Panel) serveAudited(h http.Handler, w http.ResponseWriter, r *http.Request, rt route, pr principal) {
 	rec := &auditRecord{actor: pr.Admin, tokenID: pr.TokenID, tokenName: pr.TokenName, workspace: pr.home()}
 	sw := &statusWriter{ResponseWriter: w}
 	r = r.WithContext(context.WithValue(r.Context(), auditKey{}, rec))
 	h.ServeHTTP(sw, r)
-	rule, audited := auditActions[pattern]
+	a := rt.audit
 	switch {
 	case rec.action != "":
 		p.writeAudit(r, rec, rec.action)
 	case sw.status == http.StatusForbidden:
-		auditDetail(r, "route", pattern)
+		auditDetail(r, "route", rt.pattern)
 		p.writeAudit(r, rec, actionAccessDenied)
-	case audited && sw.status >= 200 && sw.status < 300 && !rec.skip:
+	case a.action != "" && sw.status >= 200 && sw.status < 300 && !rec.skip:
 		if rec.targetType == "" {
-			rec.targetType = rule.target
+			rec.targetType = a.target
 		}
-		if rec.targetID == "" && rule.idParam != "" {
-			rec.targetID = r.PathValue(rule.idParam)
+		if rec.targetID == "" && a.idParam != "" {
+			rec.targetID = r.PathValue(a.idParam)
 		}
-		p.writeAudit(r, rec, rule.action)
+		p.writeAudit(r, rec, a.action)
 	}
 }
 

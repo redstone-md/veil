@@ -99,13 +99,11 @@ func (p *Panel) authenticateToken(r *http.Request, token string) (principal, err
 	return pr, nil
 }
 
-// allowed reports whether pr may call the route pattern. A route with no
-// rule is refused, so a new route stays closed until it is given one.
-func allowed(pr principal, pattern string) bool {
-	rule, ok := routeRules[pattern]
+// allowed reports whether pr may call a route with rule. A rule that names
+// no permission and is not signedIn refuses everyone, so a new route stays
+// closed until it is given one.
+func allowed(pr principal, rule routeRule) bool {
 	switch {
-	case !ok:
-		return false
 	case rule.consoleOnly && pr.viaToken():
 		return false
 	case rule.panelOnly && pr.scoped():
@@ -113,10 +111,10 @@ func allowed(pr principal, pattern string) bool {
 	case pr.stage == store.StageEnroll && !rule.enroll:
 		// The panel requires a second factor this admin has yet to set up.
 		return false
-	case rule.perm == "":
-		return true
+	case rule.perm != "":
+		return pr.Perms.Has(rule.perm)
 	}
-	return pr.Perms.Has(rule.perm)
+	return rule.signedIn
 }
 
 // forbid answers 403 with the code the console turns into a message.

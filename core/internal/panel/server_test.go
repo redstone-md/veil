@@ -27,7 +27,7 @@ func spa(signedIn bool) http.Handler {
 	return spaHandler(testWeb, func(*http.Request) bool { return signedIn })
 }
 
-func get(h http.Handler, method, path string) *httptest.ResponseRecorder {
+func hit(h http.Handler, method, path string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
 	return rec
@@ -53,7 +53,7 @@ func TestPublicListenerHidesUIWhenUIListenSet(t *testing.T) {
 	public, ui := p.handlers(testWeb, true, false)
 
 	for _, path := range []string{"/", "/api/version", "/assets/app-1.js", "/sync/v1/nope"} {
-		if rec := get(public, "GET", path); rec.Code != 404 || rec.Body.Len() != 0 {
+		if rec := hit(public, "GET", path); rec.Code != 404 || rec.Body.Len() != 0 {
 			t.Errorf("public %s = %d %q, want empty 404", path, rec.Code, rec.Body)
 		}
 	}
@@ -61,10 +61,10 @@ func TestPublicListenerHidesUIWhenUIListenSet(t *testing.T) {
 		t.Errorf("public sync API: join = %d, want 200", code)
 	}
 
-	if rec := get(ui, "GET", "/api/version"); rec.Code != 200 {
+	if rec := hit(ui, "GET", "/api/version"); rec.Code != 200 {
 		t.Errorf("ui /api/version = %d", rec.Code)
 	}
-	if rec := get(ui, "GET", "/login"); rec.Code != 200 {
+	if rec := hit(ui, "GET", "/login"); rec.Code != 200 {
 		t.Errorf("ui /login = %d", rec.Code)
 	}
 	if code := joinStatus(t, p, ui); code != http.StatusNotFound {
@@ -80,11 +80,11 @@ func TestCombinedHandlerRoutesAndHidesUnknownPaths(t *testing.T) {
 	}
 
 	for _, path := range []string{"/admin", "/.env", "/sync/v1/nope", "/api", "/index.html", "/assets/missing.js", "/assets/dir"} {
-		if rec := get(h, "GET", path); rec.Code != 404 || rec.Body.Len() != 0 {
+		if rec := hit(h, "GET", path); rec.Code != 404 || rec.Body.Len() != 0 {
 			t.Errorf("%s = %d %q, want empty 404", path, rec.Code, rec.Body)
 		}
 	}
-	if rec := get(h, "GET", "/api/version"); rec.Code != 200 {
+	if rec := hit(h, "GET", "/api/version"); rec.Code != 200 {
 		t.Errorf("/api/version = %d", rec.Code)
 	}
 	if code := joinStatus(t, p, h); code != http.StatusOK {
@@ -96,7 +96,7 @@ func TestCombinedHandlerRoutesAndHidesUnknownPaths(t *testing.T) {
 func TestSPAForbidsFraming(t *testing.T) {
 	h := spa(true)
 	for _, path := range []string{"/", "/users"} {
-		rec := get(h, "GET", path)
+		rec := hit(h, "GET", path)
 		if xfo, csp := rec.Header().Get("X-Frame-Options"), rec.Header().Get("Content-Security-Policy"); xfo != "DENY" || csp != "frame-ancestors 'none'" {
 			t.Errorf("%s: X-Frame-Options %q, CSP %q", path, xfo, csp)
 		}
@@ -124,7 +124,7 @@ func TestHTTPServerTimeouts(t *testing.T) {
 
 func TestSPARoutesServeIndexWithNoCache(t *testing.T) {
 	for _, path := range []string{"/", "/users", "/nodes", "/groups", "/settings", "/admins", "/api-tokens", "/audit", "/roles", "/notifications", "/node-profiles", "/workspaces", "/account", "/sign-in", "/login"} {
-		rec := get(spa(path != "/login"), "GET", path)
+		rec := hit(spa(path != "/login"), "GET", path)
 		body, _ := io.ReadAll(rec.Body)
 		if rec.Code != 200 || !strings.Contains(string(body), "Veil panel") {
 			t.Errorf("%s = %d %q", path, rec.Code, body)
@@ -149,7 +149,7 @@ func TestSPARoutesFollowTheSession(t *testing.T) {
 		{true, "/login", "/"},
 	}
 	for _, c := range cases {
-		rec := get(spa(c.signedIn), "GET", c.path)
+		rec := hit(spa(c.signedIn), "GET", c.path)
 		if loc := rec.Header().Get("Location"); rec.Code != http.StatusFound || loc != c.want {
 			t.Errorf("signed in %v, %s = %d to %q, want 302 to %q", c.signedIn, c.path, rec.Code, loc, c.want)
 		}
@@ -158,7 +158,7 @@ func TestSPARoutesFollowTheSession(t *testing.T) {
 		}
 	}
 	// Assets load either way; the sign-in page needs them.
-	if rec := get(spa(false), "GET", "/assets/app-1.js"); rec.Code != 200 {
+	if rec := hit(spa(false), "GET", "/assets/app-1.js"); rec.Code != 200 {
 		t.Errorf("signed out asset = %d", rec.Code)
 	}
 }
@@ -176,7 +176,7 @@ func TestLoginSessionOpensThePages(t *testing.T) {
 }
 
 func TestSPAServesAssetsImmutable(t *testing.T) {
-	rec := get(spa(true), "GET", "/assets/app-1.js")
+	rec := hit(spa(true), "GET", "/assets/app-1.js")
 	if rec.Code != 200 || rec.Body.String() != "console.log(1)" {
 		t.Fatalf("asset = %d %q", rec.Code, rec.Body)
 	}
@@ -194,7 +194,7 @@ func TestBuiltUILoadsNothingFromOtherHosts(t *testing.T) {
 	// Licence banners such as Tailwind's name a homepage but load nothing.
 	comment := regexp.MustCompile(`(?s)/\*.*?\*/`)
 
-	page := get(h, "GET", "/").Body.String()
+	page := hit(h, "GET", "/").Body.String()
 	if !localRef.MatchString(page) {
 		t.Fatal("page references no local assets")
 	}
@@ -205,7 +205,7 @@ func TestBuiltUILoadsNothingFromOtherHosts(t *testing.T) {
 			t.Errorf("references another host: %s", m)
 		}
 		for _, ref := range localRef.FindAllStringSubmatch(docs[i], -1) {
-			rec := get(h, "GET", ref[1])
+			rec := hit(h, "GET", ref[1])
 			if rec.Code != 200 || rec.Body.Len() == 0 {
 				t.Errorf("GET %s = %d", ref[1], rec.Code)
 			}
@@ -234,7 +234,7 @@ func TestUncleanPathsAre404WithEmptyBody(t *testing.T) {
 	paths := []string{"/api//version", "/sync/v1//poll", "/assets/../index.html", "/assets/%2e%2e/index.html"}
 	for name, h := range map[string]http.Handler{"combined": combined, "public": public, "ui": ui} {
 		for _, path := range paths {
-			if rec := get(h, "GET", path); rec.Code != 404 || rec.Body.Len() != 0 {
+			if rec := hit(h, "GET", path); rec.Code != 404 || rec.Body.Len() != 0 {
 				t.Errorf("%s %s = %d %q, want empty 404", name, path, rec.Code, rec.Body)
 			}
 		}
