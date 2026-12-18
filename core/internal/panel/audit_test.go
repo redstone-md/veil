@@ -1,14 +1,18 @@
 package panel
 
 import (
+	"context"
 	"encoding/csv"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
+	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
 type auditPage struct {
@@ -178,5 +182,54 @@ func TestAuditCSVExportEscapesFormulas(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("the export lacks the escaped sign-in name:\n%v", recs)
+	}
+}
+
+// cancelOnWrite cancels the request at its first byte of answer, as a
+// client that hangs up mid-download does.
+type cancelOnWrite struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+}
+
+func (c cancelOnWrite) Write(b []byte) (int, error) {
+	c.cancel()
+	return c.ResponseRecorder.Write(b)
+}
+
+// An export longer than a page holds every entry, newest first, in either
+// format, and is written page by page: a client gone after the first page
+// stops the reading of the rest.
+func TestAuditExportStreamsPages(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t) // one entry, the oldest
+	ctx := context.Background()
+	const added = store.MaxAuditPage + 10
+	for i := range added {
+		if err := f.p.Store.AddAudit(ctx, store.AuditEntry{At: f.now, Actor: "root", Action: "user.create", TargetID: strconv.Itoa(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var all []auditView
+	mustDecode(t, f.call("GET", "/api/audit/export", nil), http.StatusOK, &all)
+	if len(all) != added+1 || all[0].Target.ID != strconv.Itoa(added-1) || all[len(all)-1].Action != "auth.login" {
+		t.Fatalf("JSON export: %d entries, want %d newest first", len(all), added+1)
+	}
+	recs, err := csv.NewReader(f.call("GET", "/api/audit/export?format=csv", nil).Body).ReadAll()
+	if err != nil || len(recs) != added+2 {
+		t.Fatalf("CSV export: %d rows, %v; want %d and a header", len(recs), err, added+1)
+	}
+
+	for _, format := range []string{"json", "csv"} {
+		rctx, cancel := context.WithCancel(ctx)
+		req := httptest.NewRequestWithContext(rctx, "GET", "/api/audit/export?format="+format, nil)
+		req.AddCookie(f.cookie)
+		w := cancelOnWrite{httptest.NewRecorder(), cancel}
+		f.h.ServeHTTP(w, req)
+		cancel()
+		if n := strings.Count(w.Body.String(), "user.create"); n > store.MaxAuditPage {
+			t.Errorf("%s: %d entries written after the client left, want at most a page", format, n)
+		}
 	}
 }
