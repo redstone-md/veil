@@ -3,12 +3,15 @@ package backup
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
+
+	"modernc.org/sqlite"
 
 	"github.com/redstone-md/veil/core/internal/sqlitedb"
 )
@@ -50,9 +53,11 @@ type Restored struct {
 // Restore replaces the database at o.DB with the snapshot at o.From. It
 // extracts and checks the snapshot (schema version, integrity) next to the
 // database before touching it, refuses while a process has the database
-// open, and renames the old database to <db>.<time>.bak. A key in the
-// snapshot is written to o.SecretPath when no key file is there; one that
-// differs is replaced only with o.Force, keeping the old one as .bak too.
+// open, keeps a copy of the old database as <db>.<time>.bak, and copies
+// the snapshot into the database file in place, holding its exclusive lock
+// throughout. A key in the snapshot is written to o.SecretPath when no key
+// file is there; one that differs is replaced only with o.Force, keeping
+// the old one as .bak too.
 // The restored database is at its snapshot's schema; the panel migrates it
 // when it opens it.
 func Restore(ctx context.Context, o RestoreOptions) (Restored, error) {
@@ -93,8 +98,8 @@ func Restore(ctx context.Context, o RestoreOptions) (Restored, error) {
 	if err != nil {
 		return res, err
 	}
-	// The key is written beside its file before the database moves, so a
-	// key that cannot be written leaves the panel as it was.
+	// The key is staged beside its file before anything changes, so a key
+	// that cannot be written leaves the panel as it was.
 	var stagedKey string
 	if writeKey {
 		if stagedKey, err = stageKey(o.SecretPath, key); err != nil {
@@ -103,23 +108,112 @@ func Restore(ctx context.Context, o RestoreOptions) (Restored, error) {
 		defer func() { _ = os.Remove(stagedKey) }()
 	}
 	suffix := "." + o.Now.UTC().Format(nameTime) + ".bak"
-	if res.Backup, err = setAside(ctx, o.DB, suffix, o.Force); err != nil {
+	db, err := sqlitedb.OpenExclusive(ctx, o.DB)
+	if errors.Is(err, sqlitedb.ErrInUse) {
+		return res, ErrInUse
+	}
+	if err != nil {
 		return res, err
 	}
-	if err := os.Rename(staged, o.DB); err != nil {
-		return res, fmt.Errorf("backup: move the restored database into place: %w", err)
+	res.Backup, err = replaceLocked(ctx, db, o, staged, stagedKey, suffix)
+	if cerr := db.Close(); cerr != nil {
+		err = errors.Join(err, fmt.Errorf("backup: close the database: %w", cerr))
 	}
-	if writeKey {
-		if err := swapKey(o.SecretPath, stagedKey, suffix); err != nil {
-			removeDB(o.DB)
-			if res.Backup != "" && os.Rename(res.Backup, o.DB) == nil {
-				res.Backup = ""
-			}
-			return res, err
-		}
-		res.KeyWritten = true
+	if err != nil {
+		return res, err
 	}
+	res.KeyWritten = stagedKey != ""
 	return res, nil
+}
+
+// replaceLocked does the part of Restore that changes the panel, on db,
+// which holds the database's exclusive lock: a panel starting meanwhile
+// finds the database locked, rather than opening a file about to change.
+// It keeps a copy of the old database, when there is one, as o.DB+suffix
+// and returns that name, moves the staged key, when there is one, to its
+// file, and copies the staged snapshot into the database file in place.
+// On failure the database and key are as they were.
+func replaceLocked(ctx context.Context, db *sql.DB, o RestoreOptions, staged, stagedKey, suffix string) (kept string, err error) {
+	// OpenExclusive creates an empty database where none was; one with
+	// anything in it is kept.
+	var objects int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&objects); err != nil {
+		return "", fmt.Errorf("backup: read the database: %w", err)
+	}
+	if objects > 0 {
+		if !o.Force {
+			return "", ErrDBExists
+		}
+		// Out of WAL mode the snapshot restores whatever its page size,
+		// and the WAL is folded in first. The panel turns WAL on again
+		// when it opens the database.
+		if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=DELETE"); err != nil {
+			return "", fmt.Errorf("backup: checkpoint the old database: %w", err)
+		}
+		kept = o.DB + suffix
+		if _, err := db.ExecContext(ctx, "VACUUM INTO ?", kept); err != nil {
+			return "", errors.Join(fmt.Errorf("backup: keep the old database: %w", err), discard(kept))
+		}
+	}
+	if stagedKey != "" {
+		var undo func() error
+		if undo, err = swapKey(o.SecretPath, stagedKey, suffix); err != nil {
+			return "", errors.Join(err, discard(kept))
+		}
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, undo())
+			}
+		}()
+	}
+	if err := copyInto(ctx, db, staged); err != nil {
+		return "", errors.Join(err, discard(kept))
+	}
+	return kept, nil
+}
+
+// discard removes the copy of a database a failed restore did not
+// replace; "" is none.
+func discard(kept string) error {
+	if kept == "" {
+		return nil
+	}
+	if err := os.Remove(kept); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("backup: %w", err)
+	}
+	return nil
+}
+
+// copyInto replaces the contents of db, on its one connection, with the
+// SQLite database at src, using SQLite's online backup in one transaction:
+// on failure db is unchanged.
+func copyInto(ctx context.Context, db *sql.DB, src string) error {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("backup: restore the database: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	err = conn.Raw(func(dc any) error {
+		r, ok := dc.(interface {
+			NewRestore(string) (*sqlite.Backup, error)
+		})
+		if !ok {
+			return errors.New("the SQLite driver cannot restore in place")
+		}
+		b, err := r.NewRestore(src)
+		if err != nil {
+			return err
+		}
+		_, err = b.Step(-1)
+		if ferr := b.Finish(); err == nil {
+			err = ferr
+		}
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("backup: restore the database: %w", err)
+	}
+	return nil
 }
 
 // keyChange decides whether the snapshot's key is written: when there is
@@ -140,45 +234,6 @@ func keyChange(o RestoreOptions, key []byte) (bool, error) {
 		return false, ErrKeyDiffers
 	}
 	return true, nil
-}
-
-// setAside renames the database at path, after folding its WAL into it,
-// to path+suffix and returns that name; "" when there is no database. It
-// holds the database's exclusive lock while it checks, so a running panel
-// makes it fail with ErrInUse.
-func setAside(ctx context.Context, path, suffix string, force bool) (string, error) {
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	} else if err != nil {
-		return "", fmt.Errorf("backup: %w", err)
-	}
-	db, err := sqlitedb.OpenExclusive(ctx, path)
-	if errors.Is(err, sqlitedb.ErrInUse) {
-		return "", ErrInUse
-	}
-	if err != nil {
-		return "", err
-	}
-	if !force {
-		_ = db.Close()
-		return "", ErrDBExists
-	}
-	_, err = db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
-	if cerr := db.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return "", fmt.Errorf("backup: checkpoint the old database: %w", err)
-	}
-	if err := os.Rename(path, path+suffix); err != nil {
-		return "", fmt.Errorf("backup: keep the old database: %w", err)
-	}
-	for _, p := range []string{path + "-wal", path + "-shm"} {
-		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("backup: %w", err)
-		}
-	}
-	return path + suffix, nil
 }
 
 // stageKey writes b to a new owner-only file beside path and returns its
@@ -204,19 +259,31 @@ func stageKey(path string, b []byte) (string, error) {
 }
 
 // swapKey moves the staged key to path, renaming a key already there to
-// path+suffix; when the move fails the old key goes back.
-func swapKey(path, staged, suffix string) error {
+// path+suffix, and returns how to undo that. When the move fails the old
+// key goes back.
+func swapKey(path, staged, suffix string) (undo func() error, err error) {
 	old := true
 	if err := os.Rename(path, path+suffix); errors.Is(err, fs.ErrNotExist) {
 		old = false
 	} else if err != nil {
-		return fmt.Errorf("backup: keep the old key: %w", err)
+		return nil, fmt.Errorf("backup: keep the old key: %w", err)
 	}
 	if err := os.Rename(staged, path); err != nil {
 		if old {
 			_ = os.Rename(path+suffix, path)
 		}
-		return fmt.Errorf("backup: write the key: %w", err)
+		return nil, fmt.Errorf("backup: write the key: %w", err)
 	}
-	return nil
+	return func() error {
+		var err error
+		if old {
+			err = os.Rename(path+suffix, path)
+		} else {
+			err = os.Remove(path)
+		}
+		if err != nil {
+			return fmt.Errorf("backup: put the old key back: %w", err)
+		}
+		return nil
+	}, nil
 }
