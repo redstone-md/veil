@@ -42,7 +42,7 @@ func (s *Store) CreateGroup(ctx context.Context, name, workspace string, now tim
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO groups(id, name, created_at, workspace_id) VALUES (?, ?, ?, ?)`,
 			g.ID, g.Name, g.CreatedAt, g.Workspace)
-		return classifyGroupErr(tx.d, err, name)
+		return classifyNameErr(tx.d, err, "groups.name", "group", name)
 	})
 	if err != nil {
 		return Group{}, err
@@ -55,7 +55,7 @@ func (s *Store) CreateGroup(ctx context.Context, name, workspace string, now tim
 func (s *Store) RenameGroup(ctx context.Context, sc Scope, id, name string) error {
 	where, args := sc.where("workspace_id")
 	res, err := s.db.ExecContext(ctx, `UPDATE groups SET name = ? WHERE id = ? AND `+where, append([]any{name, id}, args...)...)
-	if err := classifyGroupErr(s.db.d, err, name); err != nil {
+	if err := classifyNameErr(s.db.d, err, "groups.name", "group", name); err != nil {
 		return err
 	}
 	return notFoundIfZero(res)
@@ -209,15 +209,4 @@ func bumpUserRevision(ctx context.Context, tx *sqlTx, userID string) error {
 		return fmt.Errorf("panel store: bump user revision: %w", err)
 	}
 	return notFoundIfZero(res)
-}
-
-func classifyGroupErr(d *dialect, err error, name string) error {
-	switch {
-	case err == nil:
-		return nil
-	case d.isUnique(err, "groups.name"):
-		return fmt.Errorf("%w: %s", ErrDuplicateName, name)
-	default:
-		return fmt.Errorf("panel store: write group: %w", err)
-	}
 }
