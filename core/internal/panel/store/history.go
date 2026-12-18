@@ -148,6 +148,7 @@ func rolledDay(ctx context.Context, q execer) (int64, error) {
 func (s *Store) PruneUsage(ctx context.Context, now time.Time) (int64, error) {
 	var removed int64
 	err := s.inTx(ctx, func(tx *sqlTx) error {
+		removed = 0
 		hourly, err := intSetting(ctx, tx, "usage_hourly_retention_days", DefaultUsageHourlyDays)
 		if err != nil {
 			return err
