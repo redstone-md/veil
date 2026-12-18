@@ -25,23 +25,32 @@ const (
 	stateWaiting = "waiting" // a join command no node has used yet
 )
 
+// workspaceNodeView is a node as a workspace admin sees it (ADR-0009):
+// that it serves their groups, where it is and whether it is up. Its
+// address, load, setup, cap and costs are the panel's, and its load is
+// every tenant's.
+type workspaceNodeView struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	State     string   `json:"state"`
+	CreatedAt int64    `json:"created_at"`
+	LastPoll  *int64   `json:"last_poll,omitempty"`
+	GroupIDs  []string `json:"group_ids"`
+	Country   string   `json:"country"` // ISO 3166-1 alpha-2, "" = not set
+	Region    string   `json:"region"`
+}
+
+// nodeView is a node as panel-wide readers see it.
 type nodeView struct {
-	ID         string              `json:"id"`
-	Name       string              `json:"name"`
-	State      string              `json:"state"`
-	CreatedAt  int64               `json:"created_at"`
-	LastPoll   *int64              `json:"last_poll,omitempty"`
+	workspaceNodeView
 	RemoteAddr string              `json:"remote_addr"`
 	Info       *panelsync.NodeInfo `json:"info,omitempty"`
 	RateBps    float64             `json:"rate_bps"`
 	UsedMonth  int64               `json:"used_month"`
-	GroupIDs   []string            `json:"group_ids"`
 	ProfileID  string              `json:"profile_id"` // "" = none
 	Profile    profileStateView    `json:"profile"`
-	Country    string              `json:"country"` // ISO 3166-1 alpha-2, "" = not set
-	Region     string              `json:"region"`
 	Traffic    trafficView         `json:"traffic"`
-	Billing    *billingView        `json:"billing,omitempty"` // panel-wide readers only
+	Billing    *billingView        `json:"billing"`
 }
 
 type waitingNodeView struct {
@@ -73,21 +82,29 @@ func (p *Panel) allNodes(ctx context.Context) ([]store.Node, []store.JoinToken, 
 	return nodes, pending, err
 }
 
-// toNodeView describes n; revs maps profile IDs to their revisions, for
-// the state of n's profile.
-func (p *Panel) toNodeView(n store.Node, revs map[string]int64) nodeView {
+// toWorkspaceNodeView describes n as a workspace admin sees it.
+func (p *Panel) toWorkspaceNodeView(n store.Node) workspaceNodeView {
 	state := stateOffline
 	if p.online(n) {
 		state = stateOnline
 	}
+	return workspaceNodeView{
+		ID: n.ID, Name: n.Name, State: state, CreatedAt: n.CreatedAt.Unix(), LastPoll: unixPtr(n.LastPoll),
+		GroupIDs: n.GroupIDs, Country: n.Details.Country, Region: n.Details.Region,
+	}
+}
+
+// toNodeView describes n in full; revs maps profile IDs to their
+// revisions, for the state of n's profile.
+func (p *Panel) toNodeView(n store.Node, revs map[string]int64) nodeView {
 	if n.Info != nil && n.Info.Transports == nil {
 		n.Info.Transports = []panelsync.Transport{} // the client maps over it
 	}
 	return nodeView{
-		ID: n.ID, Name: n.Name, State: state, CreatedAt: n.CreatedAt.Unix(), LastPoll: unixPtr(n.LastPoll),
-		RemoteAddr: n.RemoteAddr, Info: n.Info, RateBps: n.RateBps, UsedMonth: n.UsedMonth, GroupIDs: n.GroupIDs,
+		workspaceNodeView: p.toWorkspaceNodeView(n),
+		RemoteAddr:        n.RemoteAddr, Info: n.Info, RateBps: n.RateBps, UsedMonth: n.UsedMonth,
 		ProfileID: n.ProfileID, Profile: profileState(n, revs[n.ProfileID]),
-		Country: n.Details.Country, Region: n.Details.Region, Traffic: trafficOf(n, p.now()), Billing: billingOf(n, p.now()),
+		Traffic: trafficOf(n, p.now()), Billing: billingOf(n, p.now()),
 	}
 }
 
@@ -106,13 +123,22 @@ func (p *Panel) profileRevisions(ctx context.Context) (map[string]int64, error) 
 
 func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	nodes, pending, err := p.allNodes(r.Context())
-	sc := listScope(r, authz.NodesRead)
-	if err == nil && !sc.All() {
-		pending = nil // join commands are the panel's
-		nodes, err = p.nodesIn(r.Context(), sc, nodes)
-	}
 	if err != nil {
 		p.fail(w, "list nodes", err)
+		return
+	}
+	out := make([]any, 0, len(nodes)+len(pending))
+	if sc := listScope(r, authz.NodesRead); !sc.All() {
+		// A workspace admin gets the workspace view and no join commands,
+		// which are the panel's.
+		if nodes, err = p.nodesIn(r.Context(), sc, nodes); err != nil {
+			p.fail(w, "list nodes", err)
+			return
+		}
+		for _, n := range nodes {
+			out = append(out, p.toWorkspaceNodeView(n))
+		}
+		writeJSON(w, http.StatusOK, out)
 		return
 	}
 	revs, err := p.profileRevisions(r.Context())
@@ -120,13 +146,8 @@ func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "list profiles", err)
 		return
 	}
-	out := make([]any, 0, len(nodes)+len(pending))
 	for _, n := range nodes {
-		v := p.toNodeView(n, revs)
-		if !sc.All() {
-			v.Billing = nil // what nodes cost is the panel owner's business
-		}
-		out = append(out, v)
+		out = append(out, p.toNodeView(n, revs))
 	}
 	for _, jt := range pending {
 		out = append(out, waitingNodeView{ID: jt.ID, Name: jt.Name, State: stateWaiting, ExpiresAt: jt.ExpiresAt.Unix(), GroupIDs: []string{jt.GroupID}})
