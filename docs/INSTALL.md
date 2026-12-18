@@ -107,15 +107,19 @@ command line, skip this step and step 2d.
 
 #### One server: the panel inside `veil serve`
 
-On a single server, run the panel in the server's own process. Add the
-user store and the panel credential to `server.yaml`, with the host
-clients and the panel are reached at:
+On a single server, run the panel in the server's own process. Add
+`public_host`, the host clients reach the server at, to `server.yaml`
+(a transport's `domain` serves too):
 
 ```yaml
-user_db_path:          "/var/lib/veil/users.db"
-panel_credential_path: "/var/lib/veil/panel.json"
-public_host:           "vpn.example.net"
+public_host: "vpn.example.net"
 ```
+
+The user database and the panel credential default to `users.db` and
+`panel.json` next to `static_key_path`; name them with `user_db_path`
+and `panel_credential_path` to put them elsewhere. A server that admits
+users from `authorized_keys_path` must also name `user_db_path`, since
+keys in that file do not move to the panel.
 
 Create the admin login, then start the server with `--panel`:
 
@@ -130,8 +134,10 @@ not take 443 from Reality) at `https://<public_host>:8443`; set
 `veil panel serve` flags below exist here with a `panel-` prefix:
 `--panel-db`, `--panel-secret`, `--panel-acme-email`,
 `--panel-tls-cert`, `--panel-tls-key` and `--panel-ui-listen`, with the
-same defaults and certificate rules. If the panel has no admin yet,
-the server logs the `veil panel admin create` command to run.
+same defaults and certificate rules, and so do `--panel-ui-url`,
+`--panel-backup-dir` and `--panel-public-metrics`. If the panel has no
+admin yet, the server logs the `veil panel admin create` command to
+run.
 
 On its first start the node joins its own panel without a join token:
 it logs `joined the panel in this process`, saves its credential to
@@ -139,8 +145,14 @@ it logs `joined the panel in this process`, saves its credential to
 other node. Later starts reuse that credential, so the Nodes page lists
 the server once. If the panel no longer knows the node (its database was
 replaced, or the node was removed on the Nodes page), the next start
-joins it again as a new node. The first sync replaces the server's own
-users with the panel's, as in step 2d.
+joins it again as a new node. On a panel with no users yet, the server's
+own users move into it on that start, with their keys, quotas, usage,
+expiry, notes and tags, on rolling 30-day traffic resets, with no device
+limit and in the group the node joins. The panel holds only their public
+keys, so until a user's key is reset in the panel it cannot show their
+link, and the actions that need the private key answer 409
+`no_private_key`; their apps keep connecting with the links they have.
+A panel that has users replaces the server's own, as in step 2d.
 
 To grow into a fleet later, keep this server as it is and add the next
 node from the panel's Nodes page as in step 2d; open the panel port in
@@ -189,6 +201,11 @@ Roles are `owner`, `admin`, `operator`, `viewer` and `billing`; without
 `--role` the first admin is an owner and later ones are admins. What
 each role may do is listed under Organization → Roles and in
 [ADR-0006](architecture/ADR-0006-panel-authorization.md).
+
+Scripts use API tokens, made under Organization → API tokens with a
+role or a list of permissions and sent as `Authorization: Bearer
+vpt_…`. Fetch `/api/openapi.json` with your token for the full API
+description (OpenAPI 3.1).
 
 The panel picks its certificate in this order. With `--acme-email` and
 a domain name in `--public-url` it gets one from Let's Encrypt, which
@@ -325,16 +342,21 @@ session. Point nodes and browsers at the balancer only.
 One panel at a time leads and runs the background work: the monthly
 reset and expiry checks, usage roll-ups and pruning, the per-minute
 throughput samples and the notification dispatcher. It holds a
-PostgreSQL advisory lock; when it stops or loses the database, another
-panel takes over within about 5 seconds, and the panels log
-`panel leads` and `panel lost leadership`. Everything else is served
+PostgreSQL advisory lock; when it stops, another panel takes over within
+about 5 seconds, and when its host vanishes without closing the
+connection, within about 15 seconds (PostgreSQL 14 and later) or 20
+(13). The panels log `panel leads` and `panel lost leadership`. Everything else is served
 by every panel alike. Some things stay per panel: the sign-in rate
 limit counts attempts each panel saw, the overview's two-minute
 throughput chart is sampled by each panel from the shared node data,
 and `/metrics` counters (sync requests, sign-in failures) count the
 requests that panel served, so scrape every panel and sum them.
 
-Back the database up with `pg_dump`, alongside `panel.key`:
+The leading panel takes the scheduled snapshots described under
+[Backups](#backups), into `--backup-dir` (`backups/` beside `--secret`
+by default). Each panel lists and serves its own directory, so give
+every panel the same shared `--backup-dir`. `pg_dump` works as well,
+alongside `panel.key`:
 
 ```bash
 pg_dump --format=custom --file=veil-panel.dump "$VEIL_PANEL_DB"
@@ -349,12 +371,16 @@ veil panel migrate-db --from /var/lib/veil/panel.db \
   --to 'postgres://veil:secret@db.example.net:5432/veil?sslmode=verify-full'
 ```
 
-`migrate-db` brings the SQLite file to this version's schema first, then
-copies users with their sealed keys, nodes, groups, join and API tokens,
-admins and their sessions, usage history, the audit log, notification
-channels and settings in one transaction, and commits only when every
-table's row count matches. It refuses a target that already holds
-admins, users or nodes. Keep the SQLite file until the panels run on
+`migrate-db` reads the SQLite file as it is: it locks the file, so it
+refuses while a panel runs on it, and neither migrates nor changes it.
+A file at another schema version is refused; start this version's
+panel on it once first. It then copies every table (users with their
+sealed keys, nodes, groups, workspaces, devices, node profiles and
+commands, join and API tokens, admins with their sessions and sign-in
+factors, usage history, the audit log, notification channels and
+settings) in one transaction, and commits only when every table's row
+count matches. It refuses a target that already holds admins, users or
+nodes. Keep the SQLite file until the panels run on
 PostgreSQL. Schema versions are numbered separately for each database
 kind, so the version in a PostgreSQL database's `migrations` table does
 not match the SQLite one.
@@ -570,8 +596,10 @@ a user whose period has expired. (A scheduled flush is on the
 Phase 4 roadmap.)
 
 On nodes joined to a panel, the panel counts quotas instead: it adds
-up a user's traffic across all nodes and resets every quota on the
-first of each month (UTC).
+up a user's traffic across all nodes and resets it by the user's reset
+strategy, the first of each month (UTC) unless set otherwise under
+Settings or on the user (day, week, 30 days after the period began, or
+never).
 
 ### Refusing destinations
 
@@ -622,11 +650,10 @@ than pasting their entries, or the server refuses to start.
 
 #### What the panel backs up on its own
 
-A panel on SQLite (the default, including `veil serve --panel`) takes a
-snapshot of `panel.db` once a day and keeps the newest 7, with no
-setup. Snapshots go to `backups/` next to the database
-(`/var/lib/veil/backups/`), or to `--backup-dir` (`--panel-backup-dir`
-under `veil serve --panel`). Each one is
+A panel takes a snapshot of its database once a day and keeps the
+newest 7, with no setup. Snapshots go to `backups/` next to the
+database (`/var/lib/veil/backups/`; on PostgreSQL next to `--secret`),
+or to `--backup-dir` (`--panel-backup-dir` under `veil serve --panel`). Each one is
 `veil-panel-<UTC time>.tar.gz`: a consistent copy of the database
 taken while the panel runs, with a manifest (schema version, panel
 version, time). A snapshot is written to a temporary file and renamed
@@ -638,10 +665,10 @@ Settings → Backups. A failed scheduled snapshot is logged, shown on that
 card and sent as the `backup.failed` notification; the panel tries again
 an hour later.
 
-A panel on PostgreSQL takes no snapshots of its own and logs so at
-start. Back the database up with `pg_dump`, or with
-`veil panel backup --db postgres://... --out panel.tar.gz`, which writes
-the same archive holding a SQLite copy (see restoring below).
+On PostgreSQL the leading panel takes the snapshots, each the same
+archive holding a SQLite copy of the database; several panels should
+share one `--backup-dir`. `veil panel backup --db postgres://... --out
+panel.tar.gz` takes one by hand.
 
 #### What to copy off the host
 
@@ -687,21 +714,30 @@ veil panel restore --db /var/lib/veil/panel.db \
 systemctl start veil-panel
 ```
 
-`restore` refuses while a running panel holds the database. It checks
-the snapshot first (format, schema version, `PRAGMA integrity_check`),
-then keeps the replaced database as `panel.db.<time>.bak` and moves the
-snapshot into place. `--force` is needed to replace an existing
-database; on a new host without one it is not. A snapshot from a newer
-release is refused until veil is updated; one from an older release is
-migrated when the panel starts. An encrypted snapshot asks for its
+`restore` refuses while a running panel holds the database, and holds
+its lock until it is done, so no panel can start in between. It checks
+the snapshot first (format, schema version, `PRAGMA integrity_check`)
+and brings one from an older release to this version's schema, then
+keeps a copy of the replaced database as `panel.db.<time>.bak` and
+copies the snapshot into the database file in place with SQLite's backup
+API, which leaves the database as it was if the copy fails. The disk
+needs room for the staged snapshot, the `.bak` and the database.
+`--force` is needed to replace an existing database; on a new host
+without one it is not, and a restore that fails there leaves an empty
+database behind. A snapshot from a newer release is refused until veil
+is updated. An encrypted snapshot asks for its
 passphrase. A snapshot holding the key writes it to `--secret`
 (`/var/lib/veil/panel.key`) when no key is there; a different key there
 is replaced only with `--force` and kept as `.bak`. Otherwise put the
 `panel.key` the snapshot was taken with in place before starting.
 
-To restore into PostgreSQL, restore into a SQLite file, then copy it
-with `veil panel migrate-db --from that-file --to postgres://...` into
-an empty database.
+To restore into PostgreSQL, give `--db` its URL. Stop every panel
+first: the restore checks that no panel leads before it touches the
+database and holds the lock until it is done. An empty database is
+filled; one that holds a panel is replaced only with `--force`, after a
+snapshot of it is kept beside the key as `panel-postgres.<time>.bak`,
+which restores like any snapshot. The copy is one transaction, so a
+failed restore leaves the database and the key as they were.
 
 ### Updating
 
@@ -710,6 +746,13 @@ git pull
 go build -o /usr/local/bin/veil ./cmd/veil
 systemctl restart veil         # on a panel host: systemctl restart veil-panel
 ```
+
+A host set up by the installer keeps the binary in `/opt/veil/bin/veil`,
+linked from `/usr/local/bin/veil`; build into that file there. To
+install a release instead, run `veil update apply --cosign`, which checks
+the release's checksum and Sigstore signature and installs only a newer
+release (`--force` otherwise), then restart the service. A joined node
+also takes **Update** from the panel, below.
 
 ### Managing nodes from the panel
 
@@ -723,20 +766,29 @@ the `nodes:manage` permission (owners, admins and operators).
   node closes its listeners and their sessions, binds the new ones and
   reports the profile as applied. A profile whose listeners do not bind,
   for example on a port another program holds, is reported as failed
-  with the error and the node goes back to its YAML listeners.
-  Removing the profile from a node brings its YAML transports back.
+  with the error and the node goes back to its YAML listeners. A
+  profile's Reality target must be a public address: the node refuses
+  one whose target resolves into a private or local network, and checks
+  every connection it splices again. Removing the profile from a node
+  brings its YAML transports back.
 - **Restart** re-executes the `veil` binary with the same arguments and
   environment, keeping its PID, so it works under systemd, in Docker and
   when started by hand. No unit change is needed; keep
   `Restart=on-failure` so a crash still restarts the service.
-- **Update** installs the latest release over the running binary, after
-  checking it against the release's `checksums.txt`, then restarts. The
-  service user must be able to write the binary and its directory
-  (`/usr/local/bin` when the unit runs as root). Containers refuse it:
-  pull a new image instead.
+- **Update** installs the latest release over the running binary when it
+  is newer than the one running, after checking it against the release's
+  `checksums.txt` and its Sigstore signature by Veil's release workflow,
+  then restarts. The service must be able to write the binary's
+  directory: the installer's unit keeps the binary in `/opt/veil/bin`,
+  linked from `/usr/local/bin`, and lists that directory in
+  `ReadWritePaths`. The node needs HTTPS to github.com and
+  tuf-repo-cdn.sigstore.dev, and caches Sigstore's trusted root in
+  `sigstore/` beside its panel credential (`/var/lib/veil/sigstore`).
+  Containers refuse it: pull a new image instead.
 - **Logs** returns the newest lines of the node's log from memory (up to
-  2000 lines and 64 KiB). Join tokens, credentials, client addresses and
-  destinations are redacted.
+  2000 lines and 64 KiB). Join tokens, credentials (the value of any key
+  ending in `secret`, `token` or `password`), destinations and every
+  client address are redacted.
 - **Drain** stops the node from accepting new connections while sessions
   in progress carry on, and the panel stops handing the node out to
   clients. **Undrain** resumes. Draining survives restarts.

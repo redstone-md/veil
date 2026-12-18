@@ -69,8 +69,10 @@ ssh -N -L 8080:127.0.0.1:8080 youruser@your-host
 
 If `server.yaml` already names a `user_db_path`, keep it: the users in
 it move into the panel on its first start, as long as the panel has
-none of its own. Keys in `authorized_keys` do not move; add those users
-in the console. To let other servers join this panel later, publish
+none of its own. Their apps keep working, but the panel holds only their
+public keys: reset a user's key in the console before handing out a new
+link. Keys in `authorized_keys` do not move; add those users in the
+console. To let other servers join this panel later, publish
 port 8443 as the comment in `compose.panel.yml` shows.
 
 ## Panel on its own host
@@ -133,9 +135,13 @@ docker build \
 ## Storage
 
 The `veil-state` Docker volume holds the server's long-term Noise
-static keypair. **Back this up** before you destroy the volume; if
-the server keypair changes, every client must update its
-`server_static_key_b64` entry.
+static keypair and, once the server runs or joins a panel, its user
+database and panel credential; with `compose.panel.yml` it also holds
+the panel's database, `panel.key`, `panel-tls.key` and the panel's
+snapshots in `backups/`. **Back this up** before you destroy the
+volume; if the server keypair changes, every client must update its
+`server_static_key_b64` entry, and without `panel.key` the panel cannot
+issue links for its users.
 
 ## Ports
 
