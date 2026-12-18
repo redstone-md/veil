@@ -785,7 +785,8 @@ the `nodes:manage` permission (owners, admins and operators).
   release downloads (github.com and the githubusercontent.com hosts it
   redirects to) and to tuf-repo-cdn.sigstore.dev, and caches Sigstore's trusted root in
   `sigstore/` beside its panel credential (`/var/lib/veil/sigstore`).
-  Containers refuse it: pull a new image instead.
+  A container node never advertises `update`, so the panel answers the
+  command as unsupported: pull a new image instead.
 - **Logs** returns the newest lines of the node's log from memory (up to
   2000 lines and 64 KiB). Join tokens, credentials (the value of any key
   ending in `secret`, `token` or `password`), destinations and every

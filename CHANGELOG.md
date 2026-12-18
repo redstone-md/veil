@@ -50,10 +50,13 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   keys; imported users get fresh ones and groups are matched by name. An
   import dry run checks names only against the workspaces the caller can
   see.
-- Panel: `POST /api/users/bulk` edits, resets the traffic of or deletes
-  up to 1000 users in one request. Each user goes through the single
-  route's checks and audit entry and gets its own result, and
-  `GET /api/users/count` counts users without listing them.
+- Panel: `POST /api/users/bulk` edits, extends, tags, untags, resets the
+  traffic of or deletes up to 1000 users in one request. Each user goes
+  through the single route's checks and audit entry and gets its own
+  result; `extend` (with `days`), `add_tags` and `remove_tags` (with
+  `tags`) change each user from its stored state, so an edit made
+  meanwhile is kept. `GET /api/users/count` counts users without listing
+  them.
 - Panel console: tags as badges and a `tag` filter on the Users page,
   search over tags and notes, an On hold status filter, Export (CSV or
   JSON) and an Import dialog that checks the file first and lists any
@@ -366,6 +369,11 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   every connection they splice, so a name pointed at the node later
   cannot expose loopback services, cloud metadata or the local network.
   Targets in the YAML stay unrestricted.
+- Node: client egress, like webhooks and Reality targets, refuses IPv6
+  addresses that carry an IPv4 one a gateway would reach unchecked
+  (6to4, Teredo, local-use NAT64 and IPv4-compatible), and well-known
+  NAT64 addresses whose IPv4 address is not public, unless
+  `allow_private_targets` is on.
 - Node: a remote update installs only a newer release whose checksum and
   Sigstore signature by the release workflow verify, and remote logs
   redact every client address (but loopback and wildcard) and the value

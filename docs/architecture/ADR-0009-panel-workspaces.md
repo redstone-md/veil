@@ -133,12 +133,23 @@ write's transaction, so concurrent creates cannot overshoot:
 
 - An install with one workspace behaves and looks as before; its admins
   are panel-wide.
-- Every user, group and device query takes a Scope (getting, listing,
-  counting, editing, deleting and resetting users; renaming, deleting
-  and listing groups; listing, counting and removing devices), which is
-  more ceremony in the store but makes a cross-tenant read a compile
-  error rather than a review finding. Calls on a single notification
-  channel take none and rely on `guardObject`.
+- The store calls an operator's request makes on users, groups and
+  devices take a Scope: getting, listing, counting, editing, deleting
+  and resetting users; renaming, deleting and listing groups; listing,
+  counting and removing devices; and a workspace's traffic and top
+  users. That is more ceremony in the store but makes a cross-tenant
+  read a compile error rather than a review finding. The rest take none,
+  on purpose: creating a user or group, where the request names the
+  workspace and the handler checks it; node sync and polls (changes,
+  recorded usage and devices, a user's groups and devices for a node's
+  list), which serve a node every user of its groups whatever their
+  workspace; metrics and maintenance (status counts, byte totals,
+  rollups, pruning), which are the panel's and answer no workspace
+  admin; and calls on one object whose workspace the handler has
+  already checked: a notification channel behind `guardObject`, and a
+  user's traffic history once the user's workspace is found to be the
+  caller's. The per-node usage of each user is read for the whole panel
+  but handed out only for users fetched in scope.
 - Node usage is per node, not per workspace, so a workspace admin sees
   their workspace's traffic and the nodes their groups use, but nothing
   of those nodes that is every tenant's. Their node view holds the ID,
