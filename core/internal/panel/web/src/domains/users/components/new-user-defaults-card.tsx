@@ -35,11 +35,14 @@ export function NewUserDefaultsCard({ defaults, canSave }: Props) {
           onSubmit={(e) => {
             e.preventDefault();
             const data = new FormData(e.currentTarget);
-            const limit = text(data, 'device_limit').trim();
+            const typed = text(data, 'device_limit').trim();
+            // Empty is no limit; anything else has to be a count, as the field's pattern asks.
+            const deviceLimit = typed === '' ? 0 : parseCount(typed);
+            if (deviceLimit === undefined) return;
             save.mutate(
               {
                 group_id: text(data, 'group_id') || defaults.group_id,
-                device_limit: limit === '' ? 0 : (parseCount(limit) ?? defaults.device_limit),
+                device_limit: deviceLimit,
                 reset_strategy:
                   oneOf(RESET_STRATEGIES, text(data, 'reset_strategy')) ?? defaults.reset_strategy,
               },
