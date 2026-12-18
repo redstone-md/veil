@@ -2,9 +2,7 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"time"
@@ -38,17 +36,16 @@ type AdminSession struct {
 // expires, and returns its token. Only the token's hash is stored. Expired
 // sessions are dropped on the way, so the table cannot grow forever.
 func (s *Store) OpenSession(ctx context.Context, admin string, role authz.Role, stage SessionStage, now, expires time.Time) (string, error) {
-	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("panel store: generate session token: %w", err)
+	token, hash, err := newSecret()
+	if err != nil {
+		return "", err
 	}
-	token := base64.RawURLEncoding.EncodeToString(b[:])
-	err := s.inTx(ctx, func(tx *sqlTx) error {
+	err = s.inTx(ctx, func(tx *sqlTx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM admin_sessions WHERE expires_at <= ?`, now.Unix()); err != nil {
 			return fmt.Errorf("panel store: drop expired sessions: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO admin_sessions(token_hash, admin, role, stage, created_at, expires_at)
-VALUES (?, ?, ?, ?, ?, ?)`, hashSecret(token), admin, string(role), string(stage), now.Unix(), expires.Unix()); err != nil {
+VALUES (?, ?, ?, ?, ?, ?)`, hash, admin, string(role), string(stage), now.Unix(), expires.Unix()); err != nil {
 			return fmt.Errorf("panel store: open session: %w", err)
 		}
 		return nil

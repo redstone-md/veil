@@ -81,7 +81,7 @@ func (p *Panel) createOIDCAdmin(w http.ResponseWriter, r *http.Request, issuer s
 	if role == "" && len(grants) == 0 {
 		role = authz.RoleViewer
 	}
-	pw, err := oneTimePassword()
+	pw, err := randomToken(oneTimePasswordSize)
 	if err != nil {
 		p.oidcUnavailable(w, r, false, "generate password", err)
 		return store.Admin{}, false

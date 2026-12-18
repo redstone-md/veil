@@ -130,7 +130,7 @@ func (p *Panel) handleDisableTOTP(w http.ResponseWriter, r *http.Request) {
 	ctx, pr := r.Context(), principalFrom(r.Context())
 	auditTarget(r, "admin", pr.Admin, "")
 	a, ok := p.ownAttempt(w, r)
-	if !ok || !p.checkOwnPassword(w, r, a, req.Password) {
+	if !ok || !p.checkOwnPassword(w, r, a, req.Password, "") {
 		return
 	}
 	method, err := p.checkCode(ctx, pr.Admin, req.Code)
@@ -208,11 +208,15 @@ func (p *Panel) factorRemoved(w http.ResponseWriter, what string, err error) boo
 }
 
 // checkOwnPassword checks the caller's password as attempt a; otherwise
-// it has answered 400 wrong_password, at the pace of a failed sign-in.
-func (p *Panel) checkOwnPassword(w http.ResponseWriter, r *http.Request, a *attempt, password string) bool {
+// it has answered 400 wrong_password, at the pace of a failed sign-in, and
+// recorded wrongEvent when one is given.
+func (p *Panel) checkOwnPassword(w http.ResponseWriter, r *http.Request, a *attempt, password, wrongEvent string) bool {
 	_, err := p.verifyPassword(r.Context(), principalFrom(r.Context()).Admin, password)
 	switch {
 	case errors.Is(err, store.ErrBadCredentials):
+		if wrongEvent != "" {
+			auditEvent(r, wrongEvent)
+		}
 		a.refused(w, errWrongPassword)
 		return false
 	case r.Context().Err() != nil:

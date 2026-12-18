@@ -38,7 +38,7 @@ func (p *Panel) startSecondStep(w http.ResponseWriter, r *http.Request, admin st
 		return
 	}
 	skipAudit(r)
-	stepCookie(w, r, mfaCookie, token, authPath, mfaTTL, http.SameSiteStrictMode)
+	setTokenCookie(w, r, mfaCookie, token, authPath, mfaTTL, http.SameSiteStrictMode)
 	writeJSON(w, http.StatusOK, secondStepView{Next: "2fa", TOTP: f.TOTP, Passkey: f.Passkeys > 0})
 }
 
@@ -70,7 +70,7 @@ func (p *Panel) handleSecondFactor(w http.ResponseWriter, r *http.Request) {
 	if _, err := p.Store.TryChallenge(ctx, token, mfaKind, mfaMaxTries, p.now()); err != nil {
 		a.notAGuess()
 		if errors.Is(err, store.ErrNotFound) {
-			stepCookie(w, r, mfaCookie, "", authPath, 0, http.SameSiteStrictMode)
+			setTokenCookie(w, r, mfaCookie, "", authPath, 0, http.SameSiteStrictMode)
 		}
 		p.challengeOK(w, err)
 		return
@@ -103,7 +103,7 @@ func (p *Panel) finishSecondStep(w http.ResponseWriter, r *http.Request, a *atte
 		a.notAGuess()
 		return
 	}
-	stepCookie(w, r, mfaCookie, "", authPath, 0, http.SameSiteStrictMode)
+	setTokenCookie(w, r, mfaCookie, "", authPath, 0, http.SameSiteStrictMode)
 	admin, err := p.Store.GetAdmin(ctx, username)
 	if errors.Is(err, store.ErrNotFound) {
 		admin.Username, admin.Disabled = username, true // removed meanwhile: refused below

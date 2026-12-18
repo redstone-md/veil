@@ -2,9 +2,7 @@ package panel
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -67,14 +65,8 @@ type oidcStep struct {
 	Link     bool   `json:"link,omitempty"`
 }
 
-// randomToken is 256 random bits, URL-safe.
-func randomToken() (string, error) {
-	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b[:]), nil
-}
+// oidcNonceSize is the size of the state and nonce: 256 random bits.
+const oidcNonceSize = 32
 
 // handleOIDCStart is POST /api/auth/oidc/start: the provider's sign-in
 // URL to send the browser to.
@@ -102,8 +94,8 @@ func (p *Panel) startOIDC(w http.ResponseWriter, r *http.Request, linkTo string)
 		return
 	}
 	step := oidcStep{Verifier: oauth2.GenerateVerifier(), Link: linkTo != ""}
-	if step.State, err = randomToken(); err == nil {
-		step.Nonce, err = randomToken()
+	if step.State, err = randomToken(oidcNonceSize); err == nil {
+		step.Nonce, err = randomToken(oidcNonceSize)
 	}
 	if err != nil {
 		p.fail(w, "generate oidc state", err)
@@ -121,7 +113,7 @@ func (p *Panel) startOIDC(w http.ResponseWriter, r *http.Request, linkTo string)
 		return
 	}
 	skipAudit(r)
-	stepCookie(w, r, oidcCookie, token, oidcPath, oidcTTL, http.SameSiteLaxMode)
+	setTokenCookie(w, r, oidcCookie, token, oidcPath, oidcTTL, http.SameSiteLaxMode)
 	url := client.oauth.AuthCodeURL(step.State, oidc.Nonce(step.Nonce), oauth2.S256ChallengeOption(step.Verifier))
 	writeJSON(w, http.StatusOK, map[string]string{"url": url})
 }
@@ -136,7 +128,7 @@ func (p *Panel) startOIDC(w http.ResponseWriter, r *http.Request, linkTo string)
 func (p *Panel) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	token := cookieValue(r, oidcCookie)
-	stepCookie(w, r, oidcCookie, "", oidcPath, 0, http.SameSiteLaxMode)
+	setTokenCookie(w, r, oidcCookie, "", oidcPath, 0, http.SameSiteLaxMode)
 	c, err := p.Store.TakeChallenge(ctx, token, oidcKind, p.now())
 	if errors.Is(err, store.ErrNotFound) {
 		p.oidcFailed(w, r, false, errOIDCExpired)

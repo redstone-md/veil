@@ -1,7 +1,10 @@
 package panel
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -167,10 +170,10 @@ func (p *Panel) upgradeSession(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// stepCookie sets or, with an empty value, clears a cookie that carries
-// one sign-in step's token. sameSite is Strict but for the OIDC redirect,
-// which comes back from the provider's site.
-func stepCookie(w http.ResponseWriter, r *http.Request, name, value, path string, ttl time.Duration, sameSite http.SameSite) {
+// setTokenCookie sets or, with an empty value, clears an HttpOnly cookie
+// that carries a session or sign-in step token. sameSite is Strict but for
+// the OIDC redirect, which comes back from the provider's site.
+func setTokenCookie(w http.ResponseWriter, r *http.Request, name, value, path string, ttl time.Duration, sameSite http.SameSite) {
 	maxAge := int(ttl / time.Second)
 	if value == "" {
 		maxAge = -1
@@ -179,6 +182,16 @@ func stepCookie(w http.ResponseWriter, r *http.Request, name, value, path string
 		Name: name, Value: value, Path: path, MaxAge: maxAge,
 		HttpOnly: true, Secure: r.TLS != nil, SameSite: sameSite,
 	})
+}
+
+// randomToken returns size random bytes as URL-safe base64 without
+// padding: the panel's one-time passwords and OIDC state and nonce.
+func randomToken(size int) (string, error) {
+	b := make([]byte, size)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate random token: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 // cookieValue returns the request's cookie name, or "".
