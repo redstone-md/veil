@@ -106,15 +106,6 @@ export function useDeleteAdmin() {
   );
 }
 
-export function useChangeOwnPassword(options?: WriteOptions) {
-  return useWrite(
-    (body: { current_password: string; new_password: string }) =>
-      api<void>('/api/me/password', { method: 'POST', ...json(body) }),
-    [],
-    options,
-  );
-}
-
 export function useTokens(enabled = true) {
   return useQuery({
     queryKey: KEYS.tokens,
@@ -136,5 +127,14 @@ export function useRevokeToken() {
   return useWrite(
     (id: string) => api<void>(`/api/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     [KEYS.tokens],
+  );
+}
+
+/** Removes another admin's authenticator app and passkeys; owners only. */
+export function useResetAdmin2fa() {
+  return useWrite(
+    (username: string) =>
+      api<void>(`${adminPath(username)}/2fa/reset`, { method: 'POST', ...json({}) }),
+    [KEYS.admins],
   );
 }

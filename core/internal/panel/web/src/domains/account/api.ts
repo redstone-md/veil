@@ -95,10 +95,12 @@ export function useSaveSignInSettings(options?: WriteOptions) {
   );
 }
 
-/** Removes another admin's authenticator app and passkeys; owners only. */
-export function useResetAdmin2fa() {
+/** Changes the signed-in admin's password; their other sessions end. */
+export function useChangeOwnPassword(options?: WriteOptions) {
   return useWrite(
-    (username: string) => post<void>(`/api/admins/${encodeURIComponent(username)}/2fa/reset`),
-    [KEYS.admins],
+    (body: { current_password: string; new_password: string }) =>
+      post<void>('/api/me/password', body),
+    [],
+    options,
   );
 }

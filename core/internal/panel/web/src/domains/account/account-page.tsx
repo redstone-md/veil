@@ -3,7 +3,6 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { useMe } from '@/domains/access/api';
-import { ChangePasswordDialog } from '@/domains/access/components/change-password-dialog';
 import { reason } from '@/shared/api/client';
 import { LanguageSelect } from '@/shared/components/language-menu';
 import { PageTitle } from '@/shared/components/page-title';
@@ -13,6 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/sha
 import { Skeleton } from '@/shared/ui/skeleton';
 
 import { useMySignIn } from './api';
+import { ChangePasswordDialog } from './components/change-password-dialog';
 import { LinkedAccountsCard } from './components/linked-accounts-card';
 import { PasskeysCard } from './components/passkeys-card';
 import { TwoStepCard } from './components/two-step-card';

@@ -21,9 +21,13 @@ import {
   DropdownMenuTrigger,
 } from '@/shared/ui/dropdown-menu';
 
-import { useResetAdmin2fa } from '@/domains/account/api';
-
-import { useCan, useDeleteAdmin, usePatchAdmin, useResetAdminPassword } from '../api';
+import {
+  useCan,
+  useDeleteAdmin,
+  usePatchAdmin,
+  useResetAdmin2fa,
+  useResetAdminPassword,
+} from '../api';
 import { roleName } from '../labels';
 import { AccessDialog } from './access-dialog';
 import { useAccessChoice } from './access-fields';
