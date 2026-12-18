@@ -38,7 +38,7 @@ func Flags(prefix, listen string) []cli.Flag {
 		&cli.StringFlag{Name: prefix + "tls-key", Usage: "TLS private key file (with the TLS certificate)"},
 		&cli.StringFlag{Name: prefix + "ui-listen", Usage: "Serve the API and web UI only on this plain-HTTP address, e.g. 127.0.0.1:8080"},
 		&cli.StringFlag{Name: prefix + "ui-url", Usage: "URL operators open the console at, when a reverse proxy serves it, e.g. https://admin.example; passkeys and OIDC sign-in are bound to it"},
-		&cli.StringFlag{Name: prefix + "backup-dir", Usage: "Directory for scheduled snapshots of a SQLite panel (default: backups/ next to the database)"},
+		&cli.StringFlag{Name: prefix + "backup-dir", Usage: "Directory for scheduled snapshots (default: backups/ next to a SQLite database, else next to the secret); with several PostgreSQL replicas, point it at storage they share"},
 		&cli.BoolFlag{Name: prefix + "public-metrics", Usage: "With --" + prefix + "ui-listen, also serve /metrics on the public address (a metrics:read token is still required)"},
 	}
 }
@@ -68,6 +68,15 @@ func (c Config) stateFile() string {
 		return c.Secret
 	}
 	return c.DB
+}
+
+// backupDir is where scheduled snapshots go: --backup-dir, else backups/
+// beside the panel's local state.
+func (c Config) backupDir() string {
+	if c.BackupDir != "" {
+		return c.BackupDir
+	}
+	return filepath.Join(filepath.Dir(c.stateFile()), "backups")
 }
 
 // displayDB is the database as it may be logged: a PostgreSQL URL without
@@ -128,7 +137,7 @@ func Open(ctx context.Context, c Config) (*Runtime, error) {
 			"ui_listen", c.UIListen, "hint", "use 127.0.0.1:8080 and an SSH forward or a tailnet")
 	}
 	return &Runtime{
-		Panel: &panel.Panel{Store: s, Secret: secret, PublicURL: c.PublicURL, PinSHA256: pin, BackupDir: c.BackupDir,
+		Panel: &panel.Panel{Store: s, Secret: secret, PublicURL: c.PublicURL, PinSHA256: pin, BackupDir: c.backupDir(),
 			ConsoleURL: panel.ConsoleURLFor(c.UIURL, c.PublicURL, c.UIListen)},
 		Store: s,
 		opts:  panel.ServeOptions{Listen: c.Listen, UIListen: c.UIListen, TLS: tlsCfg, PublicMetrics: c.PublicMetrics},

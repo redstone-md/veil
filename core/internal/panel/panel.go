@@ -35,8 +35,8 @@ type Panel struct {
 	// first use builds one; fields left unset are filled from the panel.
 	Notifier *notify.Service
 
-	// BackupDir is where scheduled snapshots go; empty means a backups
-	// directory next to the SQLite database.
+	// BackupDir is where scheduled snapshots go; empty means the panel
+	// takes none.
 	BackupDir string
 
 	oidc       oidcCache

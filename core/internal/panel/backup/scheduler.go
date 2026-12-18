@@ -21,8 +21,8 @@ var (
 	retryAfter = time.Hour
 )
 
-// ErrUnavailable: scheduled snapshots need a SQLite panel database.
-var ErrUnavailable = errors.New("backup: scheduled snapshots need a SQLite database; back up PostgreSQL with pg_dump")
+// ErrUnavailable: the scheduler has no directory to write snapshots to.
+var ErrUnavailable = errors.New("backup: no directory for the panel's snapshots")
 
 // Status is the outcome of the scheduler's latest attempt.
 type Status struct {
@@ -31,9 +31,12 @@ type Status struct {
 }
 
 // Scheduler takes the panel's snapshots into Dir on the schedule stored in
-// the database (store.BackupSettings) and keeps the newest of them. It
+// the database (store.BackupSettings) and keeps the newest of them. A
+// SQLite or PostgreSQL panel alike gets a SQLite snapshot (see Create). It
 // takes no key: snapshots never hold the sealing key. Failed is called
-// after each failed scheduled attempt (see tick), to notify.
+// after each failed scheduled attempt (see tick), to notify. Only the
+// leading replica runs it, but each replica lists, serves and takes the
+// snapshots in its own Dir.
 type Scheduler struct {
 	Store  *store.Store
 	Dir    string
@@ -46,9 +49,9 @@ type Scheduler struct {
 	status   Status
 }
 
-// Available reports whether the scheduler can take snapshots: only of a
-// SQLite database (see store.Store.ScheduledBackups).
-func (s *Scheduler) Available() bool { return s.Store.ScheduledBackups() }
+// Available reports whether the scheduler can take snapshots: it has a
+// directory for them.
+func (s *Scheduler) Available() bool { return s.Dir != "" }
 
 // Status returns the outcome of the latest scheduled or manual attempt.
 func (s *Scheduler) Status() Status {
@@ -73,11 +76,11 @@ func (s *Scheduler) record(ctx context.Context, at time.Time, err error) {
 	s.statusMu.Unlock()
 }
 
-// Run takes due snapshots until ctx is done. On PostgreSQL it logs that
-// scheduled snapshots are off and returns.
+// Run takes due snapshots until ctx is done. Without a directory it logs
+// that scheduled snapshots are off and returns.
 func (s *Scheduler) Run(ctx context.Context) {
 	if !s.Available() {
-		s.logger().Info("scheduled panel backups are off on PostgreSQL; back the database up with pg_dump")
+		s.logger().Info("scheduled panel backups are off: no backup directory")
 		return
 	}
 	ticker := time.NewTicker(checkEvery)

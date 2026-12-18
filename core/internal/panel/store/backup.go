@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strconv"
 )
@@ -33,6 +34,32 @@ func SchemaVersion() int { return len(migrations) }
 
 // Path returns the SQLite file of the store, "" on PostgreSQL.
 func (s *Store) Path() string { return s.path }
+
+// DataSize returns the bytes the panel's data takes: the SQLite file with
+// its WAL, or on PostgreSQL the tables of the panel's schema with their
+// indexes and TOAST. A snapshot needs room for about as much.
+func (s *Store) DataSize(ctx context.Context) (int64, error) {
+	var n int64
+	if s.Postgres() {
+		err := s.db.QueryRowContext(ctx, `
+SELECT COALESCE(SUM(pg_total_relation_size(c.oid)), 0)::bigint FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema() AND c.relkind = 'r'`).Scan(&n)
+		if err != nil {
+			return 0, fmt.Errorf("panel store: data size: %w", err)
+		}
+		return n, nil
+	}
+	for _, p := range []string{s.path, s.path + "-wal"} {
+		info, err := os.Stat(p)
+		switch {
+		case err == nil:
+			n += info.Size()
+		case !errors.Is(err, fs.ErrNotExist):
+			return 0, fmt.Errorf("panel store: data size: %w", err)
+		}
+	}
+	return n, nil
+}
 
 // Snapshot writes a consistent copy of the whole panel to dst as a SQLite
 // database, while the panel keeps running. dst must not exist. On SQLite
