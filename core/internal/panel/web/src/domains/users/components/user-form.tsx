@@ -56,8 +56,7 @@ export type UserFields = {
 };
 
 /** Reads the submitted form. */
-export function readUserForm(form: HTMLFormElement): UserFields {
-  const data = new FormData(form);
+export function readUserForm(data: FormData): UserFields {
   return {
     name: text(data, 'name').trim(),
     quota: parseGigabytes(text(data, 'quota')),
