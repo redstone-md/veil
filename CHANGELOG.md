@@ -266,6 +266,17 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   installer keeps the binary in `/opt/veil/bin`, linked from
   `/usr/local/bin`, and its unit may write that directory, so a panel's
   remote update can replace the binary.
+- Installer: the VPS wizard installs the server over SSH. It downloads
+  the latest release for the server's architecture and checks it against
+  the release's `checksums.txt`, writes `server.yaml` from the chosen
+  transports (Reality on TCP 443, QUIC on UDP 443, WSS on 443 or 2053
+  beside Reality), the optional domain and Let's Encrypt email, writes
+  and starts the systemd unit, and succeeds only once the service stays
+  active. Each step shows as it runs; a failed step shows its error and
+  can be retried. The wizard shows the server's host key fingerprint
+  before it signs in, and once the operator confirms it, accepts no
+  other key. The done screen shows the host, release, listeners and
+  how to add users, or to reach the panel when the server runs one.
 
 ### Changed
 
@@ -358,6 +369,9 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   running (a development build needs `--force`), and `--cosign` verifies
   the Sigstore bundles releases publish instead of failing on every
   input.
+- Installer: the VPS wizard's probe works (it sent the SSH user under the
+  wrong name), and the app loads in a plain browser (`npm run dev`)
+  instead of failing on the missing desktop window.
 
 ### Security
 

@@ -44,9 +44,10 @@ Install the app, paste the `veil://` link you were given, and connect.
 
 ## Run a server
 
-Point the [Installer](https://github.com/redstone-md/veil/releases/latest) at a fresh VPS over SSH, or
-follow [docs/INSTALL.md](docs/INSTALL.md) to set up the server, the panel and more nodes by hand or
-with [Docker](deploy/docker/README.md).
+Point the [Installer](https://github.com/redstone-md/veil/releases/latest) at a fresh Linux VPS over
+SSH: it installs the latest release as a systemd service, optionally with the panel. Or follow
+[docs/INSTALL.md](docs/INSTALL.md) to set up the server, the panel and more nodes by hand or with
+[Docker](deploy/docker/README.md).
 
 <p align="center">
   <img src="docs/assets/screenshots/panel-overview-dark.png" alt="Veil panel: throughput, nodes and what needs attention" width="820">

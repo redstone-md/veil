@@ -6,17 +6,19 @@
 //   - First run: full-bleed Welcome chooser (VPS / Edge / Docker compose).
 //   - Deploy flows render with shared wizard chrome (header eyebrow + step nav).
 //
-// Users are managed in the Veil panel, not here. ssh_install can join the
-// server to a panel (a join token) or run one on it (with_panel), but the
-// wizard does not call it yet (see sshInstall): the panel toggle only
-// shapes the done screen.
+// The SSH flow runs the real install through the Rust host (ssh_install),
+// so it needs the desktop app; in a plain browser (`npm run dev`) it says
+// so instead. Users are managed on the server or in the Veil panel, not
+// here: the wizard can run a panel on the server (with_panel).
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { state, subscribeAll } from "./store.js";
 
-const appWindow = getCurrentWindow();
+// Without the Tauri host there is no window to drive and no Rust commands.
+const desktop = isTauri();
+const appWindow = desktop ? getCurrentWindow() : null;
 
 const root = document.getElementById("app");
 
@@ -96,10 +98,10 @@ function render() {
     case "deploy-ssh":           renderDeploySSH(mounted.main); break;
     case "deploy-ssh-config":    renderDeploySSHConfig(mounted.main); break;
     case "deploy-ssh-progress":  renderDeploySSHProgress(mounted.main); break;
-    case "deploy-ssh-done":      renderDeployDone(mounted.main, "ssh"); break;
+    case "deploy-ssh-done":      renderDeploySSHDone(mounted.main); break;
     case "deploy-edge":          renderDeployEdge(mounted.main); break;
     case "deploy-edge-progress": renderDeployEdgeProgress(mounted.main); break;
-    case "deploy-edge-done":     renderDeployDone(mounted.main, "edge"); break;
+    case "deploy-edge-done":     renderDeployEdgeDone(mounted.main); break;
     case "deploy-compose":       renderDeployCompose(mounted.main); break;
     case "settings":             renderSettings(mounted.main); break;
     default:                     renderDeployPick(mounted.main);
@@ -127,6 +129,7 @@ function renderTitlebar() {
     ind.append(el("span", { class: "label" }, `${wiz.step}/${wiz.total} · ${wiz.label}`));
     drag.append(ind);
   }
+  if (!appWindow) return el("div", { class: "titlebar" }, drag);
   const ctrls = el("div", { class: "tb-ctrls" },
     el("button", { class: "tb-btn", title: "Minimize", onclick: () => appWindow.minimize() }, tbIcon("min")),
     el("button", { class: "tb-btn", title: "Maximize", onclick: () => appWindow.toggleMaximize() }, tbIcon("max")),
@@ -313,6 +316,14 @@ function renderDeploySSH(host) {
     el("p", { class: "subtitle" }, "Veil will probe the host, detect the architecture, and install systemd-managed."),
   );
 
+  if (!desktop) {
+    host.append(el("div", { class: "card tight" },
+      el("p", { class: "subtitle" },
+        "The SSH install runs from the desktop app: start it with ", el("code", null, "npm run tauri:dev"),
+        " or install it from the releases page."),
+    ));
+  }
+
   host.append(el("div", { class: "card" },
     el("div", { class: "row gap-12" },
       sshField("host", "Host", ssh.host, "vps.example.com", false, "flex:2"),
@@ -323,17 +334,34 @@ function renderDeploySSH(host) {
       sshField("password", "Password", ssh.password, "••••••", true),
     ),
     el("div", { class: "row right" },
-      el("button", { class: "btn", disabled: ssh.busy, onclick: sshProbe }, ssh.busy ? "Probing…" : "Probe"),
+      el("button", { class: "btn", disabled: ssh.busy || !desktop, onclick: sshProbe }, ssh.busy ? "Probing…" : "Probe"),
     ),
   ));
+
+  if (ssh.pendingKey) {
+    const k = ssh.pendingKey;
+    const changed = ssh.hostKey?.host === k.host && ssh.hostKey?.port === k.port;
+    host.append(el("div", { class: "card" },
+      el("div", { class: "cardtitle" }, changed ? "The host key changed" : "Confirm the host key"),
+      el("div", { class: "kv" }, kvRow("Type", k.algorithm), kvRow("Fingerprint", k.fingerprint)),
+      el("p", { class: "subtitle" },
+        "Compare it with what ", el("code", null, 'for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$f"; done'),
+        " lists on the server for its type. Trust it only if it matches: another key means someone may be intercepting the connection."),
+      el("div", { class: "row right" },
+        el("button", { class: "btn ghost", onclick: () => { ssh.pendingKey = null; render(); } }, "Cancel"),
+        el("button", { class: "btn primary", onclick: trustHostKey }, "Trust and probe"),
+      ),
+    ));
+  }
 
   if (ssh.probe) {
     host.append(el("div", { class: "card flush" },
       el("div", { class: "cardhead" },
         el("span", null, "Probe results"),
+        el("span", { class: "meta" }, ssh.hostKey.fingerprint),
         el("span", { class: "pill ok" }, checkSvg(11), "ready"),
       ),
-      el("pre", { class: "log", style: "border:0; border-radius:0 0 var(--radius) var(--radius)" }, ssh.probe.stdout || JSON.stringify(ssh.probe, null, 2)),
+      el("pre", { class: "log", style: "border:0; border-radius:0 0 var(--radius) var(--radius)" }, ssh.probe.stdout),
     ));
   }
 
@@ -355,20 +383,60 @@ function sshField(key, label, value, placeholder, secret = false, extraStyle = "
   return wrap;
 }
 
+// Host, port, user and password from the form. Throws, naming the field to
+// fix, when it is incomplete.
+function sshLogin(ssh) {
+  const host = ssh.host.trim();
+  const username = ssh.user.trim();
+  const port = Number(ssh.port);
+  if (!host) throw new Error("Host required.");
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Port must be a number from 1 to 65535.");
+  if (!username) throw new Error("User required.");
+  if (!ssh.password) throw new Error("Password required.");
+  return { host, port, username, password: ssh.password };
+}
+
+// The SshTarget ssh_probe and ssh_install take: the login plus the host key
+// the operator confirmed for that host and port, the only key the Rust host
+// then accepts.
+function sshTarget(ssh) {
+  const login = sshLogin(ssh);
+  const key = ssh.hostKey;
+  if (key?.host !== login.host || key?.port !== login.port) throw new Error("Confirm the server's host key first.");
+  return { ...login, host_key: key.fingerprint };
+}
+
+// Trust on first use: read the host key without signing in, and unless it is
+// the one confirmed for this host and port, ask the operator to confirm it.
+// Only then sign in and probe.
 async function sshProbe() {
   const ssh = state.deploy.ssh;
-  if (!ssh.host) { toast("Host required.", "error"); return; }
-  ssh.busy = true; render();
+  let login;
+  try { login = sshLogin(ssh); } catch (e) { toast(e.message, "error"); return; }
+  ssh.busy = true; ssh.probe = null; ssh.pendingKey = null; render();
   try {
-    ssh.probe = await invoke("ssh_probe", {
-      target: { host: ssh.host, port: parseInt(ssh.port, 10) || 22, user: ssh.user, password: ssh.password },
-    });
+    const seen = { host: login.host, port: login.port, ...await invoke("ssh_host_key", { host: login.host, port: login.port }) };
+    const k = ssh.hostKey;
+    if (k?.host !== seen.host || k?.port !== seen.port || k?.fingerprint !== seen.fingerprint) {
+      ssh.pendingKey = seen;
+      return;
+    }
+    const probe = await invoke("ssh_probe", { target: sshTarget(ssh) });
+    if (probe.status !== 0) throw new Error(probe.stderr.trim() || `exit status ${probe.status}`);
+    ssh.probe = probe;
     toast("Probe ok.", "success");
   } catch (e) {
-    toast("Probe failed: " + e, "error");
+    toast("Probe failed: " + (e.message ?? e), "error");
   } finally {
     ssh.busy = false; render();
   }
+}
+
+function trustHostKey() {
+  const ssh = state.deploy.ssh;
+  ssh.hostKey = ssh.pendingKey;
+  ssh.pendingKey = null;
+  sshProbe();
 }
 
 // ── SSH wizard: config ───────────────────────────────────
@@ -382,19 +450,21 @@ function renderDeploySSHConfig(host) {
 
   host.append(el("div", { class: "card" },
     el("div", { class: "row gap-12" },
-      configField("domain",      "Domain (for ACME)", ssh.domain,      "vpn.example.net", false, "flex:2"),
-      configField("admin_email", "Admin email",       ssh.admin_email, "ops@example.net"),
+      configField("domain",      "Domain (optional)",              ssh.domain,      "vpn.example.net", false, "flex:2"),
+      configField("admin_email", "Let's Encrypt email (optional)", ssh.admin_email, "ops@example.net"),
     ),
+    el("div", { style: "font-size:11px;color:var(--textMute);margin-top:2px" },
+      "With both, WSS gets a Let's Encrypt certificate; port 80 must be open."),
   ));
 
-  // Transports
+  // Transports. Ports follow server_config::listeners in the Rust host: WSS leaves
+  // TCP 443 to Reality when both are on.
   host.append(el("div", { class: "eyebrow" }, "TRANSPORTS"));
   const tg = el("div", { style: "display:grid;grid-template-columns:1fr 1fr;gap:10px" });
   const ts = [
     { key: "reality", name: "TLS-Reality", port: "443", sub: "Splice probes to a real origin" },
-    { key: "wss",     name: "WSS",         port: "443", sub: "Behind same TLS, path /ws" },
     { key: "quic",    name: "QUIC",        port: "443/udp", sub: "Masquerades as HTTP/3" },
-    { key: "masque",  name: "MASQUE",      port: "8443/udp", sub: "CONNECT-UDP, optional" },
+    { key: "wss",     name: "WSS",         port: ssh.transports.reality ? "2053" : "443", sub: "WebSocket over TLS, path /ws" },
   ];
   ts.forEach((t) => {
     const on = ssh.transports[t.key];
@@ -435,8 +505,7 @@ function renderDeploySSHConfig(host) {
 
   host.append(el("div", { class: "row between" },
     el("button", { class: "btn ghost", onclick: () => { state.view = "deploy-ssh"; render(); } }, "← Back"),
-    el("button", { class: "btn primary", onclick: () => { state.view = "deploy-ssh-progress"; render(); sshInstall(); } },
-      "Install", chevronSvg(12)),
+    el("button", { class: "btn primary", disabled: !desktop, onclick: sshInstall }, "Install", chevronSvg(12)),
   ));
 }
 
@@ -453,117 +522,135 @@ function configField(key, label, value, placeholder, mono = true, style = "") {
 
 // ── SSH wizard: progress (split: steps left, terminal right) ──
 function renderDeploySSHProgress(host) {
-  const ssh = state.deploy.ssh;
-  if (!ssh.progressSteps.length) {
-    ssh.progressSteps = [
-      { l: "Probe remote architecture", s: "done" },
-      { l: "Download veil v0.1.0-alpha.1 · linux/amd64", s: "active" },
-      { l: "Verify signature", s: "pending" },
-      { l: "Upload to /opt/veil/bin/veil", s: "pending" },
-      { l: "Write /etc/veil/server.yaml", s: "pending" },
-      { l: "Install systemd unit · enable + start", s: "pending" },
-      { l: "Issue Let's Encrypt certificate", s: "pending" },
-    ];
-  }
-
+  const run = state.deploy.ssh.install;
   host.append(
     el("div", { class: "eyebrow" }, "STEP 4 · INSTALLING"),
-    el("h1", { class: "h1", style: "margin-top:4px" }, "Bringing up Veil"),
-    el("p", { class: "subtitle" }, "This usually takes ~30 seconds. Don't close the window."),
+    el("h1", { class: "h1", style: "margin-top:4px" }, run.status === "failed" ? "The install stopped" : "Bringing up Veil"),
+    el("p", { class: "subtitle" }, run.status === "failed"
+      ? "Fix what the failed step reports, then retry. Steps that already ran are safe to repeat."
+      : "Don't close the window."),
   );
 
   const grid = el("div", { style: "display:grid;grid-template-columns:1fr 1.4fr;gap:14px" });
-  // Left: steps
   const stepsCard = el("div", { class: "card" });
   stepsCard.append(el("div", { class: "cardtitle" }, "Steps"));
   const list = el("div", { class: "progress-list" });
-  ssh.progressSteps.forEach((st) => {
+  run.steps.forEach((st) => {
     list.append(el("div", { class: "progress-step " + st.s },
       el("div", { class: "indicator" }, st.s === "done" ? checkSvg(10) : null),
-      el("span", null, st.l),
+      el("span", null, st.label),
     ));
   });
   stepsCard.append(list);
   grid.append(stepsCard);
 
-  // Right: terminal
+  // Each step's label, then its detail or error.
   const term = el("div", { class: "term" });
   term.append(el("div", { class: "head" },
-    el("span", { class: "pulse" }),
-    el("span", null, "ssh ", state.deploy.ssh.user, "@", state.deploy.ssh.host || "..."),
+    run.status === "running" ? el("span", { class: "pulse" }) : null,
+    el("span", null, "ssh ", run.login),
   ));
-  if (ssh.log.length === 0) {
-    ssh.log = [
-      "$ ssh " + (ssh.user || "root") + "@" + (ssh.host || "host"),
-      "$ uname -m → x86_64",
-      "$ wget gh-rel/veil_linux_amd64.tar.gz (12.4 MB)",
-    ];
-  }
-  ssh.log.forEach((l) => {
-    const cls = l.startsWith("$") ? "line cmd" : (l.startsWith("ERR") ? "line err" : (l.startsWith("OK") || l.includes("Verified")) ? "line ok" : "line");
-    term.append(el("div", { class: cls }, l));
+  run.steps.forEach((st) => {
+    term.append(el("div", { class: "line cmd" }, "$ " + st.label));
+    if (st.detail) term.append(el("div", { class: st.s === "failed" ? "line err" : "line" }, st.detail));
   });
-  term.append(el("span", { class: "caret" }, "▌"));
+  if (run.status === "failed" && !run.steps.some((st) => st.s === "failed")) {
+    term.append(el("div", { class: "line err" }, run.error));
+  }
+  if (run.status === "running") term.append(el("span", { class: "caret" }, "▌"));
   grid.append(term);
   host.append(grid);
 
+  const busy = run.status === "running";
   host.append(el("div", { class: "row between" },
-    el("button", { class: "btn ghost", onclick: () => { state.view = "deploy-ssh-config"; render(); }, disabled: ssh.busy }, "← Back"),
-    el("button", { class: "btn primary", disabled: ssh.busy, onclick: () => { state.view = "deploy-ssh-done"; render(); } },
-      "Continue", chevronSvg(12)),
+    el("button", { class: "btn ghost", disabled: busy, onclick: () => { state.view = "deploy-ssh-config"; render(); } }, "← Back"),
+    run.status === "failed"
+      ? el("button", { class: "btn primary", onclick: sshInstall }, "Retry")
+      : el("button", { class: "btn primary", disabled: busy, onclick: () => { state.view = "deploy-ssh-done"; render(); } },
+        "Continue", chevronSvg(12)),
   ));
 }
 
+// Runs ssh_install and mirrors the steps it streams into ssh.install for the
+// progress screen: {label, s: "active" | "done" | "failed", detail}.
 async function sshInstall() {
-  state.deploy.ssh.busy = true;
+  const ssh = state.deploy.ssh;
+  if (ssh.install?.status === "running") { state.view = "deploy-ssh-progress"; render(); return; }
+  let target;
+  // Without a confirmed host key, go back and probe, which asks for one.
+  try { target = sshTarget(ssh); } catch { state.view = "deploy-ssh"; sshProbe(); return; }
+
+  const run = { status: "running", login: `${target.username}@${target.host}`, steps: [], report: null, error: null };
+  ssh.install = run;
+  state.view = "deploy-ssh-progress";
   render();
-  // Real install path is left as scaffolding (the Tauri ssh_install
-  // command needs a built veil binary to upload). Walk the canned
-  // step list so the UI demonstrates the flow end-to-end.
-  for (let i = 1; i < state.deploy.ssh.progressSteps.length; i++) {
-    await new Promise((r) => setTimeout(r, 700));
-    state.deploy.ssh.progressSteps[i].s = "active";
-    if (i > 0) state.deploy.ssh.progressSteps[i - 1].s = "done";
-    render();
+
+  const onEvent = new Channel();
+  onEvent.onmessage = ({ event, data }) => {
+    const current = run.steps[run.steps.length - 1];
+    if (event === "started") run.steps.push({ label: data.label, s: "active", detail: "" });
+    else if (event === "done") Object.assign(current, { s: "done", detail: data.detail });
+    else if (event === "failed") Object.assign(current, { s: "failed", detail: data.error });
+    scheduleRender();
+  };
+  const plan = {
+    target,
+    server: {
+      domain: ssh.domain.trim(),
+      acme_email: ssh.admin_email.trim(),
+      reality_target: ssh.decoy.trim(),
+      ...ssh.transports,
+    },
+    with_panel: ssh.with_panel,
+  };
+  try {
+    run.report = await invoke("ssh_install", { plan, onEvent });
+    run.status = "done";
+  } catch (e) {
+    run.status = "failed";
+    run.error = String(e);
   }
-  await new Promise((r) => setTimeout(r, 700));
-  state.deploy.ssh.progressSteps[state.deploy.ssh.progressSteps.length - 1].s = "done";
-  state.deploy.ssh.busy = false;
   render();
 }
 
-// ── Done screen (shared between ssh + edge) ──────────────
-function renderDeployDone(host, kind) {
-  const ssh = state.deploy.ssh;
-  const target = kind === "ssh" ? (ssh.domain || ssh.host || "vpn.example.net") : (state.deploy.edge.app_name + ".deno.dev");
+// ── Done screens ─────────────────────────────────────────
+// What ssh_install reported: the host clients reach, the release, the
+// listeners and how to add the first users.
+function renderDeploySSHDone(host) {
+  const { report } = state.deploy.ssh.install;
 
   host.append(
     el("div", { class: "success-pill" }, checkSvg(12), "INSTALLED"),
     el("h1", { class: "h1", style: "margin-top:12px" }, "Your server is live."),
     el("p", { class: "subtitle" },
-      el("code", null, target),
-      kind === "ssh" ? " is now serving Reality, WSS, and QUIC on :443." : " is now reachable as a MASQUE edge worker.",
+      "veil ", el("code", null, report.release), " is running on ", el("code", null, report.public_host), "."),
+    el("div", { class: "card" },
+      el("div", { class: "kv" },
+        kvRow("Host", report.public_host),
+        ...report.listeners.map((l) => kvRow(l.transport, `${l.proto}/${l.port}`)),
+      ),
+    ),
+    el("div", { class: "eyebrow", style: "margin-top:6px" }, "USERS"),
+    el("div", { class: "card flush" },
+      el("pre", { class: "log", style: "border:0; border-radius:var(--radius)" }, report.users_help),
+    ),
+    el("div", { class: "row right", style: "margin-top:6px" },
+      el("button", { class: "btn primary", onclick: () => { state.view = "deploy-pick"; render(); } }, "Done"),
     ),
   );
+}
 
-  if (kind === "ssh") {
-    const login = "-p " + (ssh.port || "22") + " " + (ssh.user || "root") + "@" + (ssh.host || "host");
-    host.append(el("div", { class: "eyebrow", style: "margin-top:6px" }, "USERS"));
-    host.append(el("div", { class: "card tight" }, ssh.with_panel
-      ? el("p", { class: "subtitle" },
-        "The panel's console listens on the server's loopback only. Create the admin login with ",
-        el("code", null, "ssh -t " + login + " veil panel admin create --username admin"),
-        ", open a tunnel with ", el("code", null, "ssh -N -L 8080:127.0.0.1:8080 " + login),
-        " and browse ", el("code", null, "http://localhost:8080/"), ".")
-      : el("p", { class: "subtitle" },
-        "Add users on the server with ", el("code", null, "veil user add"),
-        ", or join it to a panel and manage them there."),
-    ));
-  }
-
-  host.append(el("div", { class: "row right", style: "margin-top:6px" },
-    el("button", { class: "btn primary", onclick: () => { state.view = "deploy-pick"; render(); } }, "Done"),
-  ));
+function renderDeployEdgeDone(host) {
+  host.append(
+    el("div", { class: "success-pill" }, checkSvg(12), "INSTALLED"),
+    el("h1", { class: "h1", style: "margin-top:12px" }, "Your server is live."),
+    el("p", { class: "subtitle" },
+      el("code", null, state.deploy.edge.app_name + ".deno.dev"),
+      " is now reachable as a MASQUE edge worker."),
+    el("div", { class: "row right", style: "margin-top:6px" },
+      el("button", { class: "btn primary", onclick: () => { state.view = "deploy-pick"; render(); } }, "Done"),
+    ),
+  );
 }
 
 // ── Edge wizard ──────────────────────────────────────────

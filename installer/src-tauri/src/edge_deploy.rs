@@ -101,7 +101,9 @@ pub async fn deploy_deno(params: DenoDeployParams) -> Result<DeployResult> {
     });
 
     let resp = client
-        .post(format!("{DENO_API_BASE}/v1/projects/{project_id}/deployments"))
+        .post(format!(
+            "{DENO_API_BASE}/v1/projects/{project_id}/deployments"
+        ))
         .bearer_auth(token)
         .header("Content-Type", "application/json")
         .body(body.to_string())
@@ -122,11 +124,7 @@ pub async fn deploy_deno(params: DenoDeployParams) -> Result<DeployResult> {
     })
 }
 
-async fn ensure_deno_project(
-    client: &reqwest::Client,
-    token: &str,
-    name: &str,
-) -> Result<String> {
+async fn ensure_deno_project(client: &reqwest::Client, token: &str, name: &str) -> Result<String> {
     // Try to look up first; create if missing.
     let resp = client
         .get(format!("{DENO_API_BASE}/v1/projects/{name}"))

@@ -3,7 +3,7 @@
 This guide walks through bringing up a Veil server end-to-end on a
 single VPS, registering a client, and connecting through a local
 SOCKS5 proxy. The flow targets the **CLI** path; the GUI installer
-arrives in a later phase.
+(option C below) does steps 1 and 2 for you over SSH.
 
 The instructions assume a Linux server (Debian/Ubuntu/Alpine all
 work) and any modern desktop OS for the client.
@@ -43,6 +43,24 @@ docker compose logs -f veil
 
 (See `deploy/docker/README.md` for the full container recipe,
 including the panel.)
+
+### Option C — The Installer (server over SSH)
+
+The desktop Installer's **VPS via SSH** flow sets up a Linux server
+with systemd, signing in as root with a password. Before it signs in it
+shows the server's host key type and fingerprint: compare them with
+what `for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$f"; done`
+lists on the server, and trust the key only if they match. The install then accepts that key alone. It
+downloads the latest release for the server's architecture, checks it
+against the release's `checksums.txt`, installs it in `/opt/veil/bin`, writes
+`/etc/veil/server.yaml` and `veil.service`, applies the network tuning
+from [PERFORMANCE.md](PERFORMANCE.md) and starts the service, reporting
+each step. Reality listens on TCP 443 and QUIC on UDP 443; WSS takes TCP
+443 when Reality is off and 2053 beside it. With a domain and an email,
+WSS gets a Let's Encrypt certificate, which needs port 80 open. The
+**Run the panel on this server** option starts the server with
+`--panel` as in step 2b, with its console on the server's loopback.
+Then add users as in step 3, or in the panel.
 
 ---
 
@@ -907,9 +925,8 @@ out. With PostgreSQL, pass its URL as `--db`. The design is in
 
 ## 5. What is not in this release
 
-- The Tauri GUI installer that does steps 1–3 in a single window.
-- Automatic ACME (Let's Encrypt) certificate provisioning for WSS.
-- iOS / Android client apps.
+- Registering clients from the GUI installer, which stops after
+  step 2.
 
-These land in subsequent phases. See the [PRD roadmap](../PRD.md#18-roadmap)
+It lands in a later phase. See the [PRD roadmap](../PRD.md#18-roadmap)
 for the order.

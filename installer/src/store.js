@@ -28,11 +28,15 @@ const initial = {
     composeYaml: defaultComposeYaml(),
     ssh: {
       host: "", port: "22", user: "root", password: "",
-      probe: null, log: [], busy: false,
+      probe: null, busy: false,
+      // The host key the operator confirmed, and one awaiting confirmation:
+      // { host, port, algorithm, fingerprint }.
+      hostKey: null, pendingKey: null,
       domain: "", admin_email: "", with_panel: false,
-      transports: { reality: true, wss: true, quic: true, masque: false },
+      transports: { reality: true, quic: true, wss: true },
       decoy: "www.microsoft.com:443",
-      progressSteps: [],
+      // The last ssh_install run: { status, login, steps, report, error }.
+      install: null,
     },
     edge: {
       provider: "deno",
