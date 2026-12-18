@@ -37,6 +37,7 @@
   "cancel": "Cancel",
   "copy": "Copy",
   "copied": "Copied",
+  "copyFailed": "The browser blocked copying.",
   "noLimit": "No limit",
   "ofTotal": "of {{total}}",
   "status": {
