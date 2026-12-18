@@ -5,23 +5,43 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
 import { countryName, flag } from './countries';
 
-/** The filter value that keeps every country. */
-export const ANY_COUNTRY = 'any';
+/** The filter value that keeps every node. */
+export const ANY_PLACE = 'any';
 
-/** The countries of the joined nodes, by name; a node without one is left out. */
-export function countriesOf(nodes: Node[]): string[] {
-  const codes = new Set(
-    nodes.flatMap((n) => (n.state !== 'waiting' && n.country ? [n.country] : [])),
+/** The filter value of a whole country, or of one region in it. */
+export const placeKey = (country: string, region = '') => `${country}/${region}`;
+
+/**
+ * The countries of the joined nodes by name, each with the regions set in
+ * it; a node without a country is left out.
+ */
+export function placesOf(nodes: Node[]): { country: string; regions: string[] }[] {
+  const regions = new Map<string, Set<string>>();
+  for (const n of nodes) {
+    if (n.state === 'waiting' || !n.country) continue;
+    const set = regions.get(n.country) ?? new Set<string>();
+    if (n.region) set.add(n.region);
+    regions.set(n.country, set);
+  }
+  const locale = intlLocale();
+  return [...regions]
+    .map(([country, set]) => ({
+      country,
+      regions: [...set].sort((a, b) => a.localeCompare(b, locale)),
+    }))
+    .sort((a, b) => countryName(a.country).localeCompare(countryName(b.country), locale));
+}
+
+/** Whether a node passes the place filter. */
+export function inPlace(node: Node, place: string): boolean {
+  if (place === ANY_PLACE) return true;
+  return (
+    node.state !== 'waiting' &&
+    (place === placeKey(node.country) || place === placeKey(node.country, node.region))
   );
-  return [...codes].sort((a, b) => countryName(a).localeCompare(countryName(b), intlLocale()));
 }
 
-/** Whether a node passes the country filter. */
-export function inCountry(node: Node, country: string): boolean {
-  return country === ANY_COUNTRY || (node.state !== 'waiting' && node.country === country);
-}
-
-/** Narrows the node list to one country; absent while no node has a country. */
+/** Narrows the node list to a country or a region in it; absent while no node has a country. */
 export function CountryFilter({
   nodes,
   value,
@@ -29,23 +49,28 @@ export function CountryFilter({
 }: {
   nodes: Node[];
   value: string;
-  onValueChange: (country: string) => void;
+  onValueChange: (place: string) => void;
 }) {
   const { t } = useTranslation('nodes');
-  const countries = countriesOf(nodes);
-  if (countries.length === 0) return null;
+  const places = placesOf(nodes);
+  if (places.length === 0) return null;
   return (
     <Select value={value} onValueChange={onValueChange}>
       <SelectTrigger aria-label={t('country.filter')} size="sm" className="w-full">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value={ANY_COUNTRY}>{t('country.any')}</SelectItem>
-        {countries.map((c) => (
-          <SelectItem key={c} value={c}>
-            {flag(c)} {countryName(c)}
-          </SelectItem>
-        ))}
+        <SelectItem value={ANY_PLACE}>{t('country.any')}</SelectItem>
+        {places.flatMap(({ country, regions }) => [
+          <SelectItem key={placeKey(country)} value={placeKey(country)}>
+            {flag(country)} {countryName(country)}
+          </SelectItem>,
+          ...regions.map((r) => (
+            <SelectItem key={placeKey(country, r)} value={placeKey(country, r)} className="pl-7">
+              {r}
+            </SelectItem>
+          )),
+        ])}
       </SelectContent>
     </Select>
   );

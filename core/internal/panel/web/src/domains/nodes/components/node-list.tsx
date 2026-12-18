@@ -4,7 +4,7 @@ import { type ReactNode, useState } from 'react';
 
 import { BulkActions } from '@/domains/nodes/control/components/bulk-actions';
 import { countryName, flag } from '@/domains/nodes/details/countries';
-import { ANY_COUNTRY, CountryFilter, inCountry } from '@/domains/nodes/details/country-filter';
+import { ANY_PLACE, CountryFilter, inPlace } from '@/domains/nodes/details/country-filter';
 import type { Node } from '@/shared/api/types';
 import { formatNumber, formatRate } from '@/shared/lib/format';
 import { cn } from '@/shared/lib/utils';
@@ -59,13 +59,13 @@ export function NodeList({
     return n.traffic.cap_reached ? t('capped') : formatRate(n.rate_bps);
   };
   const [filter, setFilter] = useState<Filter>('all');
-  const [country, setCountry] = useState(ANY_COUNTRY);
+  const [place, setPlace] = useState(ANY_PLACE);
   const count = (s: Filter) =>
     s === 'all' ? nodes.length : nodes.filter((n) => n.state === s).length;
   const shown = nodes.filter(
     (n) =>
       (filter === 'all' || n.state === filter) &&
-      inCountry(n, country) &&
+      inPlace(n, place) &&
       n.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
@@ -97,7 +97,7 @@ export function NodeList({
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
-      <CountryFilter nodes={nodes} value={country} onValueChange={setCountry} />
+      <CountryFilter nodes={nodes} value={place} onValueChange={setPlace} />
       {pickedNodes.length > 0 && (
         <BulkActions nodes={pickedNodes} onClear={() => setPicked(new Set())} />
       )}

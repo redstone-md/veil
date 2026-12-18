@@ -53,6 +53,7 @@ export function OverviewPage() {
 
   const month = bytesFigure(overview.bytes_used_month);
   const attention = attentionItems(nodes, users, version, now);
+  const located = nodes.some((n) => n.country || n.region);
   const atLimit = t('summary.atLimit', { count: overview.users_at_quota });
   const summary = fleet
     ? `${t('summary.online', { online: overview.nodes_online, count: nodes.length })} · ${atLimit}`
@@ -138,9 +139,9 @@ export function OverviewPage() {
           </div>
         )}
       </div>
-      {fleet && (billing || nodes.some((n) => n.country)) && (
+      {fleet && (billing || located) && (
         <div className="grid gap-4 lg:grid-cols-2">
-          {nodes.some((n) => n.country) && <CountriesCard nodes={nodes} />}
+          {located && <CountriesCard nodes={nodes} />}
           {billing && <BillingCard billing={billing} />}
         </div>
       )}
