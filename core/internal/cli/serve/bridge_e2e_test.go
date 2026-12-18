@@ -61,8 +61,8 @@ func writeFile(t *testing.T, path, body string) string {
 	return path
 }
 
-// countingProxy is a TCP relay that counts accepted connections and
-// bytes — it sits on the bridge→exit link.
+// countingProxy is a TCP relay that counts the connections it relays to
+// the exit, and bytes — it sits on the bridge→exit link.
 type countingProxy struct {
 	addr  string
 	conns atomic.Int32
@@ -95,12 +95,14 @@ func startCountingProxy(t *testing.T, to string) *countingProxy {
 			if err != nil {
 				return
 			}
-			p.conns.Add(1)
 			u, err := net.Dial("tcp", to)
 			if err != nil {
+				// The exit is not up yet: the bridge retries, and the
+				// attempt is no link it keeps.
 				_ = c.Close()
 				continue
 			}
+			p.conns.Add(1)
 			p.mu.Lock()
 			p.live = append(p.live, c, u)
 			p.mu.Unlock()
