@@ -132,7 +132,8 @@ func Restore(ctx context.Context, o RestoreOptions) (Restored, error) {
 // It keeps a copy of the old database, when there is one, as o.DB+suffix
 // and returns that name, moves the staged key, when there is one, to its
 // file, and copies the staged snapshot into the database file in place.
-// On failure the database and key are as they were.
+// On failure the key and the database's contents are as they were; where
+// there was no database, an empty one is left.
 func replaceLocked(ctx context.Context, db *sql.DB, o RestoreOptions, staged, stagedKey, suffix string) (kept string, err error) {
 	// OpenExclusive creates an empty database where none was; one with
 	// anything in it is kept.
