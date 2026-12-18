@@ -191,18 +191,40 @@ func restorePostgres(ctx context.Context, o RestoreOptions, staged, stagedKey, s
 		return "", err
 	}
 	defer func() { err = errors.Join(err, src.Close()) }()
-	empty, err := dst.Empty(ctx)
-	if err != nil {
-		return "", err
-	}
-	if !empty {
-		if !o.Force {
+	keep := func() (string, error) {
+		empty, err := dst.Empty(ctx)
+		switch {
+		case err != nil:
+			return "", err
+		case empty:
+			return "", nil
+		case !o.Force:
 			return "", ErrDBExists
 		}
-		kept = filepath.Join(filepath.Dir(o.SecretPath), "panel-postgres"+suffix)
+		kept := filepath.Join(filepath.Dir(o.SecretPath), "panel-postgres"+suffix)
 		if _, err := Create(ctx, dst, kept, Options{Now: o.Now}); err != nil {
 			return "", fmt.Errorf("backup: keep the old database: %w", err)
 		}
+		return kept, nil
+	}
+	return replaceKeeping(o, stagedKey, suffix, keep, func() error {
+		if _, err := store.Replace(ctx, src, dst); err != nil {
+			return fmt.Errorf("backup: restore the database: %w", err)
+		}
+		return nil
+	})
+}
+
+// replaceKeeping does the part of a restore that changes the panel, in
+// the order that lets a failure undo it: keep saves a copy of the old
+// database and returns its name ("" when there was nothing to keep), the
+// staged key, when there is one, takes the key file's place, and replace
+// copies the snapshot into the database. When swapping the key or replace
+// fails, the key is put back and the kept copy removed; keep cleans up
+// after its own failure.
+func replaceKeeping(o RestoreOptions, stagedKey, suffix string, keep func() (string, error), replace func() error) (kept string, err error) {
+	if kept, err = keep(); err != nil {
+		return "", err
 	}
 	if stagedKey != "" {
 		var undo func() error
@@ -215,8 +237,8 @@ func restorePostgres(ctx context.Context, o RestoreOptions, staged, stagedKey, s
 			}
 		}()
 	}
-	if _, err = store.Replace(ctx, src, dst); err != nil {
-		return "", errors.Join(fmt.Errorf("backup: restore the database: %w", err), discard(kept))
+	if err = replace(); err != nil {
+		return "", errors.Join(err, discard(kept))
 	}
 	return kept, nil
 }
@@ -229,15 +251,18 @@ func restorePostgres(ctx context.Context, o RestoreOptions, staged, stagedKey, s
 // file, and copies the staged snapshot into the database file in place.
 // On failure the key and the database's contents are as they were; where
 // there was no database, an empty one is left.
-func replaceLocked(ctx context.Context, db *sql.DB, o RestoreOptions, staged, stagedKey, suffix string) (kept string, err error) {
-	// OpenExclusive creates an empty database where none was; one with
-	// anything in it is kept.
-	var objects int
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&objects); err != nil {
-		return "", fmt.Errorf("backup: read the database: %w", err)
-	}
-	if objects > 0 {
-		if !o.Force {
+func replaceLocked(ctx context.Context, db *sql.DB, o RestoreOptions, staged, stagedKey, suffix string) (string, error) {
+	keep := func() (string, error) {
+		// OpenExclusive creates an empty database where none was; one with
+		// anything in it is kept.
+		var objects int
+		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&objects); err != nil {
+			return "", fmt.Errorf("backup: read the database: %w", err)
+		}
+		switch {
+		case objects == 0:
+			return "", nil
+		case !o.Force:
 			return "", ErrDBExists
 		}
 		// Out of WAL mode the snapshot restores whatever its page size,
@@ -246,26 +271,13 @@ func replaceLocked(ctx context.Context, db *sql.DB, o RestoreOptions, staged, st
 		if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=DELETE"); err != nil {
 			return "", fmt.Errorf("backup: checkpoint the old database: %w", err)
 		}
-		kept = o.DB + suffix
+		kept := o.DB + suffix
 		if _, err := db.ExecContext(ctx, "VACUUM INTO ?", kept); err != nil {
 			return "", errors.Join(fmt.Errorf("backup: keep the old database: %w", err), discard(kept))
 		}
+		return kept, nil
 	}
-	if stagedKey != "" {
-		var undo func() error
-		if undo, err = swapKey(o.SecretPath, stagedKey, suffix); err != nil {
-			return "", errors.Join(err, discard(kept))
-		}
-		defer func() {
-			if err != nil {
-				err = errors.Join(err, undo())
-			}
-		}()
-	}
-	if err := copyInto(ctx, db, staged); err != nil {
-		return "", errors.Join(err, discard(kept))
-	}
-	return kept, nil
+	return replaceKeeping(o, stagedKey, suffix, keep, func() error { return copyInto(ctx, db, staged) })
 }
 
 // discard removes the copy of a database a failed restore did not
