@@ -105,7 +105,7 @@ func (c *Controller) Bound(p *panelsync.Profile, err error) {
 
 // fail records that p could not be applied. The caller holds c.mu.
 func (c *Controller) fail(p *panelsync.Profile, err error) {
-	c.logger().Error("node profile not applied; running the YAML configuration", "profile", p.ID, "revision", p.Revision, "err", err)
+	c.logger().Error("node profile not applied", "profile", p.ID, "revision", p.Revision, "err", err)
 	c.st.Failed = &panelsync.ProfileStatus{ID: p.ID, Revision: p.Revision, Error: err.Error()}
 	c.saveLocked()
 }
@@ -113,22 +113,28 @@ func (c *Controller) fail(p *panelsync.Profile, err error) {
 // SetProfile takes the profile the panel assigns, nil for none. A new
 // revision is checked against the YAML; one that passes replaces the
 // listeners through Reload, one that does not is reported failed and
-// changes nothing. The revision the node already has is ignored.
+// changes nothing: the node keeps the profile it had, across restarts
+// too. A revision the node already has, or has already refused, is
+// ignored.
 func (c *Controller) SetProfile(p *panelsync.Profile) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	cur := c.st.Profile
-	if (cur == nil && p == nil) || (cur != nil && p != nil && sameProfile(cur, p.ID, p.Revision)) {
+	cur, failed := c.st.Profile, c.st.Failed
+	if (cur == nil && p == nil) || (cur != nil && p != nil && sameProfile(cur, p.ID, p.Revision)) ||
+		(failed != nil && p != nil && sameProfile(p, failed.ID, failed.Revision)) {
 		return
 	}
-	c.st.Profile, c.st.Failed = p, nil
 	if p != nil {
 		if _, err := nodeprofile.Apply(c.base, p.Settings); err != nil {
+			if c.wanted() == nil { // what it had failed too: it stays on the YAML
+				c.st.Profile = nil
+			}
 			c.fail(p, err)
 			return
 		}
 		c.logger().Info("node profile received", "profile", p.ID, "revision", p.Revision)
 	}
+	c.st.Profile, c.st.Failed = p, nil
 	c.saveLocked()
 	if want := c.wanted(); (want == nil) != (c.applied == nil) || (want != nil && !sameProfile(c.applied, want.ID, want.Revision)) {
 		select {
@@ -142,7 +148,7 @@ func (c *Controller) SetProfile(p *panelsync.Profile) {
 func (c *Controller) Status() *panelsync.ProfileStatus {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if f := c.st.Failed; f != nil && c.st.Profile != nil && sameProfile(c.st.Profile, f.ID, f.Revision) {
+	if f := c.st.Failed; f != nil {
 		s := *f
 		return &s
 	}

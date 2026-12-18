@@ -95,6 +95,41 @@ func TestInvalidProfileIsReportedWithoutReload(t *testing.T) {
 	}
 }
 
+// A profile the YAML refuses leaves the node on the profile it runs, also
+// after a restart, and is not checked again until its revision changes.
+func TestInvalidProfileKeepsTheRunningOne(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.json")
+	c, err := nodectl.Open(path, yaml())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetProfile(profile(1, ":8443"))
+	_, p := c.Config()
+	c.Bound(p, nil)
+	reloaded(c)
+
+	c.SetProfile(profile(2, "nonsense"))
+	if reloaded(c) {
+		t.Fatal("an invalid profile rebuilt the listeners")
+	}
+	if st := c.Status(); st.Revision != 2 || st.Error == "" {
+		t.Fatalf("status = %+v, want revision 2 failed", st)
+	}
+	again, err := nodectl.Open(path, yaml())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []*nodectl.Controller{c, again} {
+		if cfg, _ := n.Config(); cfg.Transports[0].Listen != ":8443" {
+			t.Fatalf("listen = %s, want revision 1's", cfg.Transports[0].Listen)
+		}
+	}
+	again.SetProfile(profile(2, "nonsense"))
+	if reloaded(again) || again.Status().Revision != 2 {
+		t.Fatalf("the refused revision was handled again: %+v", again.Status())
+	}
+}
+
 func TestCommandResultsWaitForThePanelAcrossRestarts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.json")
 	c, _ := nodectl.Open(path, yaml())
