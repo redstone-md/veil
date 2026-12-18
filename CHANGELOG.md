@@ -30,8 +30,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   the server's own users move into it on that start with their keys,
   quotas, usage and expiry, on rolling 30-day resets and unlimited
   devices, in the group the node joins. The panel holds only their
-  public keys, so their links, and the actions that need the private
-  key, answer 409 `no_private_key` until their key is reset.
+  public keys, so their links answer 409 `no_private_key` until their
+  key is reset.
 - `veil panel serve` logs the `veil panel admin create` command while
   the panel has no admin login.
 - Panel: notes and tags on users. A note holds up to 2000 characters; a
@@ -258,7 +258,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   webhook payloads do not change.
 - Installer: the server install can run the panel in the server, with
   the console on loopback for an SSH tunnel, and
-  `deploy/docker/compose.panel.yml` does the same with Docker.
+  `deploy/docker/compose.panel.yml` does the same with Docker. The
+  installer keeps the binary in `/opt/veil/bin`, linked from
+  `/usr/local/bin`, and its unit may write that directory, so a panel's
+  remote update can replace the binary.
 
 ### Changed
 
@@ -309,6 +312,41 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 
 ### Fixed
 
+- Panel: on a PostgreSQL server in another language, a duplicate name
+  answers 409 instead of 500.
+- Panel: notifications on PostgreSQL no longer skip audit events
+  committed out of order.
+- Panel: a failing backup check alerts once per retry window instead of
+  every minute, the backup list no longer hangs while a snapshot is
+  taken, and restarts and leadership changes no longer use up webhook
+  retries.
+- Panel: a restore refuses a snapshot whose key or manifest is larger
+  than an archive may hold, instead of restoring a cut-off key.
+- Panel: importing a revoked user creates it revoked in one write.
+- Panel: the node list answers an error when profiles cannot be read
+  instead of showing them pending.
+- Panel SSO: an issuer configured with a trailing slash is kept as
+  written, so discovery matches it; group rules for several workspaces
+  no longer revoke the admin's other sessions on every sign-in; a failed
+  sign-in step always answers with a reason and is audited; the first
+  sign-in creates the admin and its link together; a slow provider no
+  longer queues every SSO sign-in behind one request.
+- Panel: a session that still has to enroll a second factor can no
+  longer scrape `/metrics`.
+- Panel: a node command's error output cut to its size limit stays valid
+  UTF-8, so PostgreSQL stores it.
+- Node: remote logs show the whole server log, commands are no longer
+  lost when the node fails to store its users, and a panel update works
+  on nodes without a writable home directory.
+- Panel console: toasts show on the login and enrollment pages; a failed
+  write is reported once; an expired session no longer shows the
+  previous admin's data; a console that cannot load offers a retry
+  instead of a blank page; the copy button reports a blocked clipboard;
+  a stale workspace filter is dropped on mobile too; the audit export
+  follows the workspace filter; dialogs reopen without the last error;
+  workspace admins can open Nodes and Overview; Add workspace no longer
+  submits the admin form; a default device limit that is not a number
+  is refused instead of saved as the old one.
 - Client: removing its own device no longer fails, and the client no
   longer reconnects to take the slot back, when the node ends the session
   before the request's write returns.
@@ -332,6 +370,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   Sigstore signature by the release workflow verify, and remote logs
   redact every client address (but loopback and wildcard) and the value
   of any key ending in `secret`, `token` or `password`.
+- Panel: guesses at the code that confirms a new authenticator app count
+  against the sign-in limits.
+- Panel: workspace admins see no node's address, load, traffic, setup,
+  multiplier or cap, and no node rate on the overview.
 - Panel: the audit log records a webhook's URL as its origin only,
   since services such as Slack and Discord put a token in the path, and
   `audit:read` can be given to API tokens.
