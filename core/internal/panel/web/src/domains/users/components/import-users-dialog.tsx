@@ -57,6 +57,8 @@ export function ImportUsersDialog({ open, onOpenChange }: Props) {
   const rows = loaded?.report.rows ?? [];
   const failed = rows.filter((r) => r.error);
   const ready = rows.length - failed.length;
+  // After the real import the report is its result: what was created and what it refused.
+  const imported = loaded !== undefined && !loaded.report.dry_run;
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && close()}>
@@ -81,7 +83,9 @@ export function ImportUsersDialog({ open, onOpenChange }: Props) {
         {loaded && (
           <div className="grid gap-2 text-sm" aria-live="polite">
             <p className="tabular-nums">
-              {t('import.ready', { ready: formatNumber(ready), count: rows.length })}
+              {imported
+                ? t('import.result', { created: formatNumber(ready), count: rows.length })
+                : t('import.ready', { ready: formatNumber(ready), count: rows.length })}
             </p>
             {failed.length > 0 && (
               <ul className="grid max-h-48 gap-1 overflow-y-auto rounded-md border p-2 text-xs">
@@ -102,26 +106,36 @@ export function ImportUsersDialog({ open, onOpenChange }: Props) {
         )}
         {importUsers.error && <FieldError role="alert">{importUsers.error.message}</FieldError>}
         <DialogFooter>
-          <Button variant="outline" onClick={close}>
-            {t('common:cancel')}
-          </Button>
-          <Button
-            disabled={!loaded || ready === 0 || importUsers.isPending}
-            onClick={() =>
-              loaded &&
-              importUsers.mutate(
-                { format: loaded.format, data: loaded.data, dry_run: false },
-                {
-                  onSuccess: (report) => {
-                    toast.success(t('import.imported', { count: report.created }));
-                    close();
-                  },
-                },
-              )
-            }
-          >
-            {ready > 0 ? t('import.submit', { count: ready }) : t('page.import')}
-          </Button>
+          {imported ? (
+            <Button onClick={close}>{t('common:done')}</Button>
+          ) : (
+            <>
+              <Button variant="outline" onClick={close}>
+                {t('common:cancel')}
+              </Button>
+              <Button
+                disabled={!loaded || ready === 0 || importUsers.isPending}
+                onClick={() =>
+                  loaded &&
+                  importUsers.mutate(
+                    { format: loaded.format, data: loaded.data, dry_run: false },
+                    {
+                      onSuccess: (report) => {
+                        if (report.created > 0) {
+                          toast.success(t('import.imported', { count: report.created }));
+                        }
+                        // Rows can still be refused (a limit reached since the check): keep them on screen.
+                        if (report.rows.some((r) => r.error)) setLoaded({ ...loaded, report });
+                        else close();
+                      },
+                    },
+                  )
+                }
+              >
+                {ready > 0 ? t('import.submit', { count: ready }) : t('page.import')}
+              </Button>
+            </>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

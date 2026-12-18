@@ -153,6 +153,33 @@ describe('UsersPage', () => {
     expect(imports[1]).toMatchObject({ dry_run: false });
   });
 
+  it('keeps the import open with the rows the import itself refused', async () => {
+    server.use(
+      http.post('/api/users/import', async ({ request }) => {
+        const body = (await request.json()) as { dry_run: boolean };
+        return HttpResponse.json({
+          dry_run: body.dry_run,
+          created: body.dry_run ? 0 : 1,
+          rows: [
+            { row: 1, name: 'dave', id: body.dry_run ? undefined : 'd1' },
+            body.dry_run
+              ? { row: 2, name: 'erin' }
+              : { row: 2, name: 'erin', error: 'workspace_user_limit' },
+          ],
+        });
+      }),
+    );
+    renderApp(<UsersPage />, '/users');
+    fireEvent.click(await screen.findByRole('button', { name: 'Import' }));
+    const file = new File(['name\ndave\nerin\n'], 'users.csv', { type: 'text/csv' });
+    fireEvent.change(screen.getByLabelText('CSV or JSON file'), { target: { files: [file] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 users' }));
+    expect(await screen.findByText('This workspace has reached its user limit.')).toBeTruthy();
+    expect(screen.getByText('Imported 1 of 2 users')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('hides the writes a viewer cannot make', async () => {
     server.use(meHandler('viewer', ['overview:read', 'users:read', 'groups:read', 'nodes:read']));
     renderApp(<UsersPage />, '/users');

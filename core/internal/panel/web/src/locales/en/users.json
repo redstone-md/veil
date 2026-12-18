@@ -96,6 +96,8 @@
     "noName": "No name",
     "imported_one": "Imported {{count}} user",
     "imported_other": "Imported {{count}} users",
+    "result_one": "Imported {{created}} of {{count}} user",
+    "result_other": "Imported {{created}} of {{count}} users",
     "submit_one": "Import {{count}} user",
     "submit_other": "Import {{count}} users"
   },
