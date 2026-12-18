@@ -455,6 +455,8 @@ select {
   border: 1.5px solid var(--accent); border-top-color: transparent;
   animation: spin 0.9s linear infinite;
 }
+.progress-step.failed { color: var(--err); font-weight: 600; }
+.progress-step.failed .indicator { background: var(--err); border-color: var(--err); }
 
 /* ── Terminal (live log) ────────────────────────────── */
 .term {

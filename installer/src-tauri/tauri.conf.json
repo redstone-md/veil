@@ -32,7 +32,7 @@
     "active": true,
     "category": "Utility",
     "shortDescription": "Veil VPN GUI installer",
-    "longDescription": "Generates server configuration and (in upcoming revisions) drives the remote install of a Veil VPN server.",
+    "longDescription": "Installs a Veil VPN server on a Linux host over SSH, and generates Docker compose and edge worker bundles.",
     "targets": "all",
     "icon": [
       "icons/32x32.png",
