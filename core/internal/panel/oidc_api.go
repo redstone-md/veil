@@ -210,7 +210,7 @@ func (p *Panel) oidcFailed(w http.ResponseWriter, r *http.Request, link bool, re
 
 var movePageHTML = template.Must(template.New("move").Parse(`<!doctype html>
 <meta charset="utf-8"><meta http-equiv="refresh" content="0;url={{.}}"><title>Veil</title>
-<p><a href="{{.}}">Continue</a></p>
+<p><a href="{{.}}">Continue to the Veil console</a></p>
 `))
 
 // movePage answers a page that sends the browser to the same-origin path
