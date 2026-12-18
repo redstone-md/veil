@@ -174,8 +174,8 @@ func readArchive(r io.Reader, dbOut, passphrase string, check func(Manifest) err
 				return m, nil, err
 			}
 		case h.Name == keyName:
-			if key, err = io.ReadAll(io.LimitReader(tr, maxSmallEntry)); err != nil {
-				return m, nil, fmt.Errorf("backup: read archive: %w", err)
+			if key, err = readSmall(tr); err != nil {
+				return m, nil, err
 			}
 		case h.Name == dbName:
 			return m, key, extract(tr, dbOut)
@@ -183,8 +183,21 @@ func readArchive(r io.Reader, dbOut, passphrase string, check func(Manifest) err
 	}
 }
 
+// readSmall reads a whole entry kept in memory. One over maxSmallEntry is
+// refused rather than cut, so a key is never restored as its prefix.
+func readSmall(r io.Reader) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, maxSmallEntry+1))
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("backup: read archive: %w", err)
+	case len(b) > maxSmallEntry:
+		return nil, fmt.Errorf("%w: an entry is over %d bytes", ErrNotSnapshot, maxSmallEntry)
+	}
+	return b, nil
+}
+
 func readJSON(r io.Reader, v any) error {
-	b, err := io.ReadAll(io.LimitReader(r, maxSmallEntry))
+	b, err := readSmall(r)
 	if err != nil {
 		return err
 	}

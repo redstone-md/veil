@@ -1,6 +1,9 @@
 package backup
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -192,5 +195,38 @@ func TestSchedulerKeepsTheNewest(t *testing.T) {
 	}
 	if len(files) != 2 || files[0].Name != "veil-panel-20261201T030000Z.tar.gz" || files[1].Name != "veil-panel-20261201T020000Z.tar.gz" {
 		t.Fatalf("snapshots = %+v", files)
+	}
+}
+
+// A key entry larger than an archive may hold is refused, not restored as
+// its first bytes.
+func TestOversizedKeyIsRefused(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, e := range []struct {
+		name string
+		body []byte
+	}{
+		{manifestName, []byte(`{"format":1}`)},
+		{keyName, bytes.Repeat([]byte("k"), maxSmallEntry+1)},
+		{dbName, []byte("db")},
+	} {
+		if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: 0o600, Size: int64(len(e.body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(e.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := readArchive(&buf, filepath.Join(t.TempDir(), "db"), "", func(Manifest) error { return nil })
+	if !errors.Is(err, ErrNotSnapshot) {
+		t.Fatalf("read = %v, want ErrNotSnapshot", err)
 	}
 }
