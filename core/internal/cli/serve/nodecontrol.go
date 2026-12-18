@@ -61,22 +61,38 @@ func openControl(cfg *config.ServerConfig, fail context.CancelCauseFunc) (*nodec
 	return ctl, nil
 }
 
-// selfUpdate installs the latest release over the running binary, as `veil
-// update apply` does; "" means the node already runs it.
+// selfUpdate installs the latest release over the running binary; "" means
+// the node runs it, or a later one, already.
 func selfUpdate(ctx context.Context) (string, error) {
-	c := update.New("")
-	r, err := c.Latest(ctx)
-	if err != nil {
-		return "", err
-	}
-	if !update.IsNewer(r.TagName, buildinfo.Version) {
-		return "", nil
-	}
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	if err := c.Install(ctx, r, exe); err != nil && !errors.Is(err, update.ErrPendingRestart) {
+	return installLatest(ctx, update.New(""), buildinfo.Version, exe)
+}
+
+// installLatest installs c's latest release at target when it is newer than
+// current, as `veil update apply --cosign` does: the asset must match the
+// release's checksums.txt and carry a Sigstore signature by the release
+// workflow for that tag, so a panel can neither downgrade a node nor install
+// anything the project did not sign. It returns the tag installed, or "".
+func installLatest(ctx context.Context, c *update.Client, current, target string) (string, error) {
+	r, err := c.Latest(ctx)
+	if err != nil {
+		return "", err
+	}
+	if newer, err := update.IsNewer(r.TagName, current); err != nil || !newer {
+		return "", err
+	}
+	asset, err := update.AssetForPlatform(r)
+	if err != nil {
+		return "", err
+	}
+	sig, err := c.Signature(ctx, r, asset)
+	if err != nil {
+		return "", err
+	}
+	if err := c.Install(ctx, r, target, sig); err != nil && !errors.Is(err, update.ErrPendingRestart) {
 		return "", err
 	}
 	return r.TagName, nil

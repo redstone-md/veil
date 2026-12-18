@@ -60,7 +60,7 @@ func (c *Controller) update(cmd panelsync.Command) {
 		c.finish(panelsync.CommandResult{ID: cmd.ID, Status: panelsync.ResultFailed, Error: applog.ErrorText(err)})
 	case tag == "":
 		c.finish(panelsync.CommandResult{ID: cmd.ID, Status: panelsync.ResultOK,
-			Output: fmt.Sprintf("already on the latest release (%s)", buildinfo.Version)})
+			Output: fmt.Sprintf("no release newer than %s", buildinfo.Version)})
 	default:
 		c.finish(panelsync.CommandResult{ID: cmd.ID, Status: panelsync.ResultOK,
 			Output: fmt.Sprintf("installed %s; restarting", tag)})

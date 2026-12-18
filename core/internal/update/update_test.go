@@ -140,3 +140,27 @@ func TestCosignVerifierChecksAReleaseBundle(t *testing.T) {
 		t.Fatal("the signature of v0.8.1 verified as v0.8.0's")
 	}
 }
+
+func TestIsNewer(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		latest, current string
+		newer, fails    bool
+	}{
+		{"v0.9.0", "v0.8.1", true, false},
+		{"v0.8.1", "v0.8.1", false, false},
+		{"v0.8.0", "v0.8.1", false, false},
+		{"v0.10.0", "v0.9.0", true, false},
+		{"v0.9.0", "v0.9.0-rc.1", true, false},
+		{"v0.9.0-rc.1", "v0.9.0", false, false},
+		{"0.9.0", "0.8.1", true, false},
+		{"v0.9.0", "dev", false, true},
+		{"v0.9.0", "", false, true},
+		{"nightly", "v0.8.1", false, true},
+	} {
+		newer, err := update.IsNewer(tc.latest, tc.current)
+		if newer != tc.newer || (err != nil) != tc.fails {
+			t.Errorf("IsNewer(%q, %q) = %v, %v; want %v, failing %v", tc.latest, tc.current, newer, err, tc.newer, tc.fails)
+		}
+	}
+}

@@ -59,7 +59,9 @@ func checkCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
+			newer, cmpErr := upd.IsNewer(r.TagName, buildinfo.Version)
 			if cmd.Bool("json") {
+				// A build that cannot be compared has no update to offer.
 				out := struct {
 					Current         string `json:"current"`
 					Latest          string `json:"latest"`
@@ -69,7 +71,7 @@ func checkCmd() *cli.Command {
 				}{
 					Current:         buildinfo.Version,
 					Latest:          r.TagName,
-					UpdateAvailable: upd.IsNewer(r.TagName, buildinfo.Version),
+					UpdateAvailable: newer,
 					URL:             r.HTMLURL,
 					PublishedAt:     r.PublishedAt.UTC().Format("2006-01-02"),
 				}
@@ -79,9 +81,12 @@ func checkCmd() *cli.Command {
 			fmt.Printf("Published      : %s\n", r.PublishedAt.UTC().Format("2006-01-02"))
 			fmt.Printf("URL            : %s\n", r.HTMLURL)
 			fmt.Printf("Running version: %s\n", buildinfo.Version)
-			if upd.IsNewer(r.TagName, buildinfo.Version) {
+			switch {
+			case cmpErr != nil:
+				fmt.Printf("\n%v.\n", cmpErr)
+			case newer:
 				fmt.Println("\nA newer release is available. Run `veil update apply` to install.")
-			} else {
+			default:
 				fmt.Println("\nUp to date.")
 			}
 			fmt.Println()
@@ -102,7 +107,7 @@ func applyCmd() *cli.Command {
 			repoFlag(),
 			&cli.BoolFlag{
 				Name:  "force",
-				Usage: "Install even if the latest tag matches the running version",
+				Usage: "Install the latest release even when it is not newer than the running version, or the running build is not a release",
 			},
 			&cli.StringFlag{
 				Name:  "target",
@@ -132,9 +137,15 @@ func applyCmd() *cli.Command {
 			if err != nil {
 				return err
 			}
-			if !cmd.Bool("force") && !upd.IsNewer(r.TagName, buildinfo.Version) {
-				fmt.Printf("Already on %s; pass --force to reinstall.\n", buildinfo.Version)
-				return nil
+			if !cmd.Bool("force") {
+				newer, err := upd.IsNewer(r.TagName, buildinfo.Version)
+				if err != nil {
+					return fmt.Errorf("%w; pass --force to install %s", err, r.TagName)
+				}
+				if !newer {
+					fmt.Printf("Already on %s, no older than %s; pass --force to install it.\n", buildinfo.Version, r.TagName)
+					return nil
+				}
 			}
 			asset, err := upd.AssetForPlatform(r)
 			if err != nil {

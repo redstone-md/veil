@@ -29,7 +29,7 @@ type Controller struct {
 	// Restart ends the server so that its process starts again.
 	Restart func()
 	// Update installs the latest release, returning its tag, or "" when
-	// the node already runs it.
+	// it is not newer than the running one.
 	Update func(ctx context.Context) (string, error)
 	Logger *slog.Logger
 
