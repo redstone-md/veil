@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/redstone-md/veil/core/internal/forward"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
@@ -82,7 +83,7 @@ func CheckURL(raw string, allowPrivate bool) error {
 	default:
 		return ErrBadURL
 	}
-	if ip, err := netip.ParseAddr(u.Hostname()); err == nil && !allowPrivate && !IsPublic(ip) {
+	if ip, err := netip.ParseAddr(u.Hostname()); err == nil && !allowPrivate && !forward.IsPublic(ip) {
 		return ErrPrivateURL
 	}
 	if strings.EqualFold(u.Hostname(), "localhost") && !allowPrivate {
