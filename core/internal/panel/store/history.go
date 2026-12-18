@@ -174,7 +174,10 @@ func (s *Store) PruneUsage(ctx context.Context, now time.Time) (int64, error) {
 			if err != nil {
 				return fmt.Errorf("panel store: prune usage: %w", err)
 			}
-			n, _ := res.RowsAffected()
+			n, err := res.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("panel store: prune usage: %w", err)
+			}
 			removed += n
 		}
 		return nil
