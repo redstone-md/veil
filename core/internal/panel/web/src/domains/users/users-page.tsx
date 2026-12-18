@@ -104,7 +104,8 @@ export function UsersPage() {
     initialState: { pagination: { pageSize: PAGE_SIZE } },
     autoResetPageIndex: true,
   });
-  const selected = (users ?? []).filter((u) => selection[u.id]);
+  // Only what the filters show: a hidden user is never acted on unseen.
+  const selected = data.filter((u) => selection[u.id]);
 
   return (
     <div className="grid gap-4 p-4 md:p-6">

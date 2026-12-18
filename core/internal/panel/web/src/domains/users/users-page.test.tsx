@@ -86,6 +86,18 @@ describe('UsersPage', () => {
     ]);
   });
 
+  it('acts only on the selected users the filters still show', async () => {
+    renderApp(<UsersPage />, '/users');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select alice' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select carol' }));
+    fireEvent.change(screen.getByLabelText('Search users'), { target: { value: 'car' } });
+    await waitFor(() => expect(screen.queryByText('alice')).toBeNull());
+    const bar = screen.getByText('1 selected').parentElement!;
+    fireEvent.click(within(bar).getByRole('button', { name: 'Disable' }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]?.id).toBe('00000003');
+  });
+
   it('shows only the users with the tag in the URL', async () => {
     renderApp(<UsersPage />, '/users?tag=family');
     expect(await screen.findByText('carol')).toBeTruthy();
@@ -118,6 +130,12 @@ describe('UsersPage', () => {
     const error = vi.spyOn(toast, 'error');
     server.use(
       http.patch('/api/users/:id', () => HttpResponse.json({ error: 'boom' }, { status: 500 })),
+      http.get('/api/users/:id/link', () => HttpResponse.json({ link: 'veil://alice' })),
+      http.get('/api/users/:id/devices', () => HttpResponse.json([])),
+      http.get('/api/usage', () =>
+        HttpResponse.json({ scope: 'user', range: '7d', step: 3600, series: [], total_bytes: 0 }),
+      ),
+      http.get('/api/audit', () => HttpResponse.json({ items: [], next_cursor: null })),
     );
     renderApp(<UsersPage />, '/users?user=00000001');
     const sheet = await screen.findByRole('dialog');
