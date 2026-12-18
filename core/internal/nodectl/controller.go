@@ -24,7 +24,8 @@ import (
 
 // Controller is a node's panel control. Its exported function fields are
 // optional and set before the agent starts; each one missing takes away the
-// capability it backs.
+// capability it backs, except Lookup, which falls back to the system
+// resolver.
 type Controller struct {
 	// Journal holds the recent log, for the logs command.
 	Journal *applog.Journal
@@ -33,6 +34,9 @@ type Controller struct {
 	// Update installs the latest release, returning its tag, or "" when
 	// it is not newer than the running one.
 	Update func(ctx context.Context) (string, error)
+	// Lookup resolves the host names of a new profile's Reality targets
+	// (nodeprofile.Settings.CheckTargets).
+	Lookup nodeprofile.LookupNetIP
 	Logger *slog.Logger
 
 	base   *config.ServerConfig
@@ -126,7 +130,7 @@ func (c *Controller) SetProfile(p *panelsync.Profile) {
 	}
 	var err error
 	if p != nil {
-		err = check(c.base, p.Settings)
+		err = c.check(p.Settings)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -190,14 +194,19 @@ func (c *Controller) isNew(p *panelsync.Profile) bool {
 // targetLookupTimeout bounds resolving a new profile's Reality targets.
 const targetLookupTimeout = 10 * time.Second
 
-// check runs a new profile's checks: Apply's over base, then its targets'.
-func check(base *config.ServerConfig, s nodeprofile.Settings) error {
-	if _, err := nodeprofile.Apply(base, s); err != nil {
+// check runs a new profile's checks: Apply's over the YAML, then its
+// targets'.
+func (c *Controller) check(s nodeprofile.Settings) error {
+	if _, err := nodeprofile.Apply(c.base, s); err != nil {
 		return err
+	}
+	lookup := c.Lookup
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupNetIP
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), targetLookupTimeout)
 	defer cancel()
-	return s.CheckTargets(ctx, net.DefaultResolver.LookupNetIP)
+	return s.CheckTargets(ctx, lookup)
 }
 
 // Status is the profile the node runs, or the one that failed.
