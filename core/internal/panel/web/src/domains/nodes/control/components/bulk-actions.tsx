@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { reason, refusal } from '@/shared/api/client';
+import { wordsOrCode, wordsOrGeneric } from '@/shared/api/client';
 import type { FullNode } from '@/shared/api/types';
 import { formatNumber } from '@/shared/lib/format';
 import { Confirm } from '@/shared/components/confirm';
@@ -53,7 +53,7 @@ export function BulkActions({ nodes, onClear }: Props) {
               description: refused
                 .map(
                   (r) =>
-                    `${names.get(r.node_id) ?? r.node_id}: ${r.code ? refusal(r.code) : reason(r.error ?? '')}`,
+                    `${names.get(r.node_id) ?? r.node_id}: ${r.code ? wordsOrGeneric(r.code) : wordsOrCode(r.error ?? '')}`,
                 )
                 .join('\n'),
             });

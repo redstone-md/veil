@@ -1,6 +1,6 @@
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { api, ApiError, json, refusal, withWorkspace } from '@/shared/api/client';
+import { api, ApiError, json, withWorkspace, wordsOrGeneric } from '@/shared/api/client';
 import { KEYS, LIST_POLL_MS } from '@/shared/api/keys';
 import type {
   CreateUserBody,
@@ -122,7 +122,7 @@ function refuseAll(ids: readonly string[], e: unknown): UserResult[] {
 
 /** A bulk outcome with its refusal, if any, in the panel's words. */
 function resultOf({ id, code }: BulkOutcome): UserResult {
-  return code ? { id, error: refusal(code) } : { id };
+  return code ? { id, error: wordsOrGeneric(code) } : { id };
 }
 
 /**

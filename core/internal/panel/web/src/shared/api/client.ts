@@ -17,7 +17,7 @@ function words(code: string): string | undefined {
 }
 
 /** The panel's words for an API error code; an unknown code, or free text, is returned as it is. */
-export function reason(code: string): string {
+export function wordsOrCode(code: string): string {
   return words(code) ?? code;
 }
 
@@ -26,7 +26,7 @@ export function reason(code: string): string {
  * bulk item's: a code this console does not know yet gets a generic sentence
  * naming it, so a refusal never reads as a bare code.
  */
-export function refusal(code: string): string {
+export function wordsOrGeneric(code: string): string {
   return words(code) ?? (CODE.test(code) ? i18n.t('errors:unknownCode', { code }) : code);
 }
 
@@ -62,10 +62,11 @@ export function isRefusal(error: Error): boolean {
 export const LOGIN_PATH = '/api/login';
 const SAFE_METHODS = new Set(['GET', 'HEAD']);
 
-/** A refusal's words and, when it names one, its code. */
-type Refusal = { message: string; code?: string };
+/** A non-2xx answer's words and, when it names one, its code. */
+type ErrorDescription = { message: string; code?: string };
 
-async function refusalOf(res: Response): Promise<Refusal> {
+/** Reads a non-2xx answer's body into the words and code an ApiError carries. */
+async function describeError(res: Response): Promise<ErrorDescription> {
   const fallback = { message: i18n.t('errors:requestFailed', { status: res.status }) };
   try {
     const body: unknown = await res.json();
@@ -76,7 +77,7 @@ async function refusalOf(res: Response): Promise<Refusal> {
       if (known) return { message: known, code };
       if ('error' in body && typeof body.error === 'string') {
         const { error } = body;
-        return { message: reason(error), code: CODE.test(error) ? error : code };
+        return { message: wordsOrCode(error), code: CODE.test(error) ? error : code };
       }
     }
   } catch {
@@ -107,7 +108,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     // The console hides what the role cannot do, so a 403 means the role
     // changed under an open page; say so wherever the request came from.
     const forbidden = res.status === 403;
-    const { message, code } = await refusalOf(res);
+    const { message, code } = await describeError(res);
     const error = new ApiError(res.status, message, expired || forbidden, code);
     if (forbidden) toast.error(error.message, { id: FORBIDDEN_TOAST });
     throw error;

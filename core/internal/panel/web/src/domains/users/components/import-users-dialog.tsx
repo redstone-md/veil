@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 
 import { formatNumber } from '@/shared/lib/format';
-import { reason } from '@/shared/api/client';
+import { wordsOrCode } from '@/shared/api/client';
 import type { ImportReport } from '@/shared/api/types';
 import { FormDialog } from '@/shared/components/form-dialog';
 import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field';
@@ -77,7 +77,9 @@ export function ImportUsersDialog({ open, onOpenChange }: Props) {
                 {t('import.row', { row: r.row })}
               </span>
               <span className="font-mono">{r.name || t('import.noName')}</span>
-              <span className="ml-auto text-right text-destructive">{reason(r.error ?? '')}</span>
+              <span className="ml-auto text-right text-destructive">
+                {wordsOrCode(r.error ?? '')}
+              </span>
             </li>
           ))}
         </ul>
