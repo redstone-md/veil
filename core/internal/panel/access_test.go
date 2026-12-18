@@ -181,6 +181,13 @@ func TestTokenFollowsCreatorRole(t *testing.T) {
 	if rec := f.send("PUT", "/api/defaults", map[string]any{}, withToken(created.Secret)); rec.Code != http.StatusForbidden {
 		t.Fatalf("token after demotion: %d, want 403", rec.Code)
 	}
+	// The token list shows it narrowed: settings:write implied
+	// settings:read, which a viewer still holds.
+	var listed []tokenView
+	mustDecode(t, f.call("GET", "/api/tokens", nil), http.StatusOK, &listed)
+	if len(listed) != 1 || !slices.Equal(listed[0].Scopes, []authz.Permission{authz.SettingsRead}) {
+		t.Fatalf("tokens after demotion = %+v", listed)
+	}
 	if rec := f.send("POST", "/api/tokens", map[string]any{"name": "x", "scopes": []string{"admins:manage"}}, withCookie(f.cookie)); rec.Code != http.StatusBadRequest {
 		t.Fatalf("token with admins:manage: %d, want 400", rec.Code)
 	}
