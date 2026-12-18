@@ -380,7 +380,9 @@ commands, join and API tokens, admins with their sessions and sign-in
 factors, usage history, the audit log, notification channels and
 settings) in one transaction, and commits only when every table's row
 count matches. It refuses a target that already holds admins, users or
-nodes. Keep the SQLite file until the panels run on
+nodes, and one a panel is running on: it holds the database's leader lock
+from before it migrates the schema until the copy ends, so no panel starts
+leading meanwhile. Keep the SQLite file until the panels run on
 PostgreSQL. Schema versions are numbered separately for each database
 kind, so the version in a PostgreSQL database's `migrations` table does
 not match the SQLite one.

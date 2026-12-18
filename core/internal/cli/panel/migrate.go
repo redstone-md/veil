@@ -14,7 +14,7 @@ import (
 )
 
 // migrateDBCmd is `migrate-db`: it copies a stopped panel's SQLite
-// database into an empty PostgreSQL one.
+// database into an empty PostgreSQL one that no panel runs on.
 func migrateDBCmd() *cli.Command {
 	return &cli.Command{
 		Name:  "migrate-db",
@@ -49,11 +49,17 @@ func runMigrateDB(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	defer func() { _ = src.Close() }()
-	dst, err := store.Open(to)
-	if err != nil {
+	// The target is locked out of every replica before it is migrated, and
+	// stays so until the copy is done.
+	dst, release, err := store.OpenLockedOut(ctx, to)
+	switch {
+	case errors.Is(err, store.ErrReplicaRunning):
+		return fmt.Errorf("--to: a panel is running on %s; stop every panel that uses it first", pgdb.Redact(to))
+	case err != nil:
 		return err
 	}
 	defer func() { _ = dst.Close() }()
+	defer release()
 	counts, err := store.Copy(ctx, src, dst)
 	if err != nil {
 		return err

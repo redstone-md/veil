@@ -173,7 +173,8 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - `veil panel migrate-db --from <sqlite file> --to <postgres URL>` copies
   a stopped panel's database, which it leaves unchanged, into an empty
   PostgreSQL database in one transaction and checks every table's row
-  count. It refuses a source at another schema version.
+  count. It refuses a source at another schema version, and a target a
+  panel is running on.
 - Panel: workspaces for resellers and teams. Each workspace has its own
   users, groups, admins, audit entries and notification channels, with
   optional limits on users, monthly traffic (as users are charged for
