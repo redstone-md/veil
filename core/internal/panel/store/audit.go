@@ -66,8 +66,9 @@ type AuditFilter struct {
 // hold it until they commit; the reader takes it exclusively, which waits
 // out every writer in flight, and reads with a snapshot taken after that.
 // An entry numbered later belongs to a writer that took the fence after
-// the reader, so it is numbered above everything the reader returns.
-const auditFenceKey = 0x7665696c_61756474 // "veilaudt"
+// the reader, so it is numbered above everything the reader returns. Like
+// the leader lock, the fence is the schema's own (see schemaLockArgs).
+const auditFenceKey int32 = 0x61756474 // "audt"
 
 // AddAudit appends e to the audit log.
 func (s *Store) AddAudit(ctx context.Context, e AuditEntry) error {
@@ -78,7 +79,7 @@ func (s *Store) AddAudit(ctx context.Context, e AuditEntry) error {
 // PostgreSQL (see auditFenceKey).
 func addAudit(ctx context.Context, tx *sqlTx, e AuditEntry) error {
 	if tx.d.postgres() {
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(?)`, int64(auditFenceKey)); err != nil {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(`+schemaLockArgs+`)`, auditFenceKey); err != nil {
 			return fmt.Errorf("panel store: audit fence: %w", err)
 		}
 	}

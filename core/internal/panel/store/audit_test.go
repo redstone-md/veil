@@ -68,6 +68,40 @@ func TestAuditAfterWaitsForEntriesInFlight(t *testing.T) {
 	}
 }
 
+// The audit fence is a panel's own: an entry in flight in one schema does
+// not hold up the audit reader of a panel in another schema of the same
+// database.
+func TestAuditFenceIsPerSchema(t *testing.T) {
+	if !pgtest.Enabled() {
+		t.Skip("PostgreSQL only: SQLite has no fence")
+	}
+	ctx := context.Background()
+	writer, reader := openStore(t), openStore(t)
+	inserted, release := make(chan struct{}), make(chan struct{})
+	written := make(chan error, 1)
+	go func() {
+		written <- writer.inTx(ctx, func(tx *sqlTx) error {
+			if err := addAudit(ctx, tx, AuditEntry{At: time.Now(), Action: "pending"}); err != nil {
+				return err
+			}
+			close(inserted)
+			<-release
+			return nil
+		})
+	}()
+	<-inserted
+	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err := reader.AuditAfter(rctx, 0, 10)
+	close(release)
+	if err != nil {
+		t.Errorf("the other schema's reader: %v", err)
+	}
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Maintenance pruning drops entries past the retention setting and keeps
 // the rest; a shorter retention takes effect on the next pass.
 func TestPruneAuditFollowsRetention(t *testing.T) {

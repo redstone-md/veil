@@ -61,7 +61,8 @@ the background loops) on the assumption that there is one panel.
   later entry can be visible before an earlier one. Audit writes take an
   advisory lock shared for their transaction and the reader takes it
   exclusively before it reads, so it waits out the writes in flight and
-  no entry is numbered below what it has already passed.
+  no entry is numbered below what it has already passed. Like the leader
+  lock, it is keyed by the panel's schema.
 - Per replica, by design: the login rate limiter and failure pacing, the
   overview's two-minute throughput chart (each replica samples the shared
   node rows, so the charts agree), the Prometheus counters of the

@@ -101,7 +101,7 @@ func (s *Store) AuditAfter(ctx context.Context, after int64, limit int) ([]Audit
 	}
 	defer func() { _ = raw.Rollback() }()
 	tx := &sqlTx{raw: raw, d: s.db.d}
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(?)`, int64(auditFenceKey)); err != nil {
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(`+schemaLockArgs+`)`, auditFenceKey); err != nil {
 		return nil, fmt.Errorf("panel store: audit fence: %w", err)
 	}
 	return auditAfter(ctx, tx, after, limit)

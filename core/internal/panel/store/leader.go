@@ -11,11 +11,15 @@ import (
 	"time"
 )
 
-// leaderLockKey is the first half of the PostgreSQL advisory lock the
-// leading replica holds; the second is its schema's hash, since advisory
-// locks belong to the whole database and panels in two schemas of one
-// database each lead their own.
-const leaderLockKey = 0x7665696c // "veil"
+// schemaLockArgs are the arguments of a PostgreSQL advisory lock call
+// that belongs to the panel's own schema: $1, the lock's key, then the
+// schema's hash. Advisory locks belong to the whole database, so panels in
+// two schemas of one database would otherwise share each lock.
+const schemaLockArgs = `$1, hashtext(current_schema())`
+
+// leaderLockKey is the key of the PostgreSQL advisory lock the leading
+// replica holds (see schemaLockArgs).
+const leaderLockKey int32 = 0x7665696c // "veil"
 
 // Leadership timing. A follower tries to take the lock every leaderRetry.
 // The leader pings its locked connection every leaderCheck and stops
@@ -136,7 +140,7 @@ func (s *Store) lockOn(ctx context.Context, setup func(*sql.Conn) error) (*sql.C
 	}
 	var got bool
 	if err = setup(conn); err == nil {
-		if err = conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1, hashtext(current_schema()))`, int32(leaderLockKey)).Scan(&got); err != nil {
+		if err = conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(`+schemaLockArgs+`)`, leaderLockKey).Scan(&got); err != nil {
 			err = fmt.Errorf("lock: %w", err)
 		}
 	}
