@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -228,5 +229,40 @@ func TestOversizedKeyIsRefused(t *testing.T) {
 	_, _, err := readArchive(&buf, filepath.Join(t.TempDir(), "db"), "", func(Manifest) error { return nil })
 	if !errors.Is(err, ErrNotSnapshot) {
 		t.Fatalf("read = %v, want ErrNotSnapshot", err)
+	}
+}
+
+// A restore whose key cannot be written leaves the database it would have
+// replaced in place.
+func TestRestoreWithUnwritableKeyChangesNothing(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory the test cannot write to")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "panel.db")
+	live := openStore(t, path)
+	addUser(t, live, "alice")
+	snap := filepath.Join(dir, "snap.tar.gz.age")
+	opts := Options{Key: []byte("0123456789abcdef0123456789abcdef"), Passphrase: "correct horse"}
+	if _, err := Create(ctx, live, snap, opts); err != nil {
+		t.Fatal(err)
+	}
+	addUser(t, live, "bob")
+	_ = live.Close()
+
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Restore(ctx, RestoreOptions{
+		From: snap, DB: path, SecretPath: filepath.Join(locked, "panel.key"),
+		Passphrase: "correct horse", KnownSchema: store.SchemaVersion(), Force: true,
+	})
+	if err == nil {
+		t.Fatal("restore with an unwritable key succeeded")
+	}
+	if got := countUsers(t, openStore(t, path)); got != 2 {
+		t.Fatalf("the panel's database has %d users after the failed restore, want 2", got)
 	}
 }

@@ -93,6 +93,15 @@ func Restore(ctx context.Context, o RestoreOptions) (Restored, error) {
 	if err != nil {
 		return res, err
 	}
+	// The key is written beside its file before the database moves, so a
+	// key that cannot be written leaves the panel as it was.
+	var stagedKey string
+	if writeKey {
+		if stagedKey, err = stageKey(o.SecretPath, key); err != nil {
+			return res, err
+		}
+		defer func() { _ = os.Remove(stagedKey) }()
+	}
 	suffix := "." + o.Now.UTC().Format(nameTime) + ".bak"
 	if res.Backup, err = setAside(ctx, o.DB, suffix, o.Force); err != nil {
 		return res, err
@@ -101,7 +110,11 @@ func Restore(ctx context.Context, o RestoreOptions) (Restored, error) {
 		return res, fmt.Errorf("backup: move the restored database into place: %w", err)
 	}
 	if writeKey {
-		if err := replaceFile(o.SecretPath, key, suffix); err != nil {
+		if err := swapKey(o.SecretPath, stagedKey, suffix); err != nil {
+			removeDB(o.DB)
+			if res.Backup != "" && os.Rename(res.Backup, o.DB) == nil {
+				res.Backup = ""
+			}
 			return res, err
 		}
 		res.KeyWritten = true
@@ -168,13 +181,41 @@ func setAside(ctx context.Context, path, suffix string, force bool) (string, err
 	return path + suffix, nil
 }
 
-// replaceFile writes b to path owner-only, renaming a file already there
-// to path+suffix.
-func replaceFile(path string, b []byte, suffix string) error {
-	if err := os.Rename(path, path+suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+// stageKey writes b to a new owner-only file beside path and returns its
+// name.
+func stageKey(path string, b []byte) (string, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("backup: write the key: %w", err)
+	}
+	f, err := os.CreateTemp(dir, ".veil-restore-*.key")
+	if err != nil {
+		return "", fmt.Errorf("backup: write the key: %w", err)
+	}
+	_, err = f.Write(b)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return "", fmt.Errorf("backup: write the key: %w", err)
+	}
+	return f.Name(), nil
+}
+
+// swapKey moves the staged key to path, renaming a key already there to
+// path+suffix; when the move fails the old key goes back.
+func swapKey(path, staged, suffix string) error {
+	old := true
+	if err := os.Rename(path, path+suffix); errors.Is(err, fs.ErrNotExist) {
+		old = false
+	} else if err != nil {
 		return fmt.Errorf("backup: keep the old key: %w", err)
 	}
-	if err := os.WriteFile(path, b, 0o600); err != nil {
+	if err := os.Rename(staged, path); err != nil {
+		if old {
+			_ = os.Rename(path+suffix, path)
+		}
 		return fmt.Errorf("backup: write the key: %w", err)
 	}
 	return nil

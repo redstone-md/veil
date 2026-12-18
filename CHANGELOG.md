@@ -265,6 +265,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   restarts instead of falling back to its YAML.
 - Panel: a restore refuses a snapshot whose key or manifest is larger than
   an archive may hold, instead of restoring a cut-off key.
+- Panel: a restore writes the snapshot's key before it moves the database
+  into place, and puts the old database back if the key cannot be
+  installed, so a failed restore no longer leaves a database without its
+  key.
 - Client: removing its own device no longer fails, and the client no
   longer reconnects to take the slot back, when the node ends the session
   before the request's write returns.
