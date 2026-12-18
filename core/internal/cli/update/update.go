@@ -153,17 +153,11 @@ func applyCmd() *cli.Command {
 			}
 			var extra []upd.Verifier
 			if cmd.Bool("cosign") {
-				sig, err := c.Signature(ctx, r, asset)
+				sig, err := signature(ctx, cmd, c, r, asset)
 				if err != nil {
 					return fmt.Errorf("cosign: %w", err)
 				}
-				if subject := cmd.String("cosign-subject"); subject != "" {
-					sig.Subject = subject
-				}
-				sig.Issuer = cmd.String("cosign-issuer")
-				sig.TrustedRootPath = cmd.String("cosign-trusted-root")
 				extra = append(extra, sig)
-				fmt.Printf("Verifying the Sigstore signature too (subject=%s)\n", sig.Subject)
 			}
 			fmt.Printf("Downloading %s (%d bytes) and verifying its SHA-256…\n", asset.Name, asset.Size)
 
@@ -191,4 +185,20 @@ func applyCmd() *cli.Command {
 			}
 		},
 	}
+}
+
+// signature is the verifier of asset's Sigstore signature, with the
+// identity and trusted root apply's --cosign-* flags set.
+func signature(ctx context.Context, cmd *cli.Command, c *upd.Client, r *upd.Release, asset *upd.Asset) (upd.CosignVerifier, error) {
+	sig, err := c.Signature(ctx, r, asset)
+	if err != nil {
+		return sig, err
+	}
+	if subject := cmd.String("cosign-subject"); subject != "" {
+		sig.Subject = subject
+	}
+	sig.Issuer = cmd.String("cosign-issuer")
+	sig.TrustedRootPath = cmd.String("cosign-trusted-root")
+	fmt.Printf("Verifying the Sigstore signature too (subject=%s)\n", sig.Subject)
+	return sig, nil
 }

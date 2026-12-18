@@ -114,9 +114,10 @@ func savedCredential(cfg *config.ServerConfig) (*panelsync.Credential, error) {
 	return &cred, nil
 }
 
-// startPanelAgent begins syncing with the panel cred was issued by, reaching
-// it the way link says; nothing without cred.
-func startPanelAgent(ctx context.Context, cfg *config.ServerConfig, srv *server, staticPub []byte, link panelLink, ctl *nodectl.Controller, cred *panelsync.Credential) {
+// startPanelAgent begins syncing with the panel the node joined, reaching it
+// the way link says; nothing when it has joined none.
+func startPanelAgent(ctx context.Context, cfg *config.ServerConfig, srv *server, staticPub []byte, link panelLink, ctl *nodectl.Controller) {
+	cred := link.cred
 	if cred == nil {
 		return
 	}

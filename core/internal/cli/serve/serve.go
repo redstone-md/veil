@@ -75,17 +75,13 @@ func run(ctx context.Context, cfgPath, joinToken string, embedded *clipanel.Conf
 	if err != nil {
 		return err
 	}
-	cred, err := savedCredential(cfg)
-	if err != nil {
-		return err
-	}
 
 	acmeMgr, err := buildACME(cfg)
 	if err != nil {
 		return err
 	}
 
-	ctl, err := openControl(cfg, cred, fail)
+	ctl, err := openControl(cfg, link.cred, fail)
 	if err != nil {
 		return err
 	}
@@ -106,7 +102,7 @@ func run(ctx context.Context, cfgPath, joinToken string, embedded *clipanel.Conf
 	if ctl != nil {
 		srv.draining = ctl.Draining
 	}
-	startPanelAgent(ctx, cfg, srv, staticKP.Public, link, ctl, cred)
+	startPanelAgent(ctx, cfg, srv, staticKP.Public, link, ctl)
 	var br *bridge
 	if len(cfg.Upstreams) > 0 {
 		if br, err = buildBridge(cfg, staticKP.Public); err != nil {
