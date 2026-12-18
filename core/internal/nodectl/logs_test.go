@@ -1,6 +1,7 @@
 package nodectl_test
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -54,25 +55,38 @@ func TestTailRedactsAddressesAndSecrets(t *testing.T) {
 }
 
 // A line crafted to make address candidates long, or numerous, is redacted
-// in time linear in its length.
+// in time linear in its length: four times the line takes well under the
+// sixteen times a quadratic scan would, whatever the machine's speed.
 func TestTailRedactsCraftedLinesQuickly(t *testing.T) {
-	for name, line := range map[string]string{
-		"colon runs":                  strings.Repeat("a:", 15_000) + strings.Repeat(":", 15_000),
-		"a long zone":                 "fe80::1%" + strings.Repeat("x", 50_000),
-		"a zone ending in full stops": "fe80::1%x" + strings.Repeat(".", 50_000),
-		"no address before a zone":    "fe80::1 1:2:3%x" + strings.Repeat(".", 50_000),
+	for name, line := range map[string]func(n int) string{
+		"colon runs":                  func(n int) string { return strings.Repeat("a:", n/4) + strings.Repeat(":", n/4) },
+		"a long zone":                 func(n int) string { return "fe80::1%" + strings.Repeat("x", n) },
+		"a zone ending in full stops": func(n int) string { return "fe80::1%x" + strings.Repeat(".", n) },
+		"no address before a zone":    func(n int) string { return "fe80::1 1:2:3%x" + strings.Repeat(".", n) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			j := applog.New(nodectl.JournalBytes)
-			_, _ = j.Write([]byte(line + "\n"))
-			start := time.Now()
-			got := nodectl.Tail(j, 0)
-			if d := time.Since(start); d > 250*time.Millisecond {
-				t.Errorf("took %s", d)
-			}
-			if !strings.Contains(got, "<redacted>") {
-				t.Error("nothing redacted")
+			short, long := tailTime(t, line(12_500)), tailTime(t, line(50_000))
+			if long > 8*short {
+				t.Errorf("4x the line took %s against %s: %.1fx", long, short, float64(long)/float64(short))
 			}
 		})
 	}
+}
+
+// tailTime is the fastest of three redactions of line, checking that each
+// redacts something.
+func tailTime(t *testing.T, line string) time.Duration {
+	t.Helper()
+	j := applog.New(nodectl.JournalBytes)
+	_, _ = j.Write([]byte(line + "\n"))
+	best := time.Duration(math.MaxInt64)
+	for range 3 {
+		start := time.Now()
+		got := nodectl.Tail(j, 0)
+		best = min(best, time.Since(start))
+		if !strings.Contains(got, "<redacted>") {
+			t.Fatal("nothing redacted")
+		}
+	}
+	return best
 }
