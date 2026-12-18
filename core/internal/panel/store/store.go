@@ -111,6 +111,10 @@ func OpenSource(ctx context.Context, path string) (*Store, error) {
 // replicas may share it.
 func (s *Store) Postgres() bool { return s.db.d.postgres() }
 
+// ScheduledBackups reports whether the panel takes scheduled snapshots of
+// the store's database: a SQLite file does; PostgreSQL is left to pg_dump.
+func (s *Store) ScheduledBackups() bool { return s.db.d.scheduledBackups }
+
 // Driver names the store's database driver, "sqlite" or "postgres", as a
 // backup records its source.
 func (s *Store) Driver() string { return s.db.d.name }

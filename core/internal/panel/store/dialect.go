@@ -12,8 +12,10 @@ import (
 // dialect is what differs between the SQLite and PostgreSQL drivers once
 // the store's SQL is written portably: placeholders, argument types, how a
 // unique violation reads, how transactions are isolated, the catalog
-// queries and how the whole database is copied. The rest of the store asks
-// the dialect rather than which driver it runs on.
+// queries, how the whole database is copied and backed up, and whether
+// replicas share it. The advisory locks of the leader election and the
+// audit fence are PostgreSQL's alone and stay with the code that takes
+// them.
 type dialect struct {
 	// name is the driver, "sqlite" or "postgres", as a backup records its
 	// source (see Store.Driver).
@@ -37,6 +39,10 @@ type dialect struct {
 	// shared: several panel replicas may share the database, so one of
 	// them leads the background work (see Store.Lead).
 	shared bool
+	// scheduledBackups: the panel takes scheduled snapshots of the
+	// database (see Store.ScheduledBackups). PostgreSQL is backed up with
+	// its own tools instead.
+	scheduledBackups bool
 	// uniques resolves a PostgreSQL unique violation's constraint name to
 	// "table.column" (see pgdb.UniqueKeys); each PostgreSQL store reads it
 	// from its own schema when it opens.
@@ -45,10 +51,11 @@ type dialect struct {
 
 var (
 	sqliteDialect = &dialect{
-		name:       "sqlite",
-		tablesSQL:  `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('migrations', 'sqlite_sequence')`,
-		columnsSQL: `SELECT name, upper(type), "notnull" = 1 OR pk > 0, COALESCE(dflt_value, '') FROM pragma_table_info(?)`,
-		vacuumInto: true,
+		name:             "sqlite",
+		tablesSQL:        `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('migrations', 'sqlite_sequence')`,
+		columnsSQL:       `SELECT name, upper(type), "notnull" = 1 OR pk > 0, COALESCE(dflt_value, '') FROM pragma_table_info(?)`,
+		vacuumInto:       true,
+		scheduledBackups: true,
 	}
 	postgresDialect = &dialect{
 		name:          "postgres",
