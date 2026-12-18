@@ -67,10 +67,11 @@ func (p *Panel) finishOIDCLogin(w http.ResponseWriter, r *http.Request, cfg oidc
 }
 
 // createOIDCAdmin makes an admin for a provider account on its first
-// sign-in: named by the username claim, with the mapped role or viewer,
-// and a random password nobody is shown. A name taken by another admin
-// is refused rather than linked, so a provider account can never take
-// over an existing admin. Otherwise it has answered and reports false.
+// sign-in: named by the username claim, with the mapped role or viewer
+// and a random password nobody is shown, and linked to the account in the
+// same transaction. A name taken by another admin is refused rather than
+// linked, so a provider account can never take over an existing admin.
+// Otherwise it has answered and reports false.
 func (p *Panel) createOIDCAdmin(w http.ResponseWriter, r *http.Request, issuer string, c oidcClaims,
 	role authz.Role, grants []store.WorkspaceGrant) (store.Admin, bool) {
 	ctx := r.Context()
@@ -86,7 +87,8 @@ func (p *Panel) createOIDCAdmin(w http.ResponseWriter, r *http.Request, issuer s
 		p.oidcUnavailable(w, r, false, "generate password", err)
 		return store.Admin{}, false
 	}
-	err = p.Store.CreateAdmin(ctx, c.Username, pw, role, grants...)
+	link := store.Identity{Issuer: issuer, Subject: c.Subject, Email: c.Email}
+	err = p.Store.CreateLinkedAdmin(ctx, c.Username, pw, role, grants, link, p.now())
 	switch {
 	case errors.Is(err, store.ErrDuplicateName):
 		p.oidcFailed(w, r, false, errOIDCUsernameTaken)
@@ -97,10 +99,6 @@ func (p *Panel) createOIDCAdmin(w http.ResponseWriter, r *http.Request, issuer s
 		return store.Admin{}, false
 	case err != nil:
 		p.oidcUnavailable(w, r, false, "create admin from OIDC", err)
-		return store.Admin{}, false
-	}
-	if err := p.Store.LinkIdentity(ctx, store.Identity{Admin: c.Username, Issuer: issuer, Subject: c.Subject, Email: c.Email}, p.now()); err != nil {
-		p.oidcUnavailable(w, r, false, "link identity", err)
 		return store.Admin{}, false
 	}
 	auditDetail(r, "created", true)
