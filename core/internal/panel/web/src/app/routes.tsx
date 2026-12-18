@@ -5,51 +5,43 @@ import type en from '@/locales/en';
 import { useCan, useMe } from '@/shared/api/me';
 import type { Permission } from '@/shared/api/types';
 
-// Pages load on first visit: the overview's chart library alone outweighs the shell.
-const OverviewPage = lazy(() =>
-  import('@/domains/overview/overview-page').then((m) => ({ default: m.OverviewPage })),
+/**
+ * The page a module exports as name, loaded on its first render. Pages load
+ * on first visit: the overview's chart library alone outweighs the shell.
+ */
+function lazyPage<K extends string, M extends Record<K, ComponentType>>(
+  load: () => Promise<M>,
+  name: K,
+): LazyExoticComponent<M[K]> {
+  return lazy(() => load().then((m) => ({ default: m[name] })));
+}
+
+const OverviewPage = lazyPage(() => import('@/domains/overview/overview-page'), 'OverviewPage');
+const UsersPage = lazyPage(() => import('@/domains/users/users-page'), 'UsersPage');
+const GroupsPage = lazyPage(() => import('@/domains/groups/groups-page'), 'GroupsPage');
+const NodesPage = lazyPage(() => import('@/domains/nodes/nodes-page'), 'NodesPage');
+const ProfilesPage = lazyPage(
+  () => import('@/domains/nodes/profiles/profiles-page'),
+  'ProfilesPage',
 );
-const UsersPage = lazy(() =>
-  import('@/domains/users/users-page').then((m) => ({ default: m.UsersPage })),
+const SettingsPage = lazyPage(() => import('@/domains/settings/settings-page'), 'SettingsPage');
+const NotificationsPage = lazyPage(
+  () => import('@/domains/notifications/notifications-page'),
+  'NotificationsPage',
 );
-const GroupsPage = lazy(() =>
-  import('@/domains/groups/groups-page').then((m) => ({ default: m.GroupsPage })),
+const SignInSettingsPage = lazyPage(
+  () => import('@/domains/account/signin-settings-page'),
+  'SignInSettingsPage',
 );
-const NodesPage = lazy(() =>
-  import('@/domains/nodes/nodes-page').then((m) => ({ default: m.NodesPage })),
+const AccountPage = lazyPage(() => import('@/domains/account/account-page'), 'AccountPage');
+const AdminsPage = lazyPage(() => import('@/domains/access/admins-page'), 'AdminsPage');
+const WorkspacesPage = lazyPage(
+  () => import('@/domains/workspaces/workspaces-page'),
+  'WorkspacesPage',
 );
-const ProfilesPage = lazy(() =>
-  import('@/domains/nodes/profiles/profiles-page').then((m) => ({ default: m.ProfilesPage })),
-);
-const SettingsPage = lazy(() =>
-  import('@/domains/settings/settings-page').then((m) => ({ default: m.SettingsPage })),
-);
-const NotificationsPage = lazy(() =>
-  import('@/domains/notifications/notifications-page').then((m) => ({
-    default: m.NotificationsPage,
-  })),
-);
-const SignInSettingsPage = lazy(() =>
-  import('@/domains/account/signin-settings-page').then((m) => ({ default: m.SignInSettingsPage })),
-);
-const AccountPage = lazy(() =>
-  import('@/domains/account/account-page').then((m) => ({ default: m.AccountPage })),
-);
-const AdminsPage = lazy(() =>
-  import('@/domains/access/admins-page').then((m) => ({ default: m.AdminsPage })),
-);
-const WorkspacesPage = lazy(() =>
-  import('@/domains/workspaces/workspaces-page').then((m) => ({ default: m.WorkspacesPage })),
-);
-const TokensPage = lazy(() =>
-  import('@/domains/access/tokens-page').then((m) => ({ default: m.TokensPage })),
-);
-const AuditPage = lazy(() =>
-  import('@/domains/audit/audit-page').then((m) => ({ default: m.AuditPage })),
-);
-const RolesPage = lazy(() =>
-  import('@/domains/access/roles-page').then((m) => ({ default: m.RolesPage })),
-);
+const TokensPage = lazyPage(() => import('@/domains/access/tokens-page'), 'TokensPage');
+const AuditPage = lazyPage(() => import('@/domains/audit/audit-page'), 'AuditPage');
+const RolesPage = lazyPage(() => import('@/domains/access/roles-page'), 'RolesPage');
 
 /** A sidebar section, in the rail's order; each is also its label's key. */
 export const SECTIONS = ['overview', 'users', 'nodes', 'settings', 'organization'] as const;
