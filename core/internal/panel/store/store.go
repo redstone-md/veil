@@ -109,7 +109,7 @@ func OpenSource(ctx context.Context, path string) (*Store, error) {
 
 // Postgres reports whether the store is on PostgreSQL, where several panel
 // replicas may share it.
-func (s *Store) Postgres() bool { return s.db.d.name == postgresDialect.name }
+func (s *Store) Postgres() bool { return s.db.d.postgres() }
 
 // restrictDBFiles creates the database file owner-only when it is missing
 // and sets an existing one, with its -wal and -shm files, to 0600. SQLite

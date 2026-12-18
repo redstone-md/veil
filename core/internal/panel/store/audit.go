@@ -57,17 +57,36 @@ type AuditFilter struct {
 	Scope Scope
 }
 
+// auditFenceKey is the PostgreSQL advisory lock that keeps AuditAfter from
+// reading past an audit entry still being written. PostgreSQL numbers an
+// entry when it is inserted but shows it only when its transaction
+// commits, so entry 101 can be visible while 100 is not; a reader that
+// moved the notification watermark to 101 would skip 100 for good.
+// Writers take the fence shared, so they never wait for each other, and
+// hold it until they commit; the reader takes it exclusively, which waits
+// out every writer in flight, and reads with a snapshot taken after that.
+// An entry numbered later belongs to a writer that took the fence after
+// the reader, so it is numbered above everything the reader returns.
+const auditFenceKey = 0x7665696c_61756474 // "veilaudt"
+
 // AddAudit appends e to the audit log.
 func (s *Store) AddAudit(ctx context.Context, e AuditEntry) error {
-	return addAudit(ctx, s.db, e)
+	return s.inTx(ctx, func(tx *sqlTx) error { return addAudit(ctx, tx, e) })
 }
 
-func addAudit(ctx context.Context, q execer, e AuditEntry) error {
+// addAudit appends e to the audit log in tx, behind the audit fence on
+// PostgreSQL (see auditFenceKey).
+func addAudit(ctx context.Context, tx *sqlTx, e AuditEntry) error {
+	if tx.d.postgres() {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(?)`, int64(auditFenceKey)); err != nil {
+			return fmt.Errorf("panel store: audit fence: %w", err)
+		}
+	}
 	detail := string(e.Detail)
 	if detail == "" {
 		detail = "{}"
 	}
-	_, err := q.ExecContext(ctx, `
+	_, err := tx.ExecContext(ctx, `
 INSERT INTO audit_log(at, actor, token_id, token_name, ip, action, target_type, target_id, target_label, detail, workspace_id)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.At.Unix(), e.Actor, e.TokenID, e.TokenName, e.IP, e.Action, e.TargetType, e.TargetID, e.TargetLabel, detail,

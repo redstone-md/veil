@@ -31,6 +31,9 @@ var (
 		txOptions: &sql.TxOptions{Isolation: sql.LevelSerializable}}
 )
 
+// postgres reports whether d speaks to PostgreSQL.
+func (d *dialect) postgres() bool { return d.name == postgresDialect.name }
+
 // rebind returns query with "?" placeholders numbered for PostgreSQL. A "?"
 // inside a quoted string, a quoted identifier or a line comment is kept.
 func (d *dialect) rebind(query string) string {
