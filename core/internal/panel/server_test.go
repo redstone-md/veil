@@ -72,14 +72,14 @@ func TestPublicListenerHidesUIWhenUIListenSet(t *testing.T) {
 	}
 }
 
-func TestCombinedHandlerRoutesAndHidesUnknownPaths(t *testing.T) {
+func TestCombinedHandlerRoutesAndRefusesUnknownFiles(t *testing.T) {
 	p := newMaintainPanel(t)
 	h, ui := p.handlers(testWeb, false, false)
 	if ui != nil {
 		t.Fatal("no ui handler expected without a UI listener")
 	}
 
-	for _, path := range []string{"/admin", "/.env", "/sync/v1/nope", "/api", "/index.html", "/assets/missing.js", "/assets/dir"} {
+	for _, path := range []string{"/.env", "/sync/v1/nope", "/api", "/index.html", "/assets/missing.js", "/assets/dir"} {
 		if rec := hit(h, "GET", path); rec.Code != 404 || rec.Body.Len() != 0 {
 			t.Errorf("%s = %d %q, want empty 404", path, rec.Code, rec.Body)
 		}
@@ -122,8 +122,11 @@ func TestHTTPServerTimeouts(t *testing.T) {
 	}
 }
 
-func TestSPARoutesServeIndexWithNoCache(t *testing.T) {
-	for _, path := range []string{"/", "/users", "/nodes", "/groups", "/settings", "/admins", "/api-tokens", "/audit", "/roles", "/notifications", "/node-profiles", "/workspaces", "/account", "/sign-in", "/login"} {
+// Every page path serves the app, which routes on the client and shows its
+// own page for a path it does not know, so the server keeps no copy of the
+// console's routes.
+func TestSPAPagesServeIndexWithNoCache(t *testing.T) {
+	for _, path := range []string{"/", "/users", "/nodes", "/settings/backups", "/some/future/page", "/login"} {
 		rec := hit(spa(path != "/login"), "GET", path)
 		body, _ := io.ReadAll(rec.Body)
 		if rec.Code != 200 || !strings.Contains(string(body), "Veil panel") {
@@ -132,6 +135,21 @@ func TestSPARoutesServeIndexWithNoCache(t *testing.T) {
 		if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
 			t.Errorf("%s Cache-Control = %q", path, cc)
 		}
+	}
+}
+
+// Paths that belong to the server, or name a file, are never a page: they
+// answer an empty 404 even where the app would be served, as on the UI
+// listener, which sees sync paths too.
+func TestSPARefusesServerPathsAndFiles(t *testing.T) {
+	for _, path := range []string{"/api", "/api/nope", "/sync/v1/poll", "/metrics", "/metrics/x", "/.env", "/favicon.ico",
+		"/index.html", "/assets/missing.js", "/assets/dir"} {
+		if rec := hit(spa(true), "GET", path); rec.Code != 404 || rec.Body.Len() != 0 {
+			t.Errorf("%s = %d %q, want empty 404", path, rec.Code, rec.Body)
+		}
+	}
+	if rec := hit(spa(true), "POST", "/users"); rec.Code != 404 {
+		t.Errorf("POST /users = %d, want 404", rec.Code)
 	}
 }
 
