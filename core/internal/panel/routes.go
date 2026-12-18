@@ -242,7 +242,7 @@ func (p *Panel) userRoutes() []route {
 		// the user's workspace, and each user's change is recorded as its
 		// own route records it.
 		post("/api/users/bulk", p.handleBulkUsers, signedInRule, records("users.bulk", ""),
-			"Edit, reset the usage of, or delete many users; each user answers on its own").
+			"Edit, extend, tag, reset the usage of, or delete many users; each user answers on its own").
 			accepts(bulkUsersRequest{}).returns(bulkUsersAnswer{}),
 		writes.patch,
 		post("/api/users/{id}/reset-key", p.handleResetKey, userRule(authz.UsersWrite), records("user.reset_key", "user"),

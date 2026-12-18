@@ -60,7 +60,8 @@ detail larger than 4 KiB is replaced by `{"truncated": true, "keys": […]}`.
 
 `POST /api/users/bulk` records one `users.bulk` entry for the request
 and, beside it, the entry each user's change would get from its own route
-(`user.update`, `user.reset_usage`, `user.delete`). The routes that only
+(`user.update`, `user.reset_usage`, `user.delete`); extending and tagging
+are recorded as edits, `user.update`. The routes that only
 begin a ceremony (`auth.oidc_start`, `auth.oidc_link_start`,
 `auth.passkey_challenge`) and a right password that still needs its
 second step record nothing; the step that finishes them does.

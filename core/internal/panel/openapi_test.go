@@ -48,6 +48,7 @@ type openAPISchema struct {
 	Ref        string                   `json:"$ref"`
 	Items      *openAPISchema           `json:"items"`
 	Properties map[string]openAPISchema `json:"properties"`
+	MaxItems   int                      `json:"maxItems"`
 }
 
 func buildTestOpenAPI(t *testing.T) openAPIDoc {
@@ -154,6 +155,22 @@ func TestOpenAPIUserWrites(t *testing.T) {
 		user := doc.schemaOf(t, op.Responses[c.status].Content["application/json"].Schema)
 		if groups := user.Properties["groups"]; groups.Type != "array" {
 			t.Errorf("%s %s: groups typed %v, want a list that is never null", c.method, c.path, groups.Type)
+		}
+	}
+}
+
+// The bulk route documents how many users one request may name, and the
+// fields each action takes.
+func TestOpenAPIBulkUsers(t *testing.T) {
+	doc := buildTestOpenAPI(t)
+	op := doc.Paths["/api/users/bulk"]["post"]
+	body := doc.schemaOf(t, op.RequestBody.Content["application/json"].Schema)
+	if ids := body.Properties["ids"]; ids.MaxItems != maxBulkUsers {
+		t.Errorf("ids maxItems %d, want %d", ids.MaxItems, maxBulkUsers)
+	}
+	for _, field := range []string{"action", "patch", "days", "tags"} {
+		if _, ok := body.Properties[field]; !ok {
+			t.Errorf("request lacks %q: %v", field, body.Properties)
 		}
 	}
 }

@@ -61,8 +61,11 @@ since the permission it needs depends on the action: it runs each user
 through the single route's rule,
 `guardObject`, handler and audit entry, so a user outside the caller's
 workspaces answers `not_found` and a refusal carries the single route's
-code. The whole request is refused (403) when the caller holds the
-action's permission in no workspace.
+code. Extending (`extend`) and tagging (`add_tags`, `remove_tags`) go
+through the edit route's rule, tagging with `users:write` beside it, and
+work from each user as stored when it is written. The whole request is
+refused (403) when the caller holds the action's permission in no
+workspace.
 
 The registry also describes the API. `GET /api/openapi.json`, for anyone
 signed in or holding a token, answers an OpenAPI 3.1 document built once

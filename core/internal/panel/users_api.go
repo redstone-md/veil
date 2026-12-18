@@ -270,9 +270,7 @@ func (p *Panel) patchUser(w http.ResponseWriter, r *http.Request) (store.User, b
 	if !p.checkUserFields(w, r.Context(), ws, req.userFields) {
 		return store.User{}, false
 	}
-	var before store.User
-	u, err := p.Store.UpdateUser(r.Context(), objectScope(r), r.PathValue("id"), p.now(), func(u *store.User) error {
-		before = *u
+	return p.updateUser(w, r, func(u *store.User) {
 		if req.Status != nil {
 			u.Status = *req.Status
 		}
@@ -289,6 +287,18 @@ func (p *Panel) patchUser(w http.ResponseWriter, r *http.Request) (store.User, b
 			u.OnHoldDays = nil
 		}
 		req.apply(u)
+	})
+}
+
+// updateUser applies edit to the user the request names, in the store's
+// transaction, so edit sees the user as stored; it records the change for
+// the audit log. edit must replace a slice or pointer it changes rather
+// than write through it, since the user before the edit shares them.
+func (p *Panel) updateUser(w http.ResponseWriter, r *http.Request, edit func(*store.User)) (store.User, bool) {
+	var before store.User
+	u, err := p.Store.UpdateUser(r.Context(), objectScope(r), r.PathValue("id"), p.now(), func(u *store.User) error {
+		before = *u
+		edit(u)
 		return nil
 	})
 	if !p.writeOK(w, "update user", err, userNameTaken) {

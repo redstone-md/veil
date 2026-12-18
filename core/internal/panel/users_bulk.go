@@ -9,20 +9,70 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/swaggest/jsonschema-go"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
+	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
-// maxBulkUsers bounds the IDs one bulk user request may name.
+// maxBulkUsers bounds the IDs one bulk user request may name. The console
+// splits a larger selection into requests of this size (BULK_LIMIT in
+// web/src/domains/users/api.ts).
 const maxBulkUsers = 1000
 
 // bulkUsersRequest is the body of POST /api/users/bulk: an action, the
-// users it applies to, and for "patch" the body PATCH /api/users/{id}
-// takes.
+// users it applies to, and what the action takes: for "patch" the body
+// PATCH /api/users/{id} takes, for "extend" the days to add, for
+// "add_tags" and "remove_tags" the tags.
 type bulkUsersRequest struct {
 	Action string     `json:"action"`
 	IDs    []string   `json:"ids"`
 	Patch  *userPatch `json:"patch,omitempty"`
+	Days   *int       `json:"days,omitempty"`
+	Tags   []string   `json:"tags,omitempty"`
+}
+
+// PrepareJSONSchema puts maxBulkUsers in the OpenAPI document. The
+// reflector also prepares the type for the request's parameters, where it
+// has no properties.
+func (bulkUsersRequest) PrepareJSONSchema(s *jsonschema.Schema) error {
+	if ids, ok := s.Properties["ids"]; ok && ids.TypeObject != nil {
+		ids.TypeObject.WithMaxItems(maxBulkUsers)
+	}
+	return nil
+}
+
+// params names the action parameters the request carries.
+func (req bulkUsersRequest) params() []string {
+	var given []string
+	if req.Patch != nil {
+		given = append(given, "patch")
+	}
+	if req.Days != nil {
+		given = append(given, "days")
+	}
+	if req.Tags != nil {
+		given = append(given, "tags")
+	}
+	return given
+}
+
+// check returns what is wrong with the request's action parameter,
+// whichever it is, or "".
+func (req bulkUsersRequest) check() string {
+	switch {
+	case req.Patch != nil:
+		return req.Patch.check()
+	case req.Days != nil && (*req.Days < 1 || *req.Days > store.MaxOnHoldDays):
+		return fmt.Sprintf("days must be 1 to %d", store.MaxOnHoldDays)
+	case req.Tags != nil:
+		if tags, err := store.NormalizeTags(req.Tags); err != nil || len(tags) == 0 {
+			return errBadTags
+		}
+	}
+	return ""
 }
 
 // bulkUserResult is one user's outcome: no code when the action was
@@ -39,21 +89,80 @@ type bulkUsersAnswer struct {
 }
 
 // bulkUserAction is an action the bulk route applies: the user route it
-// stands for, whose rule and audit action each user gets, and that route's
-// write without its answer body.
+// stands for, whose rule and audit action each user gets; the request
+// parameter it takes ("" for none); a permission it needs beside the
+// route's ("" for none); and its write on one user, answering as that
+// route does but without the user.
 type bulkUserAction struct {
 	route route
+	param string
+	perm  authz.Permission
 	write http.HandlerFunc
 }
 
-// bulkUserActions are the bulk route's actions by name.
-func (p *Panel) bulkUserActions() map[string]bulkUserAction {
-	routes := p.userWriteRoutes()
-	return map[string]bulkUserAction{
-		"patch":       {routes.patch, answerNothing(p.patchUser)},
-		"reset_usage": {routes.resetUsage, answerNothing(p.resetUsage)},
-		"delete":      {routes.delete, p.handleDeleteUser},
+// handler is act's write behind act's own permission, which can checks
+// in the user's workspace.
+func (act bulkUserAction) handler() http.HandlerFunc {
+	if act.perm == "" {
+		return act.write
 	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if can(w, r, act.perm) {
+			act.write(w, r)
+		}
+	}
+}
+
+// bulkUserActions are the bulk route's actions by name, for req. Extending
+// and tagging are edits as PATCH /api/users/{id} records them, but each
+// works from the user as stored when it is written, so two requests at
+// once both take effect.
+func (p *Panel) bulkUserActions(req bulkUsersRequest) map[string]bulkUserAction {
+	routes := p.userWriteRoutes()
+	var patchPerm authz.Permission
+	if req.Patch != nil && req.Patch.beyondBilling() {
+		patchPerm = authz.UsersWrite
+	}
+	edit := func(e func(*store.User)) http.HandlerFunc {
+		return answerNothing(func(w http.ResponseWriter, r *http.Request) (store.User, bool) {
+			return p.updateUser(w, r, e)
+		})
+	}
+	return map[string]bulkUserAction{
+		"patch": {routes.patch, "patch", patchPerm, answerNothing(p.patchUser)},
+		"extend": {routes.patch, "days", "", edit(func(u *store.User) {
+			extend(u, *req.Days, p.now())
+		})},
+		"add_tags": {routes.patch, "tags", authz.UsersWrite, edit(func(u *store.User) {
+			// CheckMeta drops the ones the user has, in any case.
+			u.Tags = slices.Concat(u.Tags, req.Tags)
+		})},
+		"remove_tags": {routes.patch, "tags", authz.UsersWrite, edit(func(u *store.User) {
+			u.Tags = slices.DeleteFunc(slices.Clone(u.Tags), func(have string) bool {
+				return slices.ContainsFunc(req.Tags, func(t string) bool { return strings.EqualFold(strings.TrimSpace(t), have) })
+			})
+		})},
+		"reset_usage": {routes.resetUsage, "", "", answerNothing(p.resetUsage)},
+		"delete":      {routes.delete, "", "", p.handleDeleteUser},
+	}
+}
+
+// extend gives u days more: an on-hold user more days from the first
+// connection, any other an expiry days of 24 hours later, counted from now
+// when the current one has passed or there is none, so extending never
+// shortens.
+func extend(u *store.User, days int, now time.Time) {
+	if u.OnHoldDays != nil {
+		held := *u.OnHoldDays + days
+		u.OnHoldDays = &held
+		return
+	}
+	from := now
+	if u.ExpiresAt != nil && u.ExpiresAt.After(now) {
+		from = *u.ExpiresAt
+	}
+	until := from.Add(time.Duration(days) * 24 * time.Hour)
+	u.ExpiresAt = &until
 }
 
 // answerNothing serves write with an empty 204 on success.
@@ -76,7 +185,7 @@ func (p *Panel) handleBulkUsers(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	actions := p.bulkUserActions()
+	actions := p.bulkUserActions(req)
 	act, ok := actions[req.Action]
 	switch {
 	case !ok:
@@ -85,16 +194,19 @@ func (p *Panel) handleBulkUsers(w http.ResponseWriter, r *http.Request) {
 	case len(req.IDs) == 0 || len(req.IDs) > maxBulkUsers:
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("ids must name 1 to %d users", maxBulkUsers))
 		return
-	case (req.Action == "patch") != (req.Patch != nil):
-		writeError(w, http.StatusBadRequest, "patch goes with the patch action, and only with it")
+	case act.param == "" && len(req.params()) > 0:
+		writeError(w, http.StatusBadRequest, req.Action+" takes only ids")
+		return
+	case act.param != "" && !slices.Equal(req.params(), []string{act.param}):
+		writeError(w, http.StatusBadRequest, req.Action+" takes ids and "+act.param+", and nothing else")
+		return
+	}
+	if msg := req.check(); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	var body []byte
 	if req.Patch != nil {
-		if code := req.Patch.check(); code != "" {
-			writeError(w, http.StatusBadRequest, code)
-			return
-		}
 		var err error
 		if body, err = json.Marshal(req.Patch); err != nil {
 			p.fail(w, "encode user patch", err)
@@ -104,7 +216,7 @@ func (p *Panel) handleBulkUsers(w http.ResponseWriter, r *http.Request) {
 	// Refused here, rather than once per user (each an access.denied
 	// entry), when the caller may not do it in any workspace.
 	pr := principalFrom(r.Context())
-	if !allowed(pr, act.route.rule) || (req.Patch != nil && req.Patch.beyondBilling() && !pr.Perms.Has(authz.UsersWrite)) {
+	if !allowed(pr, act.route.rule) || (act.perm != "" && !pr.Perms.Has(act.perm)) {
 		forbid(w)
 		return
 	}
@@ -139,7 +251,7 @@ func (p *Panel) bulkItem(r *http.Request, act bulkUserAction, id string, body []
 	one.Body, one.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	one.SetPathValue("id", id)
 	var answer itemRecorder
-	p.serveAudited(p.guardObject(act.route.rule, act.write), &answer, one, act.route, principalFrom(r.Context()))
+	p.serveAudited(p.guardObject(act.route.rule, act.handler()), &answer, one, act.route, principalFrom(r.Context()))
 	return bulkUserResult{ID: id, Code: answer.code()}
 }
 
@@ -177,9 +289,7 @@ func (w *itemRecorder) code() string {
 	case w.status == http.StatusNotFound:
 		return errNotFound
 	}
-	var answer struct {
-		Error string `json:"error"`
-	}
+	var answer errorBody
 	if w.status >= 500 || json.Unmarshal(w.body.Bytes(), &answer) != nil || answer.Error == "" {
 		return errInternal
 	}
