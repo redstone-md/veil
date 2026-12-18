@@ -91,10 +91,30 @@ type oidcClient struct {
 }
 
 // oidcCache keeps the client of the current configuration, so discovery
-// runs once per configuration and process rather than per sign-in.
+// runs once per configuration and process rather than per sign-in. The
+// lock guards the client only: discovery runs outside it, so a slow
+// provider holds back only the requests waiting for it, each until its
+// own deadline. Sign-ins that miss a cold cache together each discover.
 type oidcCache struct {
 	mu     sync.Mutex
 	client *oidcClient
+}
+
+// get returns the cached client of configuration key, or nil.
+func (c *oidcCache) get(key string) *oidcClient {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.client != nil && c.client.key == key {
+		return c.client
+	}
+	return nil
+}
+
+// put caches client.
+func (c *oidcCache) put(client *oidcClient) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.client = client
 }
 
 // errOIDCOff: no identity provider is enabled.
@@ -123,9 +143,7 @@ func (p *Panel) oidcClient(ctx context.Context) (*oidcClient, error) {
 	}
 	sum := sha256.Sum256(append(raw, redirect...))
 	key := hex.EncodeToString(sum[:])
-	p.oidc.mu.Lock()
-	defer p.oidc.mu.Unlock()
-	if c := p.oidc.client; c != nil && c.key == key {
+	if c := p.oidc.get(key); c != nil {
 		return c, nil
 	}
 	c, err := p.discoverOIDC(ctx, cfg)
@@ -133,7 +151,7 @@ func (p *Panel) oidcClient(ctx context.Context) (*oidcClient, error) {
 		return nil, err
 	}
 	c.key, c.oauth.RedirectURL = key, redirect
-	p.oidc.client = c
+	p.oidc.put(c)
 	return c, nil
 }
 

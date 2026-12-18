@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
 	"github.com/redstone-md/veil/core/internal/panel/store"
@@ -273,5 +274,42 @@ func TestOIDCNeedsAConsoleURL(t *testing.T) {
 	mustDecode(t, f.call("GET", "/api/auth/settings", nil), http.StatusOK, &view)
 	if view.ConsoleURL != "" || view.RedirectURL != "" || !view.OIDC.Enabled {
 		t.Fatalf("settings = %+v", view)
+	}
+}
+
+// A slow provider holds back only the requests that wait for it: while
+// one sign-in waits for discovery, another gives up at its own deadline
+// rather than queueing behind the first.
+func TestOIDCDiscoveryDoesNotQueueSignIns(t *testing.T) {
+	idp := newFakeIdP(t)
+	f := newAPIFixture(t)
+	f.login(t)
+	f.setupOIDC(t, idp, nil)
+	arrived, release := idp.holdDiscovery(t)
+
+	first := make(chan error, 1)
+	go func() {
+		_, err := f.p.oidcClient(context.Background())
+		first <- err
+	}()
+	<-arrived
+	second := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		_, err := f.p.oidcClient(ctx)
+		second <- err
+	}()
+	select {
+	case err := <-second:
+		if err == nil {
+			t.Fatal("the second sign-in got a client past its deadline")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second sign-in waited for the first one's discovery")
+	}
+	release()
+	if err := <-first; err != nil {
+		t.Fatalf("first sign-in: %v", err)
 	}
 }

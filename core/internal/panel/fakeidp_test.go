@@ -28,6 +28,15 @@ type fakeIdP struct {
 	mu    sync.Mutex
 	// codes maps an authorization code to its PKCE challenge and claims.
 	codes map[string]issued
+	// held, when set, holds discovery requests back (see holdDiscovery).
+	held *discoveryHold
+}
+
+// discoveryHold announces each held discovery request on arrived and lets
+// them through once release is closed.
+type discoveryHold struct {
+	arrived chan struct{}
+	release chan struct{}
 }
 
 type issued struct {
@@ -43,7 +52,18 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 	}
 	idp := &fakeIdP{key: key, codes: map[string]issued{}}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		idp.mu.Lock()
+		hold := idp.held
+		idp.mu.Unlock()
+		if hold != nil {
+			hold.arrived <- struct{}{}
+			select {
+			case <-hold.release:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"issuer": idp.issuer(), "authorization_endpoint": idp.srv.URL + "/auth", "token_endpoint": idp.srv.URL + "/token",
 			"jwks_uri": idp.srv.URL + "/jwks", "id_token_signing_alg_values_supported": []string{"RS256"},
@@ -61,6 +81,21 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 	idp.srv = httptest.NewServer(mux)
 	t.Cleanup(idp.srv.Close)
 	return idp
+}
+
+// holdDiscovery makes discovery requests wait, as a slow provider's do,
+// until the test calls release; each one that arrives is announced on the
+// returned channel.
+func (idp *fakeIdP) holdDiscovery(t *testing.T) (arrived <-chan struct{}, release func()) {
+	t.Helper()
+	h := &discoveryHold{arrived: make(chan struct{}, 16), release: make(chan struct{})}
+	idp.mu.Lock()
+	idp.held = h
+	idp.mu.Unlock()
+	var once sync.Once
+	release = func() { once.Do(func() { close(h.release) }) }
+	t.Cleanup(release)
+	return h.arrived, release
 }
 
 // issuer is the provider's issuer identifier.
