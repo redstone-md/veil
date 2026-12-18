@@ -17,7 +17,7 @@ func (p *Panel) backups() *backup.Scheduler {
 			dir = filepath.Join(filepath.Dir(p.Store.Path()), "backups")
 		}
 		p.backup = &backup.Scheduler{
-			Store: p.Store, Dir: dir, Now: p.now, Logger: p.Logger,
+			Store: p.Store, Dir: dir, Now: p.now, Logger: p.logger(),
 			Failed: func(ctx context.Context, err error) {
 				data := notify.BackupFailedData{Dir: dir, Error: err.Error()}
 				if nerr := p.notifications().Announce(ctx, notify.BackupFailed, data); nerr != nil {
