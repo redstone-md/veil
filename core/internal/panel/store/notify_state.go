@@ -153,30 +153,17 @@ func (s *Store) MarkedSubjects(ctx context.Context, kind string) (map[string]boo
 func (s *Store) PruneNotify(ctx context.Context, now time.Time) (int64, error) {
 	var removed int64
 	err := s.inTx(ctx, func(tx *sqlTx) error {
-		removed = 0
-		for _, del := range []struct {
-			sql  string
-			args []any
-		}{
-			{`DELETE FROM notify_events WHERE created_at < ? AND NOT EXISTS (
+		var err error
+		removed, err = deleteAll(ctx, tx, "prune notifications",
+			deletion{`DELETE FROM notify_events WHERE created_at < ? AND NOT EXISTS (
     SELECT 1 FROM notify_deliveries d WHERE d.event_id = notify_events.id AND d.next_at IS NOT NULL)`,
 				[]any{now.Add(-EventRetention).Unix()}},
-			{`DELETE FROM notify_marks WHERE kind LIKE 'user.%' AND subject NOT IN (SELECT id FROM users)`, nil},
-			{`DELETE FROM notify_marks WHERE kind LIKE 'node.%' AND subject NOT IN (SELECT id FROM nodes)`, nil},
-			{`DELETE FROM notify_marks WHERE kind NOT LIKE 'user.%' AND kind NOT LIKE 'node.%' AND at < ?`,
+			deletion{`DELETE FROM notify_marks WHERE kind LIKE 'user.%' AND subject NOT IN (SELECT id FROM users)`, nil},
+			deletion{`DELETE FROM notify_marks WHERE kind LIKE 'node.%' AND subject NOT IN (SELECT id FROM nodes)`, nil},
+			deletion{`DELETE FROM notify_marks WHERE kind NOT LIKE 'user.%' AND kind NOT LIKE 'node.%' AND at < ?`,
 				[]any{now.Add(-day).Unix()}},
-		} {
-			res, err := tx.ExecContext(ctx, del.sql, del.args...)
-			if err != nil {
-				return fmt.Errorf("panel store: prune notifications: %w", err)
-			}
-			n, err := res.RowsAffected()
-			if err != nil {
-				return fmt.Errorf("panel store: prune notifications: %w", err)
-			}
-			removed += n
-		}
-		return nil
+		)
+		return err
 	})
 	return removed, err
 }

@@ -184,6 +184,30 @@ func classifyNameErr(d *dialect, err error, column, what, name string) error {
 	}
 }
 
+// deletion is one DELETE statement of deleteAll with its arguments.
+type deletion struct {
+	sql  string
+	args []any
+}
+
+// deleteAll runs dels in tx and returns how many rows they removed. A
+// failure is wrapped as op, such as "prune usage".
+func deleteAll(ctx context.Context, tx *sqlTx, op string, dels ...deletion) (int64, error) {
+	var removed int64
+	for _, del := range dels {
+		res, err := tx.ExecContext(ctx, del.sql, del.args...)
+		if err != nil {
+			return 0, fmt.Errorf("panel store: %s: %w", op, err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, fmt.Errorf("panel store: %s: %w", op, err)
+		}
+		removed += n
+	}
+	return removed, nil
+}
+
 func unixOrNull(t *time.Time) any {
 	if t == nil {
 		return nil

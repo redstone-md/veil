@@ -148,7 +148,6 @@ func rolledDay(ctx context.Context, q execer) (int64, error) {
 func (s *Store) PruneUsage(ctx context.Context, now time.Time) (int64, error) {
 	var removed int64
 	err := s.inTx(ctx, func(tx *sqlTx) error {
-		removed = 0
 		hourly, err := intSetting(ctx, tx, "usage_hourly_retention_days", DefaultUsageHourlyDays)
 		if err != nil {
 			return err
@@ -162,25 +161,12 @@ func (s *Store) PruneUsage(ctx context.Context, now time.Time) (int64, error) {
 			return err
 		}
 		hourCut := min(now.Add(-time.Duration(hourly)*day).Unix(), wm)
-		for _, del := range []struct {
-			sql string
-			arg int64
-		}{
-			{`DELETE FROM usage_hourly WHERE hour < ?`, hourCut},
-			{`DELETE FROM usage_daily WHERE day < ?`, now.Add(-time.Duration(daily) * day).Unix()},
-			{`DELETE FROM rate_samples WHERE at < ?`, now.Add(-RateRetention).Unix()},
-		} {
-			res, err := tx.ExecContext(ctx, del.sql, del.arg)
-			if err != nil {
-				return fmt.Errorf("panel store: prune usage: %w", err)
-			}
-			n, err := res.RowsAffected()
-			if err != nil {
-				return fmt.Errorf("panel store: prune usage: %w", err)
-			}
-			removed += n
-		}
-		return nil
+		removed, err = deleteAll(ctx, tx, "prune usage",
+			deletion{`DELETE FROM usage_hourly WHERE hour < ?`, []any{hourCut}},
+			deletion{`DELETE FROM usage_daily WHERE day < ?`, []any{now.Add(-time.Duration(daily) * day).Unix()}},
+			deletion{`DELETE FROM rate_samples WHERE at < ?`, []any{now.Add(-RateRetention).Unix()}},
+		)
+		return err
 	})
 	return removed, err
 }
