@@ -26,7 +26,11 @@ const localTokenTTL = time.Minute
 // store, so no one copies it: a first start, a lost panel database and a
 // node removed in the panel all end with one fresh node in the default group.
 func enrollLocal(ctx context.Context, p *panel.Panel, us *users.Store, path, name string) (panelsync.Credential, error) {
-	move := us.Replica()
+	// A replica's users may be another panel's.
+	held := nodesync.KeepHeldUsers
+	if us.Replica() {
+		held = nodesync.DropHeldUsers
+	}
 	cred, err := panelsync.LoadCredential(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -42,7 +46,7 @@ func enrollLocal(ctx context.Context, p *panel.Panel, us *users.Store, path, nam
 		}
 		// The credential is another panel's, or this panel no longer knows
 		// the node: the users held now may not be this panel's.
-		move = true
+		held = nodesync.DropHeldUsers
 	}
 
 	now := time.Now()
@@ -59,7 +63,7 @@ func enrollLocal(ctx context.Context, p *panel.Panel, us *users.Store, path, nam
 		return panelsync.Credential{}, err
 	}
 	cred = panelsync.Credential{URL: p.PublicURL, PinSHA256: p.PinSHA256, NodeID: node.ID, NodeSecret: nodeSecret}
-	if err := nodesync.Keep(ctx, cred, us, path, move); err != nil {
+	if err := nodesync.StartReplica(ctx, cred, us, path, held); err != nil {
 		return panelsync.Credential{}, err
 	}
 	slog.Info("joined the panel in this process", "url", cred.URL, "node_id", cred.NodeID, "name", name)

@@ -95,39 +95,50 @@ func Join(ctx context.Context, token panelsync.JoinToken, client *http.Client) (
 	return cred, nil
 }
 
-// Enroll joins the panel token names and keeps the result: it redeems the
-// token and hands the credential to Keep. The users stay until the first
-// snapshot: it is for a first join and for joining the same panel again.
+// Enroll joins the panel token names and starts the node over as its
+// replica (StartReplica), keeping the users held: it is for a first join
+// and for joining the same panel again.
 func Enroll(ctx context.Context, token panelsync.JoinToken, store *users.Store, path string) (panelsync.Credential, error) {
-	return enroll(ctx, token, store, path, false)
+	return enroll(ctx, token, store, path, KeepHeldUsers)
 }
 
 // Move is Enroll for a node leaving its panel for another: the old panel's
-// users are dropped with the reset, so they are not admitted while the new
-// panel has not answered.
+// users are dropped, so they are not admitted while the new panel has not
+// answered.
 func Move(ctx context.Context, token panelsync.JoinToken, store *users.Store, path string) (panelsync.Credential, error) {
-	return enroll(ctx, token, store, path, true)
+	return enroll(ctx, token, store, path, DropHeldUsers)
 }
 
-func enroll(ctx context.Context, token panelsync.JoinToken, store *users.Store, path string, move bool) (panelsync.Credential, error) {
+func enroll(ctx context.Context, token panelsync.JoinToken, store *users.Store, path string, held HeldUsers) (panelsync.Credential, error) {
 	cred, err := Join(ctx, token, nil)
 	if err != nil {
 		return panelsync.Credential{}, err
 	}
-	if err := Keep(ctx, cred, store, path, move); err != nil {
+	if err := StartReplica(ctx, cred, store, path, held); err != nil {
 		return panelsync.Credential{}, err
 	}
 	return cred, nil
 }
 
-// Keep makes the node the replica of the panel cred was issued by: it starts
-// store over so the first poll fetches a full snapshot, dropping the users
-// too when move is set, and saves cred at path. The store is reset before the
-// credential is saved, so a crash between the two never leaves a new
-// credential paired with the old panel's revision.
-func Keep(ctx context.Context, cred panelsync.Credential, store *users.Store, path string, move bool) error {
+// HeldUsers is what StartReplica does with the users a node holds.
+type HeldUsers int
+
+const (
+	// KeepHeldUsers serves them until the panel's first snapshot replaces
+	// them: they are this panel's, or there are none.
+	KeepHeldUsers HeldUsers = iota
+	// DropHeldUsers drops them at once: they are another panel's.
+	DropHeldUsers
+)
+
+// StartReplica makes the node the replica of the panel cred was issued by:
+// it starts store over so the first poll fetches a full snapshot, doing
+// with the users held as held says, and saves cred at path. The store is
+// reset before the credential is saved, so a crash between the two never
+// leaves a new credential paired with the old panel's revision.
+func StartReplica(ctx context.Context, cred panelsync.Credential, store *users.Store, path string, held HeldUsers) error {
 	reset := store.BeginReplica
-	if move {
+	if held == DropHeldUsers {
 		reset = store.SwitchReplica
 	}
 	if err := reset(ctx); err != nil {
