@@ -41,8 +41,9 @@ type Scheduler struct {
 	Logger *slog.Logger
 	Failed func(ctx context.Context, err error)
 
-	mu     sync.Mutex // one snapshot at a time
-	status Status
+	mu       sync.Mutex // one snapshot at a time
+	statusMu sync.Mutex // guards status, so reading it never waits for a snapshot
+	status   Status
 }
 
 // Available reports whether the scheduler can take snapshots: only of a
@@ -51,8 +52,8 @@ func (s *Scheduler) Available() bool { return !s.Store.Postgres() }
 
 // Status returns the outcome of the latest scheduled or manual attempt.
 func (s *Scheduler) Status() Status {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
 	return s.status
 }
 
@@ -113,10 +114,13 @@ func (s *Scheduler) BackUp(ctx context.Context) (File, error) {
 	defer s.mu.Unlock()
 	now := s.now()
 	f, err := s.backUp(ctx, now)
-	s.status = Status{LastAttempt: now}
+	st := Status{LastAttempt: now}
 	if err != nil {
-		s.status.LastError = err.Error()
+		st.LastError = err.Error()
 	}
+	s.statusMu.Lock()
+	s.status = st
+	s.statusMu.Unlock()
 	return f, err
 }
 
