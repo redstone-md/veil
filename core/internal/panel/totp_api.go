@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/redstone-md/veil/core/internal/panel/store"
 )
@@ -64,7 +63,8 @@ func (p *Panel) handleStartTOTP(w http.ResponseWriter, r *http.Request) {
 
 // handleConfirmTOTP is POST /api/me/2fa/totp/confirm: the first code from
 // the app turns TOTP on and answers the recovery codes, shown once. An
-// enrollment session becomes a full one.
+// enrollment session becomes a full one. The code is a guess under the
+// sign-in limits, as the other codes are.
 func (p *Panel) handleConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Code string `json:"code"`
@@ -74,25 +74,33 @@ func (p *Panel) handleConfirmTOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, pr := r.Context(), principalFrom(r.Context())
 	auditTarget(r, "admin", pr.Admin, "")
+	a, ok := p.ownAttempt(w, r)
+	if !ok {
+		return
+	}
 	t, err := p.Store.GetTOTP(ctx, pr.Admin)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && t.Enabled) {
+		a.notAGuess()
 		writeError(w, http.StatusConflict, errNoTOTPPending)
 		return
 	}
-	if !p.storeOK(w, "read totp", err) {
+	if err != nil {
+		a.notAGuess()
+		p.fail(w, "read totp", err)
 		return
 	}
 	secret, err := Unseal(p.Secret, t.SecretSealed)
 	if err != nil {
+		a.notAGuess()
 		p.fail(w, "unseal totp secret", err)
 		return
 	}
 	step, ok := matchTOTP(string(secret), normalizeCode(req.Code), p.now(), 0)
 	if !ok {
-		time.Sleep(failedLoginDelay)
-		writeError(w, http.StatusBadRequest, errWrongCode)
+		a.refused(w, errWrongCode)
 		return
 	}
+	a.succeeded()
 	codes, err := newRecoveryCodes()
 	if err != nil {
 		p.fail(w, "generate recovery codes", err)
