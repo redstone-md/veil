@@ -27,7 +27,7 @@ const JournalBytes = 256 << 10
 // IP addresses, with or without a port, which redactAddress checks.
 var logSecret = regexp.MustCompile(`vjt1\.[A-Za-z0-9_\-.=]+` +
 	`|(?i:[\w.-]*(?:secret|token|password)|\b(?:peer|remote|target|dst))=(?:"(?:[^"\\]|\\.)*"|\S+)` +
-	`|\[?(?i:[0-9a-f]{0,4}:){2,7}(?i:[0-9a-f]{0,4})(?:\.\d{1,3}){0,3}\]?(?::\d{1,5})?` +
+	`|\[?(?i:[0-9a-f]{0,4}:){2,7}(?i:[0-9a-f]{0,4})(?:\.\d{1,3}){0,3}(?:%[\w.-]+)?\]?(?::\d{1,5})?` +
 	`|\b\d{1,3}(?:\.\d{1,3}){3}\b(?::\d{1,5})?`)
 
 const redacted = "<redacted>"
@@ -44,22 +44,34 @@ func redact(m string) string {
 }
 
 // redactAddress redacts m when it is an IP address, alone or with a port,
-// that names a host. The wildcard and loopback addresses a node binds name
-// none and stay readable; a match that is no address, such as a time of day,
-// stays as it is.
+// that names a host. A match may run into the colons and full stops that
+// follow an address, so those are dropped one at a time until what is left
+// parses, and kept after the redaction. The wildcard and loopback addresses
+// a node binds name no host and stay readable; a match that is no address,
+// such as a time of day, stays as it is.
 func redactAddress(m string) string {
-	host := m
-	if h, _, err := net.SplitHostPort(m); err == nil {
-		host = h
+	for s := m; s != ""; s = s[:len(s)-1] {
+		if addr, ok := parseAddress(s); ok {
+			if addr.IsUnspecified() || addr.IsLoopback() {
+				return m
+			}
+			return redacted + m[len(s):]
+		}
+		if last := s[len(s)-1]; last != ':' && last != '.' {
+			break
+		}
 	}
-	addr, err := netip.ParseAddr(strings.Trim(host, "[]"))
-	if err != nil {
-		return m
+	return m
+}
+
+// parseAddress parses s as an IP address, bracketed or not, with an
+// optional port, unmapping an IPv4-mapped IPv6 address.
+func parseAddress(s string) (netip.Addr, bool) {
+	if host, _, err := net.SplitHostPort(s); err == nil {
+		s = host
 	}
-	if addr = addr.Unmap(); addr.IsUnspecified() || addr.IsLoopback() {
-		return m
-	}
-	return redacted
+	addr, err := netip.ParseAddr(strings.Trim(s, "[]"))
+	return addr.Unmap(), err == nil
 }
 
 // Tail returns the newest lines of j's log, at most lines (DefaultLogLines
