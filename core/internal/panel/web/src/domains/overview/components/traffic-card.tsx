@@ -6,6 +6,7 @@ import { TrafficBars } from '@/domains/usage/components/traffic-bars';
 import type { UsageRange } from '@/domains/usage/types';
 import type { RatePoint } from '@/shared/api/types';
 import { formatBytes } from '@/shared/lib/format';
+import { oneOf } from '@/shared/lib/one-of';
 import {
   Card,
   CardAction,
@@ -20,7 +21,7 @@ import { ThroughputChart } from './throughput-chart';
 
 type View = 'live' | Extract<UsageRange, '24h' | '7d' | '30d'>;
 
-const VIEWS: View[] = ['live', '24h', '7d', '30d'];
+const VIEWS: readonly View[] = ['live', '24h', '7d', '30d'];
 
 function Waiting({ children }: { children: string }) {
   return <p className="grid h-56 place-items-center text-sm text-muted-foreground">{children}</p>;
@@ -67,7 +68,7 @@ export function TrafficCard({ live, scope }: { live: RatePoint[]; scope: string 
             size="sm"
             aria-label={t('traffic.range')}
             value={view}
-            onValueChange={(v) => v && setView(v as View)}
+            onValueChange={(v) => setView((current) => oneOf(VIEWS, v) ?? current)}
           >
             {VIEWS.map((v) => (
               <ToggleGroupItem key={v} value={v}>

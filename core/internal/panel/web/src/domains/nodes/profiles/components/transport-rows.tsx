@@ -1,11 +1,14 @@
 import { useTranslation } from 'react-i18next';
 import { Plus, X } from 'lucide-react';
 
+import { oneOf } from '@/shared/lib/one-of';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 
 import type { ProfileTransport, ProfileTransportType } from '../../control/types';
+
+const TYPES: readonly ProfileTransportType[] = ['reality', 'quic', 'wss'];
 
 const TYPE_LABEL: Record<ProfileTransportType, string> = {
   reality: 'Reality',
@@ -32,12 +35,12 @@ export function TransportRows({ value, onChange }: Props) {
           aria-label={tr('row', { n: i + 1 })}
           role="group"
         >
-          <Select value={t.type} onValueChange={(v) => retype(i, v as ProfileTransportType)}>
+          <Select value={t.type} onValueChange={(v) => retype(i, oneOf(TYPES, v) ?? t.type)}>
             <SelectTrigger aria-label={tr('type')} className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {(Object.keys(TYPE_LABEL) as ProfileTransportType[]).map((k) => (
+              {TYPES.map((k) => (
                 <SelectItem key={k} value={k}>
                   {TYPE_LABEL[k]}
                 </SelectItem>

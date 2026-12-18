@@ -7,6 +7,7 @@ import { countryName, flag } from '@/domains/nodes/details/countries';
 import { ANY_PLACE, CountryFilter, inPlace } from '@/domains/nodes/details/country-filter';
 import type { Node } from '@/shared/api/types';
 import { formatNumber, formatRate } from '@/shared/lib/format';
+import { oneOf } from '@/shared/lib/one-of';
 import { cn } from '@/shared/lib/utils';
 import { Checkbox } from '@/shared/ui/checkbox';
 import { Input } from '@/shared/ui/input';
@@ -14,7 +15,8 @@ import { ToggleGroup, ToggleGroupItem } from '@/shared/ui/toggle-group';
 
 import { isFullNode } from '../api';
 
-type Filter = 'all' | 'online' | 'offline' | 'waiting';
+const FILTERS = ['all', 'online', 'offline', 'waiting'] as const;
+type Filter = (typeof FILTERS)[number];
 
 const DOT: Record<Node['state'], string> = {
   online: 'bg-emerald-400',
@@ -85,10 +87,10 @@ export function NodeList({
         variant="outline"
         size="sm"
         value={filter}
-        onValueChange={(v) => setFilter((v || 'all') as Filter)}
+        onValueChange={(v) => setFilter(oneOf(FILTERS, v) ?? 'all')}
         className="w-full"
       >
-        {(['all', 'online', 'offline', 'waiting'] as const).map((s) => (
+        {FILTERS.map((s) => (
           <ToggleGroupItem key={s} value={s} className="flex-1">
             {t(`state.${s}`)}
             <span className="ml-1 text-muted-foreground tabular-nums">
