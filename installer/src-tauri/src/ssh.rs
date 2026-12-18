@@ -220,8 +220,9 @@ fn upload_cmd(remote_path: &str, mode: u32) -> String {
 ///
 /// Steps:
 ///   1. probe the host (uname / disk / arch).
-///   2. mkdir /etc/veil /var/lib/veil.
-///   3. upload the bundled `veil` binary to /usr/local/bin/veil.
+///   2. mkdir /etc/veil /var/lib/veil /opt/veil/bin.
+///   3. upload the bundled `veil` binary to /opt/veil/bin/veil and link
+///      /usr/local/bin/veil to it.
 ///   4. write /etc/veil/server.yaml with the provided contents.
 ///   4b. (with a panel join token) write the token to /etc/veil/join.env.
 ///   5. write a systemd unit (`veil.service`) that runs `veil serve`,
@@ -310,7 +311,9 @@ pub async fn install(plan: InstallPlan) -> Result<Vec<InstallStep>> {
     // 2. mkdir
     let mk = exec_capture(
         &mut session,
-        "mkdir -p /etc/veil /var/lib/veil && chmod 700 /var/lib/veil",
+        &format!(
+            "mkdir -p /etc/veil {STATE_DIR} {BIN_DIR} && chmod 700 {STATE_DIR} && chmod 755 {BIN_DIR}"
+        ),
     )
     .await?;
     steps.push(InstallStep {
@@ -326,12 +329,22 @@ pub async fn install(plan: InstallPlan) -> Result<Vec<InstallStep>> {
     let bytes = B64
         .decode(plan.veil_binary_b64.trim())
         .context("decode veil_binary_b64")?;
-    upload_file(&mut session, "/usr/local/bin/veil", &bytes, 0o755).await?;
+    upload_file(&mut session, BIN_PATH, &bytes, 0o755).await?;
+    // -n and -f replace what an older install left at the link's path,
+    // the binary itself included.
+    let link = exec_capture(&mut session, &format!("ln -sfn {BIN_PATH} {BIN_LINK}")).await?;
     steps.push(InstallStep {
         label: "upload veil binary".to_string(),
-        ok: true,
-        detail: format!("{} bytes", bytes.len()),
+        ok: link.status == 0,
+        detail: if link.status == 0 {
+            format!("{} bytes at {BIN_PATH}, linked from {BIN_LINK}", bytes.len())
+        } else {
+            link.stderr.clone()
+        },
     });
+    if link.status != 0 {
+        return Ok(steps);
+    }
 
     // 4. write server.yaml
     upload_file(
@@ -435,6 +448,20 @@ pub async fn install(plan: InstallPlan) -> Result<Vec<InstallStep>> {
     Ok(steps)
 }
 
+/// The service's state: keys, user database, panel credential, Sigstore cache.
+const STATE_DIR: &str = "/var/lib/veil";
+
+/// The binary lives alone in a directory the unit may write, so a panel's
+/// remote update can replace it: `veil` finds its own path through the
+/// symlink and writes the new binary beside it. /usr stays read-only to the
+/// service. The directory is outside STATE_DIR, which is root-only, so local
+/// users can still run `veil`.
+const BIN_DIR: &str = "/opt/veil/bin";
+const BIN_PATH: &str = "/opt/veil/bin/veil";
+
+/// Where operators and the unit run `veil` from: a symlink to BIN_PATH.
+const BIN_LINK: &str = "/usr/local/bin/veil";
+
 /// Where a joined node keeps its panel credential.
 const PANEL_CREDENTIAL_PATH: &str = "/var/lib/veil/panel.json";
 
@@ -495,7 +522,8 @@ fn node_config(server_yaml: &str, join: bool) -> String {
 /// The systemd unit, in the same shape as the manual deployment recipe. A
 /// joining node loads its token from JOIN_ENV_PATH into the environment, so it
 /// stays off the command line; once joined, `veil serve` keeps its saved
-/// credential and ignores the spent token on later starts.
+/// credential and ignores the spent token on later starts. The file system is
+/// read-only to the service but for STATE_DIR and BIN_DIR.
 fn systemd_unit(join: bool) -> String {
     let env = if join {
         format!("EnvironmentFile={JOIN_ENV_PATH}\n")
@@ -509,7 +537,7 @@ After=network.target
 
 [Service]
 Type=simple
-{env}ExecStart=/usr/local/bin/veil serve --config /etc/veil/server.yaml
+{env}ExecStart={BIN_LINK} serve --config /etc/veil/server.yaml
 Restart=on-failure
 RestartSec=5s
 AmbientCapabilities=CAP_NET_BIND_SERVICE
@@ -518,7 +546,7 @@ User=root
 StateDirectory=veil
 ConfigurationDirectory=veil
 ProtectSystem=strict
-ReadWritePaths=/var/lib/veil
+ReadWritePaths={STATE_DIR} {BIN_DIR}
 ProtectHome=true
 PrivateTmp=true
 LimitNOFILE=65535
@@ -532,6 +560,7 @@ WantedBy=multi-user.target
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     const TOKEN: &str = "vjt1.eyJ1IjoiaHR0cHM6Ly9wYW5lbC5leGFtcGxlIn0";
 
@@ -578,6 +607,31 @@ mod tests {
         let chmod = cmd.find("chmod 600 \"$tmp\"").expect("chmod of the temp file");
         let rename = cmd.find("mv -f \"$tmp\" '/etc/veil/join.env'").expect("rename into place");
         assert!(chmod < rename, "the mode is set before the file takes the name");
+    }
+
+    #[test]
+    fn unit_lets_an_update_replace_the_binary_and_nothing_else_outside_state() {
+        let unit = systemd_unit(false);
+        assert!(unit.contains("ProtectSystem=strict\n"), "{unit}");
+        assert!(unit.contains(&format!("ExecStart={BIN_LINK} serve ")), "{unit}");
+        let writable: Vec<&str> = unit
+            .lines()
+            .filter_map(|l| l.strip_prefix("ReadWritePaths="))
+            .flat_map(str::split_whitespace)
+            .collect();
+        assert_eq!(writable, [STATE_DIR, BIN_DIR]);
+        // An update writes its temp file beside the binary the symlink
+        // resolves to; Sigstore's root is cached beside the credential.
+        let bin_dir = Path::new(BIN_PATH).parent().unwrap();
+        let sigstore = Path::new(PANEL_CREDENTIAL_PATH).parent().unwrap().join("sigstore");
+        for needed in [bin_dir, sigstore.as_path()] {
+            assert!(
+                writable.iter().any(|w| needed.starts_with(w)),
+                "{} is read-only under the unit",
+                needed.display()
+            );
+        }
+        assert!(!writable.iter().any(|w| Path::new(BIN_LINK).starts_with(w)));
     }
 
     #[test]
