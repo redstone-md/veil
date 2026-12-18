@@ -218,11 +218,24 @@ func (p *Panel) handleSignInMethods(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, rpErr := p.relyingParty()
-	out := map[string]any{"password": !a.PasswordLoginOff, "passkey": rpErr == nil, "oidc": nil}
+	out := signInMethods{Passkey: rpErr == nil, Password: !a.PasswordLoginOff}
 	if c.Enabled {
-		out["oidc"] = map[string]string{"name": c.Name}
+		out.OIDC = &oidcButton{c.Name}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// signInMethods is what the sign-in page offers: oidc is null when the
+// identity provider is off.
+type signInMethods struct {
+	OIDC     *oidcButton `json:"oidc"`
+	Passkey  bool        `json:"passkey"`
+	Password bool        `json:"password"`
+}
+
+// oidcButton labels the identity provider's sign-in button.
+type oidcButton struct {
+	Name string `json:"name"`
 }
 
 func orEmpty[T any](s []T) []T {

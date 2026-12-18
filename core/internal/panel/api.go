@@ -114,9 +114,14 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 func (p *Panel) handleVersion(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{
-		"version": buildinfo.Version, "commit": buildinfo.Commit, "date": buildinfo.Date,
-	})
+	writeJSON(w, http.StatusOK, versionView{buildinfo.Commit, buildinfo.Date, buildinfo.Version})
+}
+
+// versionView is the panel's build: its commit, build date and version.
+type versionView struct {
+	Commit  string `json:"commit"`
+	Date    string `json:"date"`
+	Version string `json:"version"`
 }
 
 // isStateChanging reports whether method is one the API treats as a write,

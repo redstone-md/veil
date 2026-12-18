@@ -23,8 +23,8 @@ type userView struct {
 	UsedBytes   int64             `json:"used_bytes"`
 	LastSeen    *int64            `json:"last_seen,omitempty"`
 	Status      users.Status      `json:"status"`
-	UsageByNode []store.NodeBytes `json:"usage_by_node"`
-	Groups      []string          `json:"groups"`
+	UsageByNode []store.NodeBytes `json:"usage_by_node" nullable:"false"`
+	Groups      []string          `json:"groups" nullable:"false"`
 	DeviceLimit *int              `json:"device_limit"` // null = the panel default
 	// EffectiveDeviceLimit is the limit nodes hold the user to: DeviceLimit
 	// or the panel default, within the workspace's cap; 0 = unlimited.
@@ -32,7 +32,7 @@ type userView struct {
 	Devices              int `json:"devices"`
 
 	Note          string              `json:"note"`
-	Tags          []string            `json:"tags"`
+	Tags          []string            `json:"tags" nullable:"false"`
 	ResetStrategy store.ResetStrategy `json:"reset_strategy"`
 	NextResetAt   *int64              `json:"next_reset_at,omitempty"` // absent for a lifetime quota
 	OnHoldDays    *int                `json:"on_hold_days,omitempty"`  // set while on hold
@@ -154,12 +154,16 @@ func (p *Panel) newKeyPair() (pubB64 string, privSealed []byte, err error) {
 	return base64.StdEncoding.EncodeToString(kp.Public), sealed, nil
 }
 
+// userRequest is the body of POST /api/users: a name, the workspace and
+// the user's settings.
+type userRequest struct {
+	Name      string `json:"name"`
+	Workspace string `json:"workspace"` // "" = the caller's only workspace, or the default one
+	userFields
+}
+
 func (p *Panel) handleCreateUser(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name      string `json:"name"`
-		Workspace string `json:"workspace"` // "" = the caller's only workspace, or the default one
-		userFields
-	}
+	var req userRequest
 	if !readJSON(w, r, &req) {
 		return
 	}

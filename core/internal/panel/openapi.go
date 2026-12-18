@@ -95,6 +95,9 @@ func addOperation(r *openapi31.Reflector, rt route) error {
 	default: // a body with no named type, or not JSON
 		oc.AddRespStructure(nil, openapi.WithHTTPStatus(status), described("Success; the body is not described here."))
 	}
+	if alt := rt.alternate; alt != nil {
+		oc.AddRespStructure(reflect.New(alt.body).Interface(), openapi.WithHTTPStatus(alt.status), described(alt.when))
+	}
 
 	if !rt.rule.public {
 		oc.AddRespStructure(nil, openapi.WithHTTPStatus(http.StatusUnauthorized),

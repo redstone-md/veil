@@ -78,11 +78,14 @@ func workspaceName(w http.ResponseWriter, name string) (string, bool) {
 // workspaceNameTaken answers a workspace write whose name is taken.
 var workspaceNameTaken = refusal{store.ErrDuplicateName, http.StatusConflict, errDuplicateWorkspace}
 
+// workspaceRequest is the body of POST /api/workspaces.
+type workspaceRequest struct {
+	Name  string    `json:"name"`
+	Quota quotaView `json:"quota"`
+}
+
 func (p *Panel) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name  string    `json:"name"`
-		Quota quotaView `json:"quota"`
-	}
+	var req workspaceRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -100,13 +103,16 @@ func (p *Panel) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, toWorkspaceView(ws))
 }
 
+// workspacePatch is the body of PATCH /api/workspaces/{id}.
+type workspacePatch struct {
+	Name  *string    `json:"name"`
+	Quota *quotaView `json:"quota"`
+}
+
 // handlePatchWorkspace renames a workspace or replaces its quota: a quota
 // sent replaces all four limits, null removing one.
 func (p *Panel) handlePatchWorkspace(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name  *string    `json:"name"`
-		Quota *quotaView `json:"quota"`
-	}
+	var req workspacePatch
 	if !readJSON(w, r, &req) {
 		return
 	}

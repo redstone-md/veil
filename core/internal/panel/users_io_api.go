@@ -91,18 +91,30 @@ type importResult struct {
 	Error string `json:"error,omitempty"`
 }
 
+// importRequest is the body of POST /api/users/import: the file, as text,
+// in format "csv" or "json".
+type importRequest struct {
+	Format    string `json:"format"`
+	Data      string `json:"data"`
+	DryRun    bool   `json:"dry_run"`
+	Workspace string `json:"workspace"`
+}
+
+// importReport is the answer of an import: each row's outcome, and how many
+// users were created.
+type importReport struct {
+	DryRun  bool           `json:"dry_run"`
+	Created int            `json:"created"`
+	Rows    []importResult `json:"rows" nullable:"false"`
+}
+
 // handleImportUsers creates a user, with a fresh key pair, for each row of a
 // CSV or JSON file in the body ({"format", "data", "dry_run", "workspace"})
 // in that workspace, whose groups the rows name. Each row stands alone: a
 // bad row, or one past the workspace's quota, is reported and the others
 // are still created. A dry run checks every row and creates nothing.
 func (p *Panel) handleImportUsers(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Format    string `json:"format"`
-		Data      string `json:"data"`
-		DryRun    bool   `json:"dry_run"`
-		Workspace string `json:"workspace"`
-	}
+	var req importRequest
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportBody)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "request body is not valid JSON")
@@ -134,11 +146,7 @@ func (p *Panel) handleImportUsers(w http.ResponseWriter, r *http.Request) {
 		p.fail(w, "list users", err)
 		return
 	}
-	out := struct {
-		DryRun  bool           `json:"dry_run"`
-		Created int            `json:"created"`
-		Rows    []importResult `json:"rows"`
-	}{DryRun: req.DryRun, Rows: make([]importResult, 0, len(rows))}
+	out := importReport{DryRun: req.DryRun, Rows: make([]importResult, 0, len(rows))}
 	for i, row := range rows {
 		res := importResult{Row: i + 1, Name: row.Name}
 		f, code := row.fields(ids)

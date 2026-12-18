@@ -62,7 +62,12 @@ func (p *Panel) handleTestChannel(w http.ResponseWriter, r *http.Request) {
 		out = append(out, toAttemptView(a))
 	}
 	auditTarget(r, "channel", c.ID, c.Name)
-	writeJSON(w, http.StatusOK, map[string]any{"attempts": out})
+	writeJSON(w, http.StatusOK, testAttempts{out})
+}
+
+// testAttempts is the answer of a channel's test: its delivery attempts.
+type testAttempts struct {
+	Attempts []attemptView `json:"attempts" nullable:"false"`
 }
 
 // handleListAttempts answers a channel's latest delivery attempts.

@@ -142,16 +142,26 @@ func newTokenGrant(scopes []authz.Permission, role authz.Role, inWorkspace bool)
 	return authz.NewSet(scopes...), ""
 }
 
+// tokenRequest is the body of POST /api/tokens: a name, and a role or a
+// list of scopes.
+type tokenRequest struct {
+	Name      string             `json:"name"`
+	Scopes    []authz.Permission `json:"scopes"`
+	Role      authz.Role         `json:"role"`
+	ExpiresAt *int64             `json:"expires_at"`
+}
+
+// tokenIssued answers a new token with its secret, shown once.
+type tokenIssued struct {
+	Secret string    `json:"secret"`
+	Token  tokenView `json:"token"`
+}
+
 // handleCreateToken issues an API token for the caller, for a role or a
 // list of scopes. What it holds must lie within the caller's own role; the
 // token is answered once.
 func (p *Panel) handleCreateToken(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name      string             `json:"name"`
-		Scopes    []authz.Permission `json:"scopes"`
-		Role      authz.Role         `json:"role"`
-		ExpiresAt *int64             `json:"expires_at"`
-	}
+	var req tokenRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -198,7 +208,7 @@ func (p *Panel) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		auditDetail(r, "scopes", t.Scopes)
 	}
 	auditDetail(r, "expires_at", unixPtr(t.ExpiresAt))
-	writeJSON(w, http.StatusCreated, map[string]any{"token": toTokenView(t, creator), "secret": secret})
+	writeJSON(w, http.StatusCreated, tokenIssued{secret, toTokenView(t, creator)})
 }
 
 func (p *Panel) handleDeleteToken(w http.ResponseWriter, r *http.Request) {

@@ -118,13 +118,31 @@ func (p *Panel) handleQueueCommand(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// bulkCommandRequest is the body of POST /api/nodes/commands: a command
+// and the nodes it goes to.
+type bulkCommandRequest struct {
+	commandRequest
+	NodeIDs []string `json:"node_ids"`
+}
+
+// nodeOutcome is one node's outcome of a bulk command: the command queued,
+// or a refusal's code, for the console, and its sentence.
+type nodeOutcome struct {
+	NodeID  string       `json:"node_id"`
+	Command *commandView `json:"command,omitempty"`
+	Code    string       `json:"code,omitempty"`
+	Error   string       `json:"error,omitempty"`
+}
+
+// bulkCommandAnswer lists the outcomes by node ID.
+type bulkCommandAnswer struct {
+	Results []nodeOutcome `json:"results" nullable:"false"`
+}
+
 // handleBulkCommand queues one command kind on several nodes and answers
 // per node, so some may be refused while the rest are queued.
 func (p *Panel) handleBulkCommand(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		commandRequest
-		NodeIDs []string `json:"node_ids"`
-	}
+	var req bulkCommandRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -136,14 +154,7 @@ func (p *Panel) handleBulkCommand(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("node_ids must name 1 to %d nodes", maxBulkNodes))
 		return
 	}
-	// A refused node has both a code, for the console, and an error sentence.
-	type outcome struct {
-		NodeID  string       `json:"node_id"`
-		Command *commandView `json:"command,omitempty"`
-		Code    string       `json:"code,omitempty"`
-		Error   string       `json:"error,omitempty"`
-	}
-	out := make([]outcome, 0, len(req.NodeIDs))
+	out := make([]nodeOutcome, 0, len(req.NodeIDs))
 	queued := 0
 	for _, id := range slices.Compact(slices.Sorted(slices.Values(req.NodeIDs))) {
 		c, _, err := p.queueCommand(r, id, req.commandRequest)
@@ -151,11 +162,11 @@ func (p *Panel) handleBulkCommand(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case err == nil:
 			v := toCommandView(c, false)
-			out, queued = append(out, outcome{NodeID: id, Command: &v}), queued+1
+			out, queued = append(out, nodeOutcome{NodeID: id, Command: &v}), queued+1
 		case errors.As(err, &refused):
-			out = append(out, outcome{NodeID: id, Code: refused.code, Error: refused.msg})
+			out = append(out, nodeOutcome{NodeID: id, Code: refused.code, Error: refused.msg})
 		case errors.Is(err, store.ErrNotFound):
-			out = append(out, outcome{NodeID: id, Code: codeUnknownNode, Error: "no such node"})
+			out = append(out, nodeOutcome{NodeID: id, Code: codeUnknownNode, Error: "no such node"})
 		default:
 			p.fail(w, "queue command", err)
 			return
@@ -164,7 +175,7 @@ func (p *Panel) handleBulkCommand(w http.ResponseWriter, r *http.Request) {
 	auditDetail(r, "kind", req.Kind)
 	auditDetail(r, "nodes", len(out))
 	auditDetail(r, "queued", queued)
-	writeJSON(w, http.StatusOK, map[string]any{"results": out})
+	writeJSON(w, http.StatusOK, bulkCommandAnswer{out})
 }
 
 func (p *Panel) handleListCommands(w http.ResponseWriter, r *http.Request) {

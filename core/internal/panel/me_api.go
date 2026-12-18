@@ -75,13 +75,16 @@ func (p *Panel) handleMe(w http.ResponseWriter, r *http.Request) {
 // change one's own.
 const actionPasswordChangeFailed = "admin.password_change_failed"
 
+// passwordChange is the body of POST /api/me/password.
+type passwordChange struct {
+	Current string `json:"current_password"`
+	New     string `json:"new_password"`
+}
+
 // handleChangeOwnPassword sets the caller's password after checking the
 // current one, and signs out their other sessions.
 func (p *Panel) handleChangeOwnPassword(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Current string `json:"current_password"`
-		New     string `json:"new_password"`
-	}
+	var req passwordChange
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -107,7 +110,16 @@ func (p *Panel) handleChangeOwnPassword(w http.ResponseWriter, r *http.Request) 
 
 type roleView struct {
 	Role        authz.Role         `json:"role"`
-	Permissions []authz.Permission `json:"permissions"`
+	Permissions []authz.Permission `json:"permissions" nullable:"false"`
+}
+
+// rolesView is the permission matrix: every permission, the panel-wide
+// roles, the permissions an API token may hold, and the workspace roles.
+type rolesView struct {
+	Permissions      []authz.Permission `json:"permissions" nullable:"false"`
+	Roles            []roleView         `json:"roles" nullable:"false"`
+	TokenPermissions []authz.Permission `json:"token_permissions" nullable:"false"`
+	WorkspaceRoles   []roleView         `json:"workspace_roles" nullable:"false"`
 }
 
 // handleRoles answers the permission matrix, so the console shows the
@@ -117,7 +129,7 @@ func (p *Panel) handleRoles(w http.ResponseWriter, _ *http.Request) {
 	for _, role := range authz.Roles {
 		roles = append(roles, roleView{role, role.Permissions().List()})
 	}
-	var grantable []authz.Permission
+	grantable := []authz.Permission{}
 	for _, perm := range authz.All {
 		if perm.TokenGrantable() {
 			grantable = append(grantable, perm)
@@ -127,7 +139,5 @@ func (p *Panel) handleRoles(w http.ResponseWriter, _ *http.Request) {
 	for _, role := range authz.WorkspaceRoles {
 		inWorkspace = append(inWorkspace, roleView{role, role.WorkspacePermissions().List()})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"permissions": authz.All, "roles": roles, "token_permissions": grantable, "workspace_roles": inWorkspace,
-	})
+	writeJSON(w, http.StatusOK, rolesView{authz.All, roles, grantable, inWorkspace})
 }

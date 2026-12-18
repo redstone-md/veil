@@ -102,8 +102,12 @@ func (p *Panel) handleUserLink(w http.ResponseWriter, r *http.Request) {
 	if err != nil { // the link text is still usable without its QR
 		p.logger().Warn("link QR code failed", "err", err, "link_len", len(link))
 	}
-	writeJSON(w, http.StatusOK, struct {
-		Link  string `json:"link"`
-		QRPNG []byte `json:"qr_png,omitempty"`
-	}{link, img})
+	writeJSON(w, http.StatusOK, userLink{link, img})
+}
+
+// userLink is a user's link and its QR code, a PNG, absent when the link
+// is too long for one.
+type userLink struct {
+	Link  string `json:"link"`
+	QRPNG []byte `json:"qr_png,omitempty"`
 }

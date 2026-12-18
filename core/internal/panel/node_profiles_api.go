@@ -178,12 +178,15 @@ func (p *Panel) handleDeleteProfile(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// profileChoice is the body of PUT /api/nodes/{id}/profile.
+type profileChoice struct {
+	ProfileID *string `json:"profile_id"`
+}
+
 // handleSetNodeProfile assigns a profile to a joined node, or none with a
 // null or empty profile_id.
 func (p *Panel) handleSetNodeProfile(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		ProfileID *string `json:"profile_id"`
-	}
+	var req profileChoice
 	if !readJSON(w, r, &req) {
 		return
 	}

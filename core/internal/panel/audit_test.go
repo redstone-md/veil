@@ -15,11 +15,6 @@ import (
 	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
-type auditPage struct {
-	Items      []auditView `json:"items"`
-	NextCursor *string     `json:"next_cursor"`
-}
-
 func (f *apiFixture) audit(t *testing.T, query string) auditPage {
 	t.Helper()
 	var page auditPage

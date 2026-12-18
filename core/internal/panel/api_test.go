@@ -594,12 +594,6 @@ func TestNodesAndOverview(t *testing.T) {
 	}
 }
 
-// joinCommandView is the answer to POST /api/nodes and to a re-issue.
-type joinCommandView struct {
-	Token, Command string
-	ExpiresAt      int64 `json:"expires_at"`
-}
-
 // listNodes returns GET /api/nodes item by item, as raw JSON objects.
 func (f *apiFixture) listNodes(t *testing.T) []map[string]json.RawMessage {
 	t.Helper()

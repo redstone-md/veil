@@ -60,15 +60,19 @@ func (p *Panel) handleBeginPasskeyLogin(w http.ResponseWriter, r *http.Request) 
 	p.saveCeremony(w, r, loginKind, admin, session, assertion.Response)
 }
 
+// passkeyAssertion is the body of POST /api/auth/passkey: the ceremony
+// and the browser's assertion, as WebAuthn's JSON.
+type passkeyAssertion struct {
+	Ceremony   string          `json:"ceremony"`
+	Credential json.RawMessage `json:"credential"`
+}
+
 // handleFinishPasskeyLogin is POST /api/auth/passkey: the browser's
 // assertion for the ceremony begun above. It takes the sign-in limits
 // like a password. A passkey whose signature counter went backwards may
 // be a clone and is refused.
 func (p *Panel) handleFinishPasskeyLogin(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Ceremony   string          `json:"ceremony"`
-		Credential json.RawMessage `json:"credential"`
-	}
+	var req passkeyAssertion
 	if !readJSON(w, r, &req) {
 		return
 	}

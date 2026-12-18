@@ -25,16 +25,19 @@ func (p *Panel) verifyPassword(ctx context.Context, username, password string) (
 	return p.Store.VerifyAdmin(ctx, username, password)
 }
 
+// loginRequest is the body of POST /api/login.
+type loginRequest struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
 // handleLogin checks a password. With no second factor it opens a
 // session (204), or, when the panel requires a second factor, a session
 // that may only set one up (200 {"next":"enroll"}). With one it answers
 // 200 {"next":"2fa", ...} and a short-lived cookie for POST /api/auth/2fa
 // or a passkey (see mfa_login.go).
 func (p *Panel) handleLogin(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
+	var req loginRequest
 	if !readJSON(w, r, &req) {
 		return
 	}

@@ -161,22 +161,29 @@ func (p *Panel) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// joinCommandView is a node's join token and the command that joins the
+// node with it, until expires_at.
+type joinCommandView struct {
+	Token     string `json:"token"`
+	Command   string `json:"command"`
+	ExpiresAt int64  `json:"expires_at"`
+}
+
 // writeJoinCommand answers with a join token for secret and the command that
 // joins a node with it.
 func (p *Panel) writeJoinCommand(w http.ResponseWriter, status int, secret string, expires time.Time) {
 	token := panelsync.JoinToken{URL: p.PublicURL, PinSHA256: p.PinSHA256, Secret: secret}.Encode()
-	writeJSON(w, status, struct {
-		Token     string `json:"token"`
-		Command   string `json:"command"`
-		ExpiresAt int64  `json:"expires_at"`
-	}{token, joinCommand + token, expires.Unix()})
+	writeJSON(w, status, joinCommandView{token, joinCommand + token, expires.Unix()})
+}
+
+// nodeRequest is the body of POST /api/nodes.
+type nodeRequest struct {
+	Name    string `json:"name"`
+	GroupID string `json:"group_id"`
 }
 
 func (p *Panel) handleCreateNode(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name    string `json:"name"`
-		GroupID string `json:"group_id"`
-	}
+	var req nodeRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
