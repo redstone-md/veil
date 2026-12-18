@@ -1,20 +1,11 @@
-import { type ComponentType, lazy, type LazyExoticComponent } from 'react';
+import type { ComponentType, LazyExoticComponent } from 'react';
 
 import { useMode } from '@/domains/nodes/mode';
 import type en from '@/locales/en';
 import { useCan, useMe } from '@/shared/api/me';
 import type { Permission } from '@/shared/api/types';
 
-/**
- * The page a module exports as name, loaded on its first render. Pages load
- * on first visit: the overview's chart library alone outweighs the shell.
- */
-function lazyPage<K extends string, M extends Record<K, ComponentType>>(
-  load: () => Promise<M>,
-  name: K,
-): LazyExoticComponent<M[K]> {
-  return lazy(() => load().then((m) => ({ default: m[name] })));
-}
+import { lazyPage } from './lazy-page';
 
 const OverviewPage = lazyPage(() => import('@/domains/overview/overview-page'), 'OverviewPage');
 const UsersPage = lazyPage(() => import('@/domains/users/users-page'), 'UsersPage');
