@@ -30,12 +30,13 @@ function Waiting({ children }: { children: string }) {
 /**
  * The fleet's throughput: live over the panel's two-minute sampling window,
  * then per-minute throughput over a day and traffic per hour or day from the
- * usage history. Without `live` (a workspace-scoped caller, who is given no
- * node's load) only the history is offered.
+ * usage history. Without `live` (the overview is narrowed to workspaces,
+ * and the panel samples only the whole fleet) only the history is offered.
  */
 export function TrafficCard({ live, scope }: { live?: RatePoint[]; scope: string }) {
   const views = live ? VIEWS : VIEWS.filter((v) => v !== 'live');
-  const [view, setView] = useState<View>(live ? 'live' : '24h');
+  const [picked, setView] = useState<View>('live');
+  const view: View = live || picked !== 'live' ? picked : '24h';
   const history = useUsage('fleet', view === 'live' ? '24h' : view, '', view !== 'live').data;
   const rate = history?.rate ?? [];
   const { t } = useTranslation('overview');

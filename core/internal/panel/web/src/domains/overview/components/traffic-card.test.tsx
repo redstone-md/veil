@@ -1,8 +1,10 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
+import { useState } from 'react';
 import { describe, expect, it } from 'vite-plus/test';
 
 import type { Usage } from '@/domains/usage/types';
+import type { RatePoint } from '@/shared/api/types';
 import { mockApi, renderApp } from '@/test/render';
 
 import { TrafficCard } from './traffic-card';
@@ -40,7 +42,7 @@ describe('TrafficCard', () => {
     expect(asked).toEqual(['fleet 7d']);
   });
 
-  it('leaves out the live view for a caller the panel gives no throughput', async () => {
+  it('leaves out the live view once the overview has no live series', async () => {
     const asked: string[] = [];
     server.use(
       http.get('/api/usage', ({ request }) => {
@@ -55,7 +57,19 @@ describe('TrafficCard', () => {
         return HttpResponse.json(usage);
       }),
     );
-    renderApp(<TrafficCard scope="All nodes" />);
+    // The overview narrows to a workspace while the card shows the live view.
+    function Narrowing() {
+      const [live, setLive] = useState<RatePoint[] | undefined>([]);
+      return (
+        <>
+          <button onClick={() => setLive(undefined)}>Narrow</button>
+          <TrafficCard live={live} scope="All nodes" />
+        </>
+      );
+    }
+    renderApp(<Narrowing />);
+    expect(screen.getByRole('radio', { name: '2 min' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Narrow' }));
     expect(await screen.findByText(/^All nodes, last 24 hours · .* carried$/)).toBeTruthy();
     expect(screen.queryByRole('radio', { name: '2 min' })).toBeNull();
     expect(asked).toEqual(['24h']);

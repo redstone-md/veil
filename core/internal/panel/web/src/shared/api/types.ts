@@ -266,7 +266,7 @@ export type Overview = {
   nodes_online: number;
   /** Absent for a workspace-scoped caller: a node's load is every tenant's. */
   rate_bps?: number;
-  /** Empty for a workspace-scoped caller, as rate_bps is absent. */
+  /** Empty when narrowed to workspaces (a workspace admin, or the workspace filter). */
   rate_series: RatePoint[];
 };
 

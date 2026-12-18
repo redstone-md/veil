@@ -4,7 +4,8 @@ import { useFleetBilling, useSeesCosts } from '@/domains/nodes/details/api';
 import { useMode } from '@/domains/nodes/mode';
 import { TopUsersCard } from '@/domains/usage/components/top-users-card';
 import { useUsers } from '@/domains/users/api';
-import { useCan } from '@/shared/api/me';
+import { useWorkspaceChrome } from '@/domains/workspaces/api';
+import { useCan, useMe } from '@/shared/api/me';
 import { useVersion } from '@/shared/api/version';
 import { KpiCard } from '@/shared/components/kpi-card';
 import { PageTitle } from '@/shared/components/page-title';
@@ -28,6 +29,8 @@ export function OverviewPage() {
   const mode = useMode();
   const fleet = mode === 'fleet';
   const can = useCan();
+  const workspaceAdmin = useMe().data?.workspace_admin ?? false;
+  const filtered = useWorkspaceChrome().current !== '';
   const overview = useOverview().data;
   const nodes = (useNodes().data ?? []).filter(isJoined);
   const users = useUsers().data ?? [];
@@ -60,8 +63,8 @@ export function OverviewPage() {
     ? `${t('summary.online', { online: overview.nodes_online, count: nodes.length })} · ${atLimit}`
     : `${t('summary.active', { count: overview.users_active })} · ${atLimit}`;
   const scope = fleet ? t('scope.fleet') : t('scope.single');
-  // A workspace-scoped caller gets no throughput: a node's load is every tenant's.
-  const live = overview.rate_bps === undefined ? undefined : overview.rate_series;
+  // The panel samples throughput for the whole fleet only.
+  const live = workspaceAdmin || filtered ? undefined : overview.rate_series;
 
   return (
     <div className="grid gap-4 p-4 md:p-6">
