@@ -10,6 +10,7 @@ import (
 
 	"github.com/redstone-md/veil/core/internal/panel/store"
 	"github.com/redstone-md/veil/core/internal/pgdb"
+	"github.com/redstone-md/veil/core/internal/sqlitedb"
 )
 
 // migrateDBCmd is `migrate-db`: it copies a stopped panel's SQLite
@@ -35,8 +36,15 @@ func runMigrateDB(ctx context.Context, cmd *cli.Command) error {
 	if _, err := os.Stat(from); err != nil {
 		return fmt.Errorf("--from: %w", err)
 	}
-	src, err := store.Open(from)
-	if err != nil {
+	// The source is read as it is, under its exclusive lock: never migrated
+	// or written, and not while a panel uses it.
+	src, err := store.OpenSource(ctx, from)
+	switch {
+	case errors.Is(err, sqlitedb.ErrInUse):
+		return fmt.Errorf("--from: %s is open in a running panel; stop the panel first", from)
+	case errors.Is(err, store.ErrSchemaVersion):
+		return fmt.Errorf("--from: %w; migrate with the panel version that last ran on it", err)
+	case err != nil:
 		return err
 	}
 	defer func() { _ = src.Close() }()
