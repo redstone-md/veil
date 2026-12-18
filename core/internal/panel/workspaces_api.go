@@ -23,7 +23,8 @@ const (
 
 const maxWorkspaceName = 64
 
-// quotaView is a workspace's limits; null is no limit.
+// quotaView is a workspace's limits; null is no limit. It has
+// store.WorkspaceQuota's fields, so each converts to the other.
 type quotaView struct {
 	MaxUsers        *int   `json:"max_users"`
 	MaxTrafficBytes *int64 `json:"max_traffic_bytes"` // per UTC month
@@ -44,15 +45,9 @@ type workspaceView struct {
 }
 
 func toWorkspaceView(ws store.Workspace) workspaceView {
-	q := ws.Quota
-	v := workspaceView{ID: ws.ID, Name: ws.Name, CreatedAt: ws.CreatedAt.Unix(),
-		Quota: quotaView{q.MaxUsers, q.MaxTrafficBytes, q.MaxDeviceLimit, q.MaxGroups}}
+	v := workspaceView{ID: ws.ID, Name: ws.Name, CreatedAt: ws.CreatedAt.Unix(), Quota: quotaView(ws.Quota)}
 	v.Usage.Users, v.Usage.Groups, v.Usage.TrafficBytes = ws.Usage.Users, ws.Usage.Groups, ws.Usage.TrafficBytes
 	return v
-}
-
-func (q quotaView) quota() store.WorkspaceQuota {
-	return store.WorkspaceQuota{MaxUsers: q.MaxUsers, MaxTrafficBytes: q.MaxTrafficBytes, MaxDeviceLimit: q.MaxDeviceLimit, MaxGroups: q.MaxGroups}
 }
 
 // handleListWorkspaces answers the workspaces the caller works in, with
@@ -95,7 +90,7 @@ func (p *Panel) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ws, err := p.Store.CreateWorkspace(r.Context(), name, req.Quota.quota(), p.now())
+	ws, err := p.Store.CreateWorkspace(r.Context(), name, store.WorkspaceQuota(req.Quota), p.now())
 	if !p.writeOK(w, "create workspace", err, workspaceNameTaken) {
 		return
 	}
@@ -129,9 +124,8 @@ func (p *Panel) handlePatchWorkspace(w http.ResponseWriter, r *http.Request) {
 			ws.Name = name
 		}
 		if req.Quota != nil {
-			old := ws.Quota
-			c.add("quota", quotaView{old.MaxUsers, old.MaxTrafficBytes, old.MaxDeviceLimit, old.MaxGroups}, *req.Quota)
-			ws.Quota = req.Quota.quota()
+			c.add("quota", quotaView(ws.Quota), *req.Quota)
+			ws.Quota = store.WorkspaceQuota(*req.Quota)
 		}
 	})
 	if !p.writeOK(w, "update workspace", err, workspaceNameTaken) {
