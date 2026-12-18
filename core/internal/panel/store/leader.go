@@ -2,23 +2,42 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
+	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 )
 
 // leaderLockKey is the PostgreSQL advisory lock the leading replica holds.
 const leaderLockKey = 0x7665696c_6c656164 // "veillead"
 
-// Leadership timing: how often a follower tries to take the lock, and how
-// often the leader checks that its locked connection is alive. A leader cut
-// off from the database notices within leaderCheck; the server releases the
-// lock when the connection drops, so two leaders can overlap by at most
-// about that long.
+// Leadership timing. A follower tries to take the lock every leaderRetry.
+// The leader pings its locked connection every leaderCheck and stops
+// leading once a ping fails or takes longer than that, so it notices a lost
+// database within two leaderCheck. The server frees the lock only when it
+// ends the leader's session: at once when the connection closes, else when
+// the session has been idle for leaderLease, which a live leader's pings
+// never let happen. leaderLease is longer than the leader takes to notice,
+// so a leader cut off from the database stops before another takes over.
 var (
 	leaderRetry = 5 * time.Second
 	leaderCheck = 5 * time.Second
+	leaderLease = 15 * time.Second
 )
+
+// leaderSessionSQL sets, on the leader's connection, how soon the server
+// ends the session of a leader that stopped answering without closing it
+// (a host that vanished or hung): idle_session_timeout, the lease ($1, in
+// milliseconds), and TCP keepalives and tcp_user_timeout, which drop a
+// dead peer within about 20 seconds even mid-reply. A setting the server
+// lacks is skipped: PostgreSQL 13 has no idle_session_timeout, so there
+// the keepalives alone bound the takeover.
+const leaderSessionSQL = `SELECT set_config(name, setting, false) FROM (VALUES
+    ('idle_session_timeout', $1::text), ('tcp_keepalives_idle', '5'), ('tcp_keepalives_interval', '5'),
+    ('tcp_keepalives_count', '3'), ('tcp_user_timeout', '20000')) AS s(name, setting)
+WHERE name IN (SELECT name FROM pg_settings)`
 
 // Lead runs fn while this process leads the replicas that share the
 // database, and stops it (by cancelling its context and waiting for it)
@@ -26,17 +45,14 @@ var (
 // On SQLite there is one panel and it always leads: fn simply runs.
 //
 // On PostgreSQL the leader holds a session advisory lock on a connection of
-// its own, which it checks every leaderCheck; the lock goes with the
-// connection, so a leader that crashes or loses the database frees it.
+// its own (see lockLeader), which it pings every leaderCheck.
 func (s *Store) Lead(ctx context.Context, log *slog.Logger, fn func(ctx context.Context)) {
 	if !s.Postgres() {
 		fn(ctx)
 		return
 	}
 	for ctx.Err() == nil {
-		if s.leadOnce(ctx, log, fn) && ctx.Err() == nil {
-			log.Warn("panel lost leadership; another replica takes over the background work")
-		}
+		s.leadOnce(ctx, log, fn)
 		select {
 		case <-ctx.Done():
 		case <-time.After(leaderRetry):
@@ -45,14 +61,14 @@ func (s *Store) Lead(ctx context.Context, log *slog.Logger, fn func(ctx context.
 }
 
 // leadOnce takes the leader lock if it is free and runs fn until the lock's
-// connection fails or ctx is done. It reports whether it led.
-func (s *Store) leadOnce(ctx context.Context, log *slog.Logger, fn func(ctx context.Context)) bool {
-	conn, err := s.db.raw.Conn(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			log.Error("panel leader election: connect", "err", err)
-		}
-		return false
+// connection fails, fn returns or ctx is done.
+func (s *Store) leadOnce(ctx context.Context, log *slog.Logger, fn func(ctx context.Context)) {
+	conn, err := s.lockLeader(ctx)
+	if err != nil && ctx.Err() == nil {
+		log.Error("panel leader election", "err", err)
+	}
+	if conn == nil {
+		return
 	}
 	// The lock lives on this connection: discard it rather than return it
 	// to the pool still holding the lock.
@@ -60,13 +76,6 @@ func (s *Store) leadOnce(ctx context.Context, log *slog.Logger, fn func(ctx cont
 		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		_ = conn.Close()
 	}()
-	var got bool
-	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, int64(leaderLockKey)).Scan(&got); err != nil || !got {
-		if err != nil && ctx.Err() == nil {
-			log.Error("panel leader election: lock", "err", err)
-		}
-		return false
-	}
 	log.Info("panel leads: running maintenance, notifications and rate samples here")
 	lctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -83,19 +92,45 @@ func (s *Store) leadOnce(ctx context.Context, log *slog.Logger, fn func(ctx cont
 	for {
 		select {
 		case <-ctx.Done():
-			return true
+			return
 		case <-done:
-			return true
+			log.Warn("panel background work stopped on its own; leadership released")
+			return
 		case <-tick.C:
 			pctx, pcancel := context.WithTimeout(ctx, leaderCheck)
 			err := conn.PingContext(pctx)
 			pcancel()
 			if err != nil {
 				if ctx.Err() == nil {
-					log.Error("panel leader election: lock connection lost", "err", err)
+					log.Warn("panel lost leadership; another replica takes over the background work", "err", err)
 				}
-				return true
+				return
 			}
 		}
 	}
+}
+
+// lockLeader takes the leader lock on a connection of its own, set up by
+// leaderSessionSQL, and returns that connection, or nil when another
+// replica holds the lock.
+func (s *Store) lockLeader(ctx context.Context) (*sql.Conn, error) {
+	conn, err := s.db.raw.Conn(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("connect: %w", err)
+	}
+	lease := strconv.FormatInt(leaderLease.Milliseconds(), 10)
+	var got bool
+	if _, err = conn.ExecContext(ctx, leaderSessionSQL, lease); err != nil {
+		err = fmt.Errorf("set up the session: %w", err)
+	} else if err = conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, int64(leaderLockKey)).Scan(&got); err != nil {
+		err = fmt.Errorf("lock: %w", err)
+	}
+	if err != nil || !got {
+		// The session settings, and any lock, stay with the connection:
+		// discard it rather than return it to the pool.
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
