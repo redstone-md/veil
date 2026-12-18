@@ -106,29 +106,30 @@ describe('UsersPage', () => {
     expect(patches).toEqual([]);
   });
 
-  it('extends each selected user from their own expiry, one request each', async () => {
-    const day = 86_400;
-    server.use(
-      http.get('/api/users', () =>
-        HttpResponse.json([
-          { ...USERS[0], expires_at: 4_000_000_000 },
-          { ...USERS[2], on_hold_days: 10 },
-        ]),
-      ),
-    );
+  it('extends every selected user by 30 days in one request', async () => {
     renderApp(<UsersPage />, '/users');
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select alice' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select carol' }));
     const bar = screen.getByText('2 selected').parentElement!;
     fireEvent.click(within(bar).getByRole('button', { name: 'Extend 30 days' }));
-    await waitFor(() => expect(patches).toHaveLength(2));
-    expect(patches).toEqual(
-      expect.arrayContaining([
-        { id: '00000001', body: { expires_at: 4_000_000_000 + 30 * day } },
-        { id: '00000003', body: { on_hold_days: 40 } },
-      ]),
-    );
-    expect(bulks).toEqual([]);
+    await waitFor(() => expect(bulks).toHaveLength(1));
+    expect(bulks[0]).toEqual({ action: 'extend', ids: ['00000001', '00000003'], days: 30 });
+    expect(patches).toEqual([]);
+  });
+
+  it('adds a tag to every selected user in one request', async () => {
+    renderApp(<UsersPage />, '/users');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select alice' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select carol' }));
+    const bar = screen.getByText('2 selected').parentElement!;
+    fireEvent.click(within(bar).getByRole('button', { name: 'Add tag' }));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Tag' }), {
+      target: { value: ' beta ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(bulks).toHaveLength(1));
+    expect(bulks[0]).toEqual({ action: 'add_tags', ids: ['00000001', '00000003'], tags: ['beta'] });
+    expect(patches).toEqual([]);
   });
 
   it('acts only on the selected users the filters still show', async () => {

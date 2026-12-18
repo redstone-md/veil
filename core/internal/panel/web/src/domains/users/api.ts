@@ -84,7 +84,7 @@ export function useCreateUser(options?: WriteOptions) {
 }
 
 /** A patch to one user. */
-export type UserPatch = PatchUserBody & { id: string };
+type UserPatch = PatchUserBody & { id: string };
 
 const patchUser = ({ id, ...body }: UserPatch) =>
   api<User>(path(id), { method: 'PATCH', ...json(body) });
@@ -92,16 +92,21 @@ const patchUser = ({ id, ...body }: UserPatch) =>
 /** One user's part of a bulk write: refused when error is set, with the reason in the panel's words. */
 export type UserResult = { id: string; error?: string };
 
-/** What POST /api/users/bulk does to each user it is given. */
+/**
+ * What POST /api/users/bulk does to each user it is given. Extending and
+ * tagging work from each user as the panel stores it, not from this copy.
+ */
 type BulkAction =
   | { action: 'patch'; patch: PatchUserBody }
+  | { action: 'extend'; days: number }
+  | { action: 'add_tags'; tags: string[] }
   | { action: 'reset_usage' }
   | { action: 'delete' };
 
 /** A user's outcome in a bulk answer; a code means the user was refused. */
 type BulkOutcome = { id: string; code?: string };
 
-/** The most users one bulk request takes. */
+/** The most users one bulk request takes (maxBulkUsers in core/internal/panel/users_bulk.go). */
 const BULK_LIMIT = 1000;
 
 /** Each of the users refused for the reason their whole request failed with. */
@@ -138,23 +143,6 @@ async function bulk(ids: readonly string[], action: BulkAction): Promise<UserRes
   return answers.flat();
 }
 
-/**
- * Sends each user their own patch, one request each, for writes that differ
- * per user (an expiry pushed from each user's own, a tag added to each
- * user's list). Answers every user's outcome like `bulk`.
- */
-async function patchEach(patches: readonly UserPatch[]): Promise<UserResult[]> {
-  const answers = await Promise.all(
-    patches.map((patch) =>
-      patchUser(patch).then(
-        (): UserResult[] => [{ id: patch.id }],
-        (e: unknown) => refuseAll([patch.id], e),
-      ),
-    ),
-  );
-  return answers.flat();
-}
-
 export function usePatchUser(options?: WriteOptions) {
   return useWrite(patchUser, AFFECTED, options);
 }
@@ -168,9 +156,21 @@ export function usePatchUsers() {
   );
 }
 
-/** Gives each user their own patch. */
-export function usePatchEachUser() {
-  return useWrite(patchEach, AFFECTED);
+/** Gives each user days more: on hold, or past the later of now and their expiry. */
+export function useExtendUsers() {
+  return useWrite(
+    ({ ids, days }: { ids: string[]; days: number }) => bulk(ids, { action: 'extend', days }),
+    AFFECTED,
+  );
+}
+
+/** Adds a tag to each user's own tags. */
+export function useTagUsers() {
+  return useWrite(
+    ({ ids, tag }: { ids: string[]; tag: string }) =>
+      bulk(ids, { action: 'add_tags', tags: [tag] }),
+    AFFECTED,
+  );
 }
 
 /** Resets the user's key pair; the users key also covers their cached links. */

@@ -15,41 +15,22 @@ import {
 import { Input } from '@/shared/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/popover';
 
-import type { UserPatch } from '../api';
 import { useUserActions } from './user-actions';
 
-const MONTH = 30 * 86_400;
-
-/** Thirty days from the later of now and the current expiry, so extending never shortens. */
-export function extended(u: User, now: number): number {
-  return Math.max(now, u.expires_at ?? now) + MONTH;
-}
-
-/** Extends a user by 30 days: their expiry, or the days an on-hold user gets from the first connection. */
-function extendPatch(u: User, now: number) {
-  return u.on_hold_days !== undefined
-    ? { id: u.id, on_hold_days: u.on_hold_days + 30 }
-    : { id: u.id, expires_at: extended(u, now) };
-}
-
-/** The user's tags with tag added, unless they have it already (in any case). */
-function withTag(u: User, tag: string): string[] {
-  const has = u.tags.some((t) => t.toLowerCase() === tag.toLowerCase());
-  return has ? u.tags : [...u.tags, tag];
-}
+/** The days Extend adds, as its label says. */
+const EXTEND_DAYS = 30;
 
 type Props = {
   selected: User[];
   groups: Group[];
   fleet: boolean;
-  now: number;
   /** The users an action reached; they leave the selection, the refused stay for another try. */
   onApplied: (ids: string[]) => void;
   onClear: () => void;
 };
 
 /** Actions on every selected user at once. */
-export function BulkBar({ selected, groups: all, fleet, now, onApplied, onClear }: Props) {
+export function BulkBar({ selected, groups: all, fleet, onApplied, onClear }: Props) {
   // Users join only groups of their own workspace, so only groups of the
   // one workspace every selected user is in are offered.
   const groups = all.filter((g) => selected.every((u) => u.workspace === g.workspace));
@@ -62,8 +43,6 @@ export function BulkBar({ selected, groups: all, fleet, now, onApplied, onClear 
   const n = selected.length;
   const busy = actions.busy;
   const applied = (reached: Promise<string[]>) => void reached.then(onApplied);
-  const applyEach = (label: string, patches: UserPatch[]) =>
-    applied(actions.applyEach(label, selected, patches));
 
   return (
     <div
@@ -80,12 +59,7 @@ export function BulkBar({ selected, groups: all, fleet, now, onApplied, onClear 
             size="sm"
             variant="outline"
             disabled={busy}
-            onClick={() =>
-              applyEach(
-                t('bulk.extended'),
-                selected.map((u) => extendPatch(u, now)),
-              )
-            }
+            onClick={() => applied(actions.extend(t('bulk.extended'), selected, EXTEND_DAYS))}
           >
             {t('bulk.extend')}
           </Button>
@@ -130,10 +104,7 @@ export function BulkBar({ selected, groups: all, fleet, now, onApplied, onClear 
                   e.preventDefault();
                   const name = tag.trim();
                   if (!name) return;
-                  applyEach(
-                    t('bulk.tagged', { tag: name }),
-                    selected.map((u) => ({ id: u.id, tags: withTag(u, name) })),
-                  );
+                  applied(actions.addTag(t('bulk.tagged', { tag: name }), selected, name));
                   setTag('');
                 }}
               >

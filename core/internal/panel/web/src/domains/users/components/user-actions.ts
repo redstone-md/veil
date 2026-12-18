@@ -5,10 +5,10 @@ import type { PatchUserBody, User } from '@/shared/api/types';
 
 import {
   useDeleteUsers,
-  usePatchEachUser,
+  useExtendUsers,
   usePatchUsers,
   useResetUsages,
-  type UserPatch,
+  useTagUsers,
   type UserResult,
 } from '../api';
 
@@ -22,7 +22,8 @@ import {
 export function useUserActions() {
   const { t } = useTranslation('users');
   const patch = usePatchUsers();
-  const patchEach = usePatchEachUser();
+  const extend = useExtendUsers();
+  const tag = useTagUsers();
   const remove = useDeleteUsers();
   const resetUsage = useResetUsages();
 
@@ -42,13 +43,21 @@ export function useUserActions() {
   const ids = (users: User[]) => users.map((u) => u.id);
 
   return {
-    busy: patch.isPending || patchEach.isPending || remove.isPending || resetUsage.isPending,
+    busy:
+      patch.isPending ||
+      extend.isPending ||
+      tag.isPending ||
+      remove.isPending ||
+      resetUsage.isPending,
     /** Gives every user the same patch, under one label. */
     apply: (label: string, users: User[], body: PatchUserBody) =>
       report(label, users, patch.mutateAsync({ ids: ids(users), patch: body })),
-    /** Sends each user their own patch, under one label. */
-    applyEach: (label: string, users: User[], patches: UserPatch[]) =>
-      report(label, users, patchEach.mutateAsync(patches)),
+    /** Gives each user days more, under one label. */
+    extend: (label: string, users: User[], days: number) =>
+      report(label, users, extend.mutateAsync({ ids: ids(users), days })),
+    /** Adds tag to each user's tags, under one label. */
+    addTag: (label: string, users: User[], name: string) =>
+      report(label, users, tag.mutateAsync({ ids: ids(users), tag: name })),
     setStatus: (users: User[], status: 'active' | 'revoked') =>
       report(
         status === 'active' ? t('bulk.enabled') : t('bulk.disabled'),

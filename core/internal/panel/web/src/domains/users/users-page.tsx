@@ -168,7 +168,6 @@ export function UsersPage() {
           selected={selected}
           groups={groups}
           fleet={fleet}
-          now={now}
           onApplied={(ids) =>
             setSelection((s) =>
               Object.fromEntries(Object.entries(s).filter(([id]) => !ids.includes(id))),
