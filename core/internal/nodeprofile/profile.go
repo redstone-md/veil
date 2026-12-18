@@ -270,11 +270,7 @@ func checkListeners(ts []config.ServerTransport) error {
 		if t.Type == config.TransportQUIC || t.Type == config.TransportMASQUE {
 			network = "udp"
 		}
-		listens := t.Listens
-		if len(listens) == 0 {
-			listens = []string{t.Listen}
-		}
-		for _, l := range listens {
+		for _, l := range t.Addrs() {
 			host, port, err := net.SplitHostPort(l)
 			if err != nil {
 				continue // the server's own checks report it

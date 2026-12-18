@@ -80,6 +80,15 @@ type ServerTransport struct {
 	Tunnel bool `yaml:"tunnel"`
 }
 
+// Addrs lists the addresses the transport binds: Listens, or Listen when
+// Listens is empty.
+func (t ServerTransport) Addrs() []string {
+	if len(t.Listens) > 0 {
+		return t.Listens
+	}
+	return []string{t.Listen}
+}
+
 // UpstreamConfig is one exit server a bridge forwards to.
 type UpstreamConfig struct {
 	// Name labels the upstream in logs and metrics.
@@ -228,11 +237,7 @@ type ServerEndpoint struct {
 func (c *ServerConfig) Endpoints(publicHost string) []ServerEndpoint {
 	var eps []ServerEndpoint
 	for _, t := range c.Transports {
-		listens := t.Listens
-		if len(listens) == 0 {
-			listens = []string{t.Listen}
-		}
-		for _, l := range listens {
+		for _, l := range t.Addrs() {
 			eps = append(eps, ServerEndpoint{
 				Type: t.Type,
 				Addr: withPublicHost(l, publicHost),
