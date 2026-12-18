@@ -412,6 +412,29 @@ func TestLinkWithoutNodes409(t *testing.T) {
 	check()
 }
 
+// A user a server handed over when it started running its panel came
+// without a private key: their link is refused with a code that says to
+// reset the key, and the reset gives them one.
+func TestLinkOfImportedUserAsksForAKeyReset(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	f.addNode(t, "nl1", realityNode(), 0)
+	ctx := context.Background()
+	local := []*users.User{{ID: "u-carol", Name: "carol", PubkeyB64: "pk-carol", CreatedAt: f.now, QuotaPeriodStart: f.now,
+		Status: users.StatusActive}}
+	if err := f.p.Store.ImportLocalUsers(ctx, local, defaultGroup(t, f.p.Store), f.now); err != nil {
+		t.Fatal(err)
+	}
+
+	var e struct{ Error string }
+	mustDecode(t, f.call("GET", "/api/users/u-carol/link", nil), http.StatusConflict, &e)
+	if e.Error != errNoPrivateKey {
+		t.Fatalf("error %q, want %q", e.Error, errNoPrivateKey)
+	}
+	mustDecode(t, f.call("POST", "/api/users/u-carol/reset-key", nil), http.StatusOK, nil)
+	mustDecode(t, f.call("GET", "/api/users/u-carol/link", nil), http.StatusOK, nil)
+}
+
 // The common support case: a user hits their quota and the operator raises
 // it. The user is back in at once, not on the 1st; un-revoking a user who is
 // over quota or past expiry never admits them, even briefly.

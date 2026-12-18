@@ -19,8 +19,9 @@ type refusal struct {
 }
 
 // refusals answers the errors the store and the notification checks
-// refuse writes with. A taken name is worded per kind of thing, so each
-// write passes its own refusal for store.ErrDuplicateName.
+// refuse writes with, and a link's missing key. A taken name is worded per
+// kind of thing, so each write passes its own refusal for
+// store.ErrDuplicateName.
 var refusals = []refusal{
 	// Invalid settings.
 	{store.ErrBadNote, http.StatusBadRequest, errBadNote},
@@ -45,6 +46,9 @@ var refusals = []refusal{
 	{store.ErrDefaultWorkspace, http.StatusConflict, errDefaultWorkspace},
 	{store.ErrGroupNotEmpty, http.StatusConflict, errGroupNotEmpty},
 	{store.ErrDefaultGroup, http.StatusConflict, errDefaultGroup},
+
+	// A link of a user whose key the panel lacks.
+	{errNoKey, http.StatusConflict, errNoPrivateKey},
 
 	// Notification channels: each error's text is its code.
 	notifyRefusal(notify.ErrBadName),
@@ -80,8 +84,9 @@ func refusalOf(err error, own ...refusal) (refusal, bool) {
 	return refusal{}, false
 }
 
-// writeOK reports whether a write succeeded; otherwise it has answered: a
-// refusal's status and code, looking in own first, else as storeOK does.
+// writeOK reports whether a write, or a link, succeeded; otherwise it has
+// answered: a refusal's status and code, looking in own first, else as
+// storeOK does.
 func (p *Panel) writeOK(w http.ResponseWriter, op string, err error, own ...refusal) bool {
 	if r, ok := refusalOf(err, own...); ok {
 		writeError(w, r.status, r.code)
