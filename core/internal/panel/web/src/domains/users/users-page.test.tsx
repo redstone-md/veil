@@ -134,6 +134,50 @@ describe('UsersPage', () => {
     await waitFor(() => expect(lists).toBeGreaterThan(listed));
   });
 
+  it('reports a bulk action that takes every selected user out of the filter', async () => {
+    let served = USERS;
+    let refreshed = () => {};
+    const refetched = new Promise<void>((resolve) => (refreshed = resolve));
+    server.use(
+      http.get('/api/users', () => {
+        if (served !== USERS) refreshed();
+        return HttpResponse.json(served);
+      }),
+      // Answers after the refreshed list, which no longer shows the selection.
+      http.get('/api/groups', async () => {
+        if (served !== USERS) {
+          await refetched;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        return HttpResponse.json([
+          { id: 'g1', name: 'Home', workspace: 'default', nodes: 1, users: 3 },
+        ]);
+      }),
+      http.patch('/api/users/:id', ({ params }) => {
+        served = served.map((u) => (u.id === params.id ? { ...u, status: 'revoked' } : u));
+        return HttpResponse.json(served.find((u) => u.id === params.id));
+      }),
+    );
+    renderApp(
+      <>
+        <UsersPage />
+        <Toaster />
+      </>,
+      '/users?status=active',
+    );
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select alice' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select carol' }));
+    fireEvent.click(
+      within(screen.getByText('2 selected').parentElement!).getByRole('button', {
+        name: 'Disable',
+      }),
+    );
+    expect(await screen.findByText('Disabled: 2 users')).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'All' }));
+    expect(await screen.findByText('alice')).toBeTruthy();
+    expect(screen.queryByText('2 selected')).toBeNull();
+  });
+
   it('shows only the users with the tag in the URL', async () => {
     renderApp(<UsersPage />, '/users?tag=family');
     expect(await screen.findByText('carol')).toBeTruthy();

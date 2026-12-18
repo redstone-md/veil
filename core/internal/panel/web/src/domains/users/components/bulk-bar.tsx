@@ -65,21 +65,26 @@ export function BulkBar({ selected, groups: all, fleet, now, onApplied, onClear 
   const busy = patch.isPending || remove.isPending || resetUsage.isPending;
   const names = new Map(selected.map((u) => [u.id, u.name]));
 
-  /** Says how many users an action reached and which refused it, and why. */
-  const report = (label: string) => (results: UserResult[]) => {
-    const refused = results.filter((r) => r.error !== undefined);
-    const reached = results.filter((r) => r.error === undefined).map((r) => r.id);
-    if (reached.length > 0) toast.success(t('bulk.done', { label, count: reached.length }));
-    if (refused.length > 0) {
-      toast.error(t('bulk.refused', { label, count: refused.length }), {
-        description: refused.map((r) => `${names.get(r.id) ?? r.id}: ${r.error}`).join('\n'),
-      });
-    }
-    onApplied(reached);
-  };
+  /**
+   * Says how many users an action reached and which refused it, and why. It
+   * waits on the write itself, not on an onSuccess of this bar: the action
+   * can take every selected user out of the filter, and the bar with them.
+   */
+  const report = (label: string, write: Promise<UserResult[]>) =>
+    void write.then((results) => {
+      const refused = results.filter((r) => r.error !== undefined);
+      const reached = results.filter((r) => r.error === undefined).map((r) => r.id);
+      if (reached.length > 0) toast.success(t('bulk.done', { label, count: reached.length }));
+      if (refused.length > 0) {
+        toast.error(t('bulk.refused', { label, count: refused.length }), {
+          description: refused.map((r) => `${names.get(r.id) ?? r.id}: ${r.error}`).join('\n'),
+        });
+      }
+      onApplied(reached);
+    });
 
-  const apply = (label: string, patches: Parameters<typeof patch.mutate>[0]) =>
-    patch.mutate(patches, { onSuccess: report(label) });
+  const apply = (label: string, patches: Parameters<typeof patch.mutateAsync>[0]) =>
+    report(label, patch.mutateAsync(patches));
 
   return (
     <div
@@ -181,10 +186,7 @@ export function BulkBar({ selected, groups: all, fleet, now, onApplied, onClear 
             description={t('bulk.resetDescription')}
             action={t('bulk.reset')}
             onConfirm={() =>
-              resetUsage.mutate(
-                selected.map((u) => u.id),
-                { onSuccess: report(t('bulk.resetDone')) },
-              )
+              report(t('bulk.resetDone'), resetUsage.mutateAsync(selected.map((u) => u.id)))
             }
           />
         </>
@@ -231,10 +233,7 @@ export function BulkBar({ selected, groups: all, fleet, now, onApplied, onClear 
             description={t('bulk.deleteDescription')}
             action={t('common:delete')}
             onConfirm={() =>
-              remove.mutate(
-                selected.map((u) => u.id),
-                { onSuccess: report(t('bulk.deleted')) },
-              )
+              report(t('bulk.deleted'), remove.mutateAsync(selected.map((u) => u.id)))
             }
           />
         </>
