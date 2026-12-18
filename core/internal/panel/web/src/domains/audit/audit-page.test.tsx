@@ -1,10 +1,12 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it } from 'vite-plus/test';
 
 import type { AuditEntry, AuditPage as Page } from '@/shared/api/types';
+import { useWorkspaceFilter } from '@/shared/state/workspace';
 import { mockApi, renderApp } from '@/test/render';
 
+import { auditExportUrl } from './api';
 import { AuditPage } from './audit-page';
 
 const server = mockApi();
@@ -51,5 +53,20 @@ describe('AuditPage', () => {
     fireEvent.click(screen.getByText('Edited user'));
     expect(await screen.findByText('quota_bytes')).toBeTruthy();
     expect(screen.getByText('user.update')).toBeTruthy();
+  });
+});
+
+describe('auditExportUrl', () => {
+  afterEach(() => useWorkspaceFilter.setState({ workspace: '' }));
+
+  it('exports what the list shows, in the chosen workspace', () => {
+    useWorkspaceFilter.setState({ workspace: 'ws-acme' });
+    const url = new URL(auditExportUrl({ actor: 'root' }, 'csv'), 'http://panel');
+    expect(url.pathname).toBe('/api/audit/export');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      actor: 'root',
+      format: 'csv',
+      workspace: 'ws-acme',
+    });
   });
 });
