@@ -65,13 +65,10 @@ export function useSignInMethods() {
   });
 }
 
+/** Signs out; the query client forgets the session's data as the console closes. */
 export function useLogout() {
-  const client = useQueryClient();
   return useMutation({
     mutationFn: () => api<void>('/api/logout', { method: 'POST' }),
-    onSuccess: () => {
-      useUi.getState().setSignedIn(false);
-      client.clear();
-    },
+    onSuccess: () => useUi.getState().setSignedIn(false),
   });
 }

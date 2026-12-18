@@ -4,7 +4,10 @@ import { toast } from 'sonner';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 
 import { api } from './client';
-import { createQueryClient } from './query-client';
+import { useUi } from '@/shared/state/ui';
+
+import { KEYS } from './keys';
+import { createQueryClient, queryClient } from './query-client';
 
 const server = setupServer();
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
@@ -47,5 +50,16 @@ describe('failed writes', () => {
     const error = vi.spyOn(toast, 'error');
     await write(() => Promise.reject(new Error('name is required')), { inline: true });
     expect(error).not.toHaveBeenCalled();
+  });
+});
+
+describe('an expired session', () => {
+  it("drops what the previous admin's console had cached", async () => {
+    useUi.setState({ signedIn: true });
+    queryClient.setQueryData(KEYS.me, { username: 'previous' });
+    server.use(http.get('/api/users', () => new HttpResponse(null, { status: 401 })));
+    await api('/api/users').catch(() => undefined);
+    expect(useUi.getState().signedIn).toBe(false);
+    expect(queryClient.getQueryData(KEYS.me)).toBeUndefined();
   });
 });

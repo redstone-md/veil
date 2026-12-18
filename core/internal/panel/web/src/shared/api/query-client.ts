@@ -1,6 +1,8 @@
 import { MutationCache, QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
+import { useUi } from '@/shared/state/ui';
+
 import { ApiError, isRefusal } from './client';
 
 declare module '@tanstack/react-query' {
@@ -35,3 +37,9 @@ export function createQueryClient(): QueryClient {
 
 /** The one QueryClient for the app; screens add queries against it. */
 export const queryClient = createQueryClient();
+
+// Signing out, by choice or by an expired session, forgets the admin's data,
+// so whoever signs in next never sees the previous admin's permissions or lists.
+useUi.subscribe((now, before) => {
+  if (before.signedIn && !now.signedIn) queryClient.clear();
+});
