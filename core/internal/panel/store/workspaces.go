@@ -112,9 +112,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, w.ID, name, now.Unix(), q.MaxUsers, q.MaxTrafficB
 }
 
 // UpdateWorkspace applies fn to the workspace's name and quota and saves
-// them. A new device cap lowers the limit of every user of the workspace
-// above it, or without one of their own, to the cap at a new revision, so
-// nodes enforce it. An unknown workspace is ErrNotFound.
+// them. A changed device cap is applied to the workspace's users at once
+// (see applyDeviceCap). An unknown workspace is ErrNotFound.
 func (s *Store) UpdateWorkspace(ctx context.Context, id string, now time.Time, fn func(*Workspace)) (Workspace, error) {
 	var out Workspace
 	err := s.inTx(ctx, func(tx *sqlTx) error {
@@ -122,6 +121,7 @@ func (s *Store) UpdateWorkspace(ctx context.Context, id string, now time.Time, f
 		if err != nil {
 			return err
 		}
+		oldCap := w.Quota.MaxDeviceLimit
 		fn(&w)
 		w.ID = id
 		if err := w.Quota.check(); err != nil {
@@ -133,8 +133,8 @@ UPDATE workspaces SET name = ?, max_users = ?, max_traffic_bytes = ?, max_device
 		if err := classifyWorkspaceErr(tx.d, err, w.Name); err != nil {
 			return err
 		}
-		if w.Quota.MaxDeviceLimit != nil {
-			if err := capDeviceLimits(ctx, tx, id, *w.Quota.MaxDeviceLimit); err != nil {
+		if !sameLimit(oldCap, w.Quota.MaxDeviceLimit) {
+			if err := applyDeviceCap(ctx, tx, id, w.Quota.MaxDeviceLimit); err != nil {
 				return err
 			}
 		}
@@ -144,17 +144,24 @@ UPDATE workspaces SET name = ?, max_users = ?, max_traffic_bytes = ?, max_device
 	return out, err
 }
 
-// capDeviceLimits sets the device limit of the workspace's users above
-// limit, unlimited or following the panel default, to limit.
-func capDeviceLimits(ctx context.Context, tx *sqlTx, workspace string, limit int) error {
+// applyDeviceCap puts the workspace's users under a new device cap, nil
+// for none, at a new revision so nodes enforce it: an explicit limit that
+// is unlimited or above the cap is lowered to it, and the users following
+// the panel default, whose effective limit the cap bounds, are sent again.
+func applyDeviceCap(ctx context.Context, tx *sqlTx, workspace string, limit *int) error {
 	rev, err := nextRevision(ctx, tx)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE users SET device_limit = ?, revision = ?
-WHERE workspace_id = ? AND (device_limit IS NULL OR device_limit = 0 OR device_limit > ?)`, limit, rev, workspace, limit)
-	if err != nil {
-		return fmt.Errorf("panel store: cap device limits: %w", err)
+	if limit != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET device_limit = ?, revision = ?
+WHERE workspace_id = ? AND (device_limit = 0 OR device_limit > ?)`, *limit, rev, workspace, *limit); err != nil {
+			return fmt.Errorf("panel store: cap device limits: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET revision = ? WHERE workspace_id = ? AND device_limit IS NULL`,
+		rev, workspace); err != nil {
+		return fmt.Errorf("panel store: resend default-limit users: %w", err)
 	}
 	return nil
 }

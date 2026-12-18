@@ -18,12 +18,18 @@ type Device struct {
 }
 
 // EffectiveLimit is how many devices u may have: the user's override when
-// set, else the panel default. 0 means unlimited.
+// set, else the panel default, held to the workspace's device cap. 0 means
+// unlimited. An override is within the cap already (see checkDeviceCap), so
+// the cap only ever lowers the default.
 func EffectiveLimit(u User, d Defaults) int {
+	limit := d.DeviceLimit
 	if u.DeviceLimit != nil {
-		return *u.DeviceLimit
+		limit = *u.DeviceLimit
 	}
-	return d.DeviceLimit
+	if c := u.deviceCap; c != nil && (limit == 0 || limit > *c) {
+		return *c
+	}
+	return limit
 }
 
 // ListDevices returns a user's devices, first seen first.
@@ -120,19 +126,20 @@ WHERE user_id = ? AND id = ?`,
 				continue
 			}
 			var (
-				limit sql.NullInt64
-				count int
+				limit, deviceCap sql.NullInt64
+				count            int
 			)
 			err = tx.QueryRowContext(ctx, `
-SELECT device_limit, (SELECT COUNT(*) FROM devices WHERE user_id = users.id) FROM users WHERE id = ?`,
-				dev.UserID).Scan(&limit, &count)
+SELECT device_limit, (SELECT max_device_limit FROM workspaces WHERE workspaces.id = users.workspace_id),
+    (SELECT COUNT(*) FROM devices WHERE user_id = users.id) FROM users WHERE id = ?`,
+				dev.UserID).Scan(&limit, &deviceCap, &count)
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}
 			if err != nil {
 				return fmt.Errorf("panel store: lookup device user: %w", err)
 			}
-			if allowed := EffectiveLimit(User{DeviceLimit: intOrNil(limit)}, defaults); allowed != 0 && count >= allowed {
+			if allowed := EffectiveLimit(User{DeviceLimit: intOrNil(limit), deviceCap: intOrNil(deviceCap)}, defaults); allowed != 0 && count >= allowed {
 				rejected = append(rejected, panelsync.DeviceRef{UserID: dev.UserID, ID: dev.ID})
 				continue
 			}

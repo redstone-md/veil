@@ -30,11 +30,16 @@ type User struct {
 	PeriodEnd     *time.Time    // per-user reset time; nil for month and never
 	OnHoldDays    *int          // set while on hold: the expiry that starts at first connection
 	Workspace     string        // "" on CreateUser = DefaultWorkspace; never changes
+
+	// deviceCap is the workspace's device cap as read with the user, nil
+	// for none; EffectiveLimit holds the user to it.
+	deviceCap *int
 }
 
 const selectUserSQL = `SELECT id, name, pubkey_b64, privkey_sealed, created_at, expires_at,
     quota, used, last_seen, status, revision, device_limit,
-    note, tags, reset_strategy, period_start, period_end, on_hold_days, workspace_id FROM users`
+    note, tags, reset_strategy, period_start, period_end, on_hold_days, workspace_id,
+    (SELECT max_device_limit FROM workspaces WHERE workspaces.id = users.workspace_id) FROM users`
 
 // CreateUser inserts u, assigning its ID, creation time and revision. An
 // empty Status becomes active, an empty ResetStrategy the panel default, and
@@ -68,7 +73,7 @@ func (s *Store) CreateUser(ctx context.Context, u User) (User, error) {
 		if u.ResetStrategy == "" {
 			u.ResetStrategy = d.ResetStrategy
 		}
-		if err := admitUser(ctx, tx, &u, d.DeviceLimit, u.CreatedAt); err != nil {
+		if err := admitUser(ctx, tx, &u, u.CreatedAt); err != nil {
 			return err
 		}
 		if err := CheckMeta(&u); err != nil {
@@ -143,11 +148,7 @@ func (s *Store) UpdateUser(ctx context.Context, id string, now time.Time, fn fun
 		}
 		u.Workspace = workspace
 		if !sameLimit(limit, u.DeviceLimit) {
-			maxLimit, err := workspaceDeviceCap(ctx, tx, workspace)
-			if err != nil {
-				return err
-			}
-			if err := checkDeviceCap(u.DeviceLimit, maxLimit); err != nil {
+			if err := checkDeviceCap(u.DeviceLimit, u.deviceCap); err != nil {
 				return err
 			}
 		}
