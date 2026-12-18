@@ -160,6 +160,8 @@ func (p *Panel) apiRoutes() []route {
 		get("/api/users", p.handleListUsers, routeRule{perm: authz.UsersRead}, "List users").returns([]userView{}),
 		post("/api/users", p.handleCreateUser, routeRule{perm: authz.UsersWrite}, records("user.create", "user"),
 			"Create a user with a fresh key").returns(userView{}),
+		get("/api/users/count", p.handleCountUsers, routeRule{perm: authz.UsersRead}, "Count users without listing them").
+			returns(userCount{}),
 		get("/api/users/export", p.handleExportUsers, routeRule{perm: authz.UsersRead}, "Export users as CSV or JSON"),
 		post("/api/users/import", p.handleImportUsers, routeRule{perm: authz.UsersWrite}, records("users.import", ""),
 			"Import users from CSV or JSON, or check an import without writing"),

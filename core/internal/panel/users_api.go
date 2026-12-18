@@ -123,6 +123,22 @@ func (p *Panel) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// userCount is the answer of GET /api/users/count.
+type userCount struct {
+	Total int `json:"total"`
+}
+
+// handleCountUsers answers how many users the caller may read, without
+// listing them.
+func (p *Panel) handleCountUsers(w http.ResponseWriter, r *http.Request) {
+	n, err := p.Store.CountUsers(r.Context(), listScope(r, authz.UsersRead))
+	if err != nil {
+		p.fail(w, "count users", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, userCount{n})
+}
+
 // newKeyPair returns a fresh client key pair: the public half as base64 and
 // the private half sealed for storage.
 func (p *Panel) newKeyPair() (pubB64 string, privSealed []byte, err error) {

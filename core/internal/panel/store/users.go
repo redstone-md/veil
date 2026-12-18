@@ -236,6 +236,16 @@ func queryUserIn(ctx context.Context, q execer, sc Scope, id string) *sql.Row {
 	return q.QueryRowContext(ctx, selectUserSQL+` WHERE id = ? AND `+where, append([]any{id}, args...)...)
 }
 
+// CountUsers returns how many users the workspaces in sc hold.
+func (s *Store) CountUsers(ctx context.Context, sc Scope) (int, error) {
+	where, args := sc.where("workspace_id")
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE `+where, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("panel store: count users: %w", err)
+	}
+	return n, nil
+}
+
 // ListUsers returns the users of the workspaces in sc, oldest first.
 func (s *Store) ListUsers(ctx context.Context, sc Scope) ([]User, error) {
 	where, args := sc.where("workspace_id")

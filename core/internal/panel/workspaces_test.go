@@ -163,6 +163,30 @@ func TestWorkspaceAuditAndTokens(t *testing.T) {
 	}
 }
 
+// The user count covers the users the caller may read, narrowed by
+// ?workspace= as the list is.
+func TestCountUsersKeepsToTheScope(t *testing.T) {
+	f := newTenancy(t)
+	for _, c := range []struct {
+		path string
+		auth func(*http.Request)
+		want int
+	}{
+		{"/api/users/count", f.apiFixtureAuth(), 2},
+		{"/api/users/count?workspace=" + f.acme.ID, f.apiFixtureAuth(), 1},
+		{"/api/users/count", f.res, 1},
+		{"/api/users/count?workspace=" + store.DefaultWorkspace, f.res, 0},
+	} {
+		var got struct {
+			Total *int `json:"total"`
+		}
+		mustDecode(t, f.send("GET", c.path, nil, c.auth), http.StatusOK, &got)
+		if got.Total == nil || *got.Total != c.want {
+			t.Errorf("%s = %v, want %d", c.path, got.Total, c.want)
+		}
+	}
+}
+
 // A user's view carries the device limit that applies to them: their own,
 // or the panel default (3), held to their workspace's cap.
 func TestUserViewShowsEffectiveDeviceLimit(t *testing.T) {
