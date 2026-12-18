@@ -103,6 +103,31 @@ func TestStalledLeaderLosesTheLock(t *testing.T) {
 	<-done
 }
 
+// A leader that keeps pinging holds its lock past many leases: the pings
+// keep the server from ending its session as idle.
+func TestLiveLeaderKeepsItsLease(t *testing.T) {
+	dsn := pgtest.URL(t)
+	if dsn == "" {
+		t.Skip(pgtest.EnvURL + " not set")
+	}
+	shortenLeadership(t)
+	s, err := Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*leaderLease)
+	defer cancel()
+	runs := 0
+	s.Lead(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), func(ctx context.Context) {
+		runs++
+		<-ctx.Done()
+	})
+	if runs != 1 {
+		t.Errorf("led %d times in five leases, want once", runs)
+	}
+}
+
 // fn returning on its own gives up leadership without claiming it was
 // lost, and the replica leads again.
 func TestLeaderWorkEndingIsNotLostLeadership(t *testing.T) {

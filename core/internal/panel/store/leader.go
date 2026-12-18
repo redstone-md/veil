@@ -94,7 +94,9 @@ func (s *Store) leadOnce(ctx context.Context, log *slog.Logger, fn func(ctx cont
 		case <-ctx.Done():
 			return
 		case <-done:
-			log.Warn("panel background work stopped on its own; leadership released")
+			if ctx.Err() == nil {
+				log.Warn("panel background work stopped on its own; leadership released")
+			}
 			return
 		case <-tick.C:
 			pctx, pcancel := context.WithTimeout(ctx, leaderCheck)
