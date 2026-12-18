@@ -265,9 +265,12 @@ describe('UsersPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Import' }));
     const file = new File(['name\ndave\nerin\n'], 'users.csv', { type: 'text/csv' });
     fireEvent.change(screen.getByLabelText('CSV or JSON file'), { target: { files: [file] } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 users' }));
+    // The report is announced from a live region that outlives the switch to the result.
+    const region = (await screen.findByText('2 of 2 users ready to import')).closest('[aria-live]');
+    expect(region).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Import 2 users' }));
     expect(await screen.findByText('This workspace has reached its user limit.')).toBeTruthy();
-    expect(screen.getByText('Imported 1 of 2 users')).toBeTruthy();
+    expect(screen.getByText('Imported 1 of 2 users').closest('[aria-live]')).toBe(region);
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
