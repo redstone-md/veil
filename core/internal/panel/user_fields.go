@@ -2,7 +2,6 @@ package panel
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"time"
 
@@ -76,25 +75,8 @@ func (f userFields) validate() string {
 	case f.ExpiresAt != nil && f.OnHoldDays != nil:
 		return errHoldExpiry
 	}
-	return metaErrCode(store.CheckMeta(&probe))
-}
-
-// metaErrCode maps the store's validation errors to API error codes; any
-// other error, nil included, gives "".
-func metaErrCode(err error) string {
-	switch {
-	case errors.Is(err, store.ErrBadNote):
-		return errBadNote
-	case errors.Is(err, store.ErrBadTags):
-		return errBadTags
-	case errors.Is(err, store.ErrBadStrategy):
-		return errBadStrategy
-	case errors.Is(err, store.ErrBadHold):
-		return errBadHold
-	case errors.Is(err, store.ErrBadLimit):
-		return errBadLimit
-	}
-	return ""
+	r, _ := refusalOf(store.CheckMeta(&probe))
+	return r.code
 }
 
 // checkUserFields answers 400 and returns false when f is invalid or names
@@ -108,24 +90,8 @@ func (p *Panel) checkUserFields(w http.ResponseWriter, ctx context.Context, ws s
 	return p.checkGroupsAndLimit(w, ctx, store.InWorkspaces(ws), f.Groups, f.DeviceLimit)
 }
 
-// userWriteOK reports whether a user write succeeded; otherwise it has
-// answered: 409 for a taken name or a workspace quota reached, 400 for
-// invalid settings, 404 for an unknown user, 500 for anything else.
-func (p *Panel) userWriteOK(w http.ResponseWriter, op string, err error) bool {
-	if errors.Is(err, store.ErrDuplicateName) {
-		writeError(w, http.StatusConflict, "a user with this name already exists")
-		return false
-	}
-	if code, status := quotaErrCode(err); code != "" {
-		writeError(w, status, code)
-		return false
-	}
-	if code := metaErrCode(err); code != "" {
-		writeError(w, http.StatusBadRequest, code)
-		return false
-	}
-	return p.storeOK(w, op, err)
-}
+// userNameTaken answers a user write whose name is taken.
+var userNameTaken = refusal{store.ErrDuplicateName, http.StatusConflict, "a user with this name already exists"}
 
 // userChanges lists the settings that differ between two versions of a
 // user, for the audit log. The note is long free text, so only the fact

@@ -1,7 +1,6 @@
 package panel
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -81,23 +80,8 @@ func workspaceName(w http.ResponseWriter, name string) (string, bool) {
 	return name, true
 }
 
-// workspaceWriteOK reports whether a workspace write went through;
-// otherwise it has answered.
-func (p *Panel) workspaceWriteOK(w http.ResponseWriter, op string, err error) bool {
-	switch {
-	case errors.Is(err, store.ErrDuplicateName):
-		writeError(w, http.StatusConflict, errDuplicateWorkspace)
-	case errors.Is(err, store.ErrBadQuota):
-		writeError(w, http.StatusBadRequest, errBadQuotaValue)
-	case errors.Is(err, store.ErrWorkspaceNotEmpty):
-		writeError(w, http.StatusConflict, errWorkspaceNotEmpty)
-	case errors.Is(err, store.ErrDefaultWorkspace):
-		writeError(w, http.StatusConflict, errDefaultWorkspace)
-	default:
-		return p.storeOK(w, op, err)
-	}
-	return false
-}
+// workspaceNameTaken answers a workspace write whose name is taken.
+var workspaceNameTaken = refusal{store.ErrDuplicateName, http.StatusConflict, errDuplicateWorkspace}
 
 func (p *Panel) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -112,7 +96,7 @@ func (p *Panel) handleCreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, err := p.Store.CreateWorkspace(r.Context(), name, req.Quota.quota(), p.now())
-	if !p.workspaceWriteOK(w, "create workspace", err) {
+	if !p.writeOK(w, "create workspace", err, workspaceNameTaken) {
 		return
 	}
 	auditTarget(r, "workspace", ws.ID, ws.Name)
@@ -150,7 +134,7 @@ func (p *Panel) handlePatchWorkspace(w http.ResponseWriter, r *http.Request) {
 			ws.Quota = req.Quota.quota()
 		}
 	})
-	if !p.workspaceWriteOK(w, "update workspace", err) {
+	if !p.writeOK(w, "update workspace", err, workspaceNameTaken) {
 		return
 	}
 	auditTarget(r, "workspace", ws.ID, ws.Name)
@@ -164,29 +148,7 @@ func (p *Panel) handleDeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	if ws, err := p.Store.GetWorkspace(r.Context(), id, p.now()); err == nil {
 		auditTarget(r, "workspace", id, ws.Name)
 	}
-	if p.workspaceWriteOK(w, "delete workspace", p.Store.DeleteWorkspace(r.Context(), id)) {
+	if p.writeOK(w, "delete workspace", p.Store.DeleteWorkspace(r.Context(), id)) {
 		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-// quotaErrCode maps a store quota refusal to its API error code and
-// status, or "" for any other error.
-func quotaErrCode(err error) (string, int) {
-	switch {
-	case errors.Is(err, store.ErrQuotaUsers):
-		return errQuotaUsers, http.StatusConflict
-	case errors.Is(err, store.ErrQuotaTraffic):
-		return errQuotaTraffic, http.StatusConflict
-	case errors.Is(err, store.ErrQuotaGroups):
-		return errQuotaGroups, http.StatusConflict
-	case errors.Is(err, store.ErrQuotaDevices):
-		return errQuotaDevices, http.StatusBadRequest
-	case errors.Is(err, store.ErrGroupWorkspace):
-		return errUnknownGroup, http.StatusBadRequest
-	case errors.Is(err, store.ErrNoWorkspaceGroup):
-		return errGroupRequired, http.StatusBadRequest
-	case errors.Is(err, store.ErrUnknownWorkspace):
-		return errUnknownWorkspace, http.StatusBadRequest
-	}
-	return "", 0
 }

@@ -171,7 +171,7 @@ func (p *Panel) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := p.createUser(r.Context(), req.Name, ws, req.userFields, "")
-	if p.userWriteOK(w, "create user", err) {
+	if p.writeOK(w, "create user", err, userNameTaken) {
 		auditTarget(r, "user", u.ID, u.Name)
 		auditChanges(r, userChanges(store.User{}, u))
 		p.writeUser(w, r, http.StatusCreated, u)
@@ -243,7 +243,7 @@ func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		req.apply(u)
 		return nil
 	})
-	if p.userWriteOK(w, "update user", err) {
+	if p.writeOK(w, "update user", err, userNameTaken) {
 		auditTarget(r, "user", u.ID, u.Name)
 		auditChanges(r, userChanges(before, u))
 		p.writeUser(w, r, http.StatusOK, u)

@@ -147,19 +147,6 @@ func ownerGuard(r *http.Request, before, after store.Channel) bool {
 	return after.AllowPrivate == before.AllowPrivate && (!after.AllowPrivate || after.URL == before.URL)
 }
 
-// writeChannelError answers err: 400 with its code for a validation error,
-// else as storeOK does.
-func (p *Panel) writeChannelError(w http.ResponseWriter, op string, err error) {
-	for _, e := range []error{notify.ErrBadName, notify.ErrBadURL, notify.ErrInsecureURL, notify.ErrPrivateURL,
-		notify.ErrBadChats, notify.ErrBadToken, notify.ErrBadEvents, notify.ErrBadLanguage} {
-		if errors.Is(err, e) {
-			writeError(w, http.StatusBadRequest, e.Error())
-			return
-		}
-	}
-	p.storeOK(w, op, err)
-}
-
 func (p *Panel) handleListChannels(w http.ResponseWriter, r *http.Request) {
 	list, err := p.Store.ListChannels(r.Context(), listScope(r, authz.NotificationsManage))
 	if err != nil {
@@ -193,8 +180,7 @@ func (p *Panel) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 		c.Workspace = ws
 	}
 	req.apply(&c, changes{})
-	if err := notify.Check(&c); err != nil {
-		p.writeChannelError(w, "create channel", err)
+	if err := notify.Check(&c); !p.writeOK(w, "create channel", err) {
 		return
 	}
 	if !ownerGuard(r, store.Channel{}, c) {
@@ -202,8 +188,7 @@ func (p *Panel) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret, err := p.channelSecret(req.Kind, req.BotToken)
-	if err != nil {
-		p.writeChannelError(w, "create channel", err)
+	if !p.writeOK(w, "create channel", err) {
 		return
 	}
 	if c.SecretSealed, err = Seal(p.Secret, []byte(secret)); err != nil {
@@ -245,8 +230,7 @@ func (p *Panel) handlePatchChannel(w http.ResponseWriter, r *http.Request) {
 	var sealed []byte
 	if req.BotToken != nil {
 		token := strings.TrimSpace(*req.BotToken)
-		if err := notify.CheckToken(token); err != nil {
-			p.writeChannelError(w, "update channel", err)
+		if err := notify.CheckToken(token); !p.writeOK(w, "update channel", err) {
 			return
 		}
 		var err error
@@ -278,8 +262,7 @@ func (p *Panel) handlePatchChannel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, errOwnerOnly)
 		return
 	}
-	if err != nil {
-		p.writeChannelError(w, "update channel", err)
+	if !p.writeOK(w, "update channel", err) {
 		return
 	}
 	auditTarget(r, "channel", c.ID, c.Name)
