@@ -12,6 +12,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '
 import { Toaster } from '@/shared/ui/sonner';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 
+import { NotFoundPage } from './not-found-page';
 import { opens, type PageRoute, permitted, ROUTES, useAccess } from './routes';
 import { AppShell } from './shell/app-shell';
 
@@ -77,8 +78,8 @@ export function SignedIn() {
         {ROUTES.map((r) => (
           <Route key={r.path} path={r.path} element={<Guarded route={r} />} />
         ))}
+        <Route path="*" element={<NotFoundPage />} />
       </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

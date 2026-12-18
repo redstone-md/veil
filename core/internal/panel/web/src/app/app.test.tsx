@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from 'vite-plus/test';
 
 import type { Me, WorkspaceNode } from '@/shared/api/types';
 import { useUi } from '@/shared/state/ui';
-import { mockApi, renderApp } from '@/test/render';
+import { meHandler, mockApi, renderApp } from '@/test/render';
 // The router moves once the overview's code has loaded; have it loaded before any test.
 import '@/domains/overview/overview-page';
 
@@ -89,4 +89,22 @@ describe('the routes', () => {
       expect(await screen.findByText('at /')).toBeTruthy();
     },
   );
+
+  it('say so at an address that is no page, with a way home', async () => {
+    server.use(
+      meHandler(),
+      http.get('/api/*', () => HttpResponse.json({ error: 'not_found' }, { status: 404 })),
+    );
+    renderApp(
+      <>
+        <SignedIn />
+        <Where />
+      </>,
+      '/nowhere',
+    );
+    expect(await screen.findByText('Page not found')).toBeTruthy();
+    expect(screen.getByText('at /nowhere')).toBeTruthy();
+    fireEvent.click(screen.getByRole('link', { name: 'Go to the dashboard' }));
+    expect(await screen.findByText('at /')).toBeTruthy();
+  });
 });

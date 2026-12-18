@@ -79,8 +79,9 @@ export type PageRoute = Access & {
 
 /**
  * Every console page, in the navigation's order. The router, the sidebar
- * and the palette all read who may open a page from here. New paths must
- * also be added to `spaRoutes` in core/internal/panel/embed.go.
+ * and the palette all read who may open a page from here. The server
+ * serves the console for any page path, so a new page needs no server
+ * change; a path missing here gets the not-found page.
  */
 export const ROUTES: readonly PageRoute[] = [
   { path: '/', page: OverviewPage, section: 'overview', label: 'dashboard' },
