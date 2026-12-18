@@ -2,6 +2,7 @@ package panel
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -223,5 +224,33 @@ func TestOIDCAutoCreateStoreFailure(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "error="+errOIDCUnavailable) {
 		t.Fatalf("answer %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The audit entry of a settings change names every provider field that
+// changed, the claims and scopes included, and never the client secret.
+func TestOIDCSettingsChangesAreAudited(t *testing.T) {
+	idp := newFakeIdP(t)
+	f := newAPIFixture(t)
+	f.login(t)
+	f.setupOIDC(t, idp, nil)
+	f.setupOIDC(t, idp, map[string]any{
+		"name": "Staff SSO", "username_claim": "email", "groups_claim": "roles",
+		"scopes": []string{"email", "groups"}, "client_secret": "n3w",
+	})
+	page := f.audit(t, "action=auth.settings_update")
+	var detail struct {
+		Changes map[string]json.RawMessage `json:"changes"`
+	}
+	if len(page.Items) == 0 || json.Unmarshal(page.Items[0].Detail, &detail) != nil {
+		t.Fatalf("settings entries = %+v", page.Items)
+	}
+	for _, field := range []string{"oidc_name", "oidc_username_claim", "oidc_groups_claim", "oidc_scopes"} {
+		if detail.Changes[field] == nil {
+			t.Errorf("%s not recorded: %s", field, page.Items[0].Detail)
+		}
+	}
+	if string(detail.Changes["oidc_client_secret"]) != "true" || strings.Contains(string(page.Items[0].Detail), "n3w") {
+		t.Errorf("client secret in the entry: %s", page.Items[0].Detail)
 	}
 }
