@@ -10,7 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/sha
 import { DisableTotpDialog, RenewCodesDialog } from './totp-dialogs';
 import { TotpSetupDialog } from './totp-setup-dialog';
 
-type Dialog = 'setup' | 'disable' | 'renew' | null;
+type Dialog = 'disable' | 'renew' | null;
 
 /** The authenticator app and its recovery codes. */
 export function TwoStepCard({ mine }: { mine: MySignIn }) {
@@ -48,13 +48,16 @@ export function TwoStepCard({ mine }: { mine: MySignIn }) {
               </Button>
             </>
           ) : (
-            <Button variant="outline" size="sm" onClick={() => setDialog('setup')}>
-              {t('twoStep.setUp')}
-            </Button>
+            <TotpSetupDialog
+              trigger={
+                <Button variant="outline" size="sm">
+                  {t('twoStep.setUp')}
+                </Button>
+              }
+            />
           )}
         </div>
       </CardContent>
-      <TotpSetupDialog open={dialog === 'setup'} onOpenChange={opener('setup')} />
       <DisableTotpDialog open={dialog === 'disable'} onOpenChange={opener('disable')} />
       <RenewCodesDialog open={dialog === 'renew'} onOpenChange={opener('renew')} />
     </Card>

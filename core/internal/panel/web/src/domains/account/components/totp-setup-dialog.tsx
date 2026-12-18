@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { toast } from 'sonner';
 
 import { KEYS } from '@/shared/api/keys';
@@ -14,6 +14,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from '@/shared/ui/dialog';
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/shared/ui/field';
 import { Input } from '@/shared/ui/input';
@@ -22,36 +23,36 @@ import { Skeleton } from '@/shared/ui/skeleton';
 import { useConfirmTotp, useStartTotp } from '../api';
 import { RecoveryCodes } from './recovery-codes';
 
-type Props = { open: boolean; onOpenChange: (open: boolean) => void };
-
 /**
  * Sets up an authenticator app: a new secret as a QR code, a code from the
- * app to prove it was added, then the recovery codes, shown once.
+ * app to prove it was added, then the recovery codes, shown once. `trigger`
+ * opens it; each opening starts over with a fresh secret, since an
+ * unconfirmed one never counts.
  */
-export function TotpSetupDialog({ open, onOpenChange }: Props) {
+export function TotpSetupDialog({ trigger }: { trigger: ReactNode }) {
   const start = useStartTotp({ inline: true });
   const confirm = useConfirmTotp({ inline: true });
+  const [open, setOpen] = useState(false);
   const [codes, setCodes] = useState<string[] | null>(null);
   const client = useQueryClient();
-  const { mutate: begin, reset: resetStart } = start;
   const { t } = useTranslation(['account', 'common']);
 
-  // Each opening starts over with a fresh secret; an unconfirmed one never counts.
-  useEffect(() => {
-    if (open) begin();
-  }, [open, begin]);
-
+  const begin = () => {
+    setOpen(true);
+    start.mutate();
+  };
   const close = () => {
-    onOpenChange(false);
+    setOpen(false);
     if (codes) void client.invalidateQueries({ queryKey: KEYS.me });
     setCodes(null);
-    resetStart();
+    start.reset();
     confirm.reset();
   };
   const setup = start.data;
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && close()}>
+    <Dialog open={open} onOpenChange={(o) => (o ? begin() : close())}>
+      <DialogTrigger asChild>{trigger}</DialogTrigger>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t('totp.setupTitle')}</DialogTitle>
