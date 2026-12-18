@@ -30,8 +30,8 @@ const (
 // spaHandler serves the single-page app from web: files under /assets/
 // (hashed names, cached forever), and index.html for any other page path
 // (never cached, so a new build is picked up at once). The app routes on
-// the client and shows its own page for a path it does not know, so the
-// server keeps no list of the app's routes. A path the server owns (see
+// the client, a path it does not know included, so the server keeps no
+// list of the app's routes. A path the server owns (see
 // isPagePath) or that names a file is an empty 404.
 //
 // The pages follow the session, so the app opens on the right screen

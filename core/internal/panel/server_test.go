@@ -122,9 +122,9 @@ func TestHTTPServerTimeouts(t *testing.T) {
 	}
 }
 
-// Every page path serves the app, which routes on the client and shows its
-// own page for a path it does not know, so the server keeps no copy of the
-// console's routes.
+// Every page path serves the app, which routes on the client, a path it
+// does not know included, so the server keeps no copy of the console's
+// routes.
 func TestSPAPagesServeIndexWithNoCache(t *testing.T) {
 	for _, path := range []string{"/", "/users", "/nodes", "/settings/backups", "/some/future/page", "/login"} {
 		rec := hit(spa(path != "/login"), "GET", path)
