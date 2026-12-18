@@ -3,6 +3,7 @@ package panel
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
@@ -98,8 +99,14 @@ func (b channelBody) apply(c *store.Channel, ch changes) {
 		}
 	}
 	set("name", &c.Name, b.Name)
-	set("url", &c.URL, b.URL)
 	set("language", &c.Language, b.Language)
+	if b.URL != nil {
+		u := strings.TrimSpace(*b.URL)
+		if u != c.URL {
+			ch["url"] = change{webhookOrigin(c.URL), webhookOrigin(u)}
+		}
+		c.URL = u
+	}
 	if b.ChatIDs != nil {
 		ch.add("chat_ids", c.ChatIDs, *b.ChatIDs)
 		c.ChatIDs = *b.ChatIDs
@@ -116,6 +123,18 @@ func (b channelBody) apply(c *store.Channel, ch changes) {
 		ch.add("enabled", c.Enabled, *b.Enabled)
 		c.Enabled = *b.Enabled
 	}
+}
+
+// webhookOrigin is the scheme and host of a webhook URL, as the audit log
+// records it: chat services put the webhook's token in the path or query,
+// and audit:read can be given to API tokens. A URL that does not parse is
+// "".
+func webhookOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // ownerGuard reports whether the caller may make the change from before to
