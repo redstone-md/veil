@@ -44,20 +44,21 @@ func enrollLocal(ctx context.Context, p *panel.Panel, us *users.Store, path, nam
 		// the node: it joins again below.
 	}
 
+	defaults, err := p.Store.GetDefaults(ctx)
+	if err != nil {
+		return panelsync.Credential{}, err
+	}
 	// A replica's users may be another panel's: they are dropped. A server's
-	// own users move into the panel and are kept.
+	// own users move into the panel, in the group the node joins, and are
+	// kept.
 	held := nodesync.DropHeldUsers
 	if !us.Replica() {
-		if err := importOwnUsers(ctx, p.Store, us); err != nil {
+		if err := importOwnUsers(ctx, p.Store, us, defaults.GroupID); err != nil {
 			return panelsync.Credential{}, err
 		}
 		held = nodesync.KeepHeldUsers
 	}
 	now := time.Now()
-	defaults, err := p.Store.GetDefaults(ctx)
-	if err != nil {
-		return panelsync.Credential{}, err
-	}
 	secret, err := p.Store.CreateJoinToken(ctx, name, defaults.GroupID, localTokenTTL, now)
 	if err != nil {
 		return panelsync.Credential{}, err
@@ -81,7 +82,7 @@ func enrollLocal(ctx context.Context, p *panel.Panel, us *users.Store, path, nam
 // carries each user's usage this month, so the node settles what it counted
 // first and does not report it a second time; settling first also lets a
 // start that stopped half way import again.
-func importOwnUsers(ctx context.Context, ps *store.Store, us *users.Store) error {
+func importOwnUsers(ctx context.Context, ps *store.Store, us *users.Store, group string) error {
 	own, err := us.ListUsers(ctx)
 	if err != nil || len(own) == 0 {
 		return err
@@ -89,7 +90,7 @@ func importOwnUsers(ctx context.Context, ps *store.Store, us *users.Store) error
 	if err := settleUsage(ctx, us); err != nil {
 		return err
 	}
-	err = ps.ImportLocalUsers(ctx, own, time.Now())
+	err = ps.ImportLocalUsers(ctx, own, group, time.Now())
 	if errors.Is(err, store.ErrPanelHasUsers) {
 		slog.Warn("the panel already has users, so this server's own users are not added to it; the panel's users replace them",
 			"server_users", len(own))

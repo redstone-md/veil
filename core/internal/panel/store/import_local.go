@@ -23,11 +23,12 @@ var ErrPanelHasUsers = errors.New("panel store: the panel already holds users")
 // quota, usage, note, tags and revocation, so the node goes on serving and
 // counting them under the same IDs. The server's quota period is a rolling
 // 30 days and it has no device limit, so the users get rolling_30 and
-// unlimited devices; they join the default workspace's default group, which
-// the node joins too. The server holds no private keys, so none is sealed:
+// unlimited devices. They join group, which must be the default
+// workspace's: the one the node joins, so they reach it in the node's
+// first sync. The server holds no private keys, so none is sealed:
 // clients keep the key they have, and the panel issues a link once the key
 // is reset there. Status is settled at now (see SettleStatus).
-func (s *Store) ImportLocalUsers(ctx context.Context, local []*users.User, now time.Time) error {
+func (s *Store) ImportLocalUsers(ctx context.Context, local []*users.User, group string, now time.Time) error {
 	return s.inTx(ctx, func(tx *sqlTx) error {
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n); err != nil {
@@ -35,14 +36,6 @@ func (s *Store) ImportLocalUsers(ctx context.Context, local []*users.User, now t
 		}
 		if n > 0 {
 			return ErrPanelHasUsers
-		}
-		d, err := getDefaults(ctx, tx)
-		if err != nil {
-			return err
-		}
-		group, err := workspaceDefaultGroup(ctx, tx, DefaultWorkspace, d.GroupID)
-		if err != nil {
-			return err
 		}
 		for _, l := range local {
 			if err := importLocalUser(ctx, tx, fromLocal(l), group, now); err != nil {

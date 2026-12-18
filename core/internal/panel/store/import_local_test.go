@@ -32,7 +32,8 @@ func TestImportLocalUsersKeepsWhatTheServerHeld(t *testing.T) {
 	s := openStore(t)
 	now := time.Now()
 	local := localUsers(now)
-	if err := s.ImportLocalUsers(ctx, local, now); err != nil {
+	group := defaultGroup(t, s)
+	if err := s.ImportLocalUsers(ctx, local, group, now); err != nil {
 		t.Fatal(err)
 	}
 	list, err := s.ListUsers(ctx, AllWorkspaces())
@@ -42,7 +43,6 @@ func TestImportLocalUsersKeepsWhatTheServerHeld(t *testing.T) {
 	if got := ids(list); !slices.Equal(got, []string{"u-alice", "u-bob"}) {
 		t.Fatalf("panel users %v, want the server's IDs", got)
 	}
-	group := defaultGroup(t, s)
 	for _, u := range list {
 		if !slices.Equal(u.Groups, []string{group}) || u.Workspace != DefaultWorkspace {
 			t.Errorf("%s: groups %v in %q, want the default group", u.Name, u.Groups, u.Workspace)
@@ -76,7 +76,7 @@ func TestImportLocalUsersLeavesAPanelWithUsersAlone(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)
 	mustUser(t, s, "carol", nil)
-	err := s.ImportLocalUsers(ctx, localUsers(time.Now()), time.Now())
+	err := s.ImportLocalUsers(ctx, localUsers(time.Now()), defaultGroup(t, s), time.Now())
 	if !errors.Is(err, ErrPanelHasUsers) {
 		t.Fatalf("import into a panel with users: %v, want ErrPanelHasUsers", err)
 	}
