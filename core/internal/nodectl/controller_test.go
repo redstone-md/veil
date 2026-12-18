@@ -225,6 +225,32 @@ func TestProfileTargetsResolveThroughLookup(t *testing.T) {
 	}
 }
 
+// A kept profile the YAML no longer takes, edited since, is reported
+// failed as the node starts, before anything asks for its configuration,
+// and the node runs its YAML.
+func TestProfileTheNewYAMLRefusesFailsAtStart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.json")
+	c, err := nodectl.Open(path, yaml())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetProfile(profile(1, ":8443"))
+
+	edited := yaml()
+	edited.Upstreams = []config.UpstreamConfig{{Name: "exit", Link: "veil://exit"}}
+	edited.Transports = append(edited.Transports, config.ServerTransport{Type: config.TransportQUIC, Listen: ":8443", Tunnel: true})
+	again, err := nodectl.Open(path, edited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := again.Status(); st.Revision != 1 || !strings.Contains(st.Error, "8443") {
+		t.Fatalf("status = %+v, want revision 1 failed on the port the YAML now holds", st)
+	}
+	if cfg, p := again.Config(); p != nil || len(cfg.Transports) != 2 {
+		t.Fatalf("config = %+v with profile %v, want the YAML alone", cfg.Transports, p)
+	}
+}
+
 // Draining, the profile and pending results belong to the panel that set
 // them: a node that joins as another node, of another panel or after being
 // removed, starts without them, at once and after a restart.
