@@ -25,9 +25,15 @@ type principal struct {
 	Grants map[string]authz.Set
 	// TokenID and TokenName are set when the request carried an API token.
 	TokenID, TokenName string
-	// session is the cookie token of a console request; stage and
-	// signedInAt are its sign-in's (see store.AdminSession).
-	session    string
+	// session is the console sign-in the request came with; zero for an
+	// API token.
+	session consoleSession
+}
+
+// consoleSession is a console request's session: its cookie token, and
+// its sign-in's stage and time (see store.AdminSession).
+type consoleSession struct {
+	token      string
 	stage      store.SessionStage
 	signedInAt time.Time
 }
@@ -69,7 +75,7 @@ func (p *Panel) authenticate(r *http.Request) (principal, error) {
 		}
 	}
 	pr := newPrincipal(ss.Admin, ss.Role, grants, nil)
-	pr.session, pr.stage, pr.signedInAt = token, ss.Stage, ss.CreatedAt
+	pr.session = consoleSession{token: token, stage: ss.Stage, signedInAt: ss.CreatedAt}
 	return pr, nil
 }
 
@@ -104,7 +110,7 @@ func allowed(pr principal, rule routeRule) bool {
 		return false
 	case rule.panelOnly && pr.scoped():
 		return false
-	case pr.stage == store.StageEnroll && !rule.enroll:
+	case pr.session.stage == store.StageEnroll && !rule.enroll:
 		// The panel requires a second factor this admin has yet to set up.
 		return false
 	case rule.perm != "":
@@ -126,7 +132,8 @@ const errForbidden = "forbidden"
 // answered 403. Handlers use it for checks finer than the route, such as a
 // user edit that goes past the billing fields.
 func can(w http.ResponseWriter, r *http.Request, perm authz.Permission) bool {
-	pr, perms := principalFrom(r.Context()), principalFrom(r.Context()).Perms
+	pr := principalFrom(r.Context())
+	perms := pr.Perms
 	if ws, ok := objectWorkspace(r.Context()); ok {
 		perms = pr.permsIn(ws)
 	}

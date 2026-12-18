@@ -41,7 +41,7 @@ type tokenRef struct {
 func (p *Panel) handleMe(w http.ResponseWriter, r *http.Request) {
 	pr := principalFrom(r.Context())
 	me := meView{Username: pr.Admin, Role: pr.Role, Permissions: pr.Perms.List(), WorkspaceAdmin: pr.scoped(),
-		Workspaces: []meWorkspace{}, EnrollmentRequired: pr.stage == store.StageEnroll}
+		Workspaces: []meWorkspace{}, EnrollmentRequired: pr.session.stage == store.StageEnroll}
 	if pr.viaToken() {
 		me.Token = &tokenRef{pr.TokenID, pr.TokenName}
 	}
@@ -99,7 +99,7 @@ func (p *Panel) handleChangeOwnPassword(w http.ResponseWriter, r *http.Request) 
 	if !p.storeOK(w, "set admin password", p.Store.SetAdminPassword(r.Context(), pr.Admin, req.New)) {
 		return
 	}
-	if !p.storeOK(w, "revoke sessions", p.Store.RevokeSessions(r.Context(), pr.Admin, pr.session)) {
+	if !p.storeOK(w, "revoke sessions", p.Store.RevokeSessions(r.Context(), pr.Admin, pr.session.token)) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
