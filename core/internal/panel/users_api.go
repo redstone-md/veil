@@ -138,7 +138,7 @@ func (p *Panel) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	if !ok || !p.checkUserFields(w, r.Context(), ws, req.userFields) {
 		return
 	}
-	u, err := p.createUser(r.Context(), req.Name, ws, req.userFields)
+	u, err := p.createUser(r.Context(), req.Name, ws, req.userFields, "")
 	if p.userWriteOK(w, "create user", err) {
 		auditTarget(r, "user", u.ID, u.Name)
 		auditChanges(r, userChanges(store.User{}, u))
@@ -147,13 +147,15 @@ func (p *Panel) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 }
 
 // createUser stores a new user called name in workspace ws with a fresh key
-// pair and the given settings, which the caller has checked.
-func (p *Panel) createUser(ctx context.Context, name, ws string, f userFields) (store.User, error) {
+// pair and the given settings, which the caller has checked. status is
+// users.StatusRevoked to create the user revoked, or "" for the status its
+// settings give it.
+func (p *Panel) createUser(ctx context.Context, name, ws string, f userFields, status users.Status) (store.User, error) {
 	pub, sealed, err := p.newKeyPair()
 	if err != nil {
 		return store.User{}, err
 	}
-	u := store.User{Name: name, PubkeyB64: pub, PrivkeySealed: sealed, Workspace: ws}
+	u := store.User{Name: name, PubkeyB64: pub, PrivkeySealed: sealed, Workspace: ws, Status: status}
 	f.apply(&u)
 	// Settled as an edit is: a user created past expiry or at quota is not
 	// admitted until maintenance runs.

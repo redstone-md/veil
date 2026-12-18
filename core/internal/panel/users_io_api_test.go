@@ -98,6 +98,31 @@ func TestUsersExportImportRoundTrip(t *testing.T) {
 	}
 }
 
+// A row imported as revoked is created revoked in the one write that adds
+// it, so no node ever syncs it as active and no half-imported user is left
+// behind: it takes one revision, as the plain row before it does.
+func TestImportRevokedUserInOneWrite(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	var rep importReport
+	mustDecode(t, f.call("POST", "/api/users/import", map[string]any{"format": "json",
+		"data": `[{"name": "sam"}, {"name": "rita", "status": "revoked"}]`}), http.StatusOK, &rep)
+	if rep.Created != 2 {
+		t.Fatalf("import: %+v", rep)
+	}
+	sam, err := f.p.Store.GetUser(context.Background(), rep.Rows[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rita, err := f.p.Store.GetUser(context.Background(), rep.Rows[1].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rita.Status != "revoked" || rita.Revision != sam.Revision+1 {
+		t.Errorf("rita %s at revision %d, sam at %d; want revoked at the next revision", rita.Status, rita.Revision, sam.Revision)
+	}
+}
+
 // Resetting traffic zeroes Used and lets a user shut out by the quota back
 // in at once.
 func TestResetUsageReadmitsUser(t *testing.T) {

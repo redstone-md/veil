@@ -170,13 +170,11 @@ func (p *Panel) handleImportUsers(w http.ResponseWriter, r *http.Request) {
 // importUser creates one checked row's user and returns its ID, or an error
 // code when the store refuses it.
 func (p *Panel) importUser(ctx context.Context, ws string, row userRow, f userFields) (id, code string) {
-	u, err := p.createUser(ctx, row.Name, ws, f)
-	if err == nil && row.Status == string(users.StatusRevoked) {
-		u, err = p.Store.UpdateUser(ctx, u.ID, p.now(), func(u *store.User) error {
-			u.Status = users.StatusRevoked
-			return nil
-		})
+	var status users.Status
+	if row.Status == string(users.StatusRevoked) {
+		status = users.StatusRevoked
 	}
+	u, err := p.createUser(ctx, row.Name, ws, f, status)
 	switch {
 	case err == nil:
 		return u.ID, ""
