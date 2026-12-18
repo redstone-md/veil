@@ -1,29 +1,29 @@
+import { Command as CommandPrimitive } from 'cmdk';
 import { ArrowDown, ArrowUp, CornerDownLeft, Search } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/shared/lib/utils';
 import { useUi } from '@/shared/state/ui';
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandItem,
+  CommandList,
+  CommandShortcut,
+} from '@/shared/ui/command';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/shared/ui/dialog';
 import { Kbd } from '@/shared/ui/kbd';
 
 import { useMode } from '../mode';
 import { fuzzy, parseQuery } from './fuzzy';
-import { type PaletteItem, usePaletteItems } from './items';
+import { GROUPS, type PaletteItem, usePaletteItems } from './items';
 import { PreviewPane, TONE_TEXT } from './preview-pane';
 
 /** Rows per group, so 60 000 users do not bury the commands. */
 const PER_GROUP = 6;
-const ORDER = ['Nodes', 'Users', 'Commands', 'Go to'] as const;
-
-/** The resource key of each group's heading. */
-const GROUP_KEY = {
-  Nodes: 'nodes',
-  Users: 'users',
-  Commands: 'commands',
-  'Go to': 'goTo',
-} as const;
 
 type Row = { item: PaletteItem; idx: number[] };
 
@@ -41,22 +41,20 @@ function Highlight({ text, idx }: { text: string; idx: number[] }) {
   );
 }
 
-function search(
-  items: PaletteItem[],
-  raw: string,
-): { group: (typeof ORDER)[number]; rows: Row[] }[] {
+/** The items matching a typed query, best first within each group. */
+function search(items: PaletteItem[], raw: string) {
   const { scope, text } = parseQuery(raw);
-  const scored = items
-    .filter((it) => !scope || it.group === scope)
-    .map((item) => ({ item, m: fuzzy(item.title, text) }))
-    .filter((r): r is { item: PaletteItem; m: NonNullable<typeof r.m> } => r.m !== null);
+  const scored = items.flatMap((item) => {
+    const m = scope && item.group !== scope ? null : fuzzy(item.title, text);
+    return m ? [{ item, m }] : [];
+  });
   if (text) scored.sort((a, b) => a.m.score - b.m.score);
-  return ORDER.map((group) => ({
+  return GROUPS.map((group) => ({
     group,
     rows: scored
       .filter((r) => r.item.group === group)
       .slice(0, PER_GROUP)
-      .map((r) => ({ item: r.item, idx: r.m.idx })),
+      .map((r): Row => ({ item: r.item, idx: r.m.idx })),
   })).filter((g) => g.rows.length > 0);
 }
 
@@ -92,7 +90,8 @@ export function CommandPalette() {
 
 /**
  * The search and its results. It mounts with the open palette and starts
- * empty each time, so the user list is fetched and searched only then.
+ * empty each time, so the user list is fetched and searched only then. cmdk
+ * keeps the highlighted row and handles the keys; the ranking is our own.
  */
 function PaletteBody({ close }: { close: () => void }) {
   const mode = useMode();
@@ -100,56 +99,35 @@ function PaletteBody({ close }: { close: () => void }) {
   const items = usePaletteItems();
   const uid = useId();
   const [query, setQuery] = useState('');
-  const [active, setActive] = useState(0);
-  const list = useRef<HTMLDivElement>(null);
+  const [selected, setSelected] = useState('');
 
   const groups = useMemo(() => search(items, query), [items, query]);
-  const flat = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
-  const current = flat[Math.min(active, flat.length - 1)];
+  const flat = groups.flatMap((g) => g.rows);
+  const current = flat.find((r) => r.item.id === selected) ?? flat[0];
 
-  useEffect(() => {
-    list.current?.querySelector(`[data-i="${active}"]`)?.scrollIntoView({ block: 'nearest' });
-  }, [active]);
-
-  const run = (row?: Row) => {
-    if (!row) return;
+  const run = (row: Row) => {
     close();
     row.item.run();
   };
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    const n = Math.max(1, flat.length);
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setActive((a) => (a + 1) % n);
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setActive((a) => (a - 1 + n) % n);
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      run(current);
-    }
-  };
 
   return (
-    <>
+    <Command
+      shouldFilter={false}
+      vimBindings={false}
+      loop
+      value={selected}
+      onValueChange={setSelected}
+      className="rounded-none! bg-transparent p-0"
+    >
       <DialogTitle className="sr-only">{t('title')}</DialogTitle>
       <DialogDescription className="sr-only">{t('description')}</DialogDescription>
       <div className="flex h-13 items-center gap-3 border-b px-4">
         <Search className="size-4 text-muted-foreground" aria-hidden />
-        <input
-          role="combobox"
-          aria-expanded="true"
-          aria-controls={`${uid}-list`}
-          aria-activedescendant={current ? `${uid}-${current.item.id}` : undefined}
+        <CommandPrimitive.Input
           aria-label={t('inputLabel')}
           value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setActive(0);
-          }}
-          onKeyDown={onKeyDown}
+          onValueChange={setQuery}
           placeholder={mode === 'fleet' ? t('placeholderFleet') : t('placeholderSingle')}
-          autoComplete="off"
           spellCheck={false}
           className="h-full min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-muted-foreground"
         />
@@ -159,64 +137,48 @@ function PaletteBody({ close }: { close: () => void }) {
         <Kbd>esc</Kbd>
       </div>
       <div className="grid min-h-0 sm:grid-cols-[1fr_280px]">
-        <div
-          ref={list}
-          id={`${uid}-list`}
-          role="listbox"
-          aria-label={t('resultsLabel')}
-          className="max-h-[420px] overflow-y-auto p-1.5"
-        >
-          {flat.length === 0 && (
-            <p className="px-4 py-10 text-center text-sm text-muted-foreground">
-              {t('nothing', { query })}
-            </p>
-          )}
+        <CommandList aria-label={t('resultsLabel')} className="max-h-[420px] p-1.5">
+          <CommandEmpty className="px-4 py-10 text-muted-foreground">
+            {t('nothing', { query })}
+          </CommandEmpty>
           {groups.map((g) => (
-            <div key={g.group} role="group" aria-label={t(`group.${GROUP_KEY[g.group]}`)}>
-              <p className="px-3 pt-2.5 pb-1 text-[11.5px] font-medium text-muted-foreground">
-                {t(`group.${GROUP_KEY[g.group]}`)}
-              </p>
-              {g.rows.map((row) => {
-                const i = flat.indexOf(row);
-                const on = i === active;
-                return (
-                  <div
-                    key={row.item.id}
-                    id={`${uid}-${row.item.id}`}
-                    data-i={i}
-                    role="option"
-                    aria-selected={on}
-                    onMouseMove={() => setActive(i)}
-                    onClick={() => run(row)}
-                    className="relative flex h-9 cursor-pointer items-center gap-3 rounded-md px-3 text-sm"
+            <CommandGroup
+              key={g.group}
+              heading={t(`group.${g.group}`)}
+              className="p-0 **:[[cmdk-group-heading]]:px-3 **:[[cmdk-group-heading]]:pt-2.5 **:[[cmdk-group-heading]]:pb-1"
+            >
+              {g.rows.map((row) => (
+                <CommandItem
+                  key={row.item.id}
+                  value={row.item.id}
+                  onSelect={() => run(row)}
+                  className="h-9 cursor-pointer gap-3 px-3 data-selected:bg-transparent"
+                >
+                  {row === current && (
+                    <motion.span
+                      layoutId={`${uid}-pill`}
+                      transition={{ type: 'spring', stiffness: 500, damping: 40 }}
+                      className="absolute inset-0 rounded-md bg-accent shadow-[inset_2px_0_0_var(--primary)]"
+                    />
+                  )}
+                  <span
+                    className={cn('relative min-w-0 flex-1 truncate', row.item.mono && 'font-mono')}
                   >
-                    {on && (
-                      <motion.span
-                        layoutId={`${uid}-pill`}
-                        transition={{ type: 'spring', stiffness: 500, damping: 40 }}
-                        className="absolute inset-0 rounded-md bg-accent shadow-[inset_2px_0_0_var(--primary)]"
-                      />
-                    )}
-                    <span
-                      className={cn(
-                        'relative min-w-0 flex-1 truncate',
-                        row.item.mono && 'font-mono',
+                    <Highlight text={row.item.title} idx={row.idx} />
+                  </span>
+                  {(row.item.meta || row.item.shortcut) && (
+                    <CommandShortcut className="relative tracking-normal">
+                      {row.item.meta && (
+                        <span className={TONE_TEXT[row.item.tone ?? 'muted']}>{row.item.meta}</span>
                       )}
-                    >
-                      <Highlight text={row.item.title} idx={row.idx} />
-                    </span>
-                    {row.item.meta && (
-                      <span className={cn('relative text-xs', TONE_TEXT[row.item.tone ?? 'muted'])}>
-                        {row.item.meta}
-                      </span>
-                    )}
-                    {row.item.shortcut && <Kbd className="relative">{row.item.shortcut}</Kbd>}
-                  </div>
-                );
-              })}
-            </div>
+                      {row.item.shortcut && <Kbd>{row.item.shortcut}</Kbd>}
+                    </CommandShortcut>
+                  )}
+                </CommandItem>
+              ))}
+            </CommandGroup>
           ))}
-        </div>
+        </CommandList>
         <div className="hidden border-l bg-muted p-4 sm:block">
           <PreviewPane item={current?.item} />
         </div>
@@ -246,6 +208,6 @@ function PaletteBody({ close }: { close: () => void }) {
           )}
         </span>
       </div>
-    </>
+    </Command>
   );
 }

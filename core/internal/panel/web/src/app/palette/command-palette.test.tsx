@@ -77,6 +77,26 @@ describe('the shell', () => {
   });
 });
 
+describe('the palette', () => {
+  it('moves through the results with the arrow keys from anywhere in it', async () => {
+    const bob: User = { ...alice, id: 'u2', name: 'bob' };
+    server.use(http.get('/api/users', () => HttpResponse.json([alice, bob])));
+    renderApp(
+      <MotionConfig skipAnimations>
+        <CommandPalette />
+      </MotionConfig>,
+    );
+    act(() => useUi.getState().open('palette'));
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: '@' } });
+    const option = (name: RegExp) => screen.getByRole('option', { name });
+    await waitFor(() => expect(option(/alice/).getAttribute('aria-selected')).toBe('true'));
+
+    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'ArrowDown' });
+    expect(option(/bob/).getAttribute('aria-selected')).toBe('true');
+    expect(option(/alice/).getAttribute('aria-selected')).toBe('false');
+  });
+});
+
 const soleNode: Node = {
   id: 'n1',
   name: 'n1',

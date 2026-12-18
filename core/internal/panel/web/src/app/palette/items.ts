@@ -25,9 +25,15 @@ export type Preview = {
   note?: string;
 };
 
+/** The result groups in the order they show; each is also its heading's key. */
+export const GROUPS = ['nodes', 'users', 'commands', 'goTo'] as const satisfies readonly (
+  | Scope
+  | 'goTo'
+)[];
+
 export type PaletteItem = {
   id: string;
-  group: Scope | 'Go to';
+  group: (typeof GROUPS)[number];
   title: string;
   mono?: boolean;
   meta?: string;
@@ -55,7 +61,7 @@ function userItem(u: User, open: (id: string) => void): PaletteItem {
     : formatBytes(u.used_bytes);
   return {
     id: `user:${u.id}`,
-    group: 'Users',
+    group: 'users',
     title: u.name,
     mono: true,
     meta: usage,
@@ -83,7 +89,7 @@ function nodeItem(n: JoinedNode, open: (id: string) => void): PaletteItem {
   const full = isFullNode(n) ? n : undefined;
   return {
     id: `node:${n.id}`,
-    group: 'Nodes',
+    group: 'nodes',
     title: n.name,
     mono: true,
     meta: online ? full && formatRate(full.rate_bps) : t('offlineMeta'),
@@ -114,7 +120,7 @@ function command(
 ): PaletteItem {
   return {
     id: `cmd:${id}`,
-    group: 'Commands',
+    group: 'commands',
     title,
     shortcut,
     preview: { kind: t('kind.command'), sub: note, subTone: 'muted', facts: [] },
@@ -171,7 +177,7 @@ export function usePaletteItems(): PaletteItem[] {
   const pages: PaletteItem[] = nav.flatMap((c) =>
     c.links.map((l) => ({
       id: `page:${l.to}`,
-      group: 'Go to' as const,
+      group: 'goTo' as const,
       title: `${c.label} · ${l.label}`,
       preview: { kind: t('kind.page'), sub: t('opensHere'), subTone: 'muted' as const, facts: [] },
       run: () => navigate(l.to),
