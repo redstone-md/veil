@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useWorkspaceChrome } from '@/domains/workspaces/api';
+import { useCan, useMe } from '@/shared/api/me';
 import type { Admin } from '@/shared/api/types';
 import { PageTitle } from '@/shared/components/page-title';
 import { useClock } from '@/shared/lib/clock';
@@ -10,7 +11,7 @@ import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table';
 
-import { useAdmins, useCan, useMe } from './api';
+import { useAdmins } from './api';
 import { AdminActions } from './components/admin-actions';
 import { NewAdminDialog } from './components/new-admin-dialog';
 import { accessLabel } from './labels';

@@ -2,9 +2,9 @@ import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { useCan } from '@/domains/access/api';
 import { RecentActivity } from '@/domains/audit/components/recent-activity';
 import { UserUsageHistory } from '@/domains/usage/components/usage-history-card';
+import { useCan } from '@/shared/api/me';
 import type { Group, User } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { UsageBar } from '@/shared/components/usage-bar';

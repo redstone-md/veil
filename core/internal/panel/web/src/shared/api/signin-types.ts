@@ -16,9 +16,6 @@ export type SignInMethods = {
   oidc: { name: string } | null;
 };
 
-/** A WebAuthn ceremony: its server-side handle and the options for the browser. */
-export type Ceremony = { ceremony: string; options: { publicKey: unknown } };
-
 export type Passkey = { id: string; name: string; created_at: number; last_used?: number };
 
 /** An account at the OIDC provider linked to the admin. */

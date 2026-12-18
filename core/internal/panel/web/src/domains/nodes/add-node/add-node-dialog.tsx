@@ -2,8 +2,8 @@ import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { useMode } from '@/app/mode';
-import { useDefaults, useGroups } from '@/domains/groups/api';
+import { useGroups } from '@/domains/groups/api';
+import { useDefaults } from '@/shared/api/defaults';
 import type { JoinCommand } from '@/shared/api/types';
 import { useClock } from '@/shared/lib/clock';
 import { text } from '@/shared/lib/form';
@@ -20,6 +20,7 @@ import {
 import { FieldError } from '@/shared/ui/field';
 
 import { isFullNode, isJoined, useCreateNode, useNodes } from '../api';
+import { useMode } from '../mode';
 import { ConnectedStep, DescribeStep, InstallStep, Stepper } from './steps';
 
 type Issued = JoinCommand & { name: string; at: number };

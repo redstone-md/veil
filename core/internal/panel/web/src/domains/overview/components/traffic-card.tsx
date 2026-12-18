@@ -6,6 +6,7 @@ import { TrafficBars } from '@/domains/usage/components/traffic-bars';
 import type { UsageRange } from '@/domains/usage/types';
 import type { RatePoint } from '@/shared/api/types';
 import { formatBytes } from '@/shared/lib/format';
+import { oneOf } from '@/shared/lib/one-of';
 import {
   Card,
   CardAction,
@@ -20,7 +21,7 @@ import { ThroughputChart } from './throughput-chart';
 
 type View = 'live' | Extract<UsageRange, '24h' | '7d' | '30d'>;
 
-const VIEWS: View[] = ['live', '24h', '7d', '30d'];
+const VIEWS: readonly View[] = ['live', '24h', '7d', '30d'];
 
 function Waiting({ children }: { children: string }) {
   return <p className="grid h-56 place-items-center text-sm text-muted-foreground">{children}</p>;
@@ -29,17 +30,20 @@ function Waiting({ children }: { children: string }) {
 /**
  * The fleet's throughput: live over the panel's two-minute sampling window,
  * then per-minute throughput over a day and traffic per hour or day from the
- * usage history.
+ * usage history. Without `live` (the overview is narrowed to workspaces,
+ * and the panel samples only the whole fleet) only the history is offered.
  */
-export function TrafficCard({ live, scope }: { live: RatePoint[]; scope: string }) {
-  const [view, setView] = useState<View>('live');
+export function TrafficCard({ live, scope }: { live?: RatePoint[]; scope: string }) {
+  const views = live ? VIEWS : VIEWS.filter((v) => v !== 'live');
+  const [picked, setView] = useState<View>('live');
+  const view: View = live || picked !== 'live' ? picked : '24h';
   const history = useUsage('fleet', view === 'live' ? '24h' : view, '', view !== 'live').data;
   const rate = history?.rate ?? [];
   const { t } = useTranslation('overview');
 
   let description = t('traffic.live', { scope });
   let body =
-    live.length < 2 ? (
+    !live || live.length < 2 ? (
       <Waiting>{t('traffic.collecting')}</Waiting>
     ) : (
       <ThroughputChart series={live} />
@@ -67,9 +71,9 @@ export function TrafficCard({ live, scope }: { live: RatePoint[]; scope: string 
             size="sm"
             aria-label={t('traffic.range')}
             value={view}
-            onValueChange={(v) => v && setView(v as View)}
+            onValueChange={(v) => setView((current) => oneOf(views, v) ?? current)}
           >
-            {VIEWS.map((v) => (
+            {views.map((v) => (
               <ToggleGroupItem key={v} value={v}>
                 {t(`traffic.view.${v}`)}
               </ToggleGroupItem>

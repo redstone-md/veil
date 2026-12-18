@@ -34,6 +34,11 @@ type Props = {
   destructive?: boolean;
   /** Shown in place of the form once it is done, with only a Done button: a secret or codes shown once. */
   result?: ReactNode;
+  /**
+   * An outcome shown under the form or the result, in a live region that
+   * stays mounted across both, so screen readers hear each change.
+   */
+  status?: ReactNode;
   /** Runs on every close, after the writes reset: forget what the dialog kept. */
   onClose?: () => void;
   /** The form's fields. */
@@ -59,6 +64,7 @@ export function FormDialog({
   submitDisabled,
   destructive,
   result,
+  status,
   onClose,
   children,
 }: Props) {
@@ -93,6 +99,10 @@ export function FormDialog({
             {children}
           </form>
         )}
+        {/* Empty, it takes back the grid gap it would add. */}
+        <div aria-live="polite" className="empty:-mt-4">
+          {status}
+        </div>
         {error && <FieldError role="alert">{error.message}</FieldError>}
         <DialogFooter>
           {result ? (

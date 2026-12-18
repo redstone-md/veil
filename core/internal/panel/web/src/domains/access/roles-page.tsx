@@ -1,11 +1,12 @@
 import { Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { useMe } from '@/shared/api/me';
 import { PageTitle } from '@/shared/components/page-title';
 import { Skeleton } from '@/shared/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table';
 
-import { useMe, useRoles } from './api';
+import { useRoles } from './api';
 import { permissionName, roleName, roleSummary } from './labels';
 
 /** The built-in roles and what each may do, as the API enforces it. */

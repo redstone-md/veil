@@ -34,11 +34,15 @@ const USERS = [
   user('00000003', 'carol', 'active', ['vip', 'family']),
 ];
 
+type Bulk = { action: string; ids: string[]; patch?: unknown };
+
 let patches: { id: string; body: unknown }[];
+let bulks: Bulk[];
 let imports: { dry_run: boolean }[];
 
 beforeEach(() => {
   patches = [];
+  bulks = [];
   imports = [];
   server.use(
     http.get('/api/users', () => HttpResponse.json(USERS)),
@@ -49,6 +53,11 @@ beforeEach(() => {
     http.patch('/api/users/:id', async ({ params, request }) => {
       patches.push({ id: String(params.id), body: await request.json() });
       return HttpResponse.json(USERS.find((u) => u.id === params.id));
+    }),
+    http.post('/api/users/bulk', async ({ request }) => {
+      const body = (await request.json()) as Bulk;
+      bulks.push(body);
+      return HttpResponse.json({ results: body.ids.map((id) => ({ id })) });
     }),
     http.post('/api/users/import', async ({ request }) => {
       const body = (await request.json()) as { dry_run: boolean };
@@ -88,11 +97,38 @@ describe('UsersPage', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select carol' }));
     const bar = screen.getByText('2 selected').parentElement!;
     fireEvent.click(within(bar).getByRole('button', { name: 'Disable' }));
+    await waitFor(() => expect(bulks).toHaveLength(1));
+    expect(bulks[0]).toEqual({
+      action: 'patch',
+      ids: ['00000001', '00000003'],
+      patch: { status: 'revoked' },
+    });
+    expect(patches).toEqual([]);
+  });
+
+  it('extends each selected user from their own expiry, one request each', async () => {
+    const day = 86_400;
+    server.use(
+      http.get('/api/users', () =>
+        HttpResponse.json([
+          { ...USERS[0], expires_at: 4_000_000_000 },
+          { ...USERS[2], on_hold_days: 10 },
+        ]),
+      ),
+    );
+    renderApp(<UsersPage />, '/users');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select alice' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select carol' }));
+    const bar = screen.getByText('2 selected').parentElement!;
+    fireEvent.click(within(bar).getByRole('button', { name: 'Extend 30 days' }));
     await waitFor(() => expect(patches).toHaveLength(2));
-    expect(patches).toEqual([
-      { id: '00000001', body: { status: 'revoked' } },
-      { id: '00000003', body: { status: 'revoked' } },
-    ]);
+    expect(patches).toEqual(
+      expect.arrayContaining([
+        { id: '00000001', body: { expires_at: 4_000_000_000 + 30 * day } },
+        { id: '00000003', body: { on_hold_days: 40 } },
+      ]),
+    );
+    expect(bulks).toEqual([]);
   });
 
   it('acts only on the selected users the filters still show', async () => {
@@ -103,8 +139,8 @@ describe('UsersPage', () => {
     await waitFor(() => expect(screen.queryByText('alice')).toBeNull());
     const bar = screen.getByText('1 selected').parentElement!;
     fireEvent.click(within(bar).getByRole('button', { name: 'Disable' }));
-    await waitFor(() => expect(patches).toHaveLength(1));
-    expect(patches[0]?.id).toBe('00000003');
+    await waitFor(() => expect(bulks).toHaveLength(1));
+    expect(bulks[0]?.ids).toEqual(['00000003']);
   });
 
   it('reports who a bulk action reached and keeps only the refused selected', async () => {
@@ -114,11 +150,12 @@ describe('UsersPage', () => {
         lists++;
         return HttpResponse.json(USERS);
       }),
-      http.patch('/api/users/:id', ({ params }) =>
-        params.id === '00000003'
-          ? HttpResponse.json({ error: 'duplicate_name' }, { status: 409 })
-          : HttpResponse.json(USERS.find((u) => u.id === params.id)),
-      ),
+      http.post('/api/users/bulk', async ({ request }) => {
+        const { ids } = (await request.json()) as Bulk;
+        return HttpResponse.json({
+          results: ids.map((id) => (id === '00000003' ? { id, code: 'not_found' } : { id })),
+        });
+      }),
     );
     renderApp(
       <>
@@ -137,7 +174,9 @@ describe('UsersPage', () => {
     );
     expect(await screen.findByText('Disabled: 1 user')).toBeTruthy();
     expect(await screen.findByText('1 user refused: Disabled')).toBeTruthy();
-    expect(await screen.findByText('carol: A user with this name already exists.')).toBeTruthy();
+    expect(
+      await screen.findByText('carol: It no longer exists or is outside your workspaces.'),
+    ).toBeTruthy();
     expect(screen.getByText('1 selected')).toBeTruthy();
     await waitFor(() => expect(lists).toBeGreaterThan(listed));
   });
@@ -161,9 +200,10 @@ describe('UsersPage', () => {
           { id: 'g1', name: 'Home', workspace: 'default', nodes: 1, users: 3 },
         ]);
       }),
-      http.patch('/api/users/:id', ({ params }) => {
-        served = served.map((u) => (u.id === params.id ? { ...u, status: 'revoked' } : u));
-        return HttpResponse.json(served.find((u) => u.id === params.id));
+      http.post('/api/users/bulk', async ({ request }) => {
+        const { ids } = (await request.json()) as Bulk;
+        served = served.map((u) => (ids.includes(u.id) ? { ...u, status: 'revoked' } : u));
+        return HttpResponse.json({ results: ids.map((id) => ({ id })) });
       }),
     );
     renderApp(
@@ -225,9 +265,12 @@ describe('UsersPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Import' }));
     const file = new File(['name\ndave\nerin\n'], 'users.csv', { type: 'text/csv' });
     fireEvent.change(screen.getByLabelText('CSV or JSON file'), { target: { files: [file] } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 users' }));
+    // The report is announced from a live region that outlives the switch to the result.
+    const region = (await screen.findByText('2 of 2 users ready to import')).closest('[aria-live]');
+    expect(region).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Import 2 users' }));
     expect(await screen.findByText('This workspace has reached its user limit.')).toBeTruthy();
-    expect(screen.getByText('Imported 1 of 2 users')).toBeTruthy();
+    expect(screen.getByText('Imported 1 of 2 users').closest('[aria-live]')).toBe(region);
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
@@ -244,7 +287,7 @@ describe('UsersPage', () => {
   it('says so when a write from the user sheet fails', async () => {
     const error = vi.spyOn(toast, 'error');
     server.use(
-      http.patch('/api/users/:id', () => HttpResponse.json({ error: 'boom' }, { status: 500 })),
+      http.post('/api/users/bulk', () => HttpResponse.json({ error: 'boom' }, { status: 500 })),
       http.get('/api/users/:id/link', () => HttpResponse.json({ link: 'veil://alice' })),
       http.get('/api/users/:id/devices', () => HttpResponse.json([])),
       http.get('/api/usage', () =>
@@ -282,7 +325,7 @@ describe('UsersPage', () => {
 
   it('keeps the user sheet open when the delete is refused', async () => {
     server.use(
-      http.delete('/api/users/:id', () => HttpResponse.json({ error: 'boom' }, { status: 500 })),
+      http.post('/api/users/bulk', () => HttpResponse.json({ error: 'boom' }, { status: 500 })),
       http.get('/api/users/:id/link', () => HttpResponse.json({ link: 'veil://alice' })),
       http.get('/api/users/:id/devices', () => HttpResponse.json([])),
       http.get('/api/usage', () =>

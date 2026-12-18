@@ -4,8 +4,8 @@ import { beforeEach, describe, expect, it } from 'vite-plus/test';
 
 import type { ReactNode } from 'react';
 
-import { useMe } from '@/domains/access/api';
 import { GroupsPage } from '@/domains/groups/groups-page';
+import { useMe } from '@/shared/api/me';
 import type { Group, MeWorkspace } from '@/shared/api/types';
 import { useWorkspaceFilter } from '@/shared/state/workspace';
 import { meHandler, mockApi, renderApp } from '@/test/render';

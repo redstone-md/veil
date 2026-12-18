@@ -46,44 +46,41 @@ export function ImportUsersDialog({ open, onOpenChange }: Props) {
   // After the real import the report is its result: what was created and what it refused.
   const imported = loaded !== undefined && !loaded.report.dry_run;
 
-  const body = (
-    <div className="grid gap-4">
-      <Field>
-        <FieldLabel htmlFor="import-file">{t('import.file')}</FieldLabel>
-        <Input
-          id="import-file"
-          type="file"
-          accept=".csv,.json,text/csv,application/json"
-          onChange={(e) => {
-            const file = e.currentTarget.files?.[0];
-            if (file) void check(file);
-          }}
-        />
-        <FieldDescription>{t('import.fileHint')}</FieldDescription>
-      </Field>
-      {loaded && (
-        <div className="grid gap-2 text-sm" aria-live="polite">
-          <p className="tabular-nums">
-            {imported
-              ? t('import.result', { created: formatNumber(ready), count: rows.length })
-              : t('import.ready', { ready: formatNumber(ready), count: rows.length })}
-          </p>
-          {failed.length > 0 && (
-            <ul className="grid max-h-48 gap-1 overflow-y-auto rounded-md border p-2 text-xs">
-              {failed.map((r) => (
-                <li key={r.row} className="flex gap-2">
-                  <span className="text-muted-foreground tabular-nums">
-                    {t('import.row', { row: r.row })}
-                  </span>
-                  <span className="font-mono">{r.name || t('import.noName')}</span>
-                  <span className="ml-auto text-right text-destructive">
-                    {reason(r.error ?? '')}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+  const field = (
+    <Field>
+      <FieldLabel htmlFor="import-file">{t('import.file')}</FieldLabel>
+      <Input
+        id="import-file"
+        type="file"
+        accept=".csv,.json,text/csv,application/json"
+        onChange={(e) => {
+          const file = e.currentTarget.files?.[0];
+          if (file) void check(file);
+        }}
+      />
+      <FieldDescription>{t('import.fileHint')}</FieldDescription>
+    </Field>
+  );
+
+  const report = loaded && (
+    <div className="grid gap-2 text-sm">
+      <p className="tabular-nums">
+        {imported
+          ? t('import.result', { created: formatNumber(ready), count: rows.length })
+          : t('import.ready', { ready: formatNumber(ready), count: rows.length })}
+      </p>
+      {failed.length > 0 && (
+        <ul className="grid max-h-48 gap-1 overflow-y-auto rounded-md border p-2 text-xs">
+          {failed.map((r) => (
+            <li key={r.row} className="flex gap-2">
+              <span className="text-muted-foreground tabular-nums">
+                {t('import.row', { row: r.row })}
+              </span>
+              <span className="font-mono">{r.name || t('import.noName')}</span>
+              <span className="ml-auto text-right text-destructive">{reason(r.error ?? '')}</span>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
@@ -100,7 +97,8 @@ export function ImportUsersDialog({ open, onOpenChange }: Props) {
       submitDisabled={!loaded || ready === 0}
       onClose={() => setLoaded(undefined)}
       // After the real import its report stays on screen with only Done.
-      result={imported && body}
+      result={imported && field}
+      status={report}
       onSubmit={(_, close) =>
         loaded &&
         importUsers.mutate(
@@ -118,7 +116,7 @@ export function ImportUsersDialog({ open, onOpenChange }: Props) {
         )
       }
     >
-      {body}
+      {field}
     </FormDialog>
   );
 }

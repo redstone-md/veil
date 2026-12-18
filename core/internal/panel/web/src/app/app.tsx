@@ -3,8 +3,8 @@ import { Fragment, lazy, type ReactNode, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 
-import { useMe } from '@/domains/access/api';
 import { LoginPage } from '@/domains/auth/login-page';
+import { useMe } from '@/shared/api/me';
 import { queryClient } from '@/shared/api/query-client';
 import { useUi } from '@/shared/state/ui';
 import { Button } from '@/shared/ui/button';
@@ -12,6 +12,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '
 import { Toaster } from '@/shared/ui/sonner';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 
+import { NotFoundPage } from './not-found-page';
 import { opens, type PageRoute, permitted, ROUTES, useAccess } from './routes';
 import { AppShell } from './shell/app-shell';
 
@@ -77,8 +78,10 @@ export function SignedIn() {
         {ROUTES.map((r) => (
           <Route key={r.path} path={r.path} element={<Guarded route={r} />} />
         ))}
+        <Route path="*" element={<NotFoundPage />} />
       </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
+      {/* Signing in swaps the login page for the console without leaving its path. */}
+      <Route path="/login" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

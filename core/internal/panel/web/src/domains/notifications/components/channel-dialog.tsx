@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { useCan } from '@/domains/access/api';
+import { useCan } from '@/shared/api/me';
 import { FormDialog } from '@/shared/components/form-dialog';
 import { LANGUAGE_NAMES } from '@/shared/components/language-menu';
 import { SecretOnce } from '@/shared/components/secret-once';

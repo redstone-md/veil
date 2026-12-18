@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 
-import { useCan } from '@/domains/access/api';
+import { useCan } from '@/shared/api/me';
 import type { WaitingNode } from '@/shared/api/types';
 import { CommandBlock } from '@/shared/components/command-block';
 import { Confirm } from '@/shared/components/confirm';

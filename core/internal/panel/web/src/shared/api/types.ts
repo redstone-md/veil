@@ -264,8 +264,9 @@ export type Overview = {
   bytes_used_month: number;
   nodes_total: number;
   nodes_online: number;
-  /** Absent for a workspace admin: a node's load is every tenant's. */
+  /** Absent for a workspace-scoped caller: a node's load is every tenant's. */
   rate_bps?: number;
+  /** Empty when narrowed to workspaces (a workspace admin, or the workspace filter). */
   rate_series: RatePoint[];
 };
 

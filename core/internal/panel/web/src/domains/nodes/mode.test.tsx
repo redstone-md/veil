@@ -2,10 +2,10 @@ import { screen } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 
-import { useNodes } from '@/domains/nodes/api';
 import type { Node } from '@/shared/api/types';
 import { mockApi, renderApp } from '@/test/render';
 
+import { useNodes } from './api';
 import { useMode } from './mode';
 
 const server = mockApi();

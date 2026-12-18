@@ -2,8 +2,9 @@ import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { useCan } from '@/domains/access/api';
 import { useWorkspaceChrome } from '@/domains/workspaces/api';
+import { useDefaults } from '@/shared/api/defaults';
+import { useCan } from '@/shared/api/me';
 import type { Group } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { PageTitle } from '@/shared/components/page-title';
@@ -11,7 +12,7 @@ import { Badge } from '@/shared/ui/badge';
 import { Button } from '@/shared/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table';
 
-import { useDefaults, useDeleteGroup, useGroups } from './api';
+import { useDeleteGroup, useGroups } from './api';
 import { GroupNameDialog } from './components/group-name-dialog';
 
 /** Groups tie users to nodes: a user's link carries every node of their groups. */

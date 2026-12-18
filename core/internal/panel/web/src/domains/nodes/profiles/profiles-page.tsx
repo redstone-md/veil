@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { useCan } from '@/domains/access/api';
+import { useCan } from '@/shared/api/me';
 import { i18n } from '@/shared/i18n';
 import { formatNumber } from '@/shared/lib/format';
 import { Confirm } from '@/shared/components/confirm';

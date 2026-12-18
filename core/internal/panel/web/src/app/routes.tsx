@@ -1,10 +1,9 @@
 import { type ComponentType, lazy, type LazyExoticComponent } from 'react';
 
-import { useCan, useMe } from '@/domains/access/api';
+import { useMode } from '@/domains/nodes/mode';
 import type en from '@/locales/en';
+import { useCan, useMe } from '@/shared/api/me';
 import type { Permission } from '@/shared/api/types';
-
-import { useMode } from './mode';
 
 // Pages load on first visit: the overview's chart library alone outweighs the shell.
 const OverviewPage = lazy(() =>
@@ -23,7 +22,7 @@ const ProfilesPage = lazy(() =>
   import('@/domains/nodes/profiles/profiles-page').then((m) => ({ default: m.ProfilesPage })),
 );
 const SettingsPage = lazy(() =>
-  import('@/domains/groups/settings-page').then((m) => ({ default: m.SettingsPage })),
+  import('@/domains/settings/settings-page').then((m) => ({ default: m.SettingsPage })),
 );
 const NotificationsPage = lazy(() =>
   import('@/domains/notifications/notifications-page').then((m) => ({
@@ -80,8 +79,9 @@ export type PageRoute = Access & {
 
 /**
  * Every console page, in the navigation's order. The router, the sidebar
- * and the palette all read who may open a page from here. New paths must
- * also be added to `spaRoutes` in core/internal/panel/embed.go.
+ * and the palette all read who may open a page from here. The server
+ * serves the console for any page path, so a new page needs no server
+ * change; a path missing here gets the not-found page.
  */
 export const ROUTES: readonly PageRoute[] = [
   { path: '/', page: OverviewPage, section: 'overview', label: 'dashboard' },

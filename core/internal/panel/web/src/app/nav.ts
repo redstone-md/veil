@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query';
 import {
   LayoutDashboard,
   type LucideIcon,
@@ -8,10 +7,9 @@ import {
   Users,
 } from 'lucide-react';
 
-import { useMe } from '@/domains/access/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
-import { api } from '@/shared/api/client';
-import { KEYS } from '@/shared/api/keys';
+import { useUserCount } from '@/domains/users/api';
+import { useMe } from '@/shared/api/me';
 import { i18n } from '@/shared/i18n';
 import { formatNumber } from '@/shared/lib/format';
 
@@ -95,19 +93,6 @@ export function buildNav(routes: readonly PageRoute[], f: NavFacts): NavCategory
       .filter((r) => r.section === id)
       .map((r) => ({ to: r.path, label: t(r.label), ...live[r.path] })),
   }));
-}
-
-/**
- * How many users the admin sees, without listing them. Under the users key,
- * so user writes refresh it; not polled.
- */
-function useUserCount(enabled: boolean): number | undefined {
-  return useQuery({
-    queryKey: [...KEYS.users, 'count'],
-    queryFn: () => api<{ total: number }>('/api/users/count'),
-    select: (c) => c.total,
-    enabled,
-  }).data;
 }
 
 /** The navigation with live counts. */

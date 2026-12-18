@@ -4,6 +4,7 @@ import { motion } from 'motion/react';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { useMode } from '@/domains/nodes/mode';
 import { cn } from '@/shared/lib/utils';
 import { useUi } from '@/shared/state/ui';
 import {
@@ -17,7 +18,6 @@ import {
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/shared/ui/dialog';
 import { Kbd } from '@/shared/ui/kbd';
 
-import { useMode } from '../mode';
 import { fuzzy, parseQuery } from './fuzzy';
 import { GROUPS, type PaletteItem, usePaletteItems } from './items';
 import { PreviewPane, TONE_TEXT } from './preview-pane';
