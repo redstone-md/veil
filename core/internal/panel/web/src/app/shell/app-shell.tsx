@@ -4,7 +4,6 @@ import { Outlet } from 'react-router';
 import { AddNodeDialog } from '@/domains/nodes/add-node/add-node-dialog';
 import { AddUserDialog } from '@/domains/users/add-user-dialog';
 import { SidebarInset, SidebarProvider } from '@/shared/ui/sidebar';
-import { Toaster } from '@/shared/ui/sonner';
 
 import { CommandPalette } from '../palette/command-palette';
 import { AppSidebar } from './app-sidebar';
@@ -27,7 +26,6 @@ export function AppShell() {
       <CommandPalette />
       <AddUserDialog />
       <AddNodeDialog />
-      <Toaster position="bottom-right" />
     </SidebarProvider>
   );
 }

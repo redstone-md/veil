@@ -8,6 +8,7 @@ import { LoginPage } from '@/domains/auth/login-page';
 import { queryClient } from '@/shared/api/query-client';
 import type { Permission } from '@/shared/api/types';
 import { useUi } from '@/shared/state/ui';
+import { Toaster } from '@/shared/ui/sonner';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 
 import { useMode } from './mode';
@@ -193,6 +194,8 @@ export function App() {
             <Gate />
           </BrowserRouter>
         </LanguageBoundary>
+        {/* Above the gate: the login and enrollment pages toast too. */}
+        <Toaster position="bottom-right" />
       </TooltipProvider>
     </QueryClientProvider>
   );
