@@ -48,7 +48,7 @@ func (s *Store) CreateNodeProfile(ctx context.Context, name string, settings nod
 		Revision: 1, CreatedAt: now.Unix(), UpdatedAt: now.Unix()}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO node_profiles(id, name, settings, revision, created_at, updated_at)
         VALUES (?, ?, ?, 1, ?, ?)`, p.ID, name, string(raw), p.CreatedAt, p.UpdatedAt)
-	if err := classifyProfileErr(s.db.d, err, name); err != nil {
+	if err := classifyNameErr(s.db.d, err, "node_profiles.name", "profile", name); err != nil {
 		return NodeProfile{}, err
 	}
 	return p, nil
@@ -79,7 +79,7 @@ func (s *Store) UpdateNodeProfile(ctx context.Context, id string, name *string, 
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE node_profiles SET name = ?, settings = ?, revision = ?, updated_at = ? WHERE id = ?`,
 			cur.Name, raw, cur.Revision, now.Unix(), id)
-		return classifyProfileErr(tx.d, err, cur.Name)
+		return classifyNameErr(tx.d, err, "node_profiles.name", "profile", cur.Name)
 	})
 	if err != nil {
 		return NodeProfile{}, err
@@ -191,15 +191,4 @@ func (s *Store) NodeProfileFor(ctx context.Context, nodeID string) (*panelsync.P
 		return nil, err
 	}
 	return &panelsync.Profile{ID: p.ID, Revision: p.Revision, Settings: p.Settings}, nil
-}
-
-func classifyProfileErr(d *dialect, err error, name string) error {
-	switch {
-	case err == nil:
-		return nil
-	case d.isUnique(err, "node_profiles.name"):
-		return fmt.Errorf("%w: %s", ErrDuplicateName, name)
-	default:
-		return fmt.Errorf("panel store: write profile: %w", err)
-	}
 }

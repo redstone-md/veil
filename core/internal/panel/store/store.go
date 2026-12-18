@@ -170,6 +170,20 @@ func notFoundIfZero(res sql.Result) error {
 	return nil
 }
 
+// classifyNameErr reads err from writing a row whose name is unique in
+// column ("table.name"): a unique violation there is ErrDuplicateName,
+// anything else a failed write of what (such as "group").
+func classifyNameErr(d *dialect, err error, column, what, name string) error {
+	switch {
+	case err == nil:
+		return nil
+	case d.isUnique(err, column):
+		return fmt.Errorf("%w: %s", ErrDuplicateName, name)
+	default:
+		return fmt.Errorf("panel store: write %s: %w", what, err)
+	}
+}
+
 func unixOrNull(t *time.Time) any {
 	if t == nil {
 		return nil
