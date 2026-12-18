@@ -92,11 +92,7 @@ func (p *Panel) authenticateToken(r *http.Request, token string) (principal, err
 	if err := p.Store.TouchAPIToken(r.Context(), t.ID, clientIP(r), now); err != nil {
 		p.logger().Warn("record api token use", "token", t.ID, "err", err)
 	}
-	held := tokenPermissions(t)
-	keep := func(p authz.Permission) bool { return held.Has(p) && p.TokenGrantable() }
-	pr := newPrincipal(admin.Username, admin.Role, admin.Grants, keep)
-	pr.TokenID, pr.TokenName = t.ID, t.Name
-	return pr, nil
+	return tokenPrincipal(t, admin), nil
 }
 
 // allowed reports whether pr may call a route with rule. A rule that names

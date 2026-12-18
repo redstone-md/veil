@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -159,6 +160,27 @@ func TestWorkspaceAuditAndTokens(t *testing.T) {
 	}
 	if got := f.list(t, "/api/tokens", f.apiFixtureAuth()); len(got) != 1 {
 		t.Errorf("owner lists tokens %v", got)
+	}
+}
+
+// The token list shows what a workspace admin's role token can do, as the
+// token itself sees it, not the panel-wide permissions of its role.
+func TestWorkspaceRoleTokenListsWhatItCanDo(t *testing.T) {
+	f := newTenancy(t)
+	var created struct {
+		Token  tokenView `json:"token"`
+		Secret string    `json:"secret"`
+	}
+	mustDecode(t, f.send("POST", "/api/tokens", map[string]any{"name": "shop", "role": "operator"}, f.res), http.StatusCreated, &created)
+	var me meView
+	mustDecode(t, f.send("GET", "/api/me", nil, withToken(created.Secret)), http.StatusOK, &me)
+	var listed []tokenView
+	mustDecode(t, f.send("GET", "/api/tokens", nil, f.res), http.StatusOK, &listed)
+	if len(listed) != 1 || !slices.Equal(listed[0].Scopes, me.Permissions) || !slices.Equal(created.Token.Scopes, me.Permissions) {
+		t.Fatalf("listed %+v, created %v; the token holds %v", listed, created.Token.Scopes, me.Permissions)
+	}
+	if slices.Contains(me.Permissions, authz.NodesManage) {
+		t.Errorf("a workspace token holds %s", authz.NodesManage)
 	}
 }
 
