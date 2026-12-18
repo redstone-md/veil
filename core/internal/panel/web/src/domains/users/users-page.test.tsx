@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import type { User } from '@/shared/api/types';
+import { Toaster } from '@/shared/ui/sonner';
 import { meHandler, mockApi, renderApp } from '@/test/render';
 
 import { UsersPage } from './users-page';
@@ -96,6 +97,41 @@ describe('UsersPage', () => {
     fireEvent.click(within(bar).getByRole('button', { name: 'Disable' }));
     await waitFor(() => expect(patches).toHaveLength(1));
     expect(patches[0]?.id).toBe('00000003');
+  });
+
+  it('reports who a bulk action reached and keeps only the refused selected', async () => {
+    let lists = 0;
+    server.use(
+      http.get('/api/users', () => {
+        lists++;
+        return HttpResponse.json(USERS);
+      }),
+      http.patch('/api/users/:id', ({ params }) =>
+        params.id === '00000003'
+          ? HttpResponse.json({ error: 'duplicate_name' }, { status: 409 })
+          : HttpResponse.json(USERS.find((u) => u.id === params.id)),
+      ),
+    );
+    renderApp(
+      <>
+        <UsersPage />
+        <Toaster />
+      </>,
+      '/users',
+    );
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select alice' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select carol' }));
+    const listed = lists;
+    fireEvent.click(
+      within(screen.getByText('2 selected').parentElement!).getByRole('button', {
+        name: 'Disable',
+      }),
+    );
+    expect(await screen.findByText('Disabled: 1 user')).toBeTruthy();
+    expect(await screen.findByText('1 user refused: Disabled')).toBeTruthy();
+    expect(await screen.findByText('carol: A user with this name already exists.')).toBeTruthy();
+    expect(screen.getByText('1 selected')).toBeTruthy();
+    await waitFor(() => expect(lists).toBeGreaterThan(listed));
   });
 
   it('shows only the users with the tag in the URL', async () => {

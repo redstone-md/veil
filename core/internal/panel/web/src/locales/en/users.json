@@ -54,6 +54,8 @@
   "bulk": {
     "done_one": "{{label}}: {{count}} user",
     "done_other": "{{label}}: {{count}} users",
+    "refused_one": "{{count}} user refused: {{label}}",
+    "refused_other": "{{count}} users refused: {{label}}",
     "toolbar": "Selected users",
     "selected_one": "{{count}} selected",
     "selected_other": "{{count}} selected",

@@ -207,7 +207,12 @@ export function UsersPage() {
           groups={groups}
           fleet={fleet}
           now={now}
-          onDone={() => setSelection({})}
+          onApplied={(ids) =>
+            setSelection((s) =>
+              Object.fromEntries(Object.entries(s).filter(([id]) => !ids.includes(id))),
+            )
+          }
+          onClear={() => setSelection({})}
         />
       )}
       <UsersTable table={table} openId={openId} onOpen={(id) => set('user', id)} />
