@@ -7,12 +7,27 @@ Tauri 2.
 
 ## Status
 
-Pre-alpha skeleton. Only the **Docker compose generator** workflow
-is fully implemented; SSH and Edge-function paths surface a
-"coming soon" placeholder.
+Pre-alpha. Three workflows:
 
-The skeleton is laid out so contributors can extend the SSH and
-Edge workflows without rearranging the project shell.
+- **VPS via SSH** installs the server on a Linux host with systemd,
+  signing in as root with a password. The Rust host (`ssh::install`)
+  reads the architecture, downloads the latest release binary and
+  checks it against the release's `checksums.txt`, writes
+  `/etc/veil/server.yaml` from the chosen transports, domain and
+  Let's Encrypt email (`server_config.rs`), writes and starts the
+  systemd unit, and checks the service stays active. It streams each
+  step to the wizard as it runs; a failed step shows its error and can
+  be retried. The done screen shows the host, release, listeners and
+  how to add users, or how to reach the panel when the server runs one.
+- **Docker compose** generates a `compose.yaml` to save.
+- **Edge function** generates a Deno Deploy or Fly.io worker bundle to
+  save and deploy with the provider's CLI.
+
+The SSH flow pins the server's host key on first use. Probe reads the
+key before signing in and shows its SHA256 fingerprint; compare it with
+`ssh-keygen -lf /etc/ssh/ssh_host_*_key.pub` on the server before
+trusting it. Every later connect accepts that key alone and stops with
+"host key changed" on any other.
 
 ## Prerequisites
 
@@ -37,8 +52,9 @@ points at it via `tauri.conf.json`.
 
 If you want to iterate on the JS only (no Tauri host), run
 `npm run dev` and open http://localhost:1420 in a browser. The
-"Save…" button falls back to a browser download when the Tauri
-host is unavailable; everything else works identically.
+screens render, but everything that needs the Rust host (probe,
+install, save, bundle generation) does not run: the SSH screens say
+the install needs the desktop app.
 
 ## Build
 
@@ -56,6 +72,7 @@ installer/
 ├── index.html              HTML entry point
 ├── src/
 │   ├── main.js             SPA logic
+│   ├── store.js            UI state (Zustand)
 │   └── style.css           styles
 └── src-tauri/
     ├── Cargo.toml          Rust deps
@@ -63,23 +80,18 @@ installer/
     ├── build.rs
     ├── capabilities/       Tauri capability scopes
     └── src/
-        ├── main.rs         entry point
-        └── lib.rs          #[tauri::command] surface
+        ├── main.rs           entry point
+        ├── lib.rs            #[tauri::command] surface
+        ├── ssh.rs            SSH session and the install steps
+        ├── server_config.rs  server.yaml from the wizard's choices
+        ├── release.rs        release download and checksum check
+        └── edge_deploy.rs    edge worker deploys
 ```
-
-## What lands in this revision
-
-- Project scaffold (the file layout above).
-- Home screen with three deploy choices.
-- Working **Docker compose generator** with a copy/save action and
-  a Rust-backed `save_compose` command (native file dialog).
-- "Coming soon" placeholders for the SSH and Edge paths.
 
 ## What lands next
 
-- SSH workflow: ask host + key, sync the `veil` binary, write the
-  systemd unit, generate the user database, start the server.
-- Edge workflow: OAuth Deno Deploy / Fly.io, deploy a thin worker
-  pointing back at an origin (or hosting the full stack via WASM).
-- Embed the `veil` binary as a Tauri resource so the SSH workflow
-  has something to upload.
+- SSH: key-based sign-in in the wizard, remembering confirmed host
+  keys between runs, joining a panel with a join token (`ssh::install`
+  takes one already), and a first user's `veil://` link on the done
+  screen.
+- Edge: deploy straight from the wizard with a provider token.
