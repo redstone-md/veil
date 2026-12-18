@@ -10,10 +10,10 @@ import { Search, Upload } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { useMode } from '@/app/mode';
-import { useCan } from '@/domains/access/api';
 import { useGroups } from '@/domains/groups/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
 import { useWorkspaceChrome } from '@/domains/workspaces/api';
+import { useCan } from '@/shared/api/me';
 import { ExportMenu } from '@/shared/components/export-menu';
 import { PageTitle } from '@/shared/components/page-title';
 import { useSearchParam } from '@/shared/hooks/use-search-param';

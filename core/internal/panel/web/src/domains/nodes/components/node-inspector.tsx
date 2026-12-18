@@ -2,9 +2,9 @@ import { useTranslation } from 'react-i18next';
 import { type ReactNode, useState } from 'react';
 import { toast } from 'sonner';
 
-import { useCan } from '@/domains/access/api';
 import { useVersion } from '@/domains/overview/api';
 import { UsageHistoryCard } from '@/domains/usage/components/usage-history-card';
+import { useCan } from '@/shared/api/me';
 import type { FullNode, Group, JoinedNode } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { useClock } from '@/shared/lib/clock';

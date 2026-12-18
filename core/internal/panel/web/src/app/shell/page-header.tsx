@@ -2,7 +2,7 @@ import { Plus, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router';
 
-import { useCan } from '@/domains/access/api';
+import { useCan } from '@/shared/api/me';
 import { useUi } from '@/shared/state/ui';
 import {
   Breadcrumb,

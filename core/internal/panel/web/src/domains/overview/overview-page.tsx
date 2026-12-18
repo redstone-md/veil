@@ -1,10 +1,10 @@
 import { useTranslation } from 'react-i18next';
 import { useMode } from '@/app/mode';
-import { useCan } from '@/domains/access/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
 import { useFleetBilling, useSeesCosts } from '@/domains/nodes/details/api';
 import { TopUsersCard } from '@/domains/usage/components/top-users-card';
 import { useUsers } from '@/domains/users/api';
+import { useCan } from '@/shared/api/me';
 import { KpiCard } from '@/shared/components/kpi-card';
 import { PageTitle } from '@/shared/components/page-title';
 import { useClock } from '@/shared/lib/clock';

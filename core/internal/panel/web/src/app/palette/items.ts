@@ -1,10 +1,10 @@
 import { useNavigate } from 'react-router';
 
-import { useCan } from '@/domains/access/api';
 import { useLogout } from '@/domains/auth/api';
 import { isFullNode, isJoined, useNodes } from '@/domains/nodes/api';
 import { useUsers } from '@/domains/users/api';
 import { useSwitchWorkspace, useWorkspaceChrome } from '@/domains/workspaces/api';
+import { useCan } from '@/shared/api/me';
 import type { JoinedNode, User } from '@/shared/api/types';
 import { i18n } from '@/shared/i18n';
 import { formatBytes, formatDate, formatRate } from '@/shared/lib/format';

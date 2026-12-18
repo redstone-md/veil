@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
+import { useCan } from '@/shared/api/me';
 import type { Admin } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { SecretOnceDialog } from '@/shared/components/secret-once';
@@ -21,13 +22,7 @@ import {
   DropdownMenuTrigger,
 } from '@/shared/ui/dropdown-menu';
 
-import {
-  useCan,
-  useDeleteAdmin,
-  usePatchAdmin,
-  useResetAdmin2fa,
-  useResetAdminPassword,
-} from '../api';
+import { useDeleteAdmin, usePatchAdmin, useResetAdmin2fa, useResetAdminPassword } from '../api';
 import { roleName } from '../labels';
 import { AccessDialog } from './access-dialog';
 import { useAccessChoice } from './access-fields';

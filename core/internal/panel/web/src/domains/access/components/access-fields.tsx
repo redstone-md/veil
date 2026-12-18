@@ -2,13 +2,13 @@ import { Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { useWorkspaceChrome } from '@/domains/workspaces/api';
+import { useMe } from '@/shared/api/me';
 import type { Role, WorkspaceGrant } from '@/shared/api/types';
 import { oneOf } from '@/shared/lib/one-of';
 import { Button } from '@/shared/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@/shared/ui/field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 
-import { useMe } from '../api';
 import { roleName } from '../labels';
 import { RoleSelect } from './role-select';
 

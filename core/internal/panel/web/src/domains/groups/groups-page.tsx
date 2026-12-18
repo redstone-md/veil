@@ -2,8 +2,8 @@ import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { useCan } from '@/domains/access/api';
 import { useWorkspaceChrome } from '@/domains/workspaces/api';
+import { useCan } from '@/shared/api/me';
 import type { Group } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { PageTitle } from '@/shared/components/page-title';

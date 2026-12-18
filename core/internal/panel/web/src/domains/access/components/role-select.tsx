@@ -1,9 +1,9 @@
+import { useCan } from '@/shared/api/me';
 import type { Role } from '@/shared/api/types';
 import { oneOf } from '@/shared/lib/one-of';
 import { FieldDescription } from '@/shared/ui/field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 
-import { useCan } from '../api';
 import { roleName, roleSummary } from '../labels';
 
 const ROLES: Role[] = ['owner', 'admin', 'operator', 'viewer', 'billing'];

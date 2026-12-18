@@ -1,12 +1,12 @@
-import { i18n } from '@/shared/i18n';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
-import { useMe } from '@/domains/access/api';
 import { api, json } from '@/shared/api/client';
 import { KEYS, LIST_POLL_MS } from '@/shared/api/keys';
+import { useMe } from '@/shared/api/me';
 import type { MeWorkspace, Workspace, WorkspaceQuota } from '@/shared/api/types';
 import { useWrite, type WriteOptions } from '@/shared/api/use-write';
+import { i18n } from '@/shared/i18n';
 import { applyWorkspace, usableWorkspace, useWorkspaceFilter } from '@/shared/state/workspace';
 
 const path = (id: string) => `/api/workspaces/${encodeURIComponent(id)}`;

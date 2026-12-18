@@ -7,9 +7,9 @@ import {
   Users,
 } from 'lucide-react';
 
-import { useMe } from '@/domains/access/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
 import { useUserCount } from '@/domains/users/api';
+import { useMe } from '@/shared/api/me';
 import { i18n } from '@/shared/i18n';
 import { formatNumber } from '@/shared/lib/format';
 

@@ -3,8 +3,8 @@ import { Server } from 'lucide-react';
 import { useSearchParams } from 'react-router';
 
 import { useMode } from '@/app/mode';
-import { useCan } from '@/domains/access/api';
 import { useGroups } from '@/domains/groups/api';
+import { useCan } from '@/shared/api/me';
 import { useUi } from '@/shared/state/ui';
 import { Button } from '@/shared/ui/button';
 import {

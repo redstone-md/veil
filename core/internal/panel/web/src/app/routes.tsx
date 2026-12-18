@@ -1,7 +1,7 @@
 import { type ComponentType, lazy, type LazyExoticComponent } from 'react';
 
-import { useCan, useMe } from '@/domains/access/api';
 import type en from '@/locales/en';
+import { useCan, useMe } from '@/shared/api/me';
 import type { Permission } from '@/shared/api/types';
 
 import { useMode } from './mode';

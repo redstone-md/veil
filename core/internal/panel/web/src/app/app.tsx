@@ -3,8 +3,8 @@ import { Fragment, lazy, type ReactNode, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 
-import { useMe } from '@/domains/access/api';
 import { LoginPage } from '@/domains/auth/login-page';
+import { useMe } from '@/shared/api/me';
 import { queryClient } from '@/shared/api/query-client';
 import { useUi } from '@/shared/state/ui';
 import { Button } from '@/shared/ui/button';

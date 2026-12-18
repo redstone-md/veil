@@ -2,11 +2,11 @@ import { LogOut, UserRound } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { NavLink as RouterLink, useLocation, useNavigate } from 'react-router';
 
-import { useMe } from '@/domains/access/api';
 import { roleName } from '@/domains/access/labels';
 import { useLogout } from '@/domains/auth/api';
 import { useVersion } from '@/domains/overview/api';
 import { WorkspaceSwitcher } from '@/domains/workspaces/components/workspace-switcher';
+import { useMe } from '@/shared/api/me';
 import type { Me } from '@/shared/api/types';
 import { LanguageMenu } from '@/shared/components/language-menu';
 import { VeilMark } from '@/shared/components/veil-mark';

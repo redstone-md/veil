@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 
-import { useCan } from '@/domains/access/api';
+import { useCan } from '@/shared/api/me';
 import type { Group, User } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
 import { Button } from '@/shared/ui/button';

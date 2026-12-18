@@ -2,8 +2,8 @@ import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 
-import { useMe } from '@/domains/access/api';
 import { reason } from '@/shared/api/client';
+import { useMe } from '@/shared/api/me';
 import { LanguageSelect } from '@/shared/components/language-menu';
 import { PageTitle } from '@/shared/components/page-title';
 import { Alert, AlertDescription } from '@/shared/ui/alert';
