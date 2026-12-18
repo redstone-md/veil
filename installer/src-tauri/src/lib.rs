@@ -4,9 +4,9 @@
 // via `invoke()`. v0 ships:
 //
 //   save_compose   — pop a native file dialog and write a YAML blob.
-//   ssh_probe      — connect, run `uname -a`, return capture.
-//   ssh_install    — full bring-up: upload binary + write config +
-//                    write systemd unit + enable + tail logs.
+//   ssh_probe      — connect, read the architecture, OS and disk.
+//   ssh_install    — full bring-up (ssh::install), streaming each step
+//                    over a Channel and returning what it installed.
 //
 // All async commands return Result<_, String> because Tauri requires
 // the error type to be Serialize; anyhow::Error isn't, so we convert
@@ -15,13 +15,14 @@
 use std::collections::BTreeMap;
 use std::fs;
 
-use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde::Deserialize;
+use tauri::ipc::Channel;
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
 mod edge_deploy;
 mod release;
+mod server_config;
 mod ssh;
 
 #[tauri::command]
@@ -53,8 +54,17 @@ async fn ssh_probe(target: ssh::SshTarget) -> Result<ssh::ExecResult, String> {
 }
 
 #[tauri::command]
-async fn ssh_install(plan: ssh::InstallPlan) -> Result<Vec<ssh::InstallStep>, String> {
-    ssh::install(plan).await.map_err(|e| format!("{e:#}"))
+async fn ssh_install(
+    plan: ssh::InstallPlan,
+    on_event: Channel<ssh::InstallEvent>,
+) -> Result<ssh::InstallReport, String> {
+    let emit = |event| {
+        // A closed window drops the progress; the install itself goes on.
+        if let Err(e) = on_event.send(event) {
+            eprintln!("ssh_install: progress not delivered: {e}");
+        }
+    };
+    ssh::install(plan, emit).await.map_err(|e| format!("{e:#}"))
 }
 
 /// Edge worker generation parameters supplied by the GUI.
@@ -135,42 +145,6 @@ async fn edge_generate(params: EdgeParams) -> Result<BTreeMap<String, String>, S
     Ok(out)
 }
 
-/// Look up the latest tagged release on GitHub and return the
-/// asset list verbatim. The frontend uses the result to populate
-/// the SSH workflow's "fetch from release" pane.
-#[tauri::command]
-async fn release_latest(repo: Option<String>) -> Result<release::Release, String> {
-    let repo = repo
-        .as_deref()
-        .unwrap_or(release::DEFAULT_REPO);
-    release::latest(repo).await.map_err(|e| format!("{e:#}"))
-}
-
-/// Download the platform-matching `veil` binary from the latest
-/// release and return it base64-encoded so the SSH workflow can
-/// hand it straight to ssh_install.
-///
-/// uname_m and os_release_text are typically supplied by an
-/// earlier ssh_probe call.
-#[derive(Debug, Deserialize)]
-struct FetchVeilParams {
-    repo: Option<String>,
-    uname_m: String,
-    os_release_text: String,
-}
-
-#[tauri::command]
-async fn release_fetch_veil(params: FetchVeilParams) -> Result<String, String> {
-    let repo = params.repo.as_deref().unwrap_or(release::DEFAULT_REPO);
-    let r = release::latest(repo).await.map_err(|e| format!("{e:#}"))?;
-    let target = release::TargetOS::detect_from_os_release(&params.os_release_text);
-    let asset_name = release::asset_name_for(&params.uname_m, target)
-        .map_err(|e| format!("{e:#}"))?;
-    let asset = release::pick_asset(&r, &asset_name).map_err(|e| format!("{e:#}"))?;
-    let bytes = release::download(asset).await.map_err(|e| format!("{e:#}"))?;
-    Ok(B64.encode(bytes))
-}
-
 /// Phase 3.9: deploy a generated edge bundle directly to the
 /// provider's API using a paste-in PAT. Returns the public URL
 /// the worker is reachable at.
@@ -232,8 +206,6 @@ pub fn run() {
             edge_save,
             edge_deploy_deno,
             edge_deploy_fly,
-            release_latest,
-            release_fetch_veil,
         ])
         .setup(|app| {
             #[cfg(debug_assertions)]
