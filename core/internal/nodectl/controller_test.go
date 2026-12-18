@@ -197,3 +197,45 @@ func TestProfileWithALocalTargetIsRefused(t *testing.T) {
 		t.Fatalf("status = %+v; a profile splicing probes to localhost must fail without touching the listeners", st)
 	}
 }
+
+// Draining, the profile and pending results belong to the panel that set
+// them: a node that joins as another node, of another panel or after being
+// removed, starts without them, at once and after a restart.
+func TestJoiningAsAnotherNodeDropsControlState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.json")
+	c, err := nodectl.Open(path, yaml())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Joined("n1")
+	c.SetProfile(profile(1, ":8443"))
+	_, p := c.Config()
+	c.Bound(p, nil)
+	reloaded(c)
+	c.Run(panelsync.Command{ID: "c1", Kind: panelsync.CommandDrain})
+
+	same, err := nodectl.Open(path, yaml())
+	if err != nil {
+		t.Fatal(err)
+	}
+	same.Joined("n1")
+	if !same.Draining() || len(same.Results()) != 1 {
+		t.Fatal("a restart as the same node dropped its control state")
+	}
+
+	c.Joined("n2")
+	if !reloaded(c) {
+		t.Fatal("dropping the profile did not rebuild the listeners")
+	}
+	moved, err := nodectl.Open(path, yaml())
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved.Joined("n2")
+	for _, n := range []*nodectl.Controller{c, moved} {
+		cfg, p := n.Config()
+		if n.Draining() || len(n.Results()) != 0 || p != nil || cfg.Transports[0].Listen != ":443" {
+			t.Fatalf("draining %v, results %v, profile %v: the old panel's state survived", n.Draining(), n.Results(), p)
+		}
+	}
+}

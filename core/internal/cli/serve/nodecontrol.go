@@ -12,6 +12,7 @@ import (
 	"github.com/redstone-md/veil/core/internal/config"
 	"github.com/redstone-md/veil/core/internal/diag"
 	"github.com/redstone-md/veil/core/internal/nodectl"
+	"github.com/redstone-md/veil/core/internal/panelsync"
 	"github.com/redstone-md/veil/core/internal/update"
 )
 
@@ -40,10 +41,12 @@ var errRestart = errors.New("restart requested by the panel")
 const stateFile = "node-state.json"
 
 // openControl sets up panel control for a node that can join a panel; nil
-// without panel_credential_path. Restart ends run with errRestart through
-// fail, where the platform can start the process again; update needs that
-// and a binary the node may replace, which a container image is not.
-func openControl(cfg *config.ServerConfig, fail context.CancelCauseFunc) (*nodectl.Controller, error) {
+// without panel_credential_path. cred is the credential the node joined
+// with, nil when it has none; control state kept for another node is
+// dropped. Restart ends run with errRestart through fail, where the
+// platform can start the process again; update needs that and a binary the
+// node may replace, which a container image is not.
+func openControl(cfg *config.ServerConfig, cred *panelsync.Credential, fail context.CancelCauseFunc) (*nodectl.Controller, error) {
 	if cfg.PanelCredentialPath == "" {
 		return nil, nil
 	}
@@ -51,6 +54,11 @@ func openControl(cfg *config.ServerConfig, fail context.CancelCauseFunc) (*nodec
 	if err != nil {
 		return nil, err
 	}
+	nodeID := ""
+	if cred != nil {
+		nodeID = cred.NodeID
+	}
+	ctl.Joined(nodeID)
 	ctl.Journal = journal
 	if canReexec {
 		ctl.Restart = func() { fail(errRestart) }

@@ -142,12 +142,38 @@ func (c *Controller) SetProfile(p *panelsync.Profile) {
 	}
 	c.st.Profile, c.st.Failed = p, nil
 	c.saveLocked()
+	c.reloadIfStale()
+}
+
+// reloadIfStale fires Reload when the listeners bound are not the profile
+// to run. The caller holds c.mu.
+func (c *Controller) reloadIfStale() {
 	if want := c.wanted(); (want == nil) != (c.applied == nil) || (want != nil && !sameProfile(c.applied, want.ID, want.Revision)) {
 		select {
 		case c.reload <- struct{}{}:
 		default:
 		}
 	}
+}
+
+// Joined names the node the controller serves: its ID in the panel
+// credential, "" without one. It is called once the node has joined, at
+// start and when it joins again. The state kept for another node, its
+// profile, draining and command results, belonged to that node's panel
+// and is dropped: no panel would otherwise undo it, so a node moved to a
+// panel that cannot undrain stays drained.
+func (c *Controller) Joined(nodeID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.st.Node == nodeID {
+		return
+	}
+	if st := c.st; st.Profile != nil || st.Failed != nil || st.Drained || len(st.Results) > 0 {
+		c.logger().Info("joined as another node; dropping the profile, draining and command results kept for the previous one")
+	}
+	c.st = state{Node: nodeID}
+	c.saveLocked()
+	c.reloadIfStale()
 }
 
 // isNew reports whether p is a revision the node has neither taken nor
