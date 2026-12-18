@@ -24,7 +24,7 @@ func mustLimitedUser(t *testing.T, s *Store, name string, limit int) User {
 
 func deviceIDs(t *testing.T, s *Store, userID string) []string {
 	t.Helper()
-	ds, err := s.ListDevices(context.Background(), userID)
+	ds, err := s.ListDevices(context.Background(), AllWorkspaces(), userID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestRecordDevicesEnforcesLimit(t *testing.T) {
 	if err != nil || len(rejected) != 0 {
 		t.Fatalf("known device: rejected %v, err %v", rejected, err)
 	}
-	ds, err := s.ListDevices(ctx, u.ID)
+	ds, err := s.ListDevices(ctx, AllWorkspaces(), u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestRemoveDeviceFreesSlotAndBumpsRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.RemoveDevice(ctx, u.ID, "d1"); err != nil {
+	if err := s.RemoveDevice(ctx, AllWorkspaces(), u.ID, "d1"); err != nil {
 		t.Fatal(err)
 	}
 	after, err := s.GetUser(ctx, AllWorkspaces(), u.ID)
@@ -150,5 +150,33 @@ func TestDeviceCountsByScope(t *testing.T) {
 	got, err := s.DeviceCounts(ctx, InWorkspaces(DefaultWorkspace))
 	if want := map[string]int{alice.ID: 2, bob.ID: 1}; err != nil || !maps.Equal(got, want) {
 		t.Errorf("counts = %v, %v; want %v", got, err, want)
+	}
+}
+
+// UserDeviceIDs answers for many users at once what ListDevices answers
+// for each, in the same order, and leaves out users without devices.
+func TestUserDeviceIDsMatchesListDevices(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	a, b, idle := mustUser(t, s, "alice", nil), mustUser(t, s, "bob", nil), mustUser(t, s, "carol", nil)
+	now := time.Unix(1_800_000_000, 0)
+	if _, err := s.RecordDevices(ctx, "node-a", []panelsync.DeviceSeen{
+		{UserID: a.ID, ID: "d2", SeenAt: now.Unix()},
+		{UserID: b.ID, ID: "d9", SeenAt: now.Unix()},
+		{UserID: a.ID, ID: "d1", SeenAt: now.Unix() + 60},
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.UserDeviceIDs(ctx, []string{a.ID, b.ID, idle.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []User{a, b} {
+		if want := deviceIDs(t, s, u.ID); !slices.Equal(got[u.ID], want) {
+			t.Errorf("%s: %v, want %v", u.Name, got[u.ID], want)
+		}
+	}
+	if _, ok := got[idle.ID]; ok || len(got) != 2 {
+		t.Errorf("devices = %v, want alice's and bob's only", got)
 	}
 }

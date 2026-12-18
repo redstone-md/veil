@@ -53,8 +53,8 @@ func fileBody(f backup.File) backupFileBody {
 	return backupFileBody{Name: f.Name, Size: f.Size, CreatedAt: f.CreatedAt.Unix()}
 }
 
-// backupsBody is GET /api/backups. Available is false on PostgreSQL, where
-// the panel takes no snapshots of its own.
+// backupsBody is GET /api/backups. Available is false when the panel has
+// no backup directory, and so takes no snapshots.
 type backupsBody struct {
 	Available     bool               `json:"available"`
 	Dir           string             `json:"dir,omitempty"`

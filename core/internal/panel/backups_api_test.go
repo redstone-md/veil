@@ -33,12 +33,6 @@ func TestOwnerManagesBackups(t *testing.T) {
 	mustDecode(t, f.call("PUT", "/api/backups/settings", map[string]any{"enabled": true, "interval_hours": 0, "keep": 7}), http.StatusBadRequest, nil)
 	mustDecode(t, f.call("PUT", "/api/backups/settings", map[string]any{"enabled": false, "interval_hours": 12, "keep": 3}), http.StatusOK, nil)
 
-	if f.p.Store.Postgres() {
-		if rec := f.call("POST", "/api/backups", nil); rec.Code != http.StatusConflict || v.Available {
-			t.Fatalf("back up on PostgreSQL: %d, available %v", rec.Code, v.Available)
-		}
-		return
-	}
 	var made struct {
 		Name string `json:"name"`
 		Size int64  `json:"size"`
@@ -61,6 +55,17 @@ func TestOwnerManagesBackups(t *testing.T) {
 	mustDecode(t, f.call("GET", "/api/backups", nil), http.StatusOK, &v)
 	if len(v.Snapshots) != 0 {
 		t.Fatalf("after delete: %+v", v.Snapshots)
+	}
+}
+
+// A panel given no backup directory takes no snapshots and says so.
+func TestBackupsNeedADirectory(t *testing.T) {
+	f := newAPIFixture(t)
+	f.login(t)
+	var v backupsView
+	mustDecode(t, f.call("GET", "/api/backups", nil), http.StatusOK, &v)
+	if rec := f.call("POST", "/api/backups", nil); rec.Code != http.StatusConflict || v.Available {
+		t.Fatalf("back up without a directory: %d, available %v", rec.Code, v.Available)
 	}
 }
 

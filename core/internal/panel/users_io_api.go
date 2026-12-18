@@ -182,7 +182,7 @@ func (p *Panel) importUser(ctx context.Context, ws string, row userRow, f userFi
 		return "", r.code
 	}
 	p.logger().Error("import user", "err", err)
-	return "", "internal_error"
+	return "", errInternal
 }
 
 // fields checks a row and turns it into user settings, mapping group names

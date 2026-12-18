@@ -4,14 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"time"
 )
 
-// leaderLockKey is the PostgreSQL advisory lock the leading replica holds.
-const leaderLockKey = 0x7665696c_6c656164 // "veillead"
+// leaderLockKey is the first half of the PostgreSQL advisory lock the
+// leading replica holds; the second is its schema's hash, since advisory
+// locks belong to the whole database and panels in two schemas of one
+// database each lead their own.
+const leaderLockKey = 0x7665696c // "veil"
 
 // Leadership timing. A follower tries to take the lock every leaderRetry.
 // The leader pings its locked connection every leaderCheck and stops
@@ -72,10 +76,7 @@ func (s *Store) leadOnce(ctx context.Context, log *slog.Logger, fn func(ctx cont
 	}
 	// The lock lives on this connection: discard it rather than return it
 	// to the pool still holding the lock.
-	defer func() {
-		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		_ = conn.Close()
-	}()
+	defer dropConn(conn)
 	log.Info("panel leads: running maintenance, notifications and rate samples here")
 	lctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -116,23 +117,63 @@ func (s *Store) leadOnce(ctx context.Context, log *slog.Logger, fn func(ctx cont
 // leaderSessionSQL, and returns that connection, or nil when another
 // replica holds the lock.
 func (s *Store) lockLeader(ctx context.Context) (*sql.Conn, error) {
+	lease := strconv.FormatInt(leaderLease.Milliseconds(), 10)
+	return s.lockOn(ctx, func(conn *sql.Conn) error {
+		if _, err := conn.ExecContext(ctx, leaderSessionSQL, lease); err != nil {
+			return fmt.Errorf("set up the session: %w", err)
+		}
+		return nil
+	})
+}
+
+// lockOn takes the leader lock on a connection of its own, first set up by
+// setup, and returns that connection, or nil when another session holds
+// the lock.
+func (s *Store) lockOn(ctx context.Context, setup func(*sql.Conn) error) (*sql.Conn, error) {
 	conn, err := s.db.raw.Conn(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
 	}
-	lease := strconv.FormatInt(leaderLease.Milliseconds(), 10)
 	var got bool
-	if _, err = conn.ExecContext(ctx, leaderSessionSQL, lease); err != nil {
-		err = fmt.Errorf("set up the session: %w", err)
-	} else if err = conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, int64(leaderLockKey)).Scan(&got); err != nil {
-		err = fmt.Errorf("lock: %w", err)
+	if err = setup(conn); err == nil {
+		if err = conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1, hashtext(current_schema()))`, int32(leaderLockKey)).Scan(&got); err != nil {
+			err = fmt.Errorf("lock: %w", err)
+		}
 	}
 	if err != nil || !got {
-		// The session settings, and any lock, stay with the connection:
-		// discard it rather than return it to the pool.
-		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		_ = conn.Close()
+		dropConn(conn)
 		return nil, err
 	}
 	return conn, nil
+}
+
+// dropConn closes a connection that holds session state, a lock or
+// settings, so the pool does not hand it out again.
+func dropConn(conn *sql.Conn) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	_ = conn.Close()
+}
+
+// ErrReplicaRunning is returned by LockOut while a panel replica leads on
+// the database.
+var ErrReplicaRunning = errors.New("panel store: a panel replica is running on the database")
+
+// LockOut takes the leader lock for a tool that rewrites a PostgreSQL
+// panel's database while the panel is stopped, and returns how to release
+// it. While a replica leads it is ErrReplicaRunning; a replica that runs
+// without leading, a moment after it starts, is not seen. Until release no
+// replica starts leading. On SQLite it does nothing: the database file's
+// own lock serves there.
+func (s *Store) LockOut(ctx context.Context) (release func(), err error) {
+	if !s.db.d.shared {
+		return func() {}, nil
+	}
+	conn, err := s.lockOn(ctx, func(*sql.Conn) error { return nil })
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("panel store: lock out the replicas: %w", err)
+	case conn == nil:
+		return nil, ErrReplicaRunning
+	}
+	return func() { dropConn(conn) }, nil
 }

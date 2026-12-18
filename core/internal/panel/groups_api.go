@@ -164,7 +164,7 @@ func (p *Panel) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	if _, err := p.Store.GetUser(r.Context(), objectScope(r), id); !p.storeOK(w, "get user", err) {
 		return
 	}
-	devices, err := p.Store.ListDevices(r.Context(), id)
+	devices, err := p.Store.ListDevices(r.Context(), objectScope(r), id)
 	if err != nil {
 		p.fail(w, "list devices", err)
 		return
@@ -184,7 +184,7 @@ func (p *Panel) handleListDevices(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Panel) handleRemoveDevice(w http.ResponseWriter, r *http.Request) {
-	err := p.Store.RemoveDevice(r.Context(), r.PathValue("id"), r.PathValue("device"))
+	err := p.Store.RemoveDevice(r.Context(), objectScope(r), r.PathValue("id"), r.PathValue("device"))
 	if p.storeOK(w, "remove device", err) {
 		auditDetail(r, "device", r.PathValue("device"))
 		w.WriteHeader(http.StatusNoContent)

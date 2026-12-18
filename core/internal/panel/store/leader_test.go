@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"strings"
@@ -56,6 +57,39 @@ func TestOneLeaderAtATime(t *testing.T) {
 	waitFor(t, func() bool { return leader.Load() != first && leading.Load() == 1 })
 	if most.Load() != 1 {
 		t.Fatalf("%d replicas led at once, want 1", most.Load())
+	}
+}
+
+// The leader lock is a panel's own: panels in two schemas of one database
+// do not keep each other from leading, while within one schema LockOut
+// keeps a second session out.
+func TestLeaderLockIsPerSchema(t *testing.T) {
+	if !pgtest.Enabled() {
+		t.Skip(pgtest.EnvURL + " not set")
+	}
+	ctx := context.Background()
+	dsn := pgtest.URL(t)
+	var stores [2]*Store
+	for i := range stores {
+		s, err := Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		stores[i] = s
+	}
+	release, err := stores[0].LockOut(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if release, err := openStore(t).LockOut(ctx); err != nil {
+		t.Errorf("a panel in another schema: %v", err)
+	} else {
+		release()
+	}
+	if _, err := stores[1].LockOut(ctx); !errors.Is(err, ErrReplicaRunning) {
+		t.Errorf("a second session in the same schema: %v, want ErrReplicaRunning", err)
 	}
 }
 

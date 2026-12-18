@@ -187,6 +187,12 @@ func (p *Panel) userRoutes() []route {
 		get("/api/users/export", p.handleExportUsers, routeRule{perm: authz.UsersRead}, "Export users as CSV or JSON"),
 		post("/api/users/import", p.handleImportUsers, routeRule{perm: authz.UsersWrite}, records("users.import", ""),
 			"Import users from CSV or JSON, or check an import without writing"),
+		// The action's permission is checked by the handler, per user in
+		// the user's workspace, and each user's change is recorded as its
+		// own route records it.
+		post("/api/users/bulk", p.handleBulkUsers, signedInRule, records("users.bulk", ""),
+			"Edit, reset the usage of, or delete many users; each user answers on its own").
+			accepts(bulkUsersRequest{}).returns(bulkUsersAnswer{}),
 		// Fields past billing need users:write, checked by the handler.
 		patch("/api/users/{id}", p.handlePatchUser, user(authz.UsersBilling), records("user.update", "user"),
 			"Change a user's settings").returns(userView{}),

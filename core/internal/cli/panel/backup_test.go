@@ -7,10 +7,11 @@ import (
 	"testing"
 
 	"github.com/redstone-md/veil/core/internal/panel/store"
+	"github.com/redstone-md/veil/core/internal/pgdb/pgtest"
 )
 
 // `veil panel backup --encrypt --include-key` and `veil panel restore` move
-// a panel and its key to a new host.
+// a panel and its key to a new host, on SQLite or PostgreSQL.
 func TestBackupAndRestoreCommands(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv(passphraseEnv, "a long enough passphrase")
@@ -47,5 +48,21 @@ func TestBackupAndRestoreCommands(t *testing.T) {
 	defer s.Close()
 	if ok, err := s.HasAdmin(ctx); err != nil || !ok {
 		t.Fatalf("restored panel has an admin: %v, %v", ok, err)
+	}
+
+	if !pgtest.Enabled() {
+		return
+	}
+	url := pgtest.URL(t)
+	if err := run("restore", "--db", url, "--secret", newKey, "--from", snap); err != nil {
+		t.Fatalf("restore into PostgreSQL: %v", err)
+	}
+	pg, err := store.Open(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Close()
+	if ok, err := pg.HasAdmin(ctx); err != nil || !ok {
+		t.Fatalf("restored PostgreSQL panel has an admin: %v, %v", ok, err)
 	}
 }

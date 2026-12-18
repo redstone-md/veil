@@ -36,12 +36,37 @@ type TableCount struct {
 const copyBatch = 200
 
 // Copy copies every row of src into dst, which must be at the same schema
-// and hold no admins, users or nodes; what its migrations seeded (the
-// Default group, settings, counters) is replaced by src's. Sealed keys and
-// hashes are copied as they are, so the target needs the same panel secret.
-// The source is read in one transaction and the target written in another,
-// which commits only when every table's row count matches the source.
+// and hold no admins, users or nodes (see Empty); what its migrations
+// seeded (the Default group, settings, counters) is replaced by src's.
+// Sealed keys and hashes are copied as they are, so the target needs the
+// same panel secret. The source is read in one transaction and the target
+// written in another, which commits only when every table's row count
+// matches the source.
 func Copy(ctx context.Context, src, dst *Store) ([]TableCount, error) {
+	return copyAll(ctx, src, dst, false)
+}
+
+// Replace copies src into dst as Copy does, but replaces whatever dst
+// holds. A failure leaves dst as it was.
+func Replace(ctx context.Context, src, dst *Store) ([]TableCount, error) {
+	return copyAll(ctx, src, dst, true)
+}
+
+// Empty reports whether the store holds no admins, users or nodes: no
+// panel anyone has set up, so Copy may write into it.
+func (s *Store) Empty(ctx context.Context) (bool, error) { return isEmpty(ctx, s.db) }
+
+func isEmpty(ctx context.Context, q execer) (bool, error) {
+	var used bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM admins) OR EXISTS (SELECT 1 FROM users)
+    OR EXISTS (SELECT 1 FROM nodes)`).Scan(&used); err != nil {
+		return false, fmt.Errorf("panel store: check target: %w", err)
+	}
+	return !used, nil
+}
+
+// copyAll is Copy, or with replace Replace.
+func copyAll(ctx context.Context, src, dst *Store, replace bool) ([]TableCount, error) {
 	have, err := src.tables(ctx)
 	if err != nil {
 		return nil, err
@@ -60,13 +85,14 @@ func Copy(ctx context.Context, src, dst *Store) ([]TableCount, error) {
 	var counts []TableCount
 	err = dst.inTx(ctx, func(tx *sqlTx) error {
 		counts = nil
-		var used bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM admins) OR EXISTS (SELECT 1 FROM users)
-    OR EXISTS (SELECT 1 FROM nodes)`).Scan(&used); err != nil {
-			return fmt.Errorf("panel store: check target: %w", err)
-		}
-		if used {
-			return ErrTargetNotEmpty
+		if !replace {
+			empty, err := isEmpty(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if !empty {
+				return ErrTargetNotEmpty
+			}
 		}
 		for _, t := range slices.Backward(copyTables) {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM `+t); err != nil {

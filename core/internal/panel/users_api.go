@@ -74,14 +74,15 @@ func (p *Panel) currentUsage(ctx context.Context) (map[string][]store.NodeBytes,
 	return p.Store.UsageByNode(ctx, p.now().UTC().Format("2006-01"))
 }
 
-// writeUser answers with u and its per-node usage.
+// writeUser answers with u, which the caller has just read or written, and
+// its per-node usage and device count.
 func (p *Panel) writeUser(w http.ResponseWriter, r *http.Request, status int, u store.User) {
 	usage, err := p.currentUsage(r.Context())
 	if err != nil {
 		p.fail(w, "usage by node", err)
 		return
 	}
-	devices, err := p.Store.ListDevices(r.Context(), u.ID)
+	devices, err := p.Store.ListDevices(r.Context(), principalFrom(r.Context()).visible(), u.ID)
 	if err != nil {
 		p.fail(w, "list devices", err)
 		return
@@ -195,32 +196,75 @@ func (p *Panel) createUser(ctx context.Context, name, ws string, f userFields, s
 	return p.Store.CreateUser(ctx, u)
 }
 
-func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Status *users.Status `json:"status"`
-		userFields
-		ClearQuota       bool `json:"clear_quota"`
-		ClearExpiry      bool `json:"clear_expiry"`
-		ClearDeviceLimit bool `json:"clear_device_limit"`
-		ClearOnHold      bool `json:"clear_on_hold"`
+// userWrite writes the user the request names. It answers a refusal itself
+// and returns the user as written; the user's own route answers with that
+// user (see answerUser), the bulk route with the outcome only.
+type userWrite func(w http.ResponseWriter, r *http.Request) (store.User, bool)
+
+// answerUser serves write as a route that answers with the user.
+func (p *Panel) answerUser(w http.ResponseWriter, r *http.Request, write userWrite) {
+	if u, ok := write(w, r); ok {
+		p.writeUser(w, r, http.StatusOK, u)
 	}
-	if !readJSON(w, r, &req) {
-		return
-	}
+}
+
+// userPatch is the body of PATCH /api/users/{id}: the settings to change
+// and the ones to clear.
+type userPatch struct {
+	Status *users.Status `json:"status"`
+	userFields
+	ClearQuota       bool `json:"clear_quota"`
+	ClearExpiry      bool `json:"clear_expiry"`
+	ClearDeviceLimit bool `json:"clear_device_limit"`
+	ClearOnHold      bool `json:"clear_on_hold"`
+}
+
+// checkStatus returns what is wrong with the patch's status, or "".
+func (req userPatch) checkStatus() string {
 	if req.Status != nil && *req.Status != users.StatusActive && *req.Status != users.StatusRevoked {
-		writeError(w, http.StatusBadRequest, `status must be "active" or "revoked"`)
-		return
+		return `status must be "active" or "revoked"`
 	}
-	// The route admits users:billing; anything past the billing fields is a
-	// full edit.
-	beyondBilling := req.Status != nil || req.Groups != nil || req.DeviceLimit != nil || req.Note != nil ||
+	return ""
+}
+
+// check returns what is wrong with the patch whatever user it applies to,
+// or "". Groups are checked against the user's workspace separately.
+func (req userPatch) check() string {
+	if code := req.checkStatus(); code != "" {
+		return code
+	}
+	return req.validate()
+}
+
+// beyondBilling reports whether the patch changes more than the billing
+// fields, which needs users:write.
+func (req userPatch) beyondBilling() bool {
+	return req.Status != nil || req.Groups != nil || req.DeviceLimit != nil || req.Note != nil ||
 		req.Tags != nil || req.ClearDeviceLimit
-	if beyondBilling && !can(w, r, authz.UsersWrite) {
-		return
+}
+
+func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
+	p.answerUser(w, r, p.patchUser)
+}
+
+// patchUser applies the request's userPatch to the user it names.
+func (p *Panel) patchUser(w http.ResponseWriter, r *http.Request) (store.User, bool) {
+	var req userPatch
+	if !readJSON(w, r, &req) {
+		return store.User{}, false
 	}
+	if code := req.checkStatus(); code != "" {
+		writeError(w, http.StatusBadRequest, code)
+		return store.User{}, false
+	}
+	// The route admits users:billing.
+	if req.beyondBilling() && !can(w, r, authz.UsersWrite) {
+		return store.User{}, false
+	}
+	// The other fields are checked here, with the user's groups.
 	ws, _ := objectWorkspace(r.Context())
 	if !p.checkUserFields(w, r.Context(), ws, req.userFields) {
-		return
+		return store.User{}, false
 	}
 	var before store.User
 	u, err := p.Store.UpdateUser(r.Context(), objectScope(r), r.PathValue("id"), p.now(), func(u *store.User) error {
@@ -243,20 +287,26 @@ func (p *Panel) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		req.apply(u)
 		return nil
 	})
-	if p.writeOK(w, "update user", err, userNameTaken) {
-		auditTarget(r, "user", u.ID, u.Name)
-		auditChanges(r, userChanges(before, u))
-		p.writeUser(w, r, http.StatusOK, u)
+	if !p.writeOK(w, "update user", err, userNameTaken) {
+		return store.User{}, false
 	}
+	auditTarget(r, "user", u.ID, u.Name)
+	auditChanges(r, userChanges(before, u))
+	return u, true
 }
 
-// handleResetUsage zeroes a user's traffic and starts a new usage period.
 func (p *Panel) handleResetUsage(w http.ResponseWriter, r *http.Request) {
+	p.answerUser(w, r, p.resetUsage)
+}
+
+// resetUsage zeroes a user's traffic and starts a new usage period.
+func (p *Panel) resetUsage(w http.ResponseWriter, r *http.Request) (store.User, bool) {
 	u, err := p.Store.ResetUsage(r.Context(), objectScope(r), r.PathValue("id"), p.now())
-	if p.storeOK(w, "reset usage", err) {
-		auditTarget(r, "user", u.ID, u.Name)
-		p.writeUser(w, r, http.StatusOK, u)
+	if !p.storeOK(w, "reset usage", err) {
+		return store.User{}, false
 	}
+	auditTarget(r, "user", u.ID, u.Name)
+	return u, true
 }
 
 func (p *Panel) handleResetKey(w http.ResponseWriter, r *http.Request) {

@@ -59,6 +59,14 @@ var refusals = []refusal{
 
 func notifyRefusal(err error) refusal { return refusal{err, http.StatusBadRequest, err.Error()} }
 
+// Codes of an item a bulk write could not apply, where the single write
+// answers without one: an unknown ID (an empty 404), or a failure of the
+// panel's own (500), which is logged.
+const (
+	errNotFound = "not_found"
+	errInternal = "internal_error"
+)
+
 // refusalOf finds the answer to err among own, then refusals.
 func refusalOf(err error, own ...refusal) (refusal, bool) {
 	if err == nil {
