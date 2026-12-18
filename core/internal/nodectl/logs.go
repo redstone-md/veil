@@ -27,7 +27,7 @@ const JournalBytes = 256 << 10
 // IP addresses, with or without a port, which redactAddress checks.
 var logSecret = regexp.MustCompile(`vjt1\.[A-Za-z0-9_\-.=]+` +
 	`|(?i:[\w.-]*(?:secret|token|password)|\b(?:peer|remote|target|dst))=(?:"(?:[^"\\]|\\.)*"|\S+)` +
-	`|\[?(?i:[0-9a-f]{0,4}:){2,7}(?i:[0-9a-f]{0,4})(?:\.\d{1,3}){0,3}(?:%[\w.-]+)?\]?(?::\d{1,5})?` +
+	`|\[?(?i:[0-9a-f]{0,4}:){2,7}(?i:[0-9a-f]{0,4})(?:\.\d{1,3}){0,3}(?:%[\w.-]{1,16})?\]?(?::\d{1,5})?` +
 	`|\b\d{1,3}(?:\.\d{1,3}){3}\b(?::\d{1,5})?`)
 
 const redacted = "<redacted>"
@@ -43,6 +43,11 @@ func redact(m string) string {
 	return redactAddress(m)
 }
 
+// maxAddressLen bounds an address match: the longest IPv6 form, with an
+// IPv4 tail, a zone, brackets and a port, fits. A longer match is redacted
+// unparsed, and each match is parsed a bounded number of times.
+const maxAddressLen = 80
+
 // redactAddress redacts m when it is an IP address, alone or with a port,
 // that names a host. A match may run into the colons and full stops that
 // follow an address, so those are dropped one at a time until what is left
@@ -50,6 +55,9 @@ func redact(m string) string {
 // a node binds name no host and stay readable; a match that is no address,
 // such as a time of day, stays as it is.
 func redactAddress(m string) string {
+	if len(m) > maxAddressLen {
+		return redacted
+	}
 	for s := m; s != ""; s = s[:len(s)-1] {
 		if addr, ok := parseAddress(s); ok {
 			if addr.IsUnspecified() || addr.IsLoopback() {

@@ -3,6 +3,7 @@ package nodectl_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/redstone-md/veil/core/internal/applog"
 	"github.com/redstone-md/veil/core/internal/nodectl"
@@ -45,6 +46,30 @@ func TestTailRedactsAddressesAndSecrets(t *testing.T) {
 			_, _ = j.Write([]byte(tc.line + "\n"))
 			if got := strings.TrimSuffix(nodectl.Tail(j, 0), "\n"); got != tc.want {
 				t.Fatalf("\n got %s\nwant %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// A line crafted to make address candidates long, or numerous, is redacted
+// in time linear in its length.
+func TestTailRedactsCraftedLinesQuickly(t *testing.T) {
+	for name, line := range map[string]string{
+		"colon runs":                  strings.Repeat("a:", 15_000) + strings.Repeat(":", 15_000),
+		"a long zone":                 "fe80::1%" + strings.Repeat("x", 50_000),
+		"a zone ending in full stops": "fe80::1%x" + strings.Repeat(".", 50_000),
+		"no address before a zone":    "fe80::1 1:2:3%x" + strings.Repeat(".", 50_000),
+	} {
+		t.Run(name, func(t *testing.T) {
+			j := applog.New(nodectl.JournalBytes)
+			_, _ = j.Write([]byte(line + "\n"))
+			start := time.Now()
+			got := nodectl.Tail(j, 0)
+			if d := time.Since(start); d > 250*time.Millisecond {
+				t.Errorf("took %s", d)
+			}
+			if !strings.Contains(got, "<redacted>") {
+				t.Error("nothing redacted")
 			}
 		})
 	}
