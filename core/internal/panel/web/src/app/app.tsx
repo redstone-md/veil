@@ -8,6 +8,8 @@ import { LoginPage } from '@/domains/auth/login-page';
 import { queryClient } from '@/shared/api/query-client';
 import type { Permission } from '@/shared/api/types';
 import { useUi } from '@/shared/state/ui';
+import { Button } from '@/shared/ui/button';
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/shared/ui/empty';
 import { Toaster } from '@/shared/ui/sonner';
 import { TooltipProvider } from '@/shared/ui/tooltip';
 
@@ -86,11 +88,29 @@ function Gate() {
   return <SignedIn />;
 }
 
-function SignedIn() {
+/** Shown when /api/me fails: without it the console knows neither the role nor the pages. */
+function MeFailed({ error, retry }: { error: Error; retry: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Empty className="m-6 border">
+      <EmptyHeader>
+        <EmptyTitle>{t('loadFailed')}</EmptyTitle>
+        <EmptyDescription>{error.message}</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button onClick={retry}>{t('retry')}</Button>
+      </EmptyContent>
+    </Empty>
+  );
+}
+
+export function SignedIn() {
   const me = useMe();
   // The shell's requests would be refused while enrollment is pending, so wait for /api/me.
   if (me.isPending) return null;
-  if (me.data?.enrollment_required) {
+  // A failed refetch keeps the answer it had, so only a console that never got one stops here.
+  if (!me.data) return <MeFailed error={me.error} retry={() => void me.refetch()} />;
+  if (me.data.enrollment_required) {
     return (
       <Suspense fallback={null}>
         <EnrollPage />

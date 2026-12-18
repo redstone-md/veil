@@ -56,5 +56,7 @@
   "next": "Next",
   "never": "Never",
   "saved": "Saved",
-  "more": "More"
+  "more": "More",
+  "loadFailed": "The console could not load",
+  "retry": "Try again"
 }
