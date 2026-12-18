@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { reason } from '@/shared/api/client';
+import { reason, refusal } from '@/shared/api/client';
 import type { FullNode } from '@/shared/api/types';
 import { formatNumber } from '@/shared/lib/format';
 import { Confirm } from '@/shared/components/confirm';
@@ -52,7 +52,8 @@ export function BulkActions({ nodes, onClear }: Props) {
             toast.error(t('bulkRefused', { count: refused.length, command: commandLabel(k) }), {
               description: refused
                 .map(
-                  (r) => `${names.get(r.node_id) ?? r.node_id}: ${reason(r.code ?? r.error ?? '')}`,
+                  (r) =>
+                    `${names.get(r.node_id) ?? r.node_id}: ${r.code ? refusal(r.code) : reason(r.error ?? '')}`,
                 )
                 .join('\n'),
             });

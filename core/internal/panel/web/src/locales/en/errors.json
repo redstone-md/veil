@@ -24,6 +24,8 @@
   "duplicate_admin": "An admin with this username already exists.",
   "wrong_password": "The current password is wrong.",
   "bad_token_name": "The token needs a name of up to 64 characters.",
+  "bad_range": "That period is not one usage history keeps.",
+  "bad_scope": "Usage can be shown for the fleet, a node or a user only.",
   "bad_scopes": "Choose a role or at least one permission a token may hold.",
   "scope_exceeds_role": "A token cannot do more than your own role allows.",
   "bad_token_expiry": "The expiry must be in the future.",
