@@ -74,8 +74,8 @@ func optInt[T int | int64](v *T) string {
 
 // formulaStart lists the characters a spreadsheet reads as the start of a
 // formula. A text cell starting with one, or with the quote itself, is
-// written behind a "'" so opening an export never runs what a user typed;
-// import takes that quote off again.
+// written behind a "'" so opening an export (users or audit log) never
+// runs what someone typed; user import takes that quote off again.
 const formulaStart = "=+-@\t\r'"
 
 func escapeCell(s string) string {
