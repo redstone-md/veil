@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
-import { useSetDefaults } from '@/domains/groups/api';
+import { useSetDefaults } from '@/shared/api/defaults';
 import type { Defaults } from '@/shared/api/types';
 import { text } from '@/shared/lib/form';
 import { COUNT_PATTERN, parseCount } from '@/shared/lib/limits';

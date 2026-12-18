@@ -2,9 +2,9 @@ import { useTranslation } from 'react-i18next';
 
 import { RetentionCard } from '@/domains/audit/components/retention-card';
 import { BackupsCard } from '@/domains/backups/components/backups-card';
-import { useDefaults } from '@/domains/groups/api';
 import { UsageRetentionCard } from '@/domains/usage/components/usage-retention-card';
 import { NewUserDefaultsCard } from '@/domains/users/components/new-user-defaults-card';
+import { useDefaults } from '@/shared/api/defaults';
 import { useCan } from '@/shared/api/me';
 import { PageTitle } from '@/shared/components/page-title';
 import { Skeleton } from '@/shared/ui/skeleton';
