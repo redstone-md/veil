@@ -3,13 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { addPasskey } from '@/domains/auth/passkey';
 import { api, json } from '@/shared/api/client';
 import { KEYS } from '@/shared/api/keys';
-import type {
-  MySignIn,
-  Passkey,
-  RecoveryCodes,
-  SignInSettings,
-  TotpSetup,
-} from '@/shared/api/types';
+import type { MySignIn, RecoveryCodes, SignInSettings, TotpSetup } from '@/shared/api/types';
 import { useWrite, type WriteOptions } from '@/shared/api/use-write';
 
 const post = <T>(path: string, body: unknown = {}) =>
@@ -58,7 +52,7 @@ export function useRenewRecoveryCodes(options?: WriteOptions) {
 }
 
 export function useAddPasskey(options?: WriteOptions) {
-  return useWrite((name: string) => addPasskey<Passkey>(name), MINE, options);
+  return useWrite((name: string) => addPasskey(name), MINE, options);
 }
 
 export function useRemovePasskey() {
@@ -101,10 +95,12 @@ export function useSaveSignInSettings(options?: WriteOptions) {
   );
 }
 
-/** Removes another admin's authenticator app and passkeys; owners only. */
-export function useResetAdmin2fa() {
+/** Changes the signed-in admin's password; their other sessions end. */
+export function useChangeOwnPassword(options?: WriteOptions) {
   return useWrite(
-    (username: string) => post<void>(`/api/admins/${encodeURIComponent(username)}/2fa/reset`),
-    [KEYS.admins],
+    (body: { current_password: string; new_password: string }) =>
+      post<void>('/api/me/password', body),
+    [],
+    options,
   );
 }

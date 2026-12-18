@@ -21,6 +21,7 @@ const user = (id: string, name: string, status: User['status'], tags: string[] =
   usage_by_node: [],
   groups: ['g1'],
   device_limit: null,
+  effective_device_limit: 0,
   devices: 0,
   note: '',
   tags,
@@ -72,6 +73,13 @@ describe('UsersPage', () => {
     expect(await screen.findByText('bob')).toBeTruthy();
     expect(screen.queryByText('alice')).toBeNull();
     expect(screen.queryByText('carol')).toBeNull();
+  });
+
+  it('shows every user when the status in the URL is not one it knows', async () => {
+    renderApp(<UsersPage />, '/users?status=bogus');
+    expect(await screen.findByText('alice')).toBeTruthy();
+    expect(screen.getByText('bob')).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'All' }).getAttribute('aria-checked')).toBe('true');
   });
 
   it('disables every selected user in one action', async () => {
@@ -247,7 +255,54 @@ describe('UsersPage', () => {
     renderApp(<UsersPage />, '/users?user=00000001');
     const sheet = await screen.findByRole('dialog');
     fireEvent.click(within(sheet).getByRole('button', { name: 'Disable' }));
-    await waitFor(() => expect(error).toHaveBeenCalledWith('boom'));
+    await waitFor(() =>
+      expect(error).toHaveBeenCalledWith('1 user refused: Disabled', {
+        description: 'alice: boom',
+      }),
+    );
     expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the device limit a user on the panel default really gets', async () => {
+    server.use(
+      http.get('/api/users', () =>
+        HttpResponse.json([{ ...USERS[0], devices: 1, effective_device_limit: 3 }]),
+      ),
+      http.get('/api/users/:id/link', () => HttpResponse.json({ link: 'veil://alice' })),
+      http.get('/api/users/:id/devices', () => HttpResponse.json([])),
+      http.get('/api/usage', () =>
+        HttpResponse.json({ scope: 'user', range: '7d', step: 3600, series: [], total_bytes: 0 }),
+      ),
+      http.get('/api/audit', () => HttpResponse.json({ items: [], next_cursor: null })),
+    );
+    renderApp(<UsersPage />, '/users?user=00000001');
+    expect(await screen.findByText('1 of 3')).toBeTruthy();
+    expect(within(await screen.findByRole('dialog')).getByText('Panel default (3)')).toBeTruthy();
+  });
+
+  it('keeps the user sheet open when the delete is refused', async () => {
+    server.use(
+      http.delete('/api/users/:id', () => HttpResponse.json({ error: 'boom' }, { status: 500 })),
+      http.get('/api/users/:id/link', () => HttpResponse.json({ link: 'veil://alice' })),
+      http.get('/api/users/:id/devices', () => HttpResponse.json([])),
+      http.get('/api/usage', () =>
+        HttpResponse.json({ scope: 'user', range: '7d', step: 3600, series: [], total_bytes: 0 }),
+      ),
+      http.get('/api/audit', () => HttpResponse.json({ items: [], next_cursor: null })),
+    );
+    renderApp(
+      <>
+        <UsersPage />
+        <Toaster />
+      </>,
+      '/users?user=00000001',
+    );
+    const sheet = await screen.findByRole('dialog');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }),
+    );
+    expect(await screen.findByText('1 user refused: Deleted')).toBeTruthy();
+    expect(within(screen.getByRole('dialog')).getByText('alice')).toBeTruthy();
   });
 });

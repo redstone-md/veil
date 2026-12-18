@@ -8,7 +8,6 @@
   },
   "page": {
     "title": "Users",
-    "export": "Export",
     "import": "Import",
     "add": "Add user",
     "search": "Search users",
@@ -128,6 +127,8 @@
     "fromFirst": "From first connection",
     "holdDays": "Days after first connection",
     "panelDefault": "Panel default",
+    "panelDefaultOf": "Panel default ({{limit}})",
+    "panelDefaultUnlimited": "Panel default (unlimited)",
     "unlimited": "Unlimited",
     "custom": "Set a number",
     "howMany": "How many",
@@ -154,5 +155,19 @@
     "resetTrafficTitle": "Reset this user's traffic?",
     "deleteTitle": "Delete {{name}}?",
     "deleteDescription": "Their link stops working at once. This cannot be undone."
+  },
+  "defaults": {
+    "title": "Defaults",
+    "summary": "Applied to new users, and to users whose limit says “Panel default”.",
+    "newUsers": "New users",
+    "newUsersHint": "Changes apply from the next sync, within a few seconds.",
+    "saved": "Defaults saved",
+    "group": "Group for new users",
+    "devices": "Devices per user",
+    "unlimited": "Unlimited",
+    "devicesHint": "Empty for no limit.",
+    "reset": "Traffic resets",
+    "resetHint": "For new users. Existing users keep theirs.",
+    "readOnly": "Your role can view these defaults but not change them."
   }
 }

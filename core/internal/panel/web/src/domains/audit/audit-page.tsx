@@ -1,19 +1,13 @@
 import { useTranslation } from 'react-i18next';
-import { Download } from 'lucide-react';
 import { useState } from 'react';
-import { useSearchParams } from 'react-router';
 
 import type { AuditEntry, AuditFilter } from '@/shared/api/types';
+import { ExportMenu } from '@/shared/components/export-menu';
 import { PageTitle } from '@/shared/components/page-title';
+import { useSearchParam } from '@/shared/hooks/use-search-param';
 import { formatClock, formatDate } from '@/shared/lib/format';
 import { cn } from '@/shared/lib/utils';
 import { Button } from '@/shared/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/shared/ui/dropdown-menu';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/ui/table';
 
 import { auditExportUrl, useAuditLog } from './api';
@@ -40,8 +34,6 @@ export function toFilter(p: AuditParams): AuditFilter {
     until: until === undefined ? undefined : until + DAY - 1,
   };
 }
-
-const KEYS: (keyof AuditParams)[] = ['actor', 'action', 'target', 'from', 'to'];
 
 function EntryRow({ e, onOpen }: { e: AuditEntry; onOpen: () => void }) {
   const alert = ALERT_ACTIONS.has(e.action);
@@ -72,8 +64,15 @@ function EntryRow({ e, onOpen }: { e: AuditEntry; onOpen: () => void }) {
 
 /** Who changed what and when, with failed sign-ins and refused requests. */
 export function AuditPage() {
-  const [params, setParams] = useSearchParams();
-  const value = Object.fromEntries(KEYS.map((k) => [k, params.get(k) ?? ''])) as AuditParams;
+  const { params, set, clear } = useSearchParam();
+  const get = (key: keyof AuditParams) => params.get(key) ?? '';
+  const value: AuditParams = {
+    actor: get('actor'),
+    action: get('action'),
+    target: get('target'),
+    from: get('from'),
+    to: get('to'),
+  };
   // Query keys hash by value, so a fresh object each render is the same query.
   const filter = toFilter(value);
   const log = useAuditLog(filter);
@@ -81,49 +80,14 @@ export function AuditPage() {
   const [open, setOpen] = useState<AuditEntry>();
   const { t } = useTranslation('audit');
 
-  const set = (key: keyof AuditParams, v: string) =>
-    setParams(
-      (p) => {
-        if (!v || v === 'all') p.delete(key);
-        else p.set(key, v);
-        return p;
-      },
-      { replace: true },
-    );
-
   return (
     <div className="grid gap-4 p-4 md:p-6">
       <PageTitle
         title={t('page.title')}
         summary={t('page.summary')}
-        actions={
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline">
-                <Download />
-                {t('page.export')}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem asChild>
-                <a href={auditExportUrl(filter, 'csv')} download>
-                  CSV
-                </a>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <a href={auditExportUrl(filter, 'json')} download>
-                  JSON
-                </a>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        }
+        actions={<ExportMenu href={(format) => auditExportUrl(filter, format)} />}
       />
-      <AuditFilters
-        value={value}
-        onChange={set}
-        onClear={() => setParams(new URLSearchParams(), { replace: true })}
-      />
+      <AuditFilters value={value} onChange={set} onClear={clear} />
       <div className="overflow-hidden rounded-md border">
         <Table>
           <TableHeader className="bg-muted">

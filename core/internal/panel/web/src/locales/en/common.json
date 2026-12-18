@@ -48,10 +48,12 @@
     "on_hold": "On hold"
   },
   "save": "Save",
+  "secretOnce": "Copy it now. It will not be shown again.",
   "done": "Done",
   "close": "Close",
   "remove": "Remove",
   "delete": "Delete",
+  "export": "Export",
   "edit": "Edit",
   "back": "Back",
   "next": "Next",

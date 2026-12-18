@@ -5,10 +5,9 @@ import { toast } from 'sonner';
 
 import { i18n } from '@/shared/i18n';
 
-import { SecretOnce } from '@/domains/access/components/secret-once';
 import { Confirm } from '@/shared/components/confirm';
+import { SecretOnceDialog } from '@/shared/components/secret-once';
 import { Button } from '@/shared/ui/button';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -101,17 +100,12 @@ export function ChannelActions({ channel, onEdit, onLog }: Props) {
           })
         }
       />
-      <Dialog open={secret !== null} onOpenChange={(o) => !o && setSecret(null)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t('actions.secretTitle', { name })}</DialogTitle>
-          </DialogHeader>
-          {secret && <SecretOnce title={t('actions.secret')} secret={secret} />}
-          <DialogFooter>
-            <Button onClick={() => setSecret(null)}>{t('common:done')}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <SecretOnceDialog
+        title={t('actions.secretTitle', { name })}
+        label={t('actions.secret')}
+        secret={secret}
+        onClose={() => setSecret(null)}
+      />
     </div>
   );
 }

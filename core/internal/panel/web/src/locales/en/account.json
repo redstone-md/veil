@@ -105,5 +105,12 @@
     "itsAddress": "its address",
     "sso": "Single sign-on",
     "ssoHint": "Keycloak, Authentik, Google or any OpenID Connect provider. Admins link their account on the Account page, or are created on first sign-in."
+  },
+  "changePassword": {
+    "title": "Change password",
+    "description": "Your other browser sessions are signed out.",
+    "done": "Password changed",
+    "current": "Current password",
+    "next": "New password"
   }
 }

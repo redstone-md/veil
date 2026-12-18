@@ -3,9 +3,10 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vite-plus/test';
 
 import type { Admin } from '@/shared/api/types';
-import { mockApi, renderApp } from '@/test/render';
+import { meHandler, mockApi, renderApp } from '@/test/render';
 
 import { AdminsPage } from './admins-page';
+import { AccessDialog } from './components/access-dialog';
 
 const server = mockApi();
 
@@ -39,5 +40,29 @@ describe('AdminsPage', () => {
     fireEvent.submit(screen.getByLabelText('Username').closest('form')!);
     expect(await screen.findByText('once-only-secret')).toBeTruthy();
     expect(body).toEqual({ username: 'noc', role: 'operator' });
+  });
+
+  it('adds a workspace row without saving the access', async () => {
+    let patched = false;
+    server.use(
+      meHandler('owner', undefined, [
+        { id: 'default', name: 'Default' },
+        { id: 'acme', name: 'Acme' },
+      ]),
+      http.patch('/api/admins/:name', () => {
+        patched = true;
+        return HttpResponse.json(ROOT);
+      }),
+    );
+    const noc: Admin = {
+      ...ROOT,
+      username: 'noc',
+      role: '',
+      workspaces: [{ workspace: 'default', role: 'operator' }],
+    };
+    renderApp(<AccessDialog admin={noc} open onOpenChange={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add workspace' }));
+    expect(await screen.findAllByRole('button', { name: 'Remove workspace role' })).toHaveLength(2);
+    expect(patched).toBe(false);
   });
 });

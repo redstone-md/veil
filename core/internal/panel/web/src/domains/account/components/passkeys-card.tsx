@@ -5,20 +5,13 @@ import { toast } from 'sonner';
 
 import type { MySignIn, Passkey } from '@/shared/api/types';
 import { Confirm } from '@/shared/components/confirm';
+import { FormDialog } from '@/shared/components/form-dialog';
 import { useClock } from '@/shared/lib/clock';
 import { formatAgo, formatDate } from '@/shared/lib/format';
 import { text } from '@/shared/lib/form';
 import { Button } from '@/shared/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/shared/ui/dialog';
-import { Field, FieldError, FieldLabel } from '@/shared/ui/field';
+import { Field, FieldLabel } from '@/shared/ui/field';
 import { Input } from '@/shared/ui/input';
 
 import { useAddPasskey, useRemovePasskey } from '../api';
@@ -89,46 +82,33 @@ type DialogProps = { open: boolean; onOpenChange: (open: boolean) => void };
 
 export function AddPasskeyDialog({ open, onOpenChange }: DialogProps) {
   const add = useAddPasskey({ inline: true });
-  const close = () => (onOpenChange(false), add.reset());
-  const { t } = useTranslation(['account', 'common']);
+  const { t } = useTranslation('account');
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className="sm:max-w-sm">
-        <DialogHeader>
-          <DialogTitle>{t('enroll.passkey')}</DialogTitle>
-          <DialogDescription>{t('passkeys.addDescription')}</DialogDescription>
-        </DialogHeader>
-        <form
-          id="passkey-add"
-          onSubmit={(e) => {
-            e.preventDefault();
-            add.mutate(text(new FormData(e.currentTarget), 'name').trim(), {
-              onSuccess: () => (toast.success(t('passkeys.addedToast')), close()),
-            });
-          }}
-        >
-          <Field>
-            <FieldLabel htmlFor="passkey-name">{t('passkeys.name')}</FieldLabel>
-            <Input
-              id="passkey-name"
-              name="name"
-              placeholder={t('passkeys.namePlaceholder')}
-              maxLength={64}
-              autoFocus
-              required
-            />
-          </Field>
-        </form>
-        {add.error && <FieldError role="alert">{add.error.message}</FieldError>}
-        <DialogFooter>
-          <Button variant="outline" onClick={close}>
-            {t('common:cancel')}
-          </Button>
-          <Button type="submit" form="passkey-add" disabled={add.isPending}>
-            {add.isPending ? t('passkeys.waiting') : t('passkeys.continue')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      className="sm:max-w-sm"
+      title={t('enroll.passkey')}
+      description={t('passkeys.addDescription')}
+      write={add}
+      submit={add.isPending ? t('passkeys.waiting') : t('passkeys.continue')}
+      onSubmit={(data, close) =>
+        add.mutate(text(data, 'name').trim(), {
+          onSuccess: () => (toast.success(t('passkeys.addedToast')), close()),
+        })
+      }
+    >
+      <Field>
+        <FieldLabel htmlFor="passkey-name">{t('passkeys.name')}</FieldLabel>
+        <Input
+          id="passkey-name"
+          name="name"
+          placeholder={t('passkeys.namePlaceholder')}
+          maxLength={64}
+          autoFocus
+          required
+        />
+      </Field>
+    </FormDialog>
   );
 }

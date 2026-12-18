@@ -6,40 +6,29 @@ import {
   type RowSelectionState,
   useReactTable,
 } from '@tanstack/react-table';
-import { Download, Search, Upload } from 'lucide-react';
+import { Search, Upload } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router';
 
 import { useMode } from '@/app/mode';
 import { useCan } from '@/domains/access/api';
 import { useGroups } from '@/domains/groups/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
 import { useWorkspaceChrome } from '@/domains/workspaces/api';
+import { ExportMenu } from '@/shared/components/export-menu';
 import { PageTitle } from '@/shared/components/page-title';
+import { useSearchParam } from '@/shared/hooks/use-search-param';
 import { useClock } from '@/shared/lib/clock';
 import { formatNumber } from '@/shared/lib/format';
+import { oneOf } from '@/shared/lib/one-of';
 import { useUi } from '@/shared/state/ui';
 import { Button } from '@/shared/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/shared/ui/dropdown-menu';
 import { Input } from '@/shared/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select';
 import { ToggleGroup, ToggleGroupItem } from '@/shared/ui/toggle-group';
 
 import { exportUrl, useUsers } from './api';
 import { BulkBar } from './components/bulk-bar';
-import {
-  allTags,
-  groupNames,
-  matches,
-  STATUS_FILTERS,
-  type StatusFilter,
-  userColumns,
-} from './components/columns';
+import { allTags, groupNames, matches, STATUS_FILTERS, userColumns } from './components/columns';
 import { ImportUsersDialog } from './components/import-users-dialog';
 import { UserSheet } from './components/user-sheet';
 import { UsersTable } from './components/users-table';
@@ -49,7 +38,7 @@ const PAGE_SIZE = 25;
 /** Every user: filter, select many to act on, or open one. Filters live in the address, so a view can be shared. */
 export function UsersPage() {
   const fleet = useMode() === 'fleet';
-  const [params, setParams] = useSearchParams();
+  const { params, set } = useSearchParam();
   const users = useUsers().data;
   const groupList = useGroups().data;
   const nodeList = useNodes().data;
@@ -61,19 +50,11 @@ export function UsersPage() {
   const can = useCan();
 
   const query = params.get('q') ?? '';
-  const status = (params.get('status') ?? 'all') as StatusFilter;
+  // An unknown status in the address shows everyone, as no status does.
+  const status = oneOf(STATUS_FILTERS, params.get('status')) ?? 'all';
   const group = params.get('group') ?? 'all';
   const tag = params.get('tag') ?? 'all';
   const openId = params.get('user') ?? undefined;
-  const set = (key: string, value: string | undefined) =>
-    setParams(
-      (p) => {
-        if (!value || value === 'all') p.delete(key);
-        else p.set(key, value);
-        return p;
-      },
-      { replace: true },
-    );
 
   const groups = useMemo(() => groupList ?? [], [groupList]);
   const names = useMemo(() => groupNames(groups), [groups]);
@@ -114,26 +95,7 @@ export function UsersPage() {
         count={users ? formatNumber(users.length) : undefined}
         actions={
           <>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline">
-                  <Download />
-                  {t('page.export')}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem asChild>
-                  <a href={exportUrl('csv')} download>
-                    CSV
-                  </a>
-                </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <a href={exportUrl('json')} download>
-                    JSON
-                  </a>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <ExportMenu href={exportUrl} />
             {can('users:write') && (
               <>
                 <Button variant="outline" onClick={() => setImporting(true)}>
