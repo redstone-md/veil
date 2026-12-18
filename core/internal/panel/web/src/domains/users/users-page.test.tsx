@@ -254,7 +254,37 @@ describe('UsersPage', () => {
     renderApp(<UsersPage />, '/users?user=00000001');
     const sheet = await screen.findByRole('dialog');
     fireEvent.click(within(sheet).getByRole('button', { name: 'Disable' }));
-    await waitFor(() => expect(error).toHaveBeenCalledWith('boom'));
+    await waitFor(() =>
+      expect(error).toHaveBeenCalledWith('1 user refused: Disabled', {
+        description: 'alice: boom',
+      }),
+    );
     expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the user sheet open when the delete is refused', async () => {
+    server.use(
+      http.delete('/api/users/:id', () => HttpResponse.json({ error: 'boom' }, { status: 500 })),
+      http.get('/api/users/:id/link', () => HttpResponse.json({ link: 'veil://alice' })),
+      http.get('/api/users/:id/devices', () => HttpResponse.json([])),
+      http.get('/api/usage', () =>
+        HttpResponse.json({ scope: 'user', range: '7d', step: 3600, series: [], total_bytes: 0 }),
+      ),
+      http.get('/api/audit', () => HttpResponse.json({ items: [], next_cursor: null })),
+    );
+    renderApp(
+      <>
+        <UsersPage />
+        <Toaster />
+      </>,
+      '/users?user=00000001',
+    );
+    const sheet = await screen.findByRole('dialog');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }),
+    );
+    expect(await screen.findByText('1 user refused: Deleted')).toBeTruthy();
+    expect(within(screen.getByRole('dialog')).getByText('alice')).toBeTruthy();
   });
 });

@@ -69,7 +69,8 @@ export function useCreateUser(options?: WriteOptions) {
   );
 }
 
-type UserPatch = PatchUserBody & { id: string };
+/** A patch to one user. */
+export type UserPatch = PatchUserBody & { id: string };
 
 const patchUser = ({ id, ...body }: UserPatch) =>
   api<User>(path(id), { method: 'PATCH', ...json(body) });
@@ -118,11 +119,7 @@ export function useResetKey() {
   );
 }
 
-/** Zeroes a user's traffic and starts a new usage period. */
-export function useResetUsage() {
-  return useWrite(resetUsage, AFFECTED);
-}
-
+/** Zeroes each user's traffic and starts a new usage period. */
 export function useResetUsages() {
   return useWrite((ids: string[]) => eachUser(ids, (id) => id, resetUsage), AFFECTED);
 }
@@ -150,10 +147,6 @@ export function useImportUsers(options?: WriteOptions) {
     AFFECTED,
     options,
   );
-}
-
-export function useDeleteUser() {
-  return useWrite(deleteUser, AFFECTED);
 }
 
 export function useDeleteUsers() {

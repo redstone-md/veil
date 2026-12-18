@@ -22,10 +22,11 @@ import {
 } from '@/shared/ui/sheet';
 
 import { resetStrategyLabel } from '../labels';
-import { useDeleteUser, usePatchUser, useResetKey, useResetUsage } from '../api';
+import { useResetKey } from '../api';
 import { EditUserDialog } from './edit-user-dialog';
 import { TagBadges } from './tag-badges';
 import { UserDevices } from './user-devices';
+import { useUserActions } from './user-actions';
 import { UserLink } from './user-link';
 
 type Props = {
@@ -49,10 +50,8 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
   const { t } = useTranslation(['users', 'common']);
   const [editing, setEditing] = useState(false);
-  const patch = usePatchUser();
   const reset = useResetKey();
-  const resetUsage = useResetUsage();
-  const remove = useDeleteUser();
+  const actions = useUserActions();
   const can = useCan();
   const groupName = new Map(groups.map((g) => [g.id, g.name]));
 
@@ -185,22 +184,15 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
                   title={t('sheet.resetTrafficTitle')}
                   description={t('bulk.resetDescription')}
                   action={t('bulk.reset')}
-                  onConfirm={() =>
-                    resetUsage.mutate(user.id, {
-                      onSuccess: () => toast.success(t('bulk.resetDone')),
-                    })
-                  }
+                  onConfirm={() => void actions.resetUsage([user])}
                 />
               )}
               {can('users:write') && (
                 <Button
                   variant="outline"
-                  disabled={patch.isPending}
+                  disabled={actions.busy}
                   onClick={() =>
-                    patch.mutate({
-                      id: user.id,
-                      status: user.status === 'revoked' ? 'active' : 'revoked',
-                    })
+                    void actions.setStatus([user], user.status === 'revoked' ? 'active' : 'revoked')
                   }
                 >
                   {user.status === 'revoked' ? t('bulk.enable') : t('bulk.disable')}
@@ -216,7 +208,11 @@ export function UserSheet({ user, groups, nodeNames, fleet, onClose }: Props) {
                   title={t('sheet.deleteTitle', { name: user.name })}
                   description={t('sheet.deleteDescription')}
                   action={t('common:delete')}
-                  onConfirm={() => remove.mutate(user.id, { onSuccess: onClose })}
+                  onConfirm={() =>
+                    void actions.remove([user]).then((reached) => {
+                      if (reached.includes(user.id)) onClose();
+                    })
+                  }
                 />
               )}
             </SheetFooter>
