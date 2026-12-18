@@ -23,7 +23,15 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   reuses its credential on later starts and syncs over loopback, so more
   nodes can join the same panel later. The panel's flags carry a
   `panel-` prefix (`--panel-listen`, `--panel-public-url`, ...); the
-  public URL defaults to `https://<public_host>:<port>`.
+  public URL defaults to `https://<public_host>:<port>`. It needs only
+  `public_host` in `server.yaml`, or a transport's `domain`: the user
+  database and the panel credential default to `users.db` and
+  `panel.json` beside `static_key_path`. On a panel with no users yet,
+  the server's own users move into it on that start with their keys,
+  quotas, usage and expiry, on rolling 30-day resets and unlimited
+  devices, in the group the node joins. The panel holds only their
+  public keys, so their links, and the actions that need the private
+  key, answer 409 `no_private_key` until their key is reset.
 - `veil panel serve` logs the `veil panel admin create` command while
   the panel has no admin login.
 - Panel: notes and tags on users. A note holds up to 2000 characters; a
@@ -39,10 +47,17 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   later. Nodes admit an on-hold user as active.
 - Panel: `GET /api/users/export?format=csv|json` and
   `POST /api/users/import` (with `dry_run`). Exports carry no private
-  keys; imported users get fresh ones and groups are matched by name.
+  keys; imported users get fresh ones and groups are matched by name. An
+  import dry run checks names only against the workspaces the caller can
+  see.
+- Panel: `POST /api/users/bulk` edits, resets the traffic of or deletes
+  up to 1000 users in one request. Each user goes through the single
+  route's checks and audit entry and gets its own result, and
+  `GET /api/users/count` counts users without listing them.
 - Panel console: tags as badges and a `tag` filter on the Users page,
   search over tags and notes, an On hold status filter, Export (CSV or
-  JSON) and an Import dialog that checks the file first, "Reset traffic"
+  JSON) and an Import dialog that checks the file first and lists any
+  rows the import still refuses, "Reset traffic"
   and "Add tag" in the bulk bar and the user sheet, and the traffic reset
   default under Settings.
 - Panel: admin roles `owner`, `admin`, `operator`, `viewer` and
@@ -52,17 +67,22 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   caller's role and permissions, `POST /api/me/password` changes one's
   own password and `GET /api/roles` the permission matrix. The last
   owner cannot be demoted, disabled or removed.
-- Panel: API tokens (`Authorization: Bearer vpt_...`) with scopes, an
-  optional expiry and their last use, managed under `/api/tokens`. A
-  token acts within its creator's role and cannot manage admins or
-  tokens.
+- Panel: API tokens (`Authorization: Bearer vpt_...`) with a role, whose
+  permissions they follow, or a list of scopes, an optional expiry and
+  their last use, managed under `/api/tokens`. A token acts within its
+  creator's current role, the list shows what each token can do now, and
+  no token can manage admins, tokens, notifications or backups.
+- Panel: the operator API is described as OpenAPI 3.1 at
+  `GET /api/openapi.json`, for any signed-in admin or API token, with
+  each operation's permission in `x-veil-permission`.
 - `veil panel admin create --role`.
 - Panel: an audit log. Every successful write through the console or the
   API, sign-ins, failed sign-ins, requests a role refused, nodes joining
   and the panel's own changes (period resets, on-hold users starting,
   status changes) are recorded with actor, token, address, target and the
-  changed fields, never secrets. `GET /api/audit` pages through it with
-  filters and `GET /api/audit/export` downloads CSV or JSON; both need
+  changed fields, never secrets; a webhook's URL is recorded as its
+  origin only. `GET /api/audit` pages through it with filters and
+  `GET /api/audit/export` streams CSV or JSON; both need
   the new `audit:read` permission (owners and admins; tokens may hold
   it). Entries are kept for `audit_retention_days` (default 365), set
   under Settings or in `PUT /api/defaults`.
@@ -113,15 +133,20 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   assigned to (`/api/node-profiles`, `PUT /api/nodes/{id}/profile`). A
   node applies it over its YAML by rebinding its listeners, falls back
   to the YAML when a listener does not bind, and reports the revision it
-  runs; the node list shows the profile as applied, pending, failed or
-  unsupported. See docs/architecture/ADR-0007-node-profiles.md.
+  runs; a revision that fails the node's checks leaves it on the profile
+  it had. The node list shows the profile as applied, pending, failed or
+  unsupported. A node's profile, drain flag and pending results belong
+  to its node ID and are dropped when it joins as another node. See
+  docs/architecture/ADR-0007-node-profiles.md.
 - Panel: remote node commands: restart (the node re-executes itself),
-  update (installs the latest release and restarts), logs (the node's
-  newest log lines, redacted), drain and undrain, per node
+  update (installs a newer release whose checksum and Sigstore signature
+  verify, then restarts), logs (the node's newest log lines, with client
+  addresses and credentials redacted), drain and undrain, per node
   (`/api/nodes/{id}/commands`) or on many nodes at once
   (`POST /api/nodes/commands`). Commands ride in poll answers, results
   in the next poll; a command expires after 10 minutes without a poll.
-  Draining nodes leave the client directory. A failed command raises the
+  A refused command answers a `code` beside the `error`. Draining nodes
+  leave the client directory. A failed command raises the
   `node.action_failed` notification.
 - Panel: the `nodes:manage` permission for profiles and commands, held
   by owners, admins and operators.
@@ -137,17 +162,24 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - Panel: PostgreSQL as an alternative to SQLite, for several panels
   behind a load balancer. `--db` (and `--panel-db`) takes a
   `postgres://` URL as well as a file path, also from `VEIL_PANEL_DB`.
-  One panel leads and runs maintenance, notifications and rate samples,
-  and another takes over within about 5 seconds when it stops. SQLite
+  One panel leads and runs maintenance, notifications, rate samples and
+  scheduled backups; another takes over within about 5 seconds when it
+  stops, and within about 15 to 20 seconds when its host vanishes. Each
+  schema has its own leader, so two panels can share a database. SQLite
   stays the default. See docs/INSTALL.md and ADR-0008.
 - `veil panel migrate-db --from <sqlite file> --to <postgres URL>` copies
-  a panel's database into an empty PostgreSQL database in one
-  transaction and checks every table's row count.
+  a stopped panel's database, which it leaves unchanged, into an empty
+  PostgreSQL database in one transaction and checks every table's row
+  count. It refuses a source at another schema version.
 - Panel: workspaces for resellers and teams. Each workspace has its own
   users, groups, admins, audit entries and notification channels, with
-  optional limits on users, monthly traffic, devices per user and
-  groups; nodes stay shared. Admins hold a panel-wide role or roles in
-  workspaces, and a workspace admin sees nothing outside them. New API:
+  optional limits on users, monthly traffic (as users are charged for
+  it), devices per user and groups; nodes stay shared. A user on the
+  panel default device limit stays on it, capped by the workspace, and
+  users carry `effective_device_limit`, which the console shows. Admins
+  hold a panel-wide role or roles in workspaces, and a workspace admin
+  sees nothing outside them; of a node they see its state and location
+  only. New API:
   `/api/workspaces` and the `workspaces:manage` permission. The console
   shows workspace controls only once a second workspace exists. See
   docs/INSTALL.md and ADR-0009.
@@ -159,28 +191,34 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   leaves the client directory until the period resets. New events
   `node.traffic_alert`, `node.traffic_cap_reached` and
   `node.renewal_due`. The console edits them in the node inspector,
-  shows cap usage, flags and a country filter in the node list, and on
-  Overview the nodes by country and a Billing card (monthly cost per
+  shows cap usage, flags and a country and region filter in the node
+  list, and on Overview the nodes by country and region and a Billing
+  card (monthly cost per
   currency, cost per TB served this month, renewals within 7 days).
   Workspace admins see no costs. API: `PUT /api/nodes/{id}/details`
   (`nodes:manage`), `GET /api/nodes/billing`.
-- Panel backups. A SQLite panel snapshots its database daily into
-  `backups/` next to it (`--backup-dir`) and keeps the newest 7, with no
+- Panel backups. The panel snapshots its database daily into
+  `backups/` next to it (`--backup-dir`; beside the key on PostgreSQL,
+  where the leader takes them) and keeps the newest 7, with no
   setup: a consistent copy taken while it runs, as
   `veil-panel-<UTC time>.tar.gz`, skipped when the disk is short of
   space. Owners set the schedule (on or off, every 6 hours to weekly,
   1-365 kept), take a snapshot now, download or delete one under
   Settings → Backups (`/api/backups`, new permission `backups:manage`:
   owners only, never for API tokens). A failed scheduled snapshot sends
-  the new `backup.failed` notification. Snapshots never hold
-  `panel.key`. On PostgreSQL the schedule is off; use `pg_dump`.
+  the new `backup.failed` notification, at most once an hour. Snapshots
+  never hold `panel.key`. A PostgreSQL panel is snapshotted as a SQLite
+  copy in the same archive.
 - `veil panel backup --out FILE` writes a snapshot of a running panel,
   on SQLite or PostgreSQL (as a SQLite copy), optionally with the key
   (`--include-key`, with a warning) and encrypted with a passphrase
   (`--encrypt`, age). `veil panel restore --from FILE` checks a snapshot
-  (schema version, integrity) and replaces a stopped panel's database,
-  keeping the old one as `.bak` (`--force` to replace an existing one).
-  See docs/INSTALL.md.
+  (schema version, integrity) and copies it into a stopped panel's
+  database in place, holding its lock throughout and keeping the old one
+  as `.bak` (`--force` to replace an existing one). With a `postgres://`
+  `--db` it restores into PostgreSQL in one transaction, keeping the old
+  data as `panel-postgres.<time>.bak` beside the key. See
+  docs/INSTALL.md.
 - Client directory entries carry the node's `Country` when the panel
   has one; it is left out otherwise, so existing directories, digests
   and links are unchanged. A client names the optional node fields it
@@ -192,7 +230,10 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   Account page; password sign-ins then ask for a code or the passkey.
   Owners can require it of every admin (admins without a factor must
   set one up before anything else) and reset another admin's factors.
-  See ADR-0010.
+  Wrong codes, including the one that confirms a new authenticator, and
+  wrong passwords when changing one's own count against the sign-in
+  limits; renewing recovery codes needs a sign-in in the last 15
+  minutes. See ADR-0010.
 - Panel: passkey sign-in without a password, on a console served over
   https:// with a domain name or on localhost. `--ui-url`
   (`--panel-ui-url`) names the console's address behind a reverse
@@ -200,8 +241,11 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - Panel: OpenID Connect sign-in (Keycloak, Authentik, Google and other
   providers) under Settings → Sign-in: linked accounts, allowed email
   domains, roles from groups (panel-wide or per workspace) and optional
-  creation of admins on first sign-in. Owners can turn password sign-in
-  off once an owner has a passkey or a linked account.
+  creation of admins on first sign-in. An ID token without
+  `email_verified: true` is refused when email domains are restricted.
+  Owners can turn password sign-in off once an owner has a passkey or a
+  linked account; while it is off, no change may leave every owner
+  without a way in (`409 no_owner_sign_in`).
 - `veil panel admin allow-password-login` and `veil panel admin
   reset-2fa` restore access from the panel host when the other ways in
   are lost.
@@ -212,12 +256,18 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - Panel: a message language per Telegram channel, `en` or `ru`
   (`language` in the channel API). Existing channels stay in English;
   webhook payloads do not change.
+- Installer: the server install can run the panel in the server, with
+  the console on loopback for an SSH tunnel, and
+  `deploy/docker/compose.panel.yml` does the same with Docker.
 
 ### Changed
 
 - Panel: a new console in React with shadcn/ui and the solar-dusk theme.
   A two-column sidebar (sections, then their pages), a breadcrumb header
-  and a command palette (⌘K) that finds users, nodes, pages and commands.
+  and a command palette (⌘K) on cmdk that finds users, nodes, pages and
+  commands. The server serves the console for any page path, so
+  reloading a nested page works, and an unknown address shows a
+  not-found page.
 - Panel: the console follows the number of joined nodes. With one server
   it shows that server's status and hides groups; from the second node on
   it shows the node list, groups and per-node traffic.
@@ -225,8 +275,9 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   health and a list of what needs attention (offline nodes, users at their
   limit or about to expire, nodes on an older release).
 - Panel: the users table filters by status and group from the URL, selects
-  many users at once and extends, moves, enables, disables or deletes them
-  together. A side sheet shows a user's link, QR code and devices.
+  many users at once and extends, moves, enables, disables or deletes the
+  ones the filters show, reporting each refused user. A side sheet shows
+  a user's link, QR code and devices.
 - Panel: adding a node is a three-step dialog that waits for the node to
   connect and opens it once it joins.
 - Panel: defaults for new users moved to Settings → Defaults (`/settings`).
@@ -253,40 +304,43 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
 - Panel: Change password moved from the sidebar footer to the Account
   page, which the footer now opens. `auth.login` audit entries record
   the sign-in method.
+- Panel: listing users and answering a node's poll read every user's
+  devices in one query instead of one per user.
 
 ### Fixed
 
-- Panel: while password sign-in is off, demoting, disabling or deleting
-  the last owner with a passkey or linked OIDC account is refused with
-  `409 no_owner_sign_in`, as removing their last passkey already was, so
-  the change can no longer lock every admin out.
-- Node: a profile revision that fails the node's checks no longer
-  replaces the stored profile, so the node keeps the one it runs across
-  restarts instead of falling back to its YAML.
-- Panel: a restore refuses a snapshot whose key or manifest is larger than
-  an archive may hold, instead of restoring a cut-off key.
-- Panel: a restore writes the snapshot's key before it moves the database
-  into place, and puts the old database back if the key cannot be
-  installed, so a failed restore no longer leaves a database without its
-  key.
 - Client: removing its own device no longer fails, and the client no
   longer reconnects to take the slot back, when the node ends the session
   before the request's write returns.
-- Panel SSO: an ID token without `email_verified: true` is refused when
-  email domains are restricted; an issuer configured with a trailing slash
-  is kept as written, so discovery matches it; group rules for several
-  workspaces no longer revoke the admin's other sessions on every sign-in.
-- Panel: disabling TOTP, renewing recovery codes and changing one's own
-  password count wrong passwords and codes against the sign-in limits;
-  renewing recovery codes also needs a sign-in in the last 15 minutes.
-- Panel: a session that still has to enroll a second factor can no
-  longer scrape `/metrics`.
-- Panel: a node command's error output cut to its size limit stays valid
-  UTF-8, so PostgreSQL stores it.
-- Panel: a CSV export writes a text cell starting with `=`, `+`, `-`, `@`,
-  a tab or `'` behind a `'`, so a spreadsheet does not run it as a formula;
-  import removes the quote. An import dry run checks names only against
-  the workspaces the caller can see.
+- `veil update apply` no longer installs an older release than the one
+  running (a development build needs `--force`), and `--cosign` verifies
+  the Sigstore bundles releases publish instead of failing on every
+  input.
+
+### Security
+
+- Panel: CSV exports of users and of the audit log write a text cell
+  starting with `=`, `+`, `-`, `@`, a tab, a carriage return or `'`
+  behind a `'`, so a spreadsheet does not run it as a formula; a failed
+  sign-in records whatever username was typed. Import removes the quote.
+- Node: a profile's Reality target must be a public address. The node
+  resolves the target when a profile arrives and its listeners check
+  every connection they splice, so a name pointed at the node later
+  cannot expose loopback services, cloud metadata or the local network.
+  Targets in the YAML stay unrestricted.
+- Node: a remote update installs only a newer release whose checksum and
+  Sigstore signature by the release workflow verify, and remote logs
+  redact every client address (but loopback and wildcard) and the value
+  of any key ending in `secret`, `token` or `password`.
+- Panel: the audit log records a webhook's URL as its origin only,
+  since services such as Slack and Discord put a token in the path, and
+  `audit:read` can be given to API tokens.
+- Panel: the last second factor is checked in the transaction that
+  removes one, so two removals at once cannot leave an admin without a
+  factor while the panel requires one, and requiring two-step
+  verification signs out the admins without a factor in the same write.
+- Panel: the audit log records changes to the OIDC provider's name,
+  scopes and claims; the client secret only as changed.
 
 ## [0.8.1] – 2026-12-09
 
