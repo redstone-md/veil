@@ -12,7 +12,7 @@ import "slices"
 // The types follow the SQLite schema: times are unix seconds in BIGINT,
 // flags are 0/1 BIGINT, secrets and sealed keys BYTEA, JSON is TEXT. The
 // SQLite-only nodes.group_id, NULL since v5, is left out.
-var pgMigrations = slices.Concat(pgMigrationsV1, pgMigrationsV2toV5)
+var pgMigrations = slices.Concat(pgMigrationsV1, pgMigrationsV2toV6)
 
 // pgMigrationsV1 is the whole schema as SQLite has it at v12.
 var pgMigrationsV1 = []string{

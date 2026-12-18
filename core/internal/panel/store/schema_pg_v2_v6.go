@@ -1,8 +1,8 @@
 package store
 
-// pgMigrationsV2toV5 are the PostgreSQL versions after v1, each the
+// pgMigrationsV2toV6 are the PostgreSQL versions after v1, each the
 // counterpart of a SQLite version.
-var pgMigrationsV2toV5 = []string{
+var pgMigrationsV2toV6 = []string{
 	// v2 — workspaces, as SQLite v13.
 	`
 CREATE TABLE workspaces (
@@ -98,4 +98,6 @@ CREATE INDEX idx_auth_challenges_expires ON auth_challenges(expires_at);
 `,
 	// v5 — the language of Telegram messages, as SQLite v16.
 	`ALTER TABLE notify_channels ADD COLUMN language TEXT NOT NULL DEFAULT 'en';`,
+	// v6 — the role an API token stands for, as SQLite v17.
+	`ALTER TABLE api_tokens ADD COLUMN role TEXT NOT NULL DEFAULT '';`,
 }
