@@ -7,9 +7,12 @@ import {
   Users,
 } from 'lucide-react';
 
+import { useQuery } from '@tanstack/react-query';
+
 import { useCan, useMe } from '@/domains/access/api';
 import { isJoined, useNodes } from '@/domains/nodes/api';
-import { useUserCount } from '@/domains/overview/api';
+import { api } from '@/shared/api/client';
+import { KEYS } from '@/shared/api/keys';
 import type { Permission } from '@/shared/api/types';
 import { i18n } from '@/shared/i18n';
 import { formatNumber } from '@/shared/lib/format';
@@ -144,11 +147,24 @@ export function buildNav({
   ];
 }
 
+/**
+ * How many users the admin sees, without listing them. Under the users key,
+ * so user writes refresh it; not polled.
+ */
+function useUserCount(enabled: boolean): number | undefined {
+  return useQuery({
+    queryKey: [...KEYS.users, 'count'],
+    queryFn: () => api<{ total: number }>('/api/users/count'),
+    select: (c) => c.total,
+    enabled,
+  }).data;
+}
+
 /** The navigation with live counts. */
 export function useNav(): NavCategory[] {
   const mode = useMode();
   const can = useCan();
-  const users = useUserCount(can('overview:read'));
+  const users = useUserCount(can('users:read'));
   const nodes = useNodes().data?.filter(isJoined);
   const me = useMe().data;
   return buildNav({
