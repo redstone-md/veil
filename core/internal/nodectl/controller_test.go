@@ -182,3 +182,18 @@ func TestLogsAreRedactedAndCapped(t *testing.T) {
 		}
 	}
 }
+
+// A profile whose Reality target names a node-local service is refused
+// before it is taken, the way an invalid one is.
+func TestProfileWithALocalTargetIsRefused(t *testing.T) {
+	c, err := nodectl.Open(filepath.Join(t.TempDir(), "s.json"), yaml())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetProfile(&panelsync.Profile{ID: "prof-1", Revision: 1, Settings: nodeprofile.Settings{
+		Transports: []nodeprofile.Transport{{Type: "reality", Listen: ":443", TargetSNI: "www.example.com", TargetAddr: "localhost:6060"}},
+	}})
+	if st := c.Status(); reloaded(c) || st.Revision != 1 || !strings.Contains(st.Error, "own networks") {
+		t.Fatalf("status = %+v; a profile splicing probes to localhost must fail without touching the listeners", st)
+	}
+}

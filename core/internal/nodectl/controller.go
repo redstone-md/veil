@@ -12,7 +12,9 @@ package nodectl
 import (
 	"context"
 	"log/slog"
+	"net"
 	"sync"
+	"time"
 
 	"github.com/redstone-md/veil/core/internal/applog"
 	"github.com/redstone-md/veil/core/internal/config"
@@ -111,27 +113,31 @@ func (c *Controller) fail(p *panelsync.Profile, err error) {
 }
 
 // SetProfile takes the profile the panel assigns, nil for none. A new
-// revision is checked against the YAML; one that passes replaces the
-// listeners through Reload, one that does not is reported failed and
+// revision is checked against the YAML, and its Reality targets are
+// resolved (nodeprofile.Settings.CheckTargets); one that passes replaces
+// the listeners through Reload, one that does not is reported failed and
 // changes nothing: the node keeps the profile it had, across restarts
 // too. A revision the node already has, or has already refused, is
-// ignored.
+// ignored. The agent calls it from its one goroutine; the checks run
+// without c.mu, which a lookup must not hold up.
 func (c *Controller) SetProfile(p *panelsync.Profile) {
+	if !c.isNew(p) {
+		return
+	}
+	var err error
+	if p != nil {
+		err = check(c.base, p.Settings)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	cur, failed := c.st.Profile, c.st.Failed
-	if (cur == nil && p == nil) || (cur != nil && p != nil && sameProfile(cur, p.ID, p.Revision)) ||
-		(failed != nil && p != nil && sameProfile(p, failed.ID, failed.Revision)) {
+	if err != nil {
+		if c.wanted() == nil { // what it had failed too: it stays on the YAML
+			c.st.Profile = nil
+		}
+		c.fail(p, err)
 		return
 	}
 	if p != nil {
-		if _, err := nodeprofile.Apply(c.base, p.Settings); err != nil {
-			if c.wanted() == nil { // what it had failed too: it stays on the YAML
-				c.st.Profile = nil
-			}
-			c.fail(p, err)
-			return
-		}
 		c.logger().Info("node profile received", "profile", p.ID, "revision", p.Revision)
 	}
 	c.st.Profile, c.st.Failed = p, nil
@@ -142,6 +148,30 @@ func (c *Controller) SetProfile(p *panelsync.Profile) {
 		default:
 		}
 	}
+}
+
+// isNew reports whether p is a revision the node has neither taken nor
+// refused.
+func (c *Controller) isNew(p *panelsync.Profile) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cur, failed := c.st.Profile, c.st.Failed
+	known := (cur == nil && p == nil) || (cur != nil && p != nil && sameProfile(cur, p.ID, p.Revision)) ||
+		(failed != nil && p != nil && sameProfile(p, failed.ID, failed.Revision))
+	return !known
+}
+
+// targetLookupTimeout bounds resolving a new profile's Reality targets.
+const targetLookupTimeout = 10 * time.Second
+
+// check runs a new profile's checks: Apply's over base, then its targets'.
+func check(base *config.ServerConfig, s nodeprofile.Settings) error {
+	if _, err := nodeprofile.Apply(base, s); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), targetLookupTimeout)
+	defer cancel()
+	return s.CheckTargets(ctx, net.DefaultResolver.LookupNetIP)
 }
 
 // Status is the profile the node runs, or the one that failed.
