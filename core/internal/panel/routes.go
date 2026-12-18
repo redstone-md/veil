@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/redstone-md/veil/core/internal/panel/authz"
+	"github.com/redstone-md/veil/core/internal/panel/notify"
 	"github.com/redstone-md/veil/core/internal/panel/store"
 )
 
@@ -23,6 +24,7 @@ type route struct {
 	// request and response are the types of the JSON bodies, for API
 	// documentation; nil when there is none or it has no named type.
 	request, response reflect.Type
+	status            int // the success status; 0 is 200
 }
 
 // routeRule is who may call a route. public admits anyone, with no
@@ -72,7 +74,7 @@ func get(path string, h http.HandlerFunc, rule routeRule, summary string) route 
 }
 
 // post, put, patch and del declare writes, so each takes the audit action
-// a successful call records.
+// a successful call records. A delete answers 204.
 func post(path string, h http.HandlerFunc, rule routeRule, a auditAction, summary string) route {
 	return newRoute(http.MethodPost, path, h, rule, summary).audited(a)
 }
@@ -86,7 +88,7 @@ func patch(path string, h http.HandlerFunc, rule routeRule, a auditAction, summa
 }
 
 func del(path string, h http.HandlerFunc, rule routeRule, a auditAction, summary string) route {
-	return newRoute(http.MethodDelete, path, h, rule, summary).audited(a)
+	return newRoute(http.MethodDelete, path, h, rule, summary).audited(a).answers(http.StatusNoContent)
 }
 
 // audited records a successful call of rt as a, naming the target by the
@@ -103,6 +105,16 @@ func (rt route) audited(a auditAction) route {
 // a value of their type.
 func (rt route) accepts(body any) route { rt.request = reflect.TypeOf(body); return rt }
 func (rt route) returns(body any) route { rt.response = reflect.TypeOf(body); return rt }
+
+// answers declares rt's success status when it is not 200.
+func (rt route) answers(status int) route { rt.status = status; return rt }
+
+func (rt route) successStatus() int {
+	if rt.status == 0 {
+		return http.StatusOK
+	}
+	return rt.status
+}
 
 // Common rules.
 var (
@@ -122,17 +134,20 @@ func (p *Panel) accountRoutes() []route {
 	tokens := routeRule{perm: authz.TokensManage, consoleOnly: true}
 	workspaces := routeRule{perm: authz.WorkspacesManage, panelOnly: true}
 	return []route{
-		post("/api/login", p.handleLogin, publicRule, records("auth.login", "admin"), "Sign in with a username and password"),
+		post("/api/login", p.handleLogin, publicRule, records("auth.login", "admin"), "Sign in with a username and password").
+			answers(http.StatusNoContent),
 		post("/api/logout", p.handleLogout, routeRule{signedIn: true, consoleOnly: true, enroll: true},
-			records("auth.logout", "admin"), "Sign out of the console"),
+			records("auth.logout", "admin"), "Sign out of the console").answers(http.StatusNoContent),
 		get("/api/version", p.handleVersion, publicRule, "The panel's version"),
+		get("/api/openapi.json", p.handleOpenAPI, signedInRule, "This API described as OpenAPI 3.1"),
 		get("/api/me", p.handleMe, routeRule{signedIn: true, enroll: true}, "The caller, their role and workspaces").returns(meView{}),
 		post("/api/me/password", p.handleChangeOwnPassword, routeRule{signedIn: true, consoleOnly: true},
-			records("admin.password_change", "admin"), "Change the caller's password"),
+			records("admin.password_change", "admin"), "Change the caller's password").answers(http.StatusNoContent),
 		get("/api/roles", p.handleRoles, signedInRule, "The roles and the permissions each grants"),
 
 		get("/api/admins", p.handleListAdmins, admins, "List admins; a workspace admin sees theirs").returns([]adminView{}),
-		post("/api/admins", p.handleCreateAdmin, admins, records("admin.create", "admin"), "Add an admin").returns(passwordAnswer{}),
+		post("/api/admins", p.handleCreateAdmin, admins, records("admin.create", "admin"), "Add an admin").returns(passwordAnswer{}).
+			answers(http.StatusCreated),
 		patch("/api/admins/{username}", p.handlePatchAdmin, admins, records("admin.update", "admin"),
 			"Change an admin's role, workspaces or status").returns(adminView{}),
 		post("/api/admins/{username}/password", p.handleResetAdminPassword, admins, records("admin.reset_password", "admin"),
@@ -140,13 +155,13 @@ func (p *Panel) accountRoutes() []route {
 		del("/api/admins/{username}", p.handleDeleteAdmin, admins, records("admin.delete", "admin"), "Remove an admin"),
 		get("/api/tokens", p.handleListTokens, tokens, "List the API tokens the caller may see").returns([]tokenView{}),
 		post("/api/tokens", p.handleCreateToken, tokens, records("token.create", "token"),
-			"Issue an API token for a role or a list of scopes; the secret is answered once"),
+			"Issue an API token for a role or a list of scopes; the secret is answered once").answers(http.StatusCreated),
 		del("/api/tokens/{id}", p.handleDeleteToken, tokens, records("token.delete", "token"), "Revoke an API token"),
 
 		get("/api/workspaces", p.handleListWorkspaces, signedInRule, "List the caller's workspaces with quotas and usage").
 			returns([]workspaceView{}),
 		post("/api/workspaces", p.handleCreateWorkspace, workspaces, records("workspace.create", "workspace"),
-			"Create a workspace").returns(workspaceView{}),
+			"Create a workspace").returns(workspaceView{}).answers(http.StatusCreated),
 		patch("/api/workspaces/{id}", p.handlePatchWorkspace, workspaces, records("workspace.update", "workspace"),
 			"Rename a workspace or replace its quota").returns(workspaceView{}),
 		del("/api/workspaces/{id}", p.handleDeleteWorkspace, workspaces, records("workspace.delete", "workspace"),
@@ -166,7 +181,7 @@ func (p *Panel) userRoutes() []route {
 		get("/api/usage/top", p.handleTopUsers, routeRule{perm: authz.UsersRead}, "The users with the most traffic in a range"),
 		get("/api/users", p.handleListUsers, routeRule{perm: authz.UsersRead}, "List users").returns([]userView{}),
 		post("/api/users", p.handleCreateUser, routeRule{perm: authz.UsersWrite}, records("user.create", "user"),
-			"Create a user with a fresh key").returns(userView{}),
+			"Create a user with a fresh key").returns(userView{}).answers(http.StatusCreated),
 		get("/api/users/count", p.handleCountUsers, routeRule{perm: authz.UsersRead}, "Count users without listing them").
 			returns(userCount{}),
 		get("/api/users/export", p.handleExportUsers, routeRule{perm: authz.UsersRead}, "Export users as CSV or JSON"),
@@ -187,7 +202,7 @@ func (p *Panel) userRoutes() []route {
 		get("/api/groups", p.handleListGroups, routeRule{perm: authz.GroupsRead}, "List groups with their node and user counts").
 			returns([]groupView{}),
 		post("/api/groups", p.handleCreateGroup, routeRule{perm: authz.GroupsWrite}, records("group.create", "group"),
-			"Create a group").accepts(groupBody{}).returns(groupView{}),
+			"Create a group").accepts(groupBody{}).returns(groupView{}).answers(http.StatusCreated),
 		patch("/api/groups/{id}", p.handleRenameGroup, group, records("group.update", "group"), "Rename a group").
 			accepts(groupBody{}).returns(groupView{}),
 		del("/api/groups/{id}", p.handleDeleteGroup, group, records("group.delete", "group"), "Delete a group no node is in"),
@@ -206,7 +221,7 @@ func (p *Panel) nodeRoutes() []route {
 		// A workspace admin sees the nodes of their groups.
 		get("/api/nodes", p.handleListNodes, routeRule{perm: authz.NodesRead}, "List nodes and the nodes waiting to join"),
 		post("/api/nodes", p.handleCreateNode, nodes(authz.NodesWrite), records("node.create", "node"),
-			"Add a node and answer its join command"),
+			"Add a node and answer its join command").answers(http.StatusCreated),
 		patch("/api/nodes/{id}", p.handlePatchNode, nodes(authz.NodesWrite), records("node.update", "node"),
 			"Set the groups a node is in").returns(nodeView{}),
 		put("/api/nodes/{id}/details", p.handleSetNodeDetails, nodes(authz.NodesManage), records("node.set_details", "node"),
@@ -221,7 +236,7 @@ func (p *Panel) nodeRoutes() []route {
 		get("/api/nodes/{id}/commands", p.handleListCommands, nodes(authz.NodesManage), "List the commands sent to a node").
 			returns([]commandView{}),
 		post("/api/nodes/{id}/commands", p.handleQueueCommand, nodes(authz.NodesManage), records("node.command", "node"),
-			"Send a command to a node").accepts(commandRequest{}).returns(commandView{}),
+			"Send a command to a node").accepts(commandRequest{}).returns(commandView{}).answers(http.StatusCreated),
 		// A logs command's output is the node's log.
 		get("/api/nodes/{id}/commands/{command}", p.handleGetCommand, nodes(authz.NodesManage), "A command and its output").
 			returns(commandView{}),
@@ -229,7 +244,7 @@ func (p *Panel) nodeRoutes() []route {
 			"Send a command to several nodes"),
 		get("/api/node-profiles", p.handleListProfiles, nodes(authz.NodesRead), "List node profiles").returns([]profileView{}),
 		post("/api/node-profiles", p.handleCreateProfile, nodes(authz.NodesManage), records("profile.create", "profile"),
-			"Create a node profile").accepts(profileRequest{}).returns(profileView{}),
+			"Create a node profile").accepts(profileRequest{}).returns(profileView{}).answers(http.StatusCreated),
 		patch("/api/node-profiles/{id}", p.handlePatchProfile, nodes(authz.NodesManage), records("profile.update", "profile"),
 			"Change a node profile").accepts(profileRequest{}).returns(profileView{}),
 		del("/api/node-profiles/{id}", p.handleDeleteProfile, nodes(authz.NodesManage), records("profile.delete", "profile"),
@@ -249,7 +264,7 @@ func (p *Panel) logRoutes() []route {
 
 		get("/api/notifications/channels", p.handleListChannels, channels, "List notification channels").returns([]channelView{}),
 		post("/api/notifications/channels", p.handleCreateChannel, channels, records("channel.create", "channel"),
-			"Add a webhook or Telegram channel").accepts(channelBody{}).returns(channelView{}),
+			"Add a webhook or Telegram channel").accepts(channelBody{}).returns(channelView{}).answers(http.StatusCreated),
 		patch("/api/notifications/channels/{id}", p.handlePatchChannel, channel, records("channel.update", "channel"),
 			"Change a channel").accepts(channelBody{}).returns(channelView{}),
 		del("/api/notifications/channels/{id}", p.handleDeleteChannel, channel, records("channel.delete", "channel"),
@@ -260,7 +275,8 @@ func (p *Panel) logRoutes() []route {
 			"Send a test message through a channel"),
 		get("/api/notifications/channels/{id}/attempts", p.handleListAttempts, channel, "A channel's recent deliveries").
 			returns([]attemptView{}),
-		get("/api/notifications/events", p.handleEventTypes, channels, "The event types a channel can subscribe to"),
+		get("/api/notifications/events", p.handleEventTypes, channels, "The event types a channel can subscribe to").
+			returns([]notify.EventType{}),
 		get("/api/notifications/settings", p.handleGetNotifySettings, notifySettings, "The panel's notification thresholds").
 			returns(notifySettingsBody{}),
 		put("/api/notifications/settings", p.handlePutNotifySettings, notifySettings, records("notifications.settings_update", ""),
