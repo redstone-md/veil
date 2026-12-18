@@ -288,6 +288,8 @@ func (p *Panel) nodeRoutes() []route {
 func (p *Panel) logRoutes() []route {
 	channels := routeRule{perm: authz.NotificationsManage, consoleOnly: true}
 	channel := routeRule{perm: authz.NotificationsManage, consoleOnly: true, object: store.ObjectChannel}
+	// The thresholds are the panel's: a workspace admin reads the ones
+	// their channels fire at, and only a panel-wide admin changes them.
 	notifySettings := routeRule{perm: authz.NotificationsManage, consoleOnly: true, panelOnly: true}
 	return []route{
 		get("/api/audit", p.handleListAudit, routeRule{perm: authz.AuditRead}, "Page through the audit log").returns(auditPage{}),
@@ -308,7 +310,7 @@ func (p *Panel) logRoutes() []route {
 			returns([]attemptView{}),
 		get("/api/notifications/events", p.handleEventTypes, channels, "The event types a channel can subscribe to").
 			returns([]notify.EventType{}),
-		get("/api/notifications/settings", p.handleGetNotifySettings, notifySettings, "The panel's notification thresholds").
+		get("/api/notifications/settings", p.handleGetNotifySettings, channels, "The panel's notification thresholds").
 			returns(notifySettingsBody{}),
 		put("/api/notifications/settings", p.handlePutNotifySettings, notifySettings, records("notifications.settings_update", ""),
 			"Change the notification thresholds").accepts(notifySettingsBody{}).returns(notifySettingsBody{}),
