@@ -32,6 +32,8 @@ must never take a node off the air or cut it off from its panel.
   Users, the panel agent and bridge upstreams keep running. If a profile
   listener fails to bind, the node binds its YAML again and reports the
   error; that revision is not retried until the panel sends another.
+  A revision that fails the node's checks changes nothing: the node
+  keeps running, and restarts with, the profile it had.
 - The node reports the profile ID and revision it runs, or the failed
   one with the error, in every poll. The console compares it with the
   assigned revision and shows applied, pending, failed or unsupported.

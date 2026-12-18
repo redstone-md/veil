@@ -260,6 +260,11 @@ releases follow it, newest first, as `## [MAJOR.MINOR.PATCH] – YYYY-MM-DD`.
   the last owner with a passkey or linked OIDC account is refused with
   `409 no_owner_sign_in`, as removing their last passkey already was, so
   the change can no longer lock every admin out.
+- Node: a profile revision that fails the node's checks no longer
+  replaces the stored profile, so the node keeps the one it runs across
+  restarts instead of falling back to its YAML.
+- Panel: a restore refuses a snapshot whose key or manifest is larger than
+  an archive may hold, instead of restoring a cut-off key.
 - Client: removing its own device no longer fails, and the client no
   longer reconnects to take the slot back, when the node ends the session
   before the request's write returns.
