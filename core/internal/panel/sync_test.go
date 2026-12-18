@@ -397,7 +397,7 @@ func TestPollRecordsDevicesAndRejectsOverLimit(t *testing.T) {
 	if rec == nil || !slices.Equal(rec.Devices, []string{"aa01"}) || rec.DeviceLimit != 1 {
 		t.Fatalf("u1 record = %+v, want device aa01 and limit 1", rec)
 	}
-	if devs, err := f.p.Store.ListDevices(ctx, u2.ID); err != nil || len(devs) != 0 {
+	if devs, err := f.p.Store.ListDevices(ctx, store.AllWorkspaces(), u2.ID); err != nil || len(devs) != 0 {
 		t.Fatalf("u2 devices = %v, %v; another group's node must not record them", devs, err)
 	}
 }

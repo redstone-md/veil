@@ -74,14 +74,15 @@ func (p *Panel) currentUsage(ctx context.Context) (map[string][]store.NodeBytes,
 	return p.Store.UsageByNode(ctx, p.now().UTC().Format("2006-01"))
 }
 
-// writeUser answers with u and its per-node usage.
+// writeUser answers with u, which the caller has just read or written, and
+// its per-node usage and device count.
 func (p *Panel) writeUser(w http.ResponseWriter, r *http.Request, status int, u store.User) {
 	usage, err := p.currentUsage(r.Context())
 	if err != nil {
 		p.fail(w, "usage by node", err)
 		return
 	}
-	devices, err := p.Store.ListDevices(r.Context(), u.ID)
+	devices, err := p.Store.ListDevices(r.Context(), principalFrom(r.Context()).visible(), u.ID)
 	if err != nil {
 		p.fail(w, "list devices", err)
 		return

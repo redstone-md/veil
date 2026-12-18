@@ -55,7 +55,8 @@ func (p *Panel) applyDevices(ctx context.Context, node store.Node, req panelsync
 		if !ok {
 			continue
 		}
-		if err := p.Store.RemoveDevice(ctx, d.UserID, d.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		// The node acts for the panel; owns has checked it serves the user.
+		if err := p.Store.RemoveDevice(ctx, store.AllWorkspaces(), d.UserID, d.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return nil, err
 		}
 	}

@@ -24,7 +24,7 @@ func mustLimitedUser(t *testing.T, s *Store, name string, limit int) User {
 
 func deviceIDs(t *testing.T, s *Store, userID string) []string {
 	t.Helper()
-	ds, err := s.ListDevices(context.Background(), userID)
+	ds, err := s.ListDevices(context.Background(), AllWorkspaces(), userID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestRecordDevicesEnforcesLimit(t *testing.T) {
 	if err != nil || len(rejected) != 0 {
 		t.Fatalf("known device: rejected %v, err %v", rejected, err)
 	}
-	ds, err := s.ListDevices(ctx, u.ID)
+	ds, err := s.ListDevices(ctx, AllWorkspaces(), u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestRemoveDeviceFreesSlotAndBumpsRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.RemoveDevice(ctx, u.ID, "d1"); err != nil {
+	if err := s.RemoveDevice(ctx, AllWorkspaces(), u.ID, "d1"); err != nil {
 		t.Fatal(err)
 	}
 	after, err := s.GetUser(ctx, AllWorkspaces(), u.ID)

@@ -34,11 +34,13 @@ func EffectiveLimit(u User, d Defaults) int {
 	return limit
 }
 
-// ListDevices returns a user's devices, first seen first.
-func (s *Store) ListDevices(ctx context.Context, userID string) ([]Device, error) {
+// ListDevices returns a user's devices, first seen first. A user outside
+// sc has none, as an unknown one has.
+func (s *Store) ListDevices(ctx context.Context, sc Scope, userID string) ([]Device, error) {
+	where, args := sc.where("u.workspace_id")
 	rows, err := s.db.QueryContext(ctx, `
-SELECT user_id, id, name, last_node, first_seen, last_seen FROM devices
-WHERE user_id = ? ORDER BY first_seen, id`, userID)
+SELECT d.user_id, d.id, d.name, d.last_node, d.first_seen, d.last_seen FROM devices d JOIN users u ON u.id = d.user_id
+WHERE d.user_id = ? AND `+where+` ORDER BY d.first_seen, d.id`, append([]any{userID}, args...)...)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: list devices: %w", err)
 	}
@@ -116,10 +118,13 @@ func (s *Store) UserDeviceIDs(ctx context.Context, userIDs []string) (map[string
 
 // RemoveDevice frees a device's slot at a new revision, so nodes close its
 // sessions. It is not a ban: the device can take a free slot again. An
-// unknown device is ErrNotFound.
-func (s *Store) RemoveDevice(ctx context.Context, userID, deviceID string) error {
+// unknown device, or one of a user outside sc, is ErrNotFound.
+func (s *Store) RemoveDevice(ctx context.Context, sc Scope, userID, deviceID string) error {
 	return s.inTx(ctx, func(tx *sqlTx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM devices WHERE user_id = ? AND id = ?`, userID, deviceID)
+		where, args := sc.where("workspace_id")
+		res, err := tx.ExecContext(ctx, `
+DELETE FROM devices WHERE user_id = ? AND id = ? AND user_id IN (SELECT id FROM users WHERE `+where+`)`,
+			append([]any{userID, deviceID}, args...)...)
 		if err != nil {
 			return fmt.Errorf("panel store: remove device: %w", err)
 		}

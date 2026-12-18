@@ -209,10 +209,10 @@ func TestPanelAndNodeEndToEnd(t *testing.T) {
 	defer cancelDevice()
 	defer sessions.Add(alice.ID, devID, cancelDevice)()
 	mustPoll()
-	if devs, err := ps.ListDevices(ctx, alice.ID); err != nil || len(devs) != 1 || devs[0].Name != "phone" {
+	if devs, err := ps.ListDevices(ctx, store.AllWorkspaces(), alice.ID); err != nil || len(devs) != 1 || devs[0].Name != "phone" {
 		t.Fatalf("panel devices = %+v, %v; want the phone", devs, err)
 	}
-	if err := ps.RemoveDevice(ctx, alice.ID, devID); err != nil {
+	if err := ps.RemoveDevice(ctx, store.AllWorkspaces(), alice.ID, devID); err != nil {
 		t.Fatal(err)
 	}
 	mustPoll()
@@ -220,7 +220,7 @@ func TestPanelAndNodeEndToEnd(t *testing.T) {
 		t.Fatal("the removed device's session survived the poll")
 	}
 	mustPoll()
-	if devs, err := ps.ListDevices(ctx, alice.ID); err != nil || len(devs) != 0 {
+	if devs, err := ps.ListDevices(ctx, store.AllWorkspaces(), alice.ID); err != nil || len(devs) != 0 {
 		t.Fatalf("panel devices after removal = %+v, %v; want none", devs, err)
 	}
 
