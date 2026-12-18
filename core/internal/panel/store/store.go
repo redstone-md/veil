@@ -61,7 +61,12 @@ func Open(dsn string) (*Store, error) {
 		if err != nil {
 			return nil, fmt.Errorf("panel store: %w", err)
 		}
-		return &Store{db: &sqlDB{raw: db, d: postgresDialect}}, nil
+		d := *postgresDialect
+		if d.uniques, err = pgdb.UniqueKeys(ctx, db); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("panel store: %w", err)
+		}
+		return &Store{db: &sqlDB{raw: db, d: &d}}, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(dsn), 0o700); err != nil {
 		return nil, fmt.Errorf("panel store: %w", err)
@@ -76,9 +81,35 @@ func Open(dsn string) (*Store, error) {
 	return &Store{db: &sqlDB{raw: db, d: sqliteDialect}, path: dsn}, nil
 }
 
+// ErrSchemaVersion is returned by OpenSource for a database at another
+// schema version than this build's.
+var ErrSchemaVersion = errors.New("panel store: the database is at another schema version than this panel")
+
+// OpenSource opens the SQLite panel database at path, which must exist, to
+// copy out of it (see Copy) while its panel is stopped. It holds SQLite's
+// exclusive lock until Close, so the panel cannot start writing meanwhile,
+// and fails with sqlitedb.ErrInUse while a panel has the database open.
+// Unlike Open it leaves the file as it is: no migrations, no change of
+// mode. A database at another schema than this build's is ErrSchemaVersion.
+func OpenSource(ctx context.Context, path string) (*Store, error) {
+	db, err := sqlitedb.OpenExclusive(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("panel store: %w", err)
+	}
+	v, err := sqlitedb.Version(ctx, db)
+	if err == nil && v != SchemaVersion() {
+		err = fmt.Errorf("%w: %s is at v%d, this panel at v%d", ErrSchemaVersion, path, v, SchemaVersion())
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return &Store{db: &sqlDB{raw: db, d: sqliteDialect}, path: path}, nil
+}
+
 // Postgres reports whether the store is on PostgreSQL, where several panel
 // replicas may share it.
-func (s *Store) Postgres() bool { return s.db.d == postgresDialect }
+func (s *Store) Postgres() bool { return s.db.d.postgres() }
 
 // restrictDBFiles creates the database file owner-only when it is missing
 // and sets an existing one, with its -wal and -shm files, to 0600. SQLite

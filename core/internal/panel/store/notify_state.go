@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
@@ -84,9 +85,30 @@ func (s *Store) NotifyWatermark(ctx context.Context) (int64, error) {
 }
 
 // AuditAfter returns up to limit audit entries with an ID above after,
-// oldest first.
+// oldest first, with no entry of a lower ID still to appear: SQLite writes
+// one transaction at a time, and on PostgreSQL the read waits behind the
+// audit fence (see auditFenceKey).
 func (s *Store) AuditAfter(ctx context.Context, after int64, limit int) ([]AuditEntry, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	if !s.Postgres() {
+		return auditAfter(ctx, s.db, after, limit)
+	}
+	// READ COMMITTED takes the read's snapshot when the SELECT starts, after
+	// the fence is passed; a stricter level would take it at the first
+	// statement, the fence itself.
+	raw, err := s.db.raw.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted, ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("panel store: audit after: %w", err)
+	}
+	defer func() { _ = raw.Rollback() }()
+	tx := &sqlTx{raw: raw, d: s.db.d}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(?)`, int64(auditFenceKey)); err != nil {
+		return nil, fmt.Errorf("panel store: audit fence: %w", err)
+	}
+	return auditAfter(ctx, tx, after, limit)
+}
+
+func auditAfter(ctx context.Context, q execer, after int64, limit int) ([]AuditEntry, error) {
+	rows, err := q.QueryContext(ctx, `
 SELECT `+auditCols+` FROM audit_log WHERE id > ? ORDER BY id LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("panel store: audit after: %w", err)
@@ -148,7 +170,10 @@ func (s *Store) PruneNotify(ctx context.Context, now time.Time) (int64, error) {
 			if err != nil {
 				return fmt.Errorf("panel store: prune notifications: %w", err)
 			}
-			n, _ := res.RowsAffected()
+			n, err := res.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("panel store: prune notifications: %w", err)
+			}
 			removed += n
 		}
 		return nil

@@ -32,11 +32,11 @@ WHERE scope = 'w' AND id = ?`, start, wm, max(start, wm), id).Scan(&n)
 }
 
 // admitUser checks a new user u against its workspace's quotas at now:
-// the user count, the month's traffic and the device cap. A user with no
-// device limit of their own in a workspace with a cap gets the panel
-// default capped, so the cap holds whatever the default becomes. An
+// the user count, the month's traffic and the device cap, and gives u the
+// cap. A user with no device limit of their own keeps following the panel
+// default, which EffectiveLimit holds to the cap whatever it becomes. An
 // unknown workspace is ErrUnknownWorkspace.
-func admitUser(ctx context.Context, tx *sqlTx, u *User, defaultLimit int, now time.Time) error {
+func admitUser(ctx context.Context, tx *sqlTx, u *User, now time.Time) error {
 	w, err := getWorkspace(ctx, tx, u.Workspace, now)
 	if errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("%w: %s", ErrUnknownWorkspace, u.Workspace)
@@ -50,36 +50,19 @@ func admitUser(ctx context.Context, tx *sqlTx, u *User, defaultLimit int, now ti
 		return ErrQuotaUsers
 	case q.MaxTrafficBytes != nil && w.Usage.TrafficBytes >= *q.MaxTrafficBytes:
 		return ErrQuotaTraffic
-	case q.MaxDeviceLimit == nil:
-		return nil
-	case u.DeviceLimit == nil:
-		limit := defaultLimit
-		if limit == 0 || limit > *q.MaxDeviceLimit {
-			limit = *q.MaxDeviceLimit
-		}
-		u.DeviceLimit = &limit
-		return nil
 	}
+	u.deviceCap = q.MaxDeviceLimit
 	return checkDeviceCap(u.DeviceLimit, q.MaxDeviceLimit)
 }
 
-// checkDeviceCap returns ErrQuotaDevices when limit breaks the cap: no
-// limit of its own, unlimited (0) or above it.
+// checkDeviceCap returns ErrQuotaDevices when an explicit device limit
+// breaks the cap: unlimited (0) or above it. nil, following the panel
+// default, always fits: EffectiveLimit caps the default.
 func checkDeviceCap(limit, maxLimit *int) error {
-	if maxLimit != nil && (limit == nil || *limit == 0 || *limit > *maxLimit) {
+	if maxLimit != nil && limit != nil && (*limit == 0 || *limit > *maxLimit) {
 		return ErrQuotaDevices
 	}
 	return nil
-}
-
-// workspaceDeviceCap returns the workspace's device cap, nil for none.
-func workspaceDeviceCap(ctx context.Context, tx *sqlTx, workspace string) (*int, error) {
-	var limit sql.NullInt64
-	err := tx.QueryRowContext(ctx, `SELECT max_device_limit FROM workspaces WHERE id = ?`, workspace).Scan(&limit)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("panel store: workspace device cap: %w", err)
-	}
-	return intOrNil(limit), nil
 }
 
 // workspaceDefaultGroup returns the group a new user of the workspace

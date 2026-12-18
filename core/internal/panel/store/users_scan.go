@@ -16,12 +16,13 @@ func scanUser(r rowScanner) (User, error) {
 		created                  int64
 		expires, quota, lastSeen sql.NullInt64
 		limit, periodEnd, onHold sql.NullInt64
+		deviceCap                sql.NullInt64
 		status, tags, strategy   string
 		periodStart              int64
 	)
 	err := r.Scan(&u.ID, &u.Name, &u.PubkeyB64, &u.PrivkeySealed, &created, &expires,
 		&quota, &u.Used, &lastSeen, &status, &u.Revision, &limit,
-		&u.Note, &tags, &strategy, &periodStart, &periodEnd, &onHold, &u.Workspace)
+		&u.Note, &tags, &strategy, &periodStart, &periodEnd, &onHold, &u.Workspace, &deviceCap)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -36,6 +37,7 @@ func scanUser(r rowScanner) (User, error) {
 	}
 	u.Status = users.Status(status)
 	u.DeviceLimit = intOrNil(limit)
+	u.deviceCap = intOrNil(deviceCap)
 	u.ResetStrategy = ResetStrategy(strategy)
 	u.PeriodStart = time.Unix(periodStart, 0)
 	u.PeriodEnd = timeOrNil(periodEnd)

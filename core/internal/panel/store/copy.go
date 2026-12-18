@@ -179,10 +179,23 @@ func copyTable(ctx context.Context, from, to *sqlTx, src, dst *Store, table stri
 	return n, nil
 }
 
-// column is a target column and whether it holds bytes.
+// column is a table column as either database declares it. class is the
+// kind of value it holds, the same in both for a column that matches:
+// "int64", "float", "text" or "bytes", or the declared type itself when it
+// is none of those (such as PostgreSQL's 32-bit "integer"). def is its
+// default as the database prints it, "" for none.
 type column struct {
-	name  string
-	bytes bool
+	name, class string
+	notNull     bool
+	def         string
+}
+
+// typeClasses maps the column types of both schemas to their class.
+var typeClasses = map[string]string{
+	"INTEGER": "int64", "bigint": "int64",
+	"REAL": "float", "double precision": "float",
+	"TEXT": "text", "text": "text",
+	"BLOB": "bytes", "bytea": "bytes",
 }
 
 // adapt gives a source value the Go type the target column takes: SQLite
@@ -190,22 +203,23 @@ type column struct {
 func (c column) adapt(v any) any {
 	switch x := v.(type) {
 	case string:
-		if c.bytes {
+		if c.class == "bytes" {
 			return []byte(x)
 		}
 	case []byte:
-		if !c.bytes {
+		if c.class != "bytes" {
 			return string(x)
 		}
 	}
 	return v
 }
 
-// columns lists a table's columns in the target.
+// columns lists a table's columns in schema order. A SQLite primary key
+// column counts as NOT NULL, as PostgreSQL makes it.
 func (s *Store) columns(ctx context.Context, q execer, table string) ([]column, error) {
-	query := `SELECT name, upper(type) = 'BLOB' FROM pragma_table_info(?)`
+	query := `SELECT name, upper(type), "notnull" = 1 OR pk > 0, COALESCE(dflt_value, '') FROM pragma_table_info(?)`
 	if s.Postgres() {
-		query = `SELECT column_name, data_type = 'bytea' FROM information_schema.columns
+		query = `SELECT column_name, data_type, is_nullable = 'NO', COALESCE(column_default, '') FROM information_schema.columns
 WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_position`
 	}
 	rows, err := q.QueryContext(ctx, query, table)
@@ -215,9 +229,16 @@ WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_positi
 	defer rows.Close()
 	var out []column
 	for rows.Next() {
-		var c column
-		if err := rows.Scan(&c.name, &c.bytes); err != nil {
+		var (
+			c   column
+			typ string
+		)
+		if err := rows.Scan(&c.name, &typ, &c.notNull, &c.def); err != nil {
 			return nil, fmt.Errorf("panel store: columns of %s: %w", table, err)
+		}
+		c.class = typ
+		if class, ok := typeClasses[typ]; ok {
+			c.class = class
 		}
 		out = append(out, c)
 	}
