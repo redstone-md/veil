@@ -17,11 +17,11 @@ func (p *Panel) signInRoutes() []route {
 	return []route{
 		get("/api/auth/methods", p.handleSignInMethods, publicRule, "The sign-in methods the panel offers"),
 		post("/api/auth/2fa", p.handleSecondFactor, publicRule, records("auth.login", "admin"),
-			"Finish a sign-in with a TOTP or recovery code"),
+			"Finish a sign-in with a TOTP or recovery code").answers(http.StatusNoContent),
 		post("/api/auth/passkey/begin", p.handleBeginPasskeyLogin, publicRule, records("auth.passkey_challenge", ""),
 			"Start a passkey sign-in").returns(ceremonyView{}),
 		post("/api/auth/passkey", p.handleFinishPasskeyLogin, publicRule, records("auth.login", "admin"),
-			"Finish a passkey sign-in"),
+			"Finish a passkey sign-in").answers(http.StatusNoContent),
 		post("/api/auth/oidc/start", p.handleOIDCStart, publicRule, records("auth.oidc_start", ""),
 			"Start a sign-in at the identity provider"),
 		// A redirect from the identity provider: a GET, so outside the JSON
@@ -30,20 +30,20 @@ func (p *Panel) signInRoutes() []route {
 		get("/api/auth/settings", p.handleGetSignInSettings, ownerOnly, "The panel's sign-in settings").
 			returns(signInSettingsView{}),
 		put("/api/auth/settings", p.handlePutSignInSettings, ownerOnly, records("auth.settings_update", ""),
-			"Change the panel's sign-in settings").returns(signInSettingsView{}),
+			"Change the panel's sign-in settings").accepts(signInSettingsView{}).returns(signInSettingsView{}),
 		get("/api/me/2fa", p.handleMySignIn, enrolling, "The caller's sign-in methods").returns(mySignInView{}),
 		post("/api/me/2fa/totp", p.handleStartTOTP, enrolling, records("auth.2fa_started", "admin"),
 			"Start setting up an authenticator app").returns(totpSetupView{}),
 		post("/api/me/2fa/totp/confirm", p.handleConfirmTOTP, enrolling, records("auth.2fa_enabled", "admin"),
 			"Confirm the authenticator app and answer recovery codes"),
 		post("/api/me/2fa/totp/disable", p.handleDisableTOTP, self, records("auth.2fa_disabled", "admin"),
-			"Turn off the caller's authenticator app"),
+			"Turn off the caller's authenticator app").answers(http.StatusNoContent),
 		post("/api/me/2fa/recovery-codes", p.handleRenewRecoveryCodes, self, records("auth.recovery_codes_renewed", "admin"),
 			"Replace the caller's recovery codes"),
 		post("/api/me/passkeys/begin", p.handleBeginPasskey, enrolling, records("auth.passkey_challenge", ""),
 			"Start adding a passkey").returns(ceremonyView{}),
 		post("/api/me/passkeys", p.handleAddPasskey, enrolling, records("auth.passkey_added", "passkey"),
-			"Finish adding a passkey").returns(passkeyView{}),
+			"Finish adding a passkey").returns(passkeyView{}).answers(http.StatusCreated),
 		del("/api/me/passkeys/{id}", p.handleDeletePasskey, self, records("auth.passkey_removed", "passkey"),
 			"Remove one of the caller's passkeys"),
 		post("/api/me/oidc/link", p.handleOIDCLink, self, records("auth.oidc_link_start", ""),
@@ -51,7 +51,7 @@ func (p *Panel) signInRoutes() []route {
 		del("/api/me/oidc/{id}", p.handleOIDCUnlink, self, records("auth.oidc_unlinked", "identity"),
 			"Unlink an identity-provider account from the caller"),
 		post("/api/admins/{username}/2fa/reset", p.handleResetAdmin2FA, ownerOnly, records("admin.2fa_reset", "admin"),
-			"Remove another admin's second factors and end their sessions"),
+			"Remove another admin's second factors and end their sessions").answers(http.StatusNoContent),
 	}
 }
 

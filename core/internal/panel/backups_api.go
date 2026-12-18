@@ -26,7 +26,7 @@ func (p *Panel) backupRoutes() []route {
 		put("/api/backups/settings", p.handlePutBackupSettings, owner, records("backup.settings_update", ""),
 			"Change the backup schedule").accepts(backupSettingsBody{}).returns(backupSettingsBody{}),
 		post("/api/backups", p.handleBackUpNow, owner, records("backup.create", "backup"), "Take a snapshot now").
-			returns(backupFileBody{}),
+			returns(backupFileBody{}).answers(http.StatusCreated),
 		// A download hands out every secret the panel holds, so it is recorded.
 		get("/api/backups/{name}", p.handleDownloadBackup, owner, "Download a snapshot").
 			audited(records("backup.download", "backup")),
